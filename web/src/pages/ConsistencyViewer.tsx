@@ -1,7 +1,8 @@
 // Back-FFT consistency viewer — the end-of-workflow check.  Inverse-transforms
 // the ΔPDF back to reciprocal space and compares it to the diffuse data, with
 // adjustable |Q| and |R| bands so you can see which signals come from low- vs
-// high-|Q| data.  Four views in a workspace (grid · focus · single): Data, the
+// high-|Q| data.  It opens at the |Q| band the run's ΔPDF was made with, so the
+// |Q| contours are the analysis's own.  Four views in a workspace (grid · focus · single): Data, the
 // ΔPDF, the back-FFT and the residual.  Data, back-FFT and residual share one
 // plane, cut, colour scale and view; the ΔPDF has its own, oriented like the
 // Q plane while "Link orientation" is on.  The Pilot's marked regions are
@@ -11,7 +12,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 
-import { fetchConsistencyMeta, fetchConsistencySlice, saveConsistencyDpdf } from "../api/client";
+import { fetchConsistencyMeta, fetchConsistencySettings, fetchConsistencySlice, saveConsistencyDpdf } from "../api/client";
 import { PYODIDE_MODE } from "../api/pyodideEngine";
 import { useDatasets } from "../api/hooks";
 import type { ConsistencySettings, Slice } from "../api/types";
@@ -37,6 +38,7 @@ import { AUTO_TITLES, readVerb, STRUCTURE_TITLE } from "../components/viewerText
 import { useDatasetStore, useInitializeDataset } from "../state/datasetStore";
 import { defaultDpdfView, useDpdfStore } from "../state/dpdfStore";
 import { isReciprocal, useMarkStore, visibleMarks } from "../state/markStore";
+import { bandOnSpan, dataQEdges, runQBand } from "../state/pdfBand";
 import {
   AXIS_INDEX,
   AXIS_TO_PLANE,
@@ -150,8 +152,27 @@ export function ConsistencyViewer() {
   const dpdfCutIndex = dpdfCuts[dpdfFixedAxis];
   const setDpdfCutIndex = (i: number) => setDpdfCuts((c) => ({ ...c, [dpdfFixedAxis]: i }));
 
-  // Applied bands (null = full) and the drafts their sliders edit.
-  const [band, setBand] = useState<Band | null>(null);
+  // The run's record, read before any round trip: the page opens at the |Q|
+  // band the run's ΔPDF was made with, not at the full range first.  Asked
+  // again each time the page opens (gcTime 0) and after each run, which
+  // invalidates every query.
+  const settingsQ = useQuery({
+    queryKey: ["consSettings", datasetId],
+    queryFn: () => fetchConsistencySettings(datasetId as string),
+    enabled: Boolean(datasetId && selectedUsable),
+    gcTime: 0,
+  });
+  const runBand = useMemo(() => runQBand(settingsQ.data?.run_q_band), [settingsQ.data]);
+  // The dataset and run band a band applied here belongs to (null until the
+  // record is read): another dataset, or a re-run with another band, drops it.
+  const bandFor = settingsQ.data ? `${datasetId}|${runBand ? `${runBand.min}-${runBand.max}` : "full"}` : null;
+
+  // Applied bands (null = full) and the drafts their sliders edit.  The |Q|
+  // band is the run's until one is applied here.
+  const [picked, setPicked] = useState<{ for: string; band: Band | null } | null>(null);
+  useEffect(() => setPicked(null), [bandFor]);
+  const band = picked && picked.for === bandFor ? picked.band : runBand;
+  const setBand = (b: Band | null) => bandFor !== null && setPicked({ for: bandFor, band: b });
   const [draftQ, setDraftQ] = useState<Band>({ min: 0, max: 0 });
   const [rBand, setRBand] = useState<Band | null>(null);
   const [draftR, setDraftR] = useState<Band>({ min: 0, max: 0 });
@@ -174,31 +195,39 @@ export function ConsistencyViewer() {
 
   // Meta drives the metrics + grid ranges + |Q| span; it recomputes the (heavy)
   // round trip whenever an applied band changes.
+  const qKey = bandFor === null ? ["unread"] : [band?.min, band?.max];
   const metaQ = useQuery({
-    queryKey: ["consMeta", datasetId, band?.min, band?.max, rBand?.min, rBand?.max],
+    queryKey: ["consMeta", datasetId, ...qKey, rBand?.min, rBand?.max],
     queryFn: () =>
       fetchConsistencyMeta(datasetId as string, band?.min, band?.max, rBand?.min, rBand?.max),
-    enabled: Boolean(datasetId && selectedUsable),
+    enabled: Boolean(datasetId && selectedUsable && bandFor !== null),
     placeholderData: keepPreviousData,
   });
   const meta = metaQ.data;
   const spanMax = meta ? Math.ceil(meta.q_data_max) : 0;
   const rSpanMax = meta ? Math.ceil(meta.r_data_max) : 0;
 
-  // Initialise the drafts to the full span once it is known, and again (clearing
-  // any applied band) when the dataset changes.  The ref makes it idempotent and
-  // keeps the user's own edits.
-  const bandInitKey = useRef("");
+  // Initialise the drafts once the spans are known, and again when the dataset
+  // (or the run's band) changes: |Q| to the run's band, |R| to the full span,
+  // clearing any applied |R| band.  The refs make it idempotent and keep the
+  // user's own edits.
+  const qInitKey = useRef("");
   useEffect(() => {
-    if (spanMax <= 0 || rSpanMax <= 0) return;
-    const key = `${datasetId}|${spanMax}|${rSpanMax}`;
-    if (bandInitKey.current === key) return;
-    bandInitKey.current = key;
-    setBand(null);
-    setDraftQ({ min: 0, max: spanMax });
+    if (spanMax <= 0 || bandFor === null) return;
+    const key = `${bandFor}|${spanMax}`;
+    if (qInitKey.current === key) return;
+    qInitKey.current = key;
+    setDraftQ(bandOnSpan(band, spanMax));
+  }, [bandFor, band, spanMax]);
+  const rInitKey = useRef("");
+  useEffect(() => {
+    if (rSpanMax <= 0) return;
+    const key = `${datasetId}|${rSpanMax}`;
+    if (rInitKey.current === key) return;
+    rInitKey.current = key;
     setRBand(null);
     setDraftR({ min: 0, max: rSpanMax });
-  }, [datasetId, spanMax, rSpanMax]);
+  }, [datasetId, rSpanMax]);
 
   const axisInfo = useMemo(() => {
     if (!meta) return null;
@@ -274,10 +303,10 @@ export function ConsistencyViewer() {
   };
 
   const sliceQuery = (key: string, p: string, v: number, enabled: boolean, stable = false) => ({
-    queryKey: ["consSlice", datasetId, key, p, v, band?.min, band?.max, rBand?.min, rBand?.max],
+    queryKey: ["consSlice", datasetId, key, p, v, ...qKey, rBand?.min, rBand?.max],
     queryFn: () =>
       fetchConsistencySlice(datasetId as string, key, p, v, band?.min, band?.max, rBand?.min, rBand?.max),
-    enabled: Boolean(datasetId && selectedUsable && enabled),
+    enabled: Boolean(datasetId && selectedUsable && enabled && bandFor !== null),
     ...(stable ? { staleTime: Infinity } : { placeholderData: keepPreviousData }),
   });
 
@@ -402,9 +431,11 @@ export function ConsistencyViewer() {
   }, [marks, dpdfAxisInfo, rx, ry, dpdfFixedAxis, dpdfValue]);
 
   const m = meta?.metrics;
-  const qBandPending = band ? draftQ.min !== band.min || draftQ.max !== band.max : draftQ.min !== 0 || draftQ.max !== spanMax;
+  const appliedQ = bandOnSpan(band, spanMax);
+  const qBandPending = draftQ.min !== appliedQ.min || draftQ.max !== appliedQ.max;
+  const qEdges = dataQEdges(draftQ, meta?.q_data_max);
   const rBandPending = rBand ? draftR.min !== rBand.min || draftR.max !== rBand.max : draftR.min !== 0 || draftR.max !== rSpanMax;
-  const computing = metaQ.isFetching;
+  const computing = metaQ.isFetching || settingsQ.isLoading;
 
   // Saving reuses the cached reconstruction for the *applied* bands, i.e.
   // exactly what the views show — pending drafts are saved only after Apply.
@@ -473,7 +504,7 @@ export function ConsistencyViewer() {
         soft={qLv.soft}
         diverging={opts.diverging}
         viewport={qViewport}
-        bands={opts.bands ? [draftQ.min, draftQ.max] : undefined}
+        bands={opts.bands ? qEdges : undefined}
         cutDistance={value}
         reciprocalAxes
         qSection={qSec}
@@ -499,7 +530,7 @@ export function ConsistencyViewer() {
       <RangeSlider
         grow
         label={kind === "q" ? "|Q| band" : "|R| band"}
-        readout={`${draft.min.toFixed(kind === "q" ? 2 : 0)} … ${draft.max.toFixed(kind === "q" ? 2 : 0)} ${kind === "q" ? "Å⁻¹" : "Å"}`}
+        readout={kind === "q" ? `${qEdges[0].toFixed(2)} … ${qEdges[1].toFixed(2)} Å⁻¹` : `${draft.min.toFixed(0)} … ${draft.max.toFixed(0)} Å`}
         min={0}
         max={max || 1}
         step={kind === "q" ? 0.05 : 1}
@@ -642,12 +673,12 @@ export function ConsistencyViewer() {
           hint="Run this dataset through backfill or background correction first — the background-corrected (or backfilled) volume feeds this back-FFT check."
         />
       )}
-      {metaQ.isError && (
+      {(metaQ.isError || settingsQ.isLoadingError) && (
         <EmptyState
           error
           icon={<IconAlert />}
           title="Consistency check failed"
-          hint={(metaQ.error as Error)?.message}
+          hint={((metaQ.error ?? settingsQ.error) as Error)?.message}
         />
       )}
 

@@ -39,6 +39,7 @@ import type {
   BraggProfile,
   ConsistencyCheck,
   ConsistencyMeta,
+  ConsistencySettings,
   Dataset,
   DeltaPdfMeta,
   DpdfFeatures,
@@ -647,6 +648,9 @@ export const engine = {
     return jsonCall<ConsistencyMeta>("consistency_meta_json", [
       datasetId, qMin ?? null, qMax ?? null, rMin ?? null, rMax ?? null,
     ]);
+  },
+  consistencySettings(datasetId: string): Promise<ConsistencySettings> {
+    return jsonCall<ConsistencySettings>("consistency_settings_json", [datasetId]);
   },
   consistencyCheck(datasetId: string): Promise<ConsistencyCheck> {
     return jsonCall<ConsistencyCheck>("consistency_check_json", [datasetId]);

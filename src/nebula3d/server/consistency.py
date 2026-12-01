@@ -224,6 +224,16 @@ def view_input(cfg: ServerConfig, dataset_id: str) -> ViewInput | None:
     return None if path is None else ViewInput(path, params, settings)
 
 
+def view_settings(cfg: ServerConfig, dataset_id: str) -> dict[str, Any] | None:
+    """The response's ``settings`` alone (:func:`run_settings`), from the
+    ΔPDF's record: no volume is read and no round trip run.  The page asks for
+    it first, to open at the run's |Q| band (``run_q_band``) instead of making
+    the full range's round trip and then the band's.  None as
+    :func:`view_input`."""
+    view = view_input(cfg, dataset_id)
+    return None if view is None else view.settings
+
+
 def saved_check(cfg: ServerConfig, dataset_id: str) -> dict | None:
     """The pipeline's back-FFT check result (``*_delta_pdf_consistency.json``).
 

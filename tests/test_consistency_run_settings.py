@@ -264,6 +264,42 @@ def _reproduces(meta: dict, check: dict) -> None:
         assert meta["metrics"][key] == pytest.approx(check[key], abs=1e-9), key
 
 
+def test_the_page_opens_at_the_band_the_run_was_made_with(tmp_path, monkeypatch):
+    """The settings alone give the run's |Q| band, with no volume read and no
+    round trip; the round trip asked for with it covers that band only."""
+    band = (1.25, 4.6)
+    _run(tmp_path, dataclasses.replace(HANN, q_band=band))
+    client = _client(tmp_path)
+    with monkeypatch.context() as m:
+        def refuse(*_a, **_k):
+            raise AssertionError("the settings read a volume or ran a round trip")
+        m.setattr(cons, "load_volume", refuse)
+        m.setattr(cons, "consistency_reconstruction", refuse)
+        served = client.get(f"/api/consistency/{SLUG}/settings")
+        webbridge.setup(workdir=str(tmp_path))
+        bridged = json.loads(webbridge.consistency_settings_json(SLUG))
+    assert served.status_code == 200, served.text
+    settings = served.json()
+    assert tuple(settings["run_q_band"]) == band
+    assert bridged == settings
+    full, check = _view_and_check(tmp_path)
+    assert full["settings"] == settings
+    banded = client.get(f"/api/consistency/{SLUG}/meta",
+                        params={"q_min": band[0], "q_max": band[1]}).json()
+    assert tuple(banded["metrics"]["q_band"]) == tuple(check["q_band"]) == band
+    assert 0 < banded["metrics"]["n_voxels"] < full["metrics"]["n_voxels"]
+    # Re-run over the full range: the settings follow the record.
+    _run(tmp_path, HANN, stages=("pdf",))
+    assert client.get(f"/api/consistency/{SLUG}/settings").json()["run_q_band"] is None
+
+
+def test_the_settings_of_a_dataset_with_nothing_to_transform(tmp_path):
+    assert _client(tmp_path).get("/api/consistency/nope/settings").status_code == 404
+    webbridge.setup(workdir=str(tmp_path))
+    with pytest.raises(FileNotFoundError):
+        webbridge.consistency_settings_json("nope")
+
+
 def test_the_view_transforms_what_the_run_transformed(tmp_path):
     """A run with the flatten off made its ΔPDF from the backfilled volume,
     and a flattened volume it did not use sits beside it (here written by a
