@@ -18,6 +18,7 @@ tests/test_server_single_flight.py
 tests/test_set_aside.py
 tests/test_tuning_runs.py
 tests/test_ub_regrid.py
+tests/test_consistency_band.py::test_saving_what_the_page_shows_gives_the_runs_file
 tests/test_misorientation_punch.py::test_the_run_writes_the_record_and_the_api_serves_it
 tests/test_record_staleness.py::test_the_server_and_the_browser_list_a_stale_average
 tests/test_record_staleness.py::test_the_server_lists_the_outputs_a_run_would_make_again

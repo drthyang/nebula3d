@@ -48,6 +48,8 @@ release folds them in here; no release is cut yet.
   ([tuning-verdict-in-answer-checks](changes/unreleased/tuning-verdict-in-answer-checks.md)).
 - Fix: a sent-back answer's revision has its own output cap and stops when it
   repeats itself ([revision-limits](changes/unreleased/revision-limits.md)).
+- Fix: at one |Q| band the Q–R page makes the ΔPDF the pipeline makes
+  ([qr-band-same-as-run](changes/unreleased/qr-band-same-as-run.md)).
 - Validation: three grader artefacts fixed on 2026-11-07, before the THY-52
   re-baseline
   ([validation-grader-artefacts](changes/unreleased/validation-grader-artefacts.md)).
