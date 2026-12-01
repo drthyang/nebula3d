@@ -329,6 +329,7 @@ export interface LaueVerdict {
   rise: number | null; // its ratio over that subgroup's
   se?: number | null; // the standard error of the tested difference (bootstrap, paired)
   judged: boolean;
+  exact?: boolean; // holds exactly (R_int at most the floor, 1e-6): the rule was not applied
 }
 
 export interface LaueCandidate {
@@ -385,6 +386,8 @@ export interface LaueComparison {
   reason: string;
   disagreement: string | null;
   notes: string[];
+  // the largest class that holds exactly (R_int at most tau, 1e-6): suggested without the rule, flagged (THY-86)
+  exact?: { class: string | null; tau: number; r_int: number | null; flag: string | null };
   // the spatial block bootstrap behind the standard errors
   bootstrap?: {
     replicates: number;

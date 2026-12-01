@@ -18,6 +18,8 @@ import { laueGroup, presetNamed } from "./laue";
  */
 export const LAUE_RULE_DELTA = 0.1;
 export const LAUE_RULE_Z = 2;
+/** The floor below which a class holds exactly, as the backend's (laue_compare.EXACT; sharedLimits.replay.test.ts holds them equal). */
+export const LAUE_RULE_EXACT = 1e-6;
 
 /** R_int in one plain line, under the button; the details are behind "?". */
 export const RINT_LINE = "R_int: how much symmetry-equivalent voxels disagree. A class that raises it above its subgroups' has operations the sample lacks.";
@@ -113,7 +115,7 @@ export function formatChi2(x: number | null | undefined): string {
   return x < 10 ? x.toFixed(2) : x < 100 ? x.toFixed(1) : Math.round(x).toString();
 }
 
-function cell(r: LaueReading | null, v: LaueVerdict | null, flagged: boolean): CellView {
+function cell(r: LaueReading | null, v: LaueVerdict | null, flagged: boolean, exactClass: string | null = null): CellView {
   if (!r || r.r_int == null) return view("–", "", "", "unjudged", "No orbit with two measured members");
   const numbers =
     `R_int ${formatRint(r.r_int)}` +
@@ -121,6 +123,18 @@ function cell(r: LaueReading | null, v: LaueVerdict | null, flagged: boolean): C
     (r.ratio != null ? `; ${times(r.ratio)}× it (± ${times(r.ratio_se)}, block bootstrap)` : "") +
     (r.chi2 != null ? `; χ²/dof ${formatChi2(r.chi2)}` : "") +
     `; ${count(r.orbits)} orbits, ${count(r.voxels)} voxels, ${count(r.pairs)} pairs compared`;
+  if (v?.exact) {
+    return view(
+      formatRint(r.r_int),
+      "",
+      "exact",
+      "ok",
+      `${numbers}. Its equivalents agree exactly (R_int ≤ ${LAUE_RULE_EXACT.toExponential(0)}), beyond any counting noise: the rule is not applied.`,
+    );
+  }
+  if (exactClass && v && !v.judged) {
+    return view(formatRint(r.r_int), "", "", "unjudged", `${numbers}. Not judged: ${exactClass} holds exactly, so the rule is not applied.`);
+  }
   if (!v || !v.judged || r.ratio == null) return view(formatRint(r.r_int), "", "", "unjudged", numbers);
   if (v.rises) {
     return view(
@@ -169,8 +183,8 @@ export function laueRows(cmp: LaueComparison, currentSpec: string): LaueRow[] {
       depth: c.depth,
       contains: c.maximal_subgroups,
       spec,
-      all: cell(c.all, c.verdict.all, false),
-      diffuse: cell(c.diffuse, c.verdict.diffuse, flagged),
+      all: cell(c.all, c.verdict.all, false, cmp.exact?.class ?? null),
+      diffuse: cell(c.diffuse, c.verdict.diffuse, flagged, cmp.exact?.class ?? null),
       orbits: c.all ? count(c.all.orbits) : "–",
       orbitsShort: c.all ? countShort(c.all.orbits) : "–",
       orbitsTitle: c.all

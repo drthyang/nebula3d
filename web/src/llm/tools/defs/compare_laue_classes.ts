@@ -24,6 +24,7 @@ const r2 = (x: number | null | undefined): number | null => (x == null || !Numbe
 
 /** One reading's verdict, in words. */
 function verdictWords(v: LaueVerdict | null): string {
+  if (v?.exact) return "holds exactly";
   if (!v || !v.judged) return "not judged";
   if (v.rises) return `rose ${r2(v.rise)}× against ${v.against}`;
   return v.supported ? "supported" : "a subgroup rose";
@@ -71,7 +72,10 @@ function laueResult(out: LaueComparison) {
     why: out.reason,
     flag: out.disagreement,
     ...(out.common?.flag ? { common_flag: out.common.flag } : {}),
-    rule: `Rises: x_noise above a subgroup's by >${Math.round(100 * out.rule.delta)}% and ${out.rule.z} SE of the difference (block bootstrap${blocks}). Supported: rises against no subgroup, all subgroups supported. suggestion: the supported class with most operations in every reading that tells classes apart (no_symmetry must rise).`,
+    ...(out.exact?.flag ? { exact_flag: out.exact.flag } : {}),
+    rule:
+      `Rises: x_noise above a subgroup's by >${Math.round(100 * out.rule.delta)}% and ${out.rule.z} SE of the difference (block bootstrap${blocks}). Supported: rises against no subgroup, all subgroups supported. suggestion: the supported class with most operations in every reading that tells classes apart (no_symmetry must rise).` +
+      (out.exact?.class ? ` Exact: R_int ≤ ${out.exact.tau.toExponential(0)} holds exactly; suggestion is then the largest such class, the rule not applied.` : ""),
     diffuse_mask: `${out.bragg.cell.join("×")} cell's Bragg nodes within ${out.bragg.radius_q.toFixed(2)} Å⁻¹${out.bragg.share == null ? "" : ` (${(100 * out.bragg.share).toFixed(1)}% of voxels)`}`,
     edge_trim: out.edge_trim,
     ...(out.notes.length ? { notes: out.notes } : {}),
@@ -104,7 +108,9 @@ export const compare_laue_classes: ChatTool = {
       io.progress?.(`${Math.round(100 * (p.fraction ?? 0))}% · ${p.message}`),
     );
     const result = laueResult(out);
-    const summary = out.suggestion
+    const summary = out.exact?.class
+      ? `suggests ${out.exact.class}; holds exactly (R_int ≤ ${out.exact.tau.toExponential(0)})`
+      : out.suggestion
       ? `suggests ${out.suggestion}${out.disagreement ? `; flag: the diffuse supports only ${out.suggested_by.diffuse}` : ""}${out.common?.flag ? `; common-subset flag: ${out.common.suggestion}` : ""}`
       : "no meaningful preference";
     return { result, summary };

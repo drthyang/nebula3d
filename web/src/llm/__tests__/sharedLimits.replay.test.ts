@@ -21,7 +21,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { ORIGIN_EXCLUDED } from "../../components/dpdfLevels";
 import { FORMS, kVectors, MAX_ORDER, MODULATION_DEFAULTS } from "../../state/modulation";
-import { LAUE_RULE_DELTA, LAUE_RULE_Z } from "../../state/laueCompare";
+import { LAUE_RULE_DELTA, LAUE_RULE_EXACT, LAUE_RULE_Z } from "../../state/laueCompare";
 import { DEFAULT_EDGE_TRIM, EDGE_TRIM_LAYERS, STAGES, usePipelineStore } from "../../state/pipelineStore";
 import { bridgeConfig, nodeModules } from "../evals/devData/bridgeWorker";
 import { GRID_TOO_COARSE, isTooCoarse } from "../metrics/coarse";
@@ -176,6 +176,7 @@ print(json.dumps({
     "stages": list(pipeline.STAGES),
     "tune_stages": list(tuning.TUNE_STAGES),
     "laue_rule": [laue_compare.DELTA, laue_compare.Z],
+    "laue_exact": laue_compare.EXACT,
     "edge_trim": p.edge_trim,
     "defaults": {k: eval(expr, {"p": p}) for k, expr in args["defaults"].items()},
     "modulation": {
@@ -228,6 +229,7 @@ type Py = {
   stages: string[];
   tune_stages: string[];
   laue_rule: [number, number];
+  laue_exact: number;
   edge_trim: number;
   defaults: Record<string, unknown>;
   modulation: { defaults: Record<"order" | "form" | "half_width", unknown>; half_width: number; max_order: number; forms: string[]; reads_k: boolean[]; clear_enrichment: number };
@@ -260,6 +262,12 @@ const PINS: Pin[] = [
     ts: "LAUE_RULE_DELTA and LAUE_RULE_Z, state/laueCompare.ts",
     py: "DELTA and Z, nebula3d.analysis.laue_compare",
     values: () => [[LAUE_RULE_DELTA, LAUE_RULE_Z], py.laue_rule],
+  },
+  {
+    name: "the Laue comparison's floor below which a class holds exactly (THY-86), as the page states it",
+    ts: "LAUE_RULE_EXACT, state/laueCompare.ts",
+    py: "EXACT, nebula3d.analysis.laue_compare",
+    values: () => [LAUE_RULE_EXACT, py.laue_exact],
   },
   {
     name: "the raw edge trim the backend takes when the page sends none (a blank field)",
