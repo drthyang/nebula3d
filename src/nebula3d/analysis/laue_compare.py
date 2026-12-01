@@ -1275,15 +1275,20 @@ def _rises(r: Reading, ref: Reading, delta: float,
     otherwise let a breaking above the tolerance through.  Without
     replicates, *r*'s own standard error.
 
-    A reference at exactly 0 (its equivalents agree to the last bit, which no
-    counting noise does) is no noise to weigh against: any disagreement of
-    *r* rises against it (the rise, unbounded, is None), and none does not.
-    :func:`compare_laue_classes` never weighs one (:func:`_exact_outcome`);
-    this keeps a direct :func:`judge` from reading it as agreement."""
+    In every reading the floor :data:`EXACT` holds first: a class whose own
+    R_int there is at most it agrees beyond any counting noise and does not
+    rise, whatever the reference (its residue is rounding, not noise).  A
+    reference at exactly 0 (its equivalents agree to the last bit) is no
+    noise to weigh against: a class above the floor rises against it (the
+    rise, unbounded, is None).  The main outcome never weighs one where a
+    class holds exactly over the measured voxels (:func:`_exact_outcome`); the
+    diffuse and common-subset readings can."""
     if r.ratio is None or ref.ratio is None or ref.ratio < 0:
         return False, None, None
+    if r.r_int is not None and r.r_int <= EXACT:
+        return False, (r.ratio / ref.ratio if ref.ratio > 0 else None), None
     if ref.ratio == 0:
-        return bool(r.ratio > 0), None, None
+        return True, None, None
     rise = r.ratio / ref.ratio
     excess = r.ratio - (1.0 + delta) * ref.ratio
     se: float | None = None
@@ -1427,11 +1432,11 @@ def _suggest(cmp: LaueComparison) -> None:
 
 def _exact_class(cands: Sequence[Candidate]) -> Candidate | None:
     """The largest candidate that holds exactly (R_int over the measured voxels
-    at most :data:`EXACT`), or None when none does.  A subgroup of a class that
-    holds exactly holds exactly too, and so does the group two such classes
-    generate, so among the presets the largest contains every other; should
-    custom classes leave several maximal ones, the one with the most
-    operations and the lower R_int."""
+    at most :data:`EXACT`), or None when none does: the one that contains
+    every other class at the floor, else the one with the most operations and
+    then the lower R_int.  Each class is tested on its own: its R_int sums
+    over its own compared voxels, so with partial coverage a subgroup of a
+    class at the floor can read above it (it is then not judged)."""
     exact = [c for c in cands if c.all is not None and c.all.r_int is not None
              and c.all.orbits > 0 and c.all.r_int <= EXACT]
     if not exact:

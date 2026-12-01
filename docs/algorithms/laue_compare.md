@@ -292,23 +292,32 @@ So a class **holds exactly** when its R_int over the measured voxels is at
 most τ = 10⁻⁶ (`EXACT`). The residues seen stay below 1.1 × 10⁻¹⁴ in float64
 (noise-free models) and 5.1 × 10⁻⁸ in float32; a measured R_int that low would
 need some 10¹² counts a voxel, and the classes those data break read 0.016 or
-more. A subgroup of a class that holds exactly holds exactly too. Where one
-does:
+more. Each class is tested on its own: where equivalents are bit-identical
+under a class they are under its subgroups too, but its R_int is a sum over
+its own compared voxels (Σ|I| over the orbits it measures twice), so with a
+floor above 0 and partial coverage a class can read at most τ while a
+subgroup, comparing fewer and other voxels, reads more. Where any class holds
+exactly:
 
-- the suggestion is the **largest class that holds exactly**, X (among the
-  presets it contains every other; with custom classes, the most operations
-  and the lower R_int);
+- the suggestion is the **largest class that holds exactly**, X: the one
+  that contains every other class at the floor, or, should none contain them
+  all, the one with the most operations and then the lower R_int;
 - the reason says that X holds exactly, its R_int, and that the data are
   already symmetrised over X or noise-free (which, R_int cannot tell); the
   **flag** says that if the data were averaged over X, R_int cannot show the
   sample's own class, and that the classes above X are not judged;
-- the classes X contains read *exact* (supported, `exact` in the verdict),
-  the others *not judged*; the rule, the |Q|-shell test and the common
-  subset's suggestion are not applied.
+- every class at the floor reads *exact* (supported, `exact` in the
+  verdict); every other class, those above X and any subgroup of X above the
+  floor alike, reads *not judged*. A subgroup above the floor neither blocks
+  X nor is weighed: the rule, the |Q|-shell test and the common subset's
+  suggestion are not applied.
 
-A reference at exactly 0 is no counting noise either: a class weighed against
-it rises when it disagrees at all, and a reading whose lowest class reads 0
-tells the classes apart when whole |Q| shells disagree.
+The floor holds in every reading, not only over the measured voxels: on the
+diffuse or the common subset a class whose own R_int there is at most τ does
+not rise against a subgroup, whatever their residues. A reference at exactly 0
+is no counting noise either: a class above the floor weighed against it rises
+(its rise unbounded, so none is given), and a reading whose lowest class reads
+0 tells the classes apart when whole |Q| shells read above the floor.
 
 Data averaged over only part of their class (Friedel-averaged, say) are not
 yet judged correctly: the classes above the one they were averaged over hold

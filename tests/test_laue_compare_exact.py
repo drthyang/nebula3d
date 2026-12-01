@@ -211,6 +211,10 @@ def test_data_that_hold_their_class_exactly_suggest_it(label, cell, variant):
         # One mean written to every member, bit-identical, and summed exactly
         # in float64: R_int 0 (in float64 only the orbit mean's own rounding).
         assert cmp.exact["r_int"] == 0.0
+    elif variant == "noisy_sym_f32" and label != "-1":
+        # Averaged in float32 image by image: not bit-identical, the residue a
+        # float32 rounding (-1's two images add the same either way round).
+        assert 0.0 < cmp.exact["r_int"] < 1e-7
     elif not variant.endswith("_f32"):
         assert cmp.exact["r_int"] < 1e-13
 
@@ -233,8 +237,8 @@ def test_noisy_data_keep_the_rules_answer_and_numbers(label, cell, monkeypatch):
         assert on[key] == off[key], key
 
 
-def test_near_the_floor_nothing_holds_exactly_and_the_data_stay_undecided():
-    # Counting noise of 5e-6 about a constant: R_int a few 1e-6, just above the
+def test_floor_margin_noise_a_few_times_the_floor_is_not_exact():
+    # Counting noise of 5e-6 about a constant: R_int a few 1e-6, above the
     # floor. Nothing holds exactly, the rule applies, and whole |Q| shells agree
     # within the noise: no class can be preferred.
     n = 41
@@ -247,6 +251,130 @@ def test_near_the_floor_nothing_holds_exactly_and_the_data_stay_undecided():
     assert min(c.all.r_int for c in cmp.candidates) > EXACT
     assert cmp.exact["class"] is None
     assert cmp.suggestion is None and cmp.reason.startswith("No meaningful preference")
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+def test_a_pair_straddling_the_floor(dtype):
+    # The mmm model with relative noise s: R_int is 0.56 s (-1) to 0.72 s (mmm).
+    # At s = 1.2e-6 every class is at the floor: mmm holds exactly. At
+    # s = 1.9e-6 none is: the rule reads the noise (x_noise 0.99) and finds mmm.
+    lam, _, ranges, ub, _ = _model("mmm", "ortho")
+
+    def at(s: float):
+        data = lam * (1 + s * np.random.default_rng(7).standard_normal(lam.shape))
+        vol = HKLVolume.from_arrays(data.astype(dtype), *ranges, sigma=(s * lam).astype(dtype),
+                                    ub_matrix=ub)
+        return compare_laue_classes(vol)
+
+    below, above = at(1.2e-6), at(1.9e-6)
+    assert max(c.all.r_int for c in below.candidates) <= EXACT
+    _holds_exactly(below, "mmm")
+    assert min(c.all.r_int for c in above.candidates) > EXACT
+    assert above.exact["class"] is None and above.suggestion == "mmm"
+
+
+@pytest.mark.parametrize("cell", ["tetra", "hex"])
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+def test_isotropic_data_with_noise_are_a_genuine_tie_and_stay_undecided(cell, dtype):
+    # A diffuse that depends on |Q| alone, with counting noise: every class
+    # holds it within the noise, and so do whole |Q| shells. No class may be
+    # forced: no meaningful preference, nothing held exactly.
+    lat, span, n = CELLS[cell]
+    ub = ub_from_lattice(*lat)
+    axes = [np.linspace(-s, s, k) for s, k in zip(span, n)]
+    hkl = np.stack(np.meshgrid(*axes, indexing="ij"))
+    q = np.sqrt(np.einsum("i...,ij,j...->...", hkl, ub.T @ ub, hkl))
+    lam = 0.05 + 0.3 * np.exp(-q / 3.0) + 0.1 * np.exp(-((q - 2.0) / 0.3) ** 2)
+    sigma = np.sqrt(lam / 400.0 + 0.005 ** 2)
+    data = lam + sigma * np.random.default_rng(11).standard_normal(lam.shape)
+    vol = HKLVolume.from_arrays(data.astype(dtype), *[(-s, s) for s in span],
+                                sigma=sigma.astype(dtype), ub_matrix=ub)
+    cmp = compare_laue_classes(vol)
+    assert cmp.exact["class"] is None
+    assert cmp.suggestion is None and cmp.reason.startswith("No meaningful preference")
+
+
+# ---------------------------------------------------------------------------
+# The floor in every reading
+# ---------------------------------------------------------------------------
+def _exact_diffuse_noisy_bragg(drop: float = 0.0) -> HKLVolume:
+    """The exact mmm volume with 2 % noise only within 0.06 r.l.u. of the
+    Bragg nodes (the review's case): the diffuse holds mmm to the last bit
+    (-1 and the 2/m read 0 there), the full reading does not; *drop* of the
+    voxels unmeasured, so the common subset is not the whole."""
+    vol = known("mmm", "ortho", "exact")
+    d = vol.data.copy()
+    h, k, l_ = np.meshgrid(vol.h_axis, vol.k_axis, vol.l_axis, indexing="ij")
+    near = ((np.abs(h - np.rint(h)) < 0.06) & (np.abs(k - np.rint(k)) < 0.06)
+            & (np.abs(l_ - np.rint(l_)) < 0.06))
+    rng = np.random.default_rng(2)
+    d[near] *= 1 + 0.02 * rng.standard_normal(int(near.sum()))
+    s = np.array(vol.sigma, copy=True)
+    gone = rng.random(d.shape) < drop
+    d[gone], s[gone] = 0.0, 0.0
+    out = HKLVolume.from_arrays(d, (vol.h_axis[0], vol.h_axis[-1]),
+                                (vol.k_axis[0], vol.k_axis[-1]),
+                                (vol.l_axis[0], vol.l_axis[-1]), sigma=s, ub_matrix=vol.ub_matrix)
+    out.mask[gone] = False
+    return out
+
+
+def test_residue_against_a_diffuse_reference_at_zero_is_no_rise():
+    # The first build of THY-86 counted mmm's 6e-17 of diffuse residue against
+    # -1's 0 as a rise, with no z-test: 2/m (c unique), flagged. origin/main and
+    # now: mmm, unflagged.
+    cmp = compare_laue_classes(_exact_diffuse_noisy_bragg())
+    assert cmp.exact["class"] is None
+    assert cmp.suggestion == "mmm" and cmp.disagreement is None
+    mmm = cmp.candidate("mmm")
+    assert mmm.diffuse.r_int <= EXACT and mmm.all.r_int > 1e-4
+    assert mmm.verdict_diffuse.supported and not mmm.verdict_diffuse.rises
+
+
+def test_residue_against_a_common_subset_reference_at_zero_is_no_rise():
+    # The same with a fifth of the voxels unmeasured: on the common subset's
+    # diffuse -1 and the 2/m read 0 and mmm 3e-17. The first build gave -1,
+    # flagged twice; origin/main and now: mmm, no flag.
+    cmp = compare_laue_classes(_exact_diffuse_noisy_bragg(drop=0.2))
+    assert cmp.common["share"] < 1.0
+    assert cmp.suggestion == "mmm" and cmp.disagreement is None
+    assert cmp.common["suggestion"] == "mmm" and cmp.common["flag"] is None
+    mmm = cmp.candidate("mmm")
+    assert mmm.common_diffuse.r_int <= EXACT
+    assert mmm.verdict_common_diffuse.supported and not mmm.verdict_common_diffuse.rises
+
+
+# ---------------------------------------------------------------------------
+# Constant, empty and partly unmeasured volumes
+# ---------------------------------------------------------------------------
+def test_a_constant_volume_holds_every_class_exactly_and_an_empty_one_none():
+    n = 31
+    ub = ub_from_lattice(4.5, 4.5, 6.0)
+    one = compare_laue_classes(HKLVolume.from_arrays(np.full((n, n, n), 1.0), (-2.0, 2.0),
+                                                     (-2.0, 2.0), (-2.0, 2.0), ub_matrix=ub))
+    # Every class reads 0: the largest, flagged (whether data exactly isotropic
+    # should rather give no preference is open, THY-86 review).
+    _holds_exactly(one, "4/mmm")
+    assert one.exact["r_int"] == 0.0
+    zero = compare_laue_classes(HKLVolume.from_arrays(np.zeros((n, n, n)), (-2.0, 2.0),
+                                                      (-2.0, 2.0), (-2.0, 2.0), ub_matrix=ub))
+    # Σ|I| = 0: no R_int at all, so nothing holds exactly, and nothing is suggested.
+    assert all(c.all.r_int is None for c in zero.candidates)
+    assert zero.exact["class"] is None and zero.suggestion is None
+
+
+@pytest.mark.parametrize("variant", ["exact", "exact_f32"])
+def test_unmeasured_and_nan_voxels_leave_the_exact_class(variant):
+    vol = known("mmm", "ortho", variant)
+    rng = np.random.default_rng(5)
+    gone = rng.random(vol.data.shape) < 0.15
+    nan = ~gone & (rng.random(vol.data.shape) < 0.02)
+    vol.mask[gone] = False
+    vol.data[gone] = 0.0
+    vol.data[nan] = np.nan
+    cmp = compare_laue_classes(vol)
+    _holds_exactly(cmp, "mmm")
+    assert cmp.measured == int((~gone & ~nan).sum())
 
 
 # ---------------------------------------------------------------------------
@@ -270,6 +398,12 @@ def test_any_disagreement_rises_against_a_reference_at_zero():
     # "within the noise" of it (before THY-86 it never rose).
     assert lc._rises(_reading(0.4), _reading(0.0), 0.1, 2.0) == (True, None, None)
     assert lc._rises(_reading(0.0), _reading(0.0), 0.1, 2.0) == (False, None, None)
+    # ... but rounding residue at the floor is no disagreement, in any reading.
+    residue = Reading(r_int=1e-17, noise=0.5, ratio=2e-17, ratio_se=0.0, orbits=100,
+                      voxels=200, pairs=100)
+    assert lc._rises(residue, _reading(0.0), 0.1, 2.0)[0] is False
+    assert lc._rises(residue, Reading(r_int=1e-18, noise=0.5, ratio=2e-18, ratio_se=0.0,
+                                      orbits=100, voxels=200, pairs=100), 0.1, 2.0)[0] is False
     v = judge([_candidate("-1", 0.0, []), _candidate("2/m (c unique)", 0.4, ["-1"])], "all")
     assert v["-1"].supported
     assert v["2/m (c unique)"].rises and not v["2/m (c unique)"].supported
