@@ -505,6 +505,17 @@ export function IconTransform({ size = 17 }: IconProps) {
 }
 
 /* scattering brand glyph: centre beam + diffuse satellites */
+/* a framed plot — figure production */
+export function IconFigure({ size = 17 }: IconProps) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 18 18" {...stroke}>
+      <rect x={3} y={3} width={12} height={10} rx={1} />
+      <path d="M5.5 10.5 8 7.5l2 2 2.5-3.5" />
+      <path d="M5 16h8" opacity={0.55} />
+    </svg>
+  );
+}
+
 export function BrandGlyph({ size = 18 }: IconProps) {
   return (
     <svg width={size} height={size} viewBox="0 0 18 18">

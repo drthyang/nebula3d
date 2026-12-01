@@ -71,6 +71,7 @@ export const PAGES = [
   { key: "bragg", nav: 3, views: 0 },
   { key: "dpdf", nav: 4, views: 3 },
   { key: "qr", nav: 5, views: 3 },
+  { key: "figure", nav: 6, views: 0 },
 ];
 
 const pick = (list, spec, keyOf) => {

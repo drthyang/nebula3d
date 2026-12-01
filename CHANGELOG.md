@@ -21,6 +21,9 @@ release folds them in here; no release is cut yet.
   [pilot-highlights-v2](changes/unreleased/pilot-highlights-v2.md)).
 - NEBULA Pilot: a **context meter** with Summarize and continue, and no turn
   dropped silently ([pilot-context-meter](changes/unreleased/pilot-context-meter.md)).
+- **Figure production**, a tab that makes one slice of a volume into a figure
+  for a paper, as SVG or PNG
+  ([figure-production](changes/unreleased/figure-production.md)).
 - Q–R page: **Use in pipeline** for the |Q| band
   ([qr-band-use-in-pipeline](changes/unreleased/qr-band-use-in-pipeline.md)).
 - **HKL grid**, not Unit cell, on the r.l.u. views
