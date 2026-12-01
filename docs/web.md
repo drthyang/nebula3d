@@ -276,7 +276,59 @@ dataset pickers). Most views replace a standalone `examples/explore_*.py` viewer
 | **3D-ΔPDF** | `explore_delta_pdf_ortho.py` | Three real-space orthoslices (x_H–y_K, x_H–z_L, y_K–z_L) in the [viewer workspace](#viewer-workspace), each with its own cut slider, one shared ± colour range, a gray dashed unit-cell overlay and an optional [structure overlay](#structure-overlay) of interatomic vectors. Views open at ±40 Å. Hovering a view reads the ΔPDF, and the pair vectors under the pointer, with the ΔPDF at each in σ, with the structure on. |
 | **Multi-volume** _(hidden in 0.3.0)_ | `explore_delta_pdf_multi.py` | Related ΔPDF files × the three planes as a square grid across the page, under the workspace header, sharing the cuts and one ± colour range (Auto as on 3D-ΔPDF, pooled over the files' centre sections). Each plane has one view shared by every file, zoomed and panned as in the [viewer workspace](#viewer-workspace), so the files are always compared at the same scale; views open at ±40 Å. Component retained; unrouted from the sidebar for now. |
 | **Q–R Band Transform** | `delta_pdf_consistency.py` | Back-FFT check: inverse-transforms the ΔPDF to reciprocal space and shows **data, ΔPDF, back-FFT and residual** as four views (focus layout, data large, by default), with agreement metrics (Pearson r, normalised RMS) in the header. Data, back-FFT and residual share one plane, cut, colour range and view; the residual has its own ± range on a diverging map. The ΔPDF plane follows the Q plane (H ↔ x, K ↔ y, L ↔ z) while *Link orientation* is on. **\|Q\|** and real-space **\|R\|** bands, each with its own *Apply* in the view footer, isolate which ranges support a signal; applying a band keeps both cuts. The \|Q\| band is drawn as its true contour on the r.l.u. axes: a circle for an orthogonal cell, a tilted ellipse (centred off the origin where the cut axis is not normal to the plane) for any other. The round trip transforms what the run transformed, as the run did: the volume the run's ΔPDF was made from, with its window, σ, shape and support, padding and subtractions, which the ΔPDF records (`source_file`, `transform_config`), over the full grid and the band applied here. The page opens at the \|Q\| band the run's ΔPDF records, so the \|Q\| min and max contours are the analysis's and the round trip and its metrics cover that band; a run without a band opens at the full range, its outer contour at the data's own \|Q\| max. A re-run with another band moves the page to it. Without a record to follow it falls back: to the package defaults when the ΔPDF records no transform (none on disk, or one written before the record), and to the flattened volume, else the backfilled one, when no record names its input or that file is gone. The header says which, and why: "the run's window: hann", or "the default window, gaussian σ 0.4: no ΔPDF on disk for this dataset; the view falls back to …". A band applied here changes this page's round trip only. A row under the header shows the \|Q\| band the pipeline's ΔPDF is made with: **Use in pipeline** sets Configure's ΔPDF \|Q\| band to the one applied here, the ΔPDF turns stale, and **Run from ΔPDF** remakes the one ΔPDF that the 3D-ΔPDF page, this page and the Pilot all read. The change is listed in the Pilot's Changes as yours, with **Undo**. The \|R\| band stays on this page (the pipeline has no step that masks the ΔPDF after the transform); *Save ΔPDF* is unchanged. |
+| **Figure production** | — (new) | One slice of one volume (a stage or the 3D-ΔPDF) as a figure for a paper, laid out after [MOTIF](https://github.com/drthyang/motif): its plane and position, colormap, saturation, colour range, colour bar, grid, axes, lettering and size on paper, saved as SVG or PNG. See [Figure production](#figure-production). |
 | **NEBULA Pilot** | — (new) | A column docked beside every page, which the page reflows beside, never over it: drag its edge to resize it, or collapse it to a slim rail (opened from the sidebar or the rail). In a window under 1000 px wide (800 px in landscape) it is a bottom sheet under the page instead. With *Follow* on, the figure it works on stays fully in view beside it. Connect a local (Ollama / LM Studio) or cloud (OpenAI / Gemini / Anthropic) model. One **chat**: free questions, five one-click stage reviews, and two one-click requests (*Assess the run*, *Tune for the best result*), grounded in metrics computed in the browser. With **Tools** on, the model measures any cut, judges each stage on three planes, checks the punch and backfill for texture, the ΔPDF's window against the data coverage (and where the raw counts begin and end in \|Q\|) and the ΔPDF's symmetry, sets the ΔPDF view's contrast, reads the Bragg profile, back-FFT check and run log, compares datasets, opens the viewer beside the chat, and acts: it runs the pipeline (shown live on the Execution page and in the chat), changes settings, and tunes the pipeline one stage at a time, keeping the best settings for each. Optional vision opt-in attaches the rendered slice for image-capable models. Proposed changes come as Apply cards with a Changes list and Undo; *Run auto analysis* runs a fixed check-fix-report plan; each check is drawn on the views as highlights; a context meter shows how full the model's window is ([Using it](pilot.md#using-it)). |
+
+### Figure production
+
+The figure and its rulers are on the left, a column of controls in four tabs on
+the right, Save over both, as in MOTIF, by the same author, whose journal
+templates, rulers, PNG writer, font list and saved settings this page carries
+over (`web/src/figure/`; each file names what it came from). In a narrow window
+the controls go under the figure.
+
+- **Slice:** the volume (any stage on disk, or the 3D-ΔPDF; the dataset is the
+  sidebar's), the plane, the position (a slider, a typed value, the plane
+  before, after and through the origin; a reciprocal volume can also be cut
+  *between* two planes, interpolated), *Swap axes*, and the region shown.
+- **Visual:** the colormap, its **saturation** (0–200 %: the chroma of each
+  colour in OKLab, its lightness kept), *Reverse*, block or smooth samples, the
+  no-data colour; the **colour range**, where the colours saturate, with the
+  viewer pages' Auto, scales and Brightness; the colour bar; the **grid**
+  (integer h, k, l or the unit cell's edges, or through the ticks; its step,
+  line, width, colour and opacity); the frame, the ticks (in or out, on which
+  sides) and the axes' names; the **lettering** (font, weight, sizes in pt). In
+  a name `*H*` is italic, `x_{H}` a subscript, `Å^{-1}` a superscript.
+- **Layout:** saved settings (by name in this browser, or as a file; one can be
+  the look the page opens with), the canvas (a journal's template, or a size in
+  cm or in and a shape; *fit the slice* takes the height the slice needs), the
+  panel's letter, title and margins.
+- **Info:** what is drawn, in words.
+
+Drag on the figure moves the slice, Ctrl/⌘ + scroll or a pinch zooms, *Box* and
+a drag zooms to a rectangle, a double-click fits, `[` and `]` step the cut.
+
+**Geometry.** A section's axes are drawn at the angle they really make and to
+one scale: γ, β or α for a ΔPDF section, and for a reciprocal plane the angle
+between the reciprocal axes, from the UB (or the cell) by the metric \|Q\| is
+computed with, so a shell of constant \|Q\| is a circle in any cell. The
+reciprocal views draw those planes at right angles; *Axes at their true angle*
+off does the same here. On an oblique section the frame is the cell's own
+parallelogram or an upright rectangle; a tick stands where its line of constant
+value meets the edge.
+
+**What is saved.** The SVG shown is the SVG saved: one user unit is a point, it
+states its size on paper, text stays live text, and the frame, ticks, grid and
+colour bar are vector, in named groups. The slice in it is one image, its
+samples as blocks in the slice's own grid, placed by an affine transform, so no
+sample is moved or merged on an oblique section. Its description says the
+volume, cut, region, colormap and range. The PNG is drawn from that SVG at the
+dpi asked for, which it records. Fonts are the computer's own.
+
+The look and layout are remembered in this browser and stay when the volume is
+closed; the volume, cut, region, colour range and words are the figure's, and go
+with it. Nothing is asked of the server but slices, so the page is the same in
+both run modes.
 
 ### Viewer workspace
 

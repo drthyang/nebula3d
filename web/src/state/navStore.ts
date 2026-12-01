@@ -8,7 +8,7 @@ import { create } from "zustand";
 import { holdsNoVolume } from "./volumeReset";
 import { clampSheet, loadDockWidth, loadSheet, saveDockWidth, saveSheet, SHEET_DEFAULT } from "./dockLayout";
 
-export type Tab = "config" | "execution" | "reciprocal" | "bragg" | "dpdf" | "consistency";
+export type Tab = "config" | "execution" | "reciprocal" | "bragg" | "dpdf" | "consistency" | "figure";
 
 const DOCK_KEY = "nebula3d.assistantOpen";
 

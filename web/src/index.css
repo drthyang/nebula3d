@@ -8989,3 +8989,651 @@ html.kb-open .ai-side {
     height: 44px;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Figure production — laid out after MOTIF: the figure and its rulers on the
+   left, a column of controls in tabs on the right, Save over both
+   --------------------------------------------------------------------------- */
+
+/* The page fills what is left of <main>; the column of controls scrolls inside it. */
+.main > .fig-page {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 560px;
+}
+.fig-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 10px;
+}
+.fig-joined {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.fig-unit {
+  font-size: 12px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.fig-notice {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  color: var(--text);
+  background: var(--red-soft);
+  border: 1px solid rgba(239, 106, 106, 0.35);
+  border-radius: var(--radius-sm);
+}
+
+.fig-work {
+  display: grid;
+  flex: 1 1 0;
+  grid-template-columns: minmax(0, 1fr) clamp(330px, 30cqw, 410px);
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+}
+.fig-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  padding: 12px 18px 8px;
+}
+.fig-stage-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.fig-stage-head b {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.fig-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+}
+.fig-tools {
+  display: inline-flex;
+  align-items: center;
+}
+.fig-tool-label {
+  margin-right: 4px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+.fig-tools button {
+  min-width: 26px;
+  padding: 4px 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.fig-tools button:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+.fig-tools button.on {
+  color: var(--text);
+  box-shadow: inset 0 -2px 0 var(--accent);
+  border-radius: 0;
+}
+.fig-help {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+  background: none;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  cursor: pointer;
+}
+.fig-help.on {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.fig-wrap {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+}
+/* room for the rulers along the top and the left */
+.fig-wrap--ruled {
+  margin: 20px 0 0 26px;
+}
+.fig-figure {
+  position: absolute;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  /* where the figure is transparent; not part of it */
+  background: repeating-conic-gradient(#fff 0% 25%, #ececec 0% 50%) 0 0 / 20px 20px;
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+.fig-figure--white {
+  background: #fff;
+}
+.fig-figure:active {
+  cursor: grabbing;
+}
+.fig-figure--boxing,
+.fig-figure--boxing:active {
+  cursor: crosshair;
+}
+.fig-figure:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.fig-svg,
+.fig-svg > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.fig-zoom-box {
+  position: absolute;
+  background: rgba(79, 143, 247, 0.14);
+  border: 1px solid var(--accent);
+  pointer-events: none;
+}
+.fig-spin {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+}
+.fig-zoom-bar {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.fig-zoom-bar button {
+  min-width: 28px;
+  height: 26px;
+  padding: 2px 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+  background: none;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.fig-zoom-bar button:hover {
+  color: var(--text);
+  background: var(--surface-3);
+}
+.fig-zoom-bar button.on {
+  color: #fff;
+  background: var(--accent);
+}
+.fig-zoom-bar input.fig-zoom-value {
+  width: 52px;
+  height: 26px;
+  padding: 0 2px;
+  font-size: 12px;
+  text-align: center;
+  color: var(--text-2);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 5px;
+}
+.fig-zoom-bar input.fig-zoom-value:hover,
+.fig-zoom-bar input.fig-zoom-value:focus {
+  border-color: var(--border-strong);
+}
+
+/* rulers beside the figure: on the page only */
+.fig-ruler,
+.fig-ruler-corner {
+  position: absolute;
+  overflow: visible;
+  pointer-events: none;
+}
+.fig-ruler line {
+  stroke: var(--text-3);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+.fig-ruler text {
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  fill: var(--text-2);
+}
+.fig-ruler-corner {
+  padding: 2px 0 0 2px;
+  font-size: 9.5px;
+  color: var(--text-3);
+}
+.fig-ruler-corner--switch {
+  padding: 1px 3px;
+  font: inherit;
+  font-size: 9.5px;
+  font-weight: 600;
+  text-align: left;
+  color: var(--text-2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+  pointer-events: auto;
+  cursor: pointer;
+}
+.fig-ruler-corner--switch:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+
+.fig-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.fig-view-line,
+.fig-reading {
+  margin: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.fig-view-line {
+  color: var(--text-2);
+}
+.fig-size,
+.fig-reading {
+  color: var(--text-3);
+}
+.fig-size {
+  white-space: nowrap;
+}
+.fig-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 16px;
+  margin: 2px 0 0;
+  padding: 0;
+  font-size: 12px;
+  color: var(--text-3);
+  list-style: none;
+}
+.fig-controls li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* the column of controls: tabs as words with a bar under the open one, sections divided by hairlines */
+.fig-side {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  font-size: 12.5px;
+  border-left: 1px solid var(--border);
+}
+.fig-tabs {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+}
+.fig-tabs button {
+  margin-bottom: -1px;
+  padding: 12px 4px 9px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-3);
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+.fig-tabs button:hover {
+  color: var(--text);
+}
+.fig-tabs button.on {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+.fig-tab-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 18px 20px;
+  overflow-y: auto;
+}
+.fig-section {
+  border-bottom: 1px solid var(--border);
+}
+.fig-section:last-child {
+  border-bottom: 0;
+}
+.fig-section > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+  list-style: none;
+}
+.fig-section > summary::-webkit-details-marker {
+  display: none;
+}
+.fig-section > summary > span::before {
+  content: "▶";
+  display: inline-block;
+  margin-right: 9px;
+  font-size: 9px;
+  vertical-align: 2px;
+  transition: transform 150ms ease;
+}
+.fig-section[open] > summary > span::before {
+  transform: rotate(90deg);
+}
+.fig-section-body {
+  padding: 0 0 14px;
+}
+.fig-info {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-2);
+  background: none;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  cursor: help;
+}
+.fig-info.on {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.fig-explain {
+  margin: 0 0 10px;
+  padding: 9px 11px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-2);
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+}
+.fig-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-height: 30px;
+  margin: 5px 0;
+}
+.fig-row--slider {
+  flex-wrap: nowrap;
+}
+.fig-row--slider input[type="range"] {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.fig-row--slider .fig-unit {
+  min-width: 52px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+/* a label before a control: one width, so the controls of a section line up */
+.fig-lab {
+  flex: none;
+  width: 68px;
+  color: var(--text-2);
+}
+.fig-value {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.fig-sub {
+  margin: 3px 0;
+  font-size: 12px;
+  color: var(--text-3);
+}
+p.fig-group {
+  margin: 10px 0 4px;
+}
+.fig-error {
+  margin: 4px 0;
+  font-size: 12px;
+  color: var(--red);
+}
+.fig-side select {
+  min-width: 0;
+  max-width: 100%;
+}
+.fig-side select.fig-grow {
+  flex: 1 1 0;
+}
+.fig-page input.fig-num {
+  width: 74px;
+  padding: 4px 6px;
+  font-size: 12.5px;
+}
+.fig-page input.fig-num--bad {
+  border-color: var(--red);
+}
+.fig-side input.fig-text {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+  padding: 5px 8px;
+  font-size: 12.5px;
+}
+.fig-page input[type="color"] {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 2px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  cursor: pointer;
+}
+.fig-page input[type="color"]::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.fig-page input[type="color"]::-webkit-color-swatch {
+  border: 0;
+  border-radius: 50%;
+}
+.fig-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.fig-check input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.fig-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  white-space: nowrap;
+  background: none;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.fig-btn:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--text-3);
+}
+.fig-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.fig-steps {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: auto;
+}
+.fig-plain {
+  padding: 0 4px;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--text-3);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.fig-plain:hover {
+  color: var(--text);
+}
+/* small fields side by side, each with its name over it */
+.fig-four {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 4px 0 6px;
+}
+.fig-four label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.fig-four .fig-sub {
+  margin: 0;
+}
+.fig-page .fig-four input.fig-num {
+  width: 100%;
+}
+.fig-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.fig-table td {
+  padding: 5px 0;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border-subtle);
+  overflow-wrap: anywhere;
+}
+.fig-table td:first-child {
+  width: 42%;
+  padding-right: 8px;
+  color: var(--text-2);
+}
+/* the viewers' colour-range bar, as wide as the column */
+.fig-side .levels-bar {
+  display: flex;
+  width: 100%;
+}
+.fig-side .levels-bar .lv-track {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 64px;
+}
+.fig-side .brightness {
+  display: flex;
+}
+.fig-side .brightness input {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+
+/* Narrower, or NEBULA Pilot docked beside the page: the controls go under the
+   figure and the page scrolls. */
+@container main (max-width: 860px) {
+  .main > .fig-page {
+    flex: none;
+    min-height: 0;
+  }
+  .fig-work {
+    flex: none;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fig-wrap {
+    flex: none;
+    aspect-ratio: 4 / 3;
+  }
+  .fig-side {
+    border-top: 1px solid var(--border);
+    border-left: 0;
+  }
+  .fig-tab-body {
+    overflow: visible;
+  }
+  .fig-px {
+    display: none;
+  }
+}
+/* Touch: controls large enough for a finger. */
+@media (pointer: coarse) {
+  .fig-page :is(.fig-tools button, .fig-zoom-bar button, .fig-btn, .fig-tabs button) {
+    min-width: 40px;
+    min-height: 44px;
+    justify-content: center;
+  }
+  .fig-zoom-bar input.fig-zoom-value {
+    height: 44px;
+  }
+  .fig-check,
+  .fig-row,
+  .fig-section > summary {
+    min-height: 44px;
+  }
+  .fig-page :is(.fig-help, .fig-info) {
+    width: 34px;
+    height: 34px;
+  }
+  .fig-page input[type="color"] {
+    width: 40px;
+    height: 40px;
+  }
+  .fig-check input {
+    width: 20px;
+    height: 20px;
+  }
+  .fig-plain {
+    min-width: 40px;
+    min-height: 40px;
+  }
+}
