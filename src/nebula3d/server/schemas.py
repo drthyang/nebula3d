@@ -414,6 +414,7 @@ class LaueVerdictOut(BaseModel):
     rise: float | None  # its ratio over that subgroup's
     se: float | None = None  # the tested difference's standard error (bootstrap, paired)
     judged: bool = True
+    exact: bool = False  # holds exactly (R_int at most 1e-6): the rule was not applied
 
 
 class LaueCandidateOut(BaseModel):
@@ -469,6 +470,8 @@ class LaueCompareOut(BaseModel):
     notes: list[str]
     bootstrap: dict[str, Any] = {}
     common: dict[str, Any] = {}
+    # the largest class that holds exactly, the floor, its R_int, the flag (THY-86)
+    exact: dict[str, Any] = {}
     limits: str
 
 

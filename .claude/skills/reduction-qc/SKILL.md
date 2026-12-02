@@ -157,7 +157,10 @@ Evidence for the user's choice of the class for the symmetry average.
   errors. `common_flag`: the voxels the lowest class can judge suggest
   another class; if higher, the main suggestion may be a false rejection:
   give both, ask the user to look. No suggestion: isotropic within the noise
-  (`no_symmetry` did not rise).
+  (`no_symmetry` did not rise). `exact_flag`: the suggestion holds exactly
+  (R_int ≤ 1e-6, `x_noise` ≤ 0.01): the data are already symmetrised over it
+  or noise-free, and R_int cannot tell which. Say both; if averaged, R_int
+  cannot show the sample's own class.
 
 ### Powder rings
 

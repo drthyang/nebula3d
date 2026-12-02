@@ -18,6 +18,12 @@ import { laueGroup, presetNamed } from "./laue";
  */
 export const LAUE_RULE_DELTA = 0.1;
 export const LAUE_RULE_Z = 2;
+/** The floor below which a class holds exactly, as the backend's (laue_compare.EXACT; sharedLimits.replay.test.ts holds them equal). */
+export const LAUE_RULE_EXACT = 1e-6;
+/** ... its R_int over the noise floor at most this (laue_compare.EXACT_RHO), ... */
+export const LAUE_RULE_EXACT_RHO = 1e-2;
+/** ... on at least this many compared orbits with intensity (laue_compare.EXACT_ORBITS). */
+export const LAUE_RULE_EXACT_ORBITS = 32;
 
 /** R_int in one plain line, under the button; the details are behind "?". */
 export const RINT_LINE = "R_int: how much symmetry-equivalent voxels disagree. A class that raises it above its subgroups' has operations the sample lacks.";
@@ -113,7 +119,7 @@ export function formatChi2(x: number | null | undefined): string {
   return x < 10 ? x.toFixed(2) : x < 100 ? x.toFixed(1) : Math.round(x).toString();
 }
 
-function cell(r: LaueReading | null, v: LaueVerdict | null, flagged: boolean): CellView {
+function cell(r: LaueReading | null, v: LaueVerdict | null, flagged: boolean, exactClass: string | null = null): CellView {
   if (!r || r.r_int == null) return view("–", "", "", "unjudged", "No orbit with two measured members");
   const numbers =
     `R_int ${formatRint(r.r_int)}` +
@@ -121,14 +127,27 @@ function cell(r: LaueReading | null, v: LaueVerdict | null, flagged: boolean): C
     (r.ratio != null ? `; ${times(r.ratio)}× it (± ${times(r.ratio_se)}, block bootstrap)` : "") +
     (r.chi2 != null ? `; χ²/dof ${formatChi2(r.chi2)}` : "") +
     `; ${count(r.orbits)} orbits, ${count(r.voxels)} voxels, ${count(r.pairs)} pairs compared`;
-  if (!v || !v.judged || r.ratio == null) return view(formatRint(r.r_int), "", "", "unjudged", numbers);
-  if (v.rises) {
+  if (v?.exact) {
     return view(
       formatRint(r.r_int),
-      `rose ${times(v.rise)}×`,
+      "",
+      "exact",
+      "ok",
+      `${numbers}. Its equivalents agree exactly (R_int ≤ ${LAUE_RULE_EXACT.toExponential(0)}, ${LAUE_RULE_EXACT_RHO}× noise or less), beyond any counting noise: the rule is not applied.`,
+    );
+  }
+  if (exactClass && v && !v.judged) {
+    return view(formatRint(r.r_int), "", "", "unjudged", `${numbers}. Not judged: ${exactClass} holds exactly, so the rule is not applied.`);
+  }
+  if (!v || !v.judged || r.ratio == null) return view(formatRint(r.r_int), "", "", "unjudged", numbers);
+  if (v.rises) {
+    const rise = v.rise == null ? "∞" : times(v.rise);
+    return view(
+      formatRint(r.r_int),
+      `rose ${rise}×`,
       ` vs ${v.against}`,
       flagged ? "flag" : "rose",
-      `${numbers}. Its ratio to the noise floor rose ${times(v.rise)}× against ${v.against}'s: more than the rule allows.`,
+      `${numbers}. Its ratio to the noise floor rose ${rise}× against ${v.against}'s: more than the rule allows.`,
     );
   }
   if (!v.supported) {
@@ -169,8 +188,8 @@ export function laueRows(cmp: LaueComparison, currentSpec: string): LaueRow[] {
       depth: c.depth,
       contains: c.maximal_subgroups,
       spec,
-      all: cell(c.all, c.verdict.all, false),
-      diffuse: cell(c.diffuse, c.verdict.diffuse, flagged),
+      all: cell(c.all, c.verdict.all, false, cmp.exact?.class ?? null),
+      diffuse: cell(c.diffuse, c.verdict.diffuse, flagged, cmp.exact?.class ?? null),
       orbits: c.all ? count(c.all.orbits) : "–",
       orbitsShort: c.all ? countShort(c.all.orbits) : "–",
       orbitsTitle: c.all
@@ -195,7 +214,7 @@ export function laueRows(cmp: LaueComparison, currentSpec: string): LaueRow[] {
 function commonCell(r: LaueReading | null | undefined, v: LaueVerdict | null | undefined): CommonRow["all"] {
   if (!r || r.ratio == null || !v || !v.judged) return { value: "–", state: "unjudged", title: "Not judged on the common subset" };
   const numbers = `${times(r.ratio)}× the noise floor (± ${times(r.ratio_se)}) on ${count(r.orbits)} orbits`;
-  if (v.rises) return { value: `${times(r.ratio)}×`, state: "rose", title: `${numbers}; rose ${times(v.rise)}× against ${v.against}` };
+  if (v.rises) return { value: `${times(r.ratio)}×`, state: "rose", title: `${numbers}; rose ${v.rise == null ? "∞" : times(v.rise)}× against ${v.against}` };
   if (!v.supported) return { value: `${times(r.ratio)}×`, state: "below", title: `${numbers}; a subgroup rose` };
   return { value: `${times(r.ratio)}×`, state: "ok", title: numbers };
 }
@@ -214,7 +233,8 @@ export function commonRows(cmp: LaueComparison): CommonRow[] {
 /** The common subset in one plain line: whose voxels, how many, and what the rule suggests there. */
 export function commonLine(cmp: LaueComparison): string | null {
   const c = cmp.common;
-  if (!c || !c.lowest) return null;
+  // A class that holds exactly is suggested without the rule: the common subset is not read.
+  if (!c || !c.lowest || cmp.exact?.class) return null;
   const share = c.share == null ? "" : ` (${Math.round(100 * c.share)}% of the measured)`;
   if (c.share != null && c.share >= 0.9995) return `Common subset: ${c.lowest} judges every measured voxel, so it reads the same as the table.`;
   const verdict = c.suggestion ? `suggests ${c.suggestion}` : "no suggestion";

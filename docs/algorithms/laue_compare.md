@@ -272,6 +272,77 @@ toward the lower class, which leaves gaps unfilled but imposes nothing false.
 Both constants are provisional: they are not yet calibrated on measured
 volumes, and the table shows every number they act on.
 
+## Exact agreement
+
+Data symmetrised already but declaring none, or noise-free, hold their class
+to the last bits: the R_int of every class they hold is the rounding residue
+of the stored values, about 1e-16 in float64 and 1e-8 in float32, or exactly 0
+where the storage makes the equivalents identical (float32 in the browser, the
+symmetry average's own output). That residue is no counting noise: it follows
+the arithmetic (the order of a sum, the operations of a model), not the
+orbits' size, and the rule, whose comparisons are all relative (ρ, δ, and a
+standard error bootstrapped from the residue itself), read it as noise. On the
+Bragg sensing's symmetrised orthorhombic volume, exactly mmm, mmm's residue was
+1.9× −1's and rose at z = 500; the suggestion was 2/m (c unique), a tie with
+2/m (b) broken by the residue. Where the residue is exactly 0, a reference of
+0 read as agreement, and every reading "could not tell the classes apart",
+broken classes and all (THY-86).
+
+So a class **holds exactly** when, over the measured voxels, three things
+hold together:
+
+- **R_int ≤ τ = 10⁻⁶** (`EXACT`). The residues seen stay below 1.1 × 10⁻¹⁴ in
+  float64 (noise-free models) and 5.1 × 10⁻⁸ in float32; a measured R_int that
+  low would need some 10¹² counts a voxel, and the classes those data break
+  read 0.016 or more.
+- **ρ = R_int / noise floor ≤ 10⁻²** (`EXACT_RHO`): the equivalents agree to a
+  hundredth of their counting noise. R_int alone is divided by Σ|I|, so a
+  pedestal (10⁵ on data whose noise is 0.05) or a few saturated voxels (216 at
+  10⁸) bring it below τ on data that disagree by their full noise; ρ, with σ
+  given, does not move (0.99 to 2.7 there). The residues of the exact data
+  read ρ ≤ 1.2 × 10⁻⁶; symmetrised float32 data read about 1.5 × 10⁻⁶ ×
+  √(counts / 40), 1.4 × 10⁻³ at 4 × 10⁷ counts a voxel, so the floor keeps
+  them to about 10⁹. Where σ is only estimated (√|I|), ρ shrinks under a
+  pedestal too, and such a volume can still pass.
+- **at least 32 compared orbits with intensity** (`EXACT_ORBITS`, orbits whose
+  measured members' Σ|I| is above 0). Integer counts agree by chance: five
+  Friedel pairs of Poisson counts of mean 0.3 come out equal pair by pair, with
+  something counted, in one draw in fifty; a pair of equal counts is at most
+  about 0.21 likely, so 32 of them about 2 × 10⁻²². On fewer the rule decides.
+
+Each class is tested on its own: where equivalents are bit-identical
+under a class they are under its subgroups too, but its R_int is a sum over
+its own compared voxels (Σ|I| over the orbits it measures twice), so with a
+floor above 0 and partial coverage a class can read at most τ while a
+subgroup, comparing fewer and other voxels, reads more. Where any class holds
+exactly:
+
+- the suggestion is the **largest class that holds exactly**, X: the one
+  that contains every other class at the floor, or, should none contain them
+  all, the one with the most operations and then the lower R_int;
+- the reason says that X holds exactly, its R_int, and that the data are
+  already symmetrised over X or noise-free (which, R_int cannot tell); the
+  **flag** says that if the data were averaged over X, R_int cannot show the
+  sample's own class, and that the classes above X are not judged;
+- every class at the floor reads *exact* (supported, `exact` in the
+  verdict); every other class, those above X and any subgroup of X above the
+  floor alike, reads *not judged*. A subgroup above the floor neither blocks
+  X nor is weighed: the rule, the |Q|-shell test and the common subset's
+  suggestion are not applied.
+
+The floor holds in every reading, not only over the measured voxels: on the
+diffuse or the common subset a class that holds exactly there (all three
+conditions) does not rise against a subgroup, whatever their residues. A
+reference at exactly 0 that holds exactly is no counting noise either: a class
+above the floor weighed against it rises, its rise unbounded (written ∞), and
+a reading whose lowest class reads 0 tells the classes apart when whole |Q|
+shells read above the floor. A reference at 0 on fewer than 32 orbits with
+intensity may agree by chance: nothing rises against it, as before THY-86.
+
+Data averaged over only part of their class (Friedel-averaged, say) are not
+yet judged correctly: the classes above the one they were averaged over hold
+duplicated values, which the noise floor takes for independent ones.
+
 ## The common subset (a diagnostic)
 
 Classes see different voxels. Where the coverage is partial, a voxel's
@@ -366,6 +437,13 @@ setting that changes them.
 | Strong m−3m Bragg peaks (5 % errors beyond their counting noise) over 4/mmm rods | 4/mmm, flagged | m−3m 1.03× on all voxels, 1.27× on the diffuse |
 | The 6/m crystal with a 60° wedge, a beam stop and a fifth of the voxels unmeasured | 6/m | fewer orbits, the same answer |
 | The same with its intensities 10 % high where their Friedel mates are unmeasured | 2/m (c unique); common subset 6/m, flagged | 6/m 1.19× on all voxels, 1.01× on the voxels −1 judges |
+| The Bragg sensing's orthorhombic volume averaged over the axis flips: exactly mmm (float64, float32, the browser) | mmm, held exactly, flagged | R_int ≤ 10⁻¹⁵ (float64), ≤ 10⁻⁷ (float32), 0 (read in float32) |
+| −1, 2/m (b), 2/m (c), mmm, 4/mmm, 6/mmm, noise-free or averaged over the class (float64 and float32) | the class, held exactly | the classes above it rise above 10⁻³ |
+| Counting noise of 5 × 10⁻⁶ about a constant | none | R_int a few 10⁻⁶, above the floor: the rule applies, and the shells agree |
+| mmm data with noise, plus a pedestal of 10⁵–10⁷ (σ given) | mmm | R_int ≤ 10⁻⁶, ρ 0.99: not held, the rule |
+| 2/m (c unique) data with noise, 216 voxels clipped at 10⁸ or 10¹⁰ (σ given) | 2/m (c unique) | mmm's R_int ≤ 10⁻⁶, ρ about 1: not held |
+| Poisson counts on five Friedel pairs, equal by chance | none | every R_int 0 on 2 orbits with counts: the rule, which cannot tell |
+| 32 and 31 Friedel pairs of equal counts | mmm, held exactly; none | the orbit minimum |
 
 Each suggestion is the same over five noise seeds, every one of them with the
 bootstrap's errors and with the common-subset flag quiet; the block bootstrap
