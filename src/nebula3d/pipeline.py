@@ -2906,7 +2906,10 @@ def consistency_reconstruction(
     Powers the interactive consistency view.  When *q_band* is given, keeps only
     the spherical |Q| shell ``[qmin, qmax]`` (Å⁻¹) of the diffuse data before the
     forward+inverse round trip, so the caller can see which ΔPDF features and how
-    much signal come from low- vs high-|Q| data.  Returns reciprocal-space
+    much signal come from low- vs high-|Q| data.  The band is the transform's own
+    (``compute_delta_pdf(q_band=…)``, as :func:`delta_pdf` makes it), so ``dpdf``
+    is the ΔPDF a run with ``DeltaPdfParams.q_band = q_band`` makes, bit for bit.
+    Returns reciprocal-space
     ``HKLVolume``s (``recon``, ``data``) on the cropped grid — ready for
     :func:`nebula3d.visualization.extract_slice` — plus the metrics dict.  The
     residual panel is derived per-slice by the server layer (``data − recon``),
@@ -2919,27 +2922,22 @@ def consistency_reconstruction(
     if _low_memory():
         vol_c = _drop_sigma(vol_c)
     in_band = np.ones(vol_c.data.shape, dtype=bool)
-    # The support is the mask before the band: the band stays a hard cut, and
-    # without one this matches the pipeline's ΔPDF.
-    support = vol_c.mask if p.window_support else None
     # The full per-voxel |Q| grid is only needed to build the band mask.  When no
     # |Q| band is requested, skip it entirely and get the q_data_max scalar from
     # the 8 box corners (exact — |Q| is convex), avoiding a ~48M-voxel meshgrid.
     if q_band is not None:
         q_mag_c = vol_c.q_magnitude()
-        vol_c, in_band = _band_limit_q(vol_c, q_band, q_mag=q_mag_c)
+        in_band = _band_limit_q(vol_c, q_band, q_mag=q_mag_c)[1]
         q_data_max = float(q_mag_c.max())
         del q_mag_c  # free the full |Q| grid before the FFTs allocate
     else:
         q_data_max = _q_max_from_axes(
             vol_c.h_axis, vol_c.k_axis, vol_c.l_axis, vol_c.ub_matrix)
-    dpdf = compute_delta_pdf(
-        vol_c, apodization=p.apodization,  # type: ignore[arg-type]
-        gaussian_sigma=p.gaussian_sigma, zero_pad=p.zero_pad,
-        subtract_mean=p.subtract_mean, real_space_angstrom=True,
-        crop_hkl=None, subtract_smooth_bg=p.subtract_smooth_bg,
-        window_shape=p.window_shape,  # type: ignore[arg-type]
-        support=support)
+    # The pipeline's own transform (delta_pdf).  The band goes to it and is not
+    # put into the volume's mask: masked voxels leave the support, which takes
+    # the mean over the band only, fits the window to it, and blurs the smooth
+    # background from the cut volume.  The run does none of these.
+    dpdf = delta_pdf(vol_c, dataclasses.replace(p, crop_hkl=None, q_band=q_band))
 
     # max R for the UI scale — farthest real-space corner (Å).  |r| is convex
     # in the oblique (x, y, z), so its maximum over the box is at a corner.
@@ -2959,9 +2957,11 @@ def consistency_reconstruction(
         dpdf.data = np.where(r_mask, dpdf.data, 0.0)
 
     recon = invert_delta_pdf(dpdf, deapodize=True)
+    if q_band is not None:
+        recon.mask &= in_band  # nothing was transformed outside it: left blank
     # isfinite(masked_data()) without the full NaN-filled copy (see
     # pdf_consistency_check): masked_data is NaN where ~mask.
-    data = np.where(vol_c.mask & np.isfinite(vol_c.data), vol_c.data, 0.0)
+    data = np.where(vol_c.mask & in_band & np.isfinite(vol_c.data), vol_c.data, 0.0)
     region = recon.mask & np.isfinite(data) & in_band
     metrics, _rows = _consistency_metrics(
         recon.data, data, region, recon.h_axis, h_values)

@@ -61,6 +61,8 @@ release folds them in here; no release is cut yet.
   (symmetrised already but declaring none, or noise-free) suggests the class
   they hold exactly, flagged, instead of a lower class or no preference
   ([laue-exact](changes/unreleased/laue-exact.md)).
+- Fix: at one |Q| band the Q–R page makes the ΔPDF the pipeline makes
+  ([qr-band-same-as-run](changes/unreleased/qr-band-same-as-run.md)).
 - Validation: three grader artefacts fixed on 2026-11-07, before the THY-52
   re-baseline
   ([validation-grader-artefacts](changes/unreleased/validation-grader-artefacts.md)).
