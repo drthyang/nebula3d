@@ -21,6 +21,8 @@ release folds them in here; no release is cut yet.
   [pilot-highlights-v2](changes/unreleased/pilot-highlights-v2.md)).
 - NEBULA Pilot: a **context meter** with Summarize and continue, and no turn
   dropped silently ([pilot-context-meter](changes/unreleased/pilot-context-meter.md)).
+- Tests: the percentile identity test sorts once per input and no longer
+  times out under load ([percentile-test-time](changes/unreleased/percentile-test-time.md)).
 - `main` now reports version **`0.5.0.dev0`** (web: `0.5.0-dev.0`), not the
   released `0.4.0` ([dev-version](changes/unreleased/dev-version.md)).
 - **Figure production**, a tab that makes one slice of a volume into a figure

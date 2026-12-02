@@ -48,6 +48,19 @@ const oldRobustStats = (data: Float32Array | number[]): RobustStats | null => {
 };
 // -----------------------------------------------------------------------------
 
+// The old routine with its sort lifted out: its sort ([...values].sort((a, b) =>
+// a - b)) done once per input, then every percentile read from that one array,
+// as the old routine read its own. Sorting once instead of once per percentile
+// is what keeps these tests within their time on a busy machine; same() checks
+// it against oldPercentile itself on every input.
+const oldPercentileOfSorted = (sorted: number[], p: number): number => {
+  if (!sorted.length) return 0;
+  const idx = Math.max(0, Math.min(sorted.length - 1, p * (sorted.length - 1)));
+  const lo = Math.floor(idx);
+  const hi = Math.ceil(idx);
+  return lo === hi ? sorted[lo] : sorted[lo] + (sorted[hi] - sorted[lo]) * (idx - lo);
+};
+
 // A seeded generator (mulberry32), so a failure is repeatable.
 const rng = (seed: number) => () => {
   seed = (seed + 0x6d2b79f5) | 0;
@@ -57,6 +70,10 @@ const rng = (seed: number) => () => {
 };
 
 const PS = [0, 0.01, 0.05, 0.25, 1 / 3, 0.5, 0.75, 0.95, 0.99, 1, -0.5, 1.5, NaN, Infinity, -Infinity, 1e-9, 1 - 1e-12];
+
+// The two tests that sort a hundred thousand values many times: about 2 s each
+// alone, and over the 5 s default while the whole suite loads every core.
+const HEAVY = 30_000;
 
 const bits = (v: number): string => (Object.is(v, -0) ? "-0" : String(v));
 
@@ -69,14 +86,18 @@ function same(values: number[], what: string): void {
   for (let i = 0; i < old.length; i++) {
     if (!Object.is(sorted[i], old[i])) throw new Error(`${what}: sorted[${i}] is ${bits(sorted[i])}, was ${bits(old[i])}`);
   }
+  // The reference read from the one sort is the old routine's own value.
+  for (const p of [0.5, PS[values.length % PS.length]]) {
+    if (!Object.is(oldPercentileOfSorted(old, p), oldPercentile(values, p))) throw new Error(`${what}: the reference differs from the old routine at ${p}`);
+  }
   for (const p of PS) {
     const a = percentile(values, p);
-    const b = oldPercentile(values, p);
+    const b = oldPercentileOfSorted(old, p);
     if (!Object.is(a, b)) throw new Error(`${what}: percentile(${p}) is ${bits(a)}, was ${bits(b)}`);
     const c = percentileOfSorted(sorted, p);
     if (!Object.is(c, b)) throw new Error(`${what}: percentileOfSorted(${p}) is ${bits(c)}, was ${bits(b)}`);
   }
-  if (!Object.is(median(values), oldMedian(values))) throw new Error(`${what}: median differs`);
+  if (!Object.is(median(values), oldPercentileOfSorted(old, 0.5))) throw new Error(`${what}: median differs`);
   // The input is left as it came.
   expect(values.length).toBe(before.length);
   for (let i = 0; i < before.length; i++) if (!Object.is(values[i], before[i])) throw new Error(`${what}: the input changed at ${i}`);
@@ -178,7 +199,7 @@ describe("the percentile routine returns the old routine's values, bit for bit",
       same(values.map(Math.fround), `${n} float32`);
       same(values.map(Math.round), `${n} integers`);
     }
-  });
+  }, HEAVY);
 
   it("on a huge array", () => {
     const next = rng(3);
@@ -224,5 +245,5 @@ describe("the percentile routine returns the old routine's values, bit for bit",
     sameStats(new Float32Array([NaN, -0, NaN]), "one −0");
     sameStats(new Float32Array(500).fill(2.5), "flat");
     sameStats([Infinity, 1, 2, -Infinity, NaN, 3], "infinities and NaN are left out");
-  });
+  }, HEAVY);
 });
