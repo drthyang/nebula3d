@@ -6,6 +6,7 @@ import type {
   BraggProfile,
   ConsistencyCheck,
   ConsistencyMeta,
+  ConsistencySettings,
   DataRoot,
   Dataset,
   DeltaPdfMeta,
@@ -405,6 +406,13 @@ export function fetchConsistencyMeta(
   const qs = bandParams(qMin, qMax, rMin, rMax);
   const url = `/api/consistency/${encodeURIComponent(datasetId)}/meta${qs ? `?${qs}` : ""}`;
   return getJSON<ConsistencyMeta>(url);
+}
+
+// What the round trip would transform and how, with the run's own |Q| band: a
+// record read, asked before the round trip so the page opens at that band.
+export function fetchConsistencySettings(datasetId: string): Promise<ConsistencySettings> {
+  if (PYODIDE_MODE) return engine.consistencySettings(datasetId);
+  return getJSON<ConsistencySettings>(`/api/consistency/${encodeURIComponent(datasetId)}/settings`);
 }
 
 // The pipeline's saved back-FFT check metrics — a small file read, unlike

@@ -677,6 +677,7 @@ READ_ONLY = {
     "dpdf_pair_signal": lambda ds: (f"{ds}.delta_pdf", json.dumps(
         {"diffs": [[0.5, 0.0, 0.0]], "lat": [4.2, 4.2, 4.2]})),
     "consistency_meta_json": lambda ds: (ds,),
+    "consistency_settings_json": lambda ds: (ds,),
     "consistency_check_json": lambda ds: (ds,),
     "consistency_slice": lambda ds: (ds, "data", "hk0", 0.0),
     "inspect_input": None,  # reads the upload it is given, outside the workspace

@@ -14,3 +14,33 @@ export function pdfQBandPatch(lo: number, hi: number, spanMax: number): { pdfQMi
   const isFull = nextLo <= 0 && Math.abs(nextHi - spanMax) < 0.025;
   return { pdfQMin: isFull ? "" : pdfQEdge(nextLo), pdfQMax: isFull ? "" : pdfQEdge(nextHi) };
 }
+
+// The same band on the Q–R page, which opens at the one the run was made with.
+
+/** A |Q| band, Å⁻¹. */
+export interface QEdges {
+  min: number;
+  max: number;
+}
+
+/** The |Q| band a run's ΔPDF records (ConsistencySettings.run_q_band), or null for the full range. */
+export function runQBand(edges: readonly (number | null)[] | null | undefined): QEdges | null {
+  if (edges?.length !== 2) return null;
+  const [min, max] = edges;
+  return min != null && max != null && max > min && max > 0 ? { min: Math.max(0, min), max } : null;
+}
+
+/** An applied band (null: full) as the page's slider holds it, on [0, the page's span]. */
+export function bandOnSpan(band: QEdges | null, spanMax: number): QEdges {
+  return band ? { min: Math.min(band.min, spanMax), max: Math.min(band.max, spanMax) } : { min: 0, max: spanMax };
+}
+
+/**
+ * The band's edges where the data are: the span is the data's |Q| max rounded
+ * up, so an outer edge past that max is the max itself (where the contour is
+ * drawn and what the readout says).
+ */
+export function dataQEdges(band: QEdges, qDataMax: number | undefined): [number, number] {
+  const top = qDataMax ?? band.max;
+  return [Math.min(band.min, top), Math.min(band.max, top)];
+}

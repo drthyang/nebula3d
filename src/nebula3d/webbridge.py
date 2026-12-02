@@ -116,6 +116,7 @@ __all__ = [
     "dpdf_features_json",
     "dpdf_pair_signal",
     "consistency_meta_json",
+    "consistency_settings_json",
     "consistency_check_json",
     "consistency_slice",
     "bragg_profile_json",
@@ -1745,6 +1746,13 @@ def consistency_meta_json(
     _release_other_caches("cons")
     meta = _cons.consistency_meta(view, _band(q_min, q_max), _band(r_min, r_max))
     return _json(meta)
+
+
+def consistency_settings_json(dataset_id: str) -> str:
+    """What the round trip would transform and how (mirrors
+    /api/consistency/{id}/settings).  Reads the ΔPDF's record only, so unlike
+    :func:`consistency_meta_json` it releases no caches."""
+    return _json(_view_input(dataset_id).settings)
 
 
 def consistency_check_json(dataset_id: str) -> str:

@@ -32,6 +32,9 @@ release folds them in here; no release is cut yet.
   ([figure-production](changes/unreleased/figure-production.md)).
 - Q–R page: **Use in pipeline** for the |Q| band
   ([qr-band-use-in-pipeline](changes/unreleased/qr-band-use-in-pipeline.md)).
+- Fix: the Q–R page opens at the |Q| band the run's ΔPDF was made with, so its
+  |Q| min and max contours are the analysis's own
+  ([qr-opens-at-run-band](changes/unreleased/qr-opens-at-run-band.md)).
 - **HKL grid**, not Unit cell, on the r.l.u. views
   ([hkl-grid-name](changes/unreleased/hkl-grid-name.md)).
 - 3D-ΔPDF: the structure overlay's **pair-vector markers are filled where the

@@ -15,6 +15,7 @@ from nebula3d.server.consistency import (
     save_reconstruction,
     saved_check,
     view_input,
+    view_settings,
 )
 from nebula3d.server.deps import get_config
 from nebula3d.server.volumes import PLANES
@@ -48,6 +49,18 @@ def meta(
             404, f"no flattened/backfilled volume for {dataset_id!r}; "
                  "run the pipeline first")
     return consistency_meta(view, _band(q_min, q_max), _band(r_min, r_max))
+
+
+@router.get("/{dataset_id}/settings")
+def settings(dataset_id: str, cfg: ServerConfig = Depends(get_config)) -> dict:
+    """What the round trip would transform and how, with the run's own crop
+    and |Q| band (a record read, no FFT)."""
+    out = view_settings(cfg, dataset_id)
+    if out is None:
+        raise HTTPException(
+            404, f"no flattened/backfilled volume for {dataset_id!r}; "
+                 "run the pipeline first")
+    return out
 
 
 @router.get("/{dataset_id}/check")
