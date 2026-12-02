@@ -647,7 +647,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
     flag: maybeStr,
     // Only when the common subset (the voxels the lowest class judges) suggests another class.
     common_flag: optional(str),
-    // Only when a class holds exactly (R_int ≤ 1e-6): the data are symmetrised already or noise-free.
+    // Only when a class holds exactly (R_int ≤ 1e-6, x_noise ≤ 0.01, on 32 orbits or more): the data are symmetrised already or noise-free.
     exact_flag: optional(str),
     rule: str,
     diffuse_mask: str,

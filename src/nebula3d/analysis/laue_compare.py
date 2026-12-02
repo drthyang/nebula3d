@@ -445,8 +445,17 @@ def rule_text(delta: float = DELTA, z: float = Z) -> str:
         f"supported. A reading tells the classes apart only when pooling whole |Q| shells rises "
         f"against the lowest class by the same test. The suggestion is the supported class with "
         f"the most operations in every reading that tells them apart. A class whose R_int is at "
-        f"most {_sci(EXACT)} holds exactly, beyond any counting noise (data already symmetrised "
-        f"or noise-free): the rule is not applied, and the suggestion is the largest such class.")
+        f"most {_sci(EXACT)} and at most {EXACT_RHO:g} of its noise floor, on {EXACT_ORBITS} "
+        f"orbits with intensity or more, holds exactly, beyond any counting noise (data already "
+        f"symmetrised or noise-free): the rule is not applied, and the suggestion is the largest "
+        f"such class.")
+
+
+def _x_noise(x: float) -> str:
+    """A ratio to the noise floor as the Pilot's table writes x_noise: two
+    decimals, trailing zeros dropped (0, 0.01, 1.2)."""
+    v = float(f"{x:.2f}")
+    return str(int(v)) if v == int(v) else repr(v)
 
 
 def _sci(x: float) -> str:
@@ -1510,9 +1519,10 @@ def _exact_outcome(cmp: LaueComparison, top: Candidate, lowest: Candidate | None
                                  "cannot_judge": "exact", "suggests": x}
         cmp.suggested_by[reading] = x
     cmp.suggestion = x
-    cmp.reason = (f"{x} holds exactly: R_int {_sci(r_int or 0.0)} ≤ {_sci(EXACT)} over the "
-                  f"measured voxels, below any counting noise, so the data are already "
-                  f"symmetrised over {x} or noise-free.")
+    rho = top.all.ratio if top.all is not None else None
+    cmp.reason = (f"{x} holds exactly: over the measured voxels R_int {_sci(r_int or 0.0)} ≤ "
+                  f"{_sci(EXACT)} and x_noise {_x_noise(rho or 0.0)} ≤ {EXACT_RHO:g}, below any "
+                  f"counting noise, so the data are already symmetrised over {x} or noise-free.")
     flag = (f"{x}'s equivalents agree beyond any counting noise: if the data were averaged over "
             f"{x}, R_int cannot show the sample's own class. Classes above {x} are not judged.")
     cmp.exact = {"class": x, "tau": EXACT, "tau_rho": EXACT_RHO, "orbits_min": EXACT_ORBITS,

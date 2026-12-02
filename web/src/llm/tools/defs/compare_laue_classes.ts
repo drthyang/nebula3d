@@ -68,7 +68,9 @@ function laueResult(out: LaueComparison) {
     ...(out.exact?.flag ? { exact_flag: out.exact.flag } : {}),
     rule:
       `Rises: x_noise above a subgroup's by >${Math.round(100 * out.rule.delta)}% and ${out.rule.z} SE of the difference (block bootstrap${blocks}). Supported: rises against no subgroup, all subgroups supported. suggestion: the supported class with most operations in every reading that tells classes apart (no_symmetry must rise).` +
-      (out.exact?.class ? ` Exact: R_int ≤ ${out.exact.tau.toExponential(0)} holds exactly; suggestion is then the largest such class, the rule not applied.` : ""),
+      (out.exact?.class
+        ? ` Exact: R_int ≤ ${out.exact.tau.toExponential(0)} and x_noise ≤ ${out.exact.tau_rho} on ≥${out.exact.orbits_min} orbits holds exactly; suggestion is then the largest such class, the rule not applied.`
+        : ""),
     diffuse_mask: `${out.bragg.cell.join("×")} cell's Bragg nodes within ${out.bragg.radius_q.toFixed(2)} Å⁻¹${out.bragg.share == null ? "" : ` (${(100 * out.bragg.share).toFixed(1)}% of voxels)`}`,
     edge_trim: out.edge_trim,
     ...(out.notes.length ? { notes: out.notes } : {}),
@@ -102,7 +104,7 @@ export const compare_laue_classes: ChatTool = {
     );
     const result = laueResult(out);
     const summary = out.exact?.class
-      ? `suggests ${out.exact.class}; holds exactly (R_int ≤ ${out.exact.tau.toExponential(0)})`
+      ? `suggests ${out.exact.class}; holds exactly (R_int ≤ ${out.exact.tau.toExponential(0)}, x_noise ≤ ${out.exact.tau_rho})`
       : out.suggestion
       ? `suggests ${out.suggestion}${out.disagreement ? `; flag: the diffuse supports only ${out.suggested_by.diffuse}` : ""}${out.common?.flag ? `; common-subset flag: ${out.common.suggestion}` : ""}`
       : "no meaningful preference";

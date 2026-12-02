@@ -387,7 +387,7 @@ export interface LaueComparison {
   disagreement: string | null;
   notes: string[];
   // the largest class that holds exactly (R_int ≤ tau, ratio ≤ tau_rho, orbits_min orbits with intensity): suggested without the rule, flagged (THY-86)
-  exact?: { class: string | null; tau: number; tau_rho?: number; orbits_min?: number; r_int: number | null; flag: string | null };
+  exact?: { class: string | null; tau: number; tau_rho: number; orbits_min: number; r_int: number | null; flag: string | null };
   // the spatial block bootstrap behind the standard errors
   bootstrap?: {
     replicates: number;

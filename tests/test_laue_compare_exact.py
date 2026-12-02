@@ -132,8 +132,9 @@ def _holds_exactly(cmp, label: str) -> None:
     assert cmp.suggested_by == {"all": label, "diffuse": label}
     assert cmp.exact["class"] == label and cmp.exact["tau"] == EXACT
     assert 0.0 <= cmp.exact["r_int"] <= EXACT
-    assert cmp.reason.startswith(f"{label} holds exactly: R_int ")
-    assert "over the measured voxels, below any counting noise" in cmp.reason
+    assert cmp.reason.startswith(f"{label} holds exactly: over the measured voxels R_int ")
+    assert " ≤ 1e-6 and x_noise " in cmp.reason
+    assert " ≤ 0.01, below any counting noise, " in cmp.reason
     assert f"averaged over {label}, R_int cannot show" in cmp.exact["flag"]
     assert all(r["cannot_judge"] == "exact" and not r["tells_apart"]
                for r in cmp.readings.values())
@@ -191,8 +192,8 @@ def test_the_browser_bridge_reads_the_volume_in_float32_as_mmm(tmp_path):
     assert out["suggestion"] == "mmm"
     assert out["exact"]["class"] == "mmm" and out["exact"]["r_int"] == 0.0
     assert out["reason"] == (
-        "mmm holds exactly: R_int 0 ≤ 1e-6 over the measured voxels, below any counting noise, "
-        "so the data are already symmetrised over mmm or noise-free.")
+        "mmm holds exactly: over the measured voxels R_int 0 ≤ 1e-6 and x_noise 0 ≤ 0.01, below "
+        "any counting noise, so the data are already symmetrised over mmm or noise-free.")
     assert out["exact"]["flag"] == (
         "mmm's equivalents agree beyond any counting noise: if the data were averaged over mmm, "
         "R_int cannot show the sample's own class. Classes above mmm are not judged.")
@@ -550,3 +551,9 @@ def test_thirty_two_orbits_with_intensity_hold_exactly_and_thirty_one_do_not():
     assert all(c.all.nonzero == EXACT_ORBITS - 1 and c.all.r_int == 0.0
                for c in short.candidates)
     assert short.exact["class"] is None and short.suggestion is None
+
+
+def test_the_reason_writes_x_noise_as_the_pilots_table_does():
+    # Two decimals, trailing zeros dropped, as compare_laue_classes' x_noise (r2).
+    assert [lc._x_noise(x) for x in (0.0, 6e-17, 0.004, 0.0051, 0.01, 0.1, 1.234)] == [
+        "0", "0", "0", "0.01", "0.01", "0.1", "1.23"]

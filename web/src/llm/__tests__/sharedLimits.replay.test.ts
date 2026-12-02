@@ -21,7 +21,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { ORIGIN_EXCLUDED } from "../../components/dpdfLevels";
 import { FORMS, kVectors, MAX_ORDER, MODULATION_DEFAULTS } from "../../state/modulation";
-import { LAUE_RULE_DELTA, LAUE_RULE_EXACT, LAUE_RULE_Z } from "../../state/laueCompare";
+import { LAUE_RULE_DELTA, LAUE_RULE_EXACT, LAUE_RULE_EXACT_ORBITS, LAUE_RULE_EXACT_RHO, LAUE_RULE_Z } from "../../state/laueCompare";
 import { DEFAULT_EDGE_TRIM, EDGE_TRIM_LAYERS, STAGES, usePipelineStore } from "../../state/pipelineStore";
 import { bridgeConfig, nodeModules } from "../evals/devData/bridgeWorker";
 import { GRID_TOO_COARSE, isTooCoarse } from "../metrics/coarse";
@@ -177,6 +177,7 @@ print(json.dumps({
     "tune_stages": list(tuning.TUNE_STAGES),
     "laue_rule": [laue_compare.DELTA, laue_compare.Z],
     "laue_exact": laue_compare.EXACT,
+    "laue_exact_rho": [laue_compare.EXACT_RHO, laue_compare.EXACT_ORBITS],
     "edge_trim": p.edge_trim,
     "defaults": {k: eval(expr, {"p": p}) for k, expr in args["defaults"].items()},
     "modulation": {
@@ -230,6 +231,7 @@ type Py = {
   tune_stages: string[];
   laue_rule: [number, number];
   laue_exact: number;
+  laue_exact_rho: [number, number];
   edge_trim: number;
   defaults: Record<string, unknown>;
   modulation: { defaults: Record<"order" | "form" | "half_width", unknown>; half_width: number; max_order: number; forms: string[]; reads_k: boolean[]; clear_enrichment: number };
@@ -268,6 +270,12 @@ const PINS: Pin[] = [
     ts: "LAUE_RULE_EXACT, state/laueCompare.ts",
     py: "EXACT, nebula3d.analysis.laue_compare",
     values: () => [LAUE_RULE_EXACT, py.laue_exact],
+  },
+  {
+    name: "the Laue comparison's ratio floor and orbit minimum for a class to hold exactly (THY-86), as the page states them",
+    ts: "LAUE_RULE_EXACT_RHO and LAUE_RULE_EXACT_ORBITS, state/laueCompare.ts",
+    py: "EXACT_RHO and EXACT_ORBITS, nebula3d.analysis.laue_compare",
+    values: () => [[LAUE_RULE_EXACT_RHO, LAUE_RULE_EXACT_ORBITS], py.laue_exact_rho],
   },
   {
     name: "the raw edge trim the backend takes when the page sends none (a blank field)",

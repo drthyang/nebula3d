@@ -20,6 +20,10 @@ export const LAUE_RULE_DELTA = 0.1;
 export const LAUE_RULE_Z = 2;
 /** The floor below which a class holds exactly, as the backend's (laue_compare.EXACT; sharedLimits.replay.test.ts holds them equal). */
 export const LAUE_RULE_EXACT = 1e-6;
+/** ... its R_int over the noise floor at most this (laue_compare.EXACT_RHO), ... */
+export const LAUE_RULE_EXACT_RHO = 1e-2;
+/** ... on at least this many compared orbits with intensity (laue_compare.EXACT_ORBITS). */
+export const LAUE_RULE_EXACT_ORBITS = 32;
 
 /** R_int in one plain line, under the button; the details are behind "?". */
 export const RINT_LINE = "R_int: how much symmetry-equivalent voxels disagree. A class that raises it above its subgroups' has operations the sample lacks.";
@@ -129,7 +133,7 @@ function cell(r: LaueReading | null, v: LaueVerdict | null, flagged: boolean, ex
       "",
       "exact",
       "ok",
-      `${numbers}. Its equivalents agree exactly (R_int ≤ ${LAUE_RULE_EXACT.toExponential(0)}), beyond any counting noise: the rule is not applied.`,
+      `${numbers}. Its equivalents agree exactly (R_int ≤ ${LAUE_RULE_EXACT.toExponential(0)}, ${LAUE_RULE_EXACT_RHO}× noise or less), beyond any counting noise: the rule is not applied.`,
     );
   }
   if (exactClass && v && !v.judged) {

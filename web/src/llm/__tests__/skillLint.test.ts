@@ -268,8 +268,8 @@ const NOT_GATES: { skill: SkillName; phrase: string; why: string }[] = [
   { skill: "reduction-qc", phrase: "near 1, the equivalents agree within the noise", why: "the ratio's value at agreement (its definition), not a limit: the rule compares classes with each other (DELTA, Z)" },
   {
     skill: "reduction-qc",
-    phrase: "the suggestion holds exactly (R_int ≤ 1e-6)",
-    why: "the floor exact_flag reports (laue_compare.EXACT, pinned by sharedLimits.replay.test.ts), quoted so the flag reads: the backend raises it, the model judges nothing by it (THY-86)",
+    phrase: "the suggestion holds exactly (R_int ≤ 1e-6, `x_noise` ≤ 0.01)",
+    why: "the floors exact_flag reports (laue_compare.EXACT and EXACT_RHO, pinned by sharedLimits.replay.test.ts), quoted so the flag reads: the backend raises it, the model judges nothing by them (THY-86)",
   },
   { skill: "reduction-qc", phrase: "from 0.025 to 0.066 to 0.107", why: "evidence, not a line: what the Q² term did to the scored pedestal span on the validation's clean controls (batch 1, finding 5)" },
   { skill: "delta-pdf-interpretation", phrase: "Taking a back-FFT r near 1 as proof", why: "a failure mode quoting trust check 4, whose gate is in GATES" },

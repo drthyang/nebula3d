@@ -178,7 +178,7 @@ describe("an unbounded rise and the exact outcome", () => {
   });
 
   it("hides the common subset's line when a class holds exactly", () => {
-    const exact = { ...structuredClone(REGION), exact: { class: "6/m", tau: 1e-6, r_int: 0, flag: "x" } };
+    const exact = { ...structuredClone(REGION), exact: { class: "6/m", tau: 1e-6, tau_rho: 1e-2, orbits_min: 32, r_int: 0, flag: "x" } };
     expect(commonLine(exact)).toBeNull();
     expect(commonLine(REGION)).not.toBeNull();
   });

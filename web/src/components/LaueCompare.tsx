@@ -25,6 +25,8 @@ import {
   laueRows,
   LAUE_RULE_DELTA,
   LAUE_RULE_EXACT,
+  LAUE_RULE_EXACT_ORBITS,
+  LAUE_RULE_EXACT_RHO,
   LAUE_RULE_Z,
   refusalText,
   RINT_LINE,
@@ -71,7 +73,8 @@ const RINT_HELP = (
     errors of the difference (a block bootstrap, below); it is supported when it rises against none of its subgroups and all
     of them are supported. The suggestion is the
     supported class with the most operations in every reading that can tell the classes apart (pooling whole |Q| shells,
-    the last row, must rise too; else no class can be preferred). A class whose R_int is at most {LAUE_RULE_EXACT.toExponential(0)} holds exactly: the data
+    the last row, must rise too; else no class can be preferred). A class whose R_int is at most {LAUE_RULE_EXACT.toExponential(0)} and {LAUE_RULE_EXACT_RHO}× its noise floor or less,
+    on {LAUE_RULE_EXACT_ORBITS} orbits with intensity or more, holds exactly: the data
     are already symmetrised over it or noise-free, and the largest such class is suggested without the rule. ⚠ marks the diffuse supporting less than all voxels: the
     Bragg peaks would impose their symmetry on it. <b>Limits</b>: twinning, or domains related by an operation the sample
     lacks, make a lower symmetry look higher, and R_int alone cannot tell. Only the presets&apos; settings are compared. It is a

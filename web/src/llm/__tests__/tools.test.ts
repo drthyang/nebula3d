@@ -1456,6 +1456,26 @@ describe("compare_laue_classes", () => {
     expect(r.summary).toBe("suggests 2/m (c unique); common-subset flag: 6/m");
   });
 
+  it("says when a class holds exactly: the flag, the floor in the rule, the summary (THY-86)", async () => {
+    const exact = structuredClone(HEX);
+    const flag = "6/m's equivalents agree beyond any counting noise: if the data were averaged over 6/m, R_int cannot show the sample's own class. Classes above 6/m are not judged.";
+    exact.exact = { class: "6/m", tau: 1e-6, tau_rho: 1e-2, orbits_min: 32, r_int: 0, flag };
+    exact.suggestion = "6/m";
+    for (const c of exact.candidates) {
+      const held = ["-1", "2/m (c unique)", "-3", "6/m"].includes(c.laue);
+      c.verdict.all = { supported: held, rises: false, against: null, rise: null, judged: held, exact: held };
+    }
+    api.compareLaueClasses.mockResolvedValue(exact);
+    const r = await run("compare_laue_classes", {});
+    const out = JSON.parse(r.text);
+    expect(out.exact_flag).toBe(flag);
+    expect(out.classes.find((c: { class: string }) => c.class === "6/m").verdict).toMatch(/^holds exactly/);
+    expect(out.rule).toMatch(
+      / Exact: R_int ≤ 1e-6 and x_noise ≤ 0\.01 on ≥32 orbits holds exactly; suggestion is then the largest such class, the rule not applied\.$/,
+    );
+    expect(r.summary).toBe("suggests 6/m; holds exactly (R_int ≤ 1e-6, x_noise ≤ 0.01)");
+  });
+
   it("compares the form's custom class beside the presets", async () => {
     api.compareLaueClasses.mockResolvedValue(HEX);
     usePipelineStore.setState({ symmetryLaue: "h+k,-h,l" });
