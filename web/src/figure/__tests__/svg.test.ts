@@ -4,6 +4,7 @@ import { insidePanel, layoutFigure } from "../layout";
 import { pngSize } from "../svg";
 import { DEFAULT_STYLE, type FigureStyle } from "../style";
 import { inputOf, svgOf } from "./fixtures";
+import { PROBES } from "./probes";
 
 describe("the figure as an SVG", () => {
   it("states its size on paper, one user unit a point", () => {
@@ -77,71 +78,6 @@ describe("the ticks", () => {
     }
   });
 });
-
-// Every setting of a figure's look and layout, with another value: a setting
-// that changes nothing on the figure is a control that does nothing. A new
-// setting without a line here does not compile.
-type Probe<K extends keyof FigureStyle> = { to: FigureStyle[K]; with?: Partial<FigureStyle> } | { not: string };
-const PROBES: { [K in keyof FigureStyle]: Probe<K> } = {
-  mapHkl: { to: "viridis" },
-  mapDpdf: { not: "the same table lookup, for the other kind of volume (useFigure.ts)" },
-  reverse: { to: true },
-  saturation: { to: 0.4 },
-  scale: { not: "goes into the colour mapping the layout is given (useFigure.ts; ticks.test.ts)" },
-  smooth: { to: true },
-  noData: { not: "goes into the raster (raster.test.ts)" },
-  bar: { to: "bottom" },
-  barWidth: { to: 14 },
-  barLength: { to: 0.5 },
-  barTicks: { to: false },
-  barName: { to: false },
-  grid: { to: "lattice" },
-  gridEvery: { to: 3, with: { grid: "lattice" } },
-  gridLine: { to: "dotted", with: { grid: "lattice" } },
-  gridWidth: { to: 1.5, with: { grid: "lattice" } },
-  gridColour: { to: "#00ff00", with: { grid: "lattice" } },
-  gridOpacity: { to: 0.3, with: { grid: "lattice" } },
-  frame: { to: "rect" },
-  trueAngle: { not: "sets the geometry the layout is given (geometry.test.ts)" },
-  frameWidth: { to: 2 },
-  ticks: { to: "out" },
-  tickTop: { to: false },
-  tickRight: { to: true },
-  tickColour: { to: "#00ff00" },
-  tickLength: { to: 6 },
-  minorTicks: { to: true },
-  tickNumbers: { to: false },
-  axisNames: { to: false },
-  fontFamily: { to: "Georgia" },
-  fontWeight: { to: 700 },
-  ptNames: { to: 12 },
-  ptTicks: { to: 12 },
-  ptBar: { to: 12 },
-  ptTitle: { to: 12 },
-  boldNames: { to: true },
-  italicNames: { to: true },
-  boldTicks: { to: true },
-  italicTicks: { to: true },
-  boldBar: { to: true },
-  italicBar: { to: true },
-  boldTitle: { to: true },
-  italicTitle: { to: true },
-  boldLetter: { to: false },
-  italicLetter: { to: true },
-  cutTitle: { not: "sets the automatic words (useFigure.test.ts)" },
-  canvas: { to: "frame" },
-  unit: { to: "in" },
-  width: { to: 5 },
-  height: { to: 12, with: { shape: "free" } },
-  shape: { to: "1:1" },
-  portrait: { to: true, with: { shape: "4:3" } },
-  margins: { to: [20, 20, 20, 20] },
-  rulers: { not: "on the page only" },
-  transparent: { to: true },
-  dpi: { not: "the PNG's pixels (above)" },
-  journal: { not: "a record of the template chosen; it sets the width and the text sizes" },
-  part: { not: "as journal" },
-};
 
 describe("every setting changes the figure", () => {
   for (const [key, probe] of Object.entries(PROBES)) {

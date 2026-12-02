@@ -211,7 +211,7 @@ export function VisualPanel({ fig }: { fig: FigureModel }) {
         )}
       </Section>
 
-      <Section title="Lettering" hint="A text size in pt is exact in the saved figure: 7 pt is 7 pt on paper. B and I set each kind of lettering bold or italic, whatever the weight above. The font must be one of this computer: the PNG is drawn from the SVG alone, which cannot use a font loaded by the page. Text stays live text in the SVG. In a name, *H* is italic, x_{H} a subscript and Å^{-1} a superscript.">
+      <Section title="Lettering" hint="A text size in pt is exact in the saved figure: 7 pt is 7 pt on paper. B and I set each kind of lettering bold or italic, whatever the weight above. The font must be one of this computer: the PNG is drawn from the SVG alone, which cannot use a font loaded by the page. Text stays live text in the SVG and the PDF. The PDF sets it in Helvetica, Times or Courier, whichever is nearest the font, with Symbol for the Greek they lack: every PDF reader has these, so the PDF embeds none. In a name, *H* is italic, x_{H} a subscript and Å^{-1} a superscript.">
         <Row label="font">
           <select className="fig-grow" aria-label="Font" value={customFont ? "other" : style.fontFamily} onChange={(e) => set({ fontFamily: e.target.value === "other" ? "Custom font" : e.target.value })}>
             {FONT_GROUPS.map((g) => (

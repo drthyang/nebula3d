@@ -155,7 +155,7 @@ export function LayoutPanel({ fig }: { fig: FigureModel }) {
   return (
     <>
       <SavedSettings />
-      <Section title="Canvas" hint="Size on paper: the width you give, in cm or in, and the height the shape asks for (Fit the slice: the height that leaves no empty space). The SVG states that size, so a drawing program places it at exactly that size, and the PNG is that size at the dpi given under Save. Fit the frame: the figure is as large as the frame on this page, its text at its size on screen. A journal template sets the width a journal asks for and the text size, from the journal's own author pages.">
+      <Section title="Canvas" hint="Size on paper: the width you give, in cm or in, and the height the shape asks for (Fit the slice: the height that leaves no empty space). The SVG states that size and the PDF's page is that size, so a drawing program or LaTeX places them at exactly that size, and the PNG is that size at the dpi given under Save. Fit the frame: the figure is as large as the frame on this page, its text at its size on screen. A journal template sets the width a journal asks for and the text size, from the journal's own author pages.">
         <Row label="publisher">
           <select
             className="fig-grow"

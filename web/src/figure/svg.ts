@@ -2,10 +2,12 @@
 // drawn into the PNG. One user unit is one point, so lettering and lines are
 // exactly the sizes set. The slice is one image; everything else is vector and
 // live text, in named groups, to be edited in Illustrator, Inkscape or Keynote.
+// The PDF (pdf.ts) draws the same layout, its marks from the same marks.ts.
 
 import { lutHex } from "./colour";
 import { fontName } from "./fonts";
 import type { FigureLayout, Line } from "./layout";
+import { barMarks, gridDashes, INK, lineWidth, tickColour, tickMarks } from "./marks";
 import type { Matrix } from "./raster";
 import type { FigureStyle } from "./style";
 import { escapeXml, parseMarkup, runsToSvg } from "./text";
@@ -24,7 +26,6 @@ export interface SvgInput {
   description: string;
 }
 
-const INK = "#000000";
 const n = (v: number): string => String(Number(v.toFixed(3)));
 const pair = ([x, y]: readonly [number, number]) => `${n(x)},${n(y)}`;
 // Matrix entries may be small (pt per pixel): 6 decimals keep a 2000 px image's far edge to 0.002 pt.
@@ -34,10 +35,8 @@ const m6 = (v: number): string => String(Number(v.toFixed(6)));
 const STOPS = 64;
 
 function dashes(style: FigureStyle): string {
-  const w = style.gridWidth;
-  if (style.gridLine === "dashed") return ` stroke-dasharray="${n(w * 5)} ${n(w * 3)}"`;
-  if (style.gridLine === "dotted") return ` stroke-dasharray="0 ${n(w * 2.5)}" stroke-linecap="round"`;
-  return "";
+  const d = gridDashes(style);
+  return d ? ` stroke-dasharray="${d.dash.map(n).join(" ")}"${d.round ? ' stroke-linecap="round"' : ""}` : "";
 }
 
 const lines = (ls: readonly Line[]): string => ls.map(([x1, y1, x2, y2]) => `<line x1="${n(x1)}" y1="${n(y1)}" x2="${n(x2)}" y2="${n(y2)}"/>`).join("");
@@ -75,28 +74,15 @@ export function renderSvg({ layout, style, lut, gridColour, overSlice, image, de
     out.push(`<g id="nf-grid" clip-path="url(#nf-panel)"><g fill="none" stroke="${gridColour}" stroke-width="${n(style.gridWidth)}" stroke-opacity="${n(style.gridOpacity)}"${dashes(style)}>${lines(layout.grid)}</g></g>`);
   }
 
-  const inward = style.ticks === "in" ? -1 : 1;
-  const tickLine = (t: FigureLayout["xTicks"][number], [dx, dy]: readonly [number, number]): Line => {
-    const len = style.tickLength * (t.major ? 1 : 0.6) * inward;
-    return [t.at[0], t.at[1], t.at[0] + dx * len, t.at[1] + dy * len];
-  };
-  const opposite = ([dx, dy]: readonly [number, number]): [number, number] => [-dx, -dy];
-  const marks = [
-    ...layout.xTicks.map((t) => tickLine(t, layout.outX)),
-    ...layout.yTicks.map((t) => tickLine(t, layout.outY)),
-    ...layout.topTicks.map((t) => tickLine(t, opposite(layout.outX))),
-    ...layout.rightTicks.map((t) => tickLine(t, opposite(layout.outY))),
-  ];
-  const line = n(style.frameWidth || 0.5);
-  const tickColour = style.tickColour ?? (style.ticks === "in" && image ? overSlice : INK);
-  if (marks.length) out.push(`<g id="nf-ticks" fill="none" stroke="${tickColour}" stroke-width="${line}">${lines(marks)}</g>`);
+  const marks = tickMarks(layout, style);
+  const line = n(lineWidth(style));
+  if (marks.length) out.push(`<g id="nf-ticks" fill="none" stroke="${tickColour(style, image !== null, overSlice)}" stroke-width="${line}">${lines(marks)}</g>`);
   if (style.frameWidth > 0) out.push(`<polygon id="nf-frame" points="${outline}" fill="none" stroke="${INK}" stroke-width="${line}" stroke-linejoin="miter"/>`);
 
   if (bar) {
-    const tick = (at: readonly [number, number]): Line => (bar.vertical ? [at[0], at[1], at[0] - style.barWidth * 0.25, at[1]] : [at[0], at[1], at[0], at[1] - style.barWidth * 0.25]);
     out.push(
       `<g id="nf-colourbar"><rect x="${n(bar.x)}" y="${n(bar.y)}" width="${n(bar.w)}" height="${n(bar.h)}" fill="url(#nf-bar)" stroke="${INK}" stroke-width="${line}"/>`,
-      bar.ticks.length ? `<g fill="none" stroke="${INK}" stroke-width="${line}">${lines(bar.ticks.map((t) => tick(t.at)))}</g>` : "",
+      bar.ticks.length ? `<g fill="none" stroke="${INK}" stroke-width="${line}">${lines(barMarks(bar, style))}</g>` : "",
       "</g>",
     );
   }

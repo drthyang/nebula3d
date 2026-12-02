@@ -24,7 +24,7 @@ export function InfoPanel({ fig }: { fig: FigureModel }) {
     rows.push(["Saturation", `${Math.round(style.saturation * 100)} %`]);
   }
   return (
-    <Section title="Figure" hint="What the figure shows. Nothing here changes it. The saved SVG carries the same in its description.">
+    <Section title="Figure" hint="What the figure shows. Nothing here changes it. The saved SVG and PDF carry the same in their description.">
       <table className="fig-table">
         <tbody>
           {rows.map(([k, v]) => (

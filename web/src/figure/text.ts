@@ -16,8 +16,9 @@ export interface Run {
 
 /** Size of a sub- or superscript, as a share of its line's. */
 export const SCRIPT = 0.7;
-const DROP = 0.22; // how far a subscript is lowered, and a superscript raised, per pt of the line
-const RISE = 0.36;
+/** How far a subscript is lowered, and a superscript raised, per pt of the line. */
+export const DROP = 0.22;
+export const RISE = 0.36;
 
 export function parseMarkup(source: string): Run[] {
   const runs: Run[] = [];

@@ -73,7 +73,7 @@ reads it from there. A session typically runs top to bottom:
    **Use in pipeline** sends the applied `|Q|` band to the pipeline's ΔPDF;
    then **Run from ΔPDF**.
 5. **Figure production** — one slice of any stage or of the ΔPDF as a figure for
-   a paper: colours, grid, lettering, a journal's size, saved as SVG or PNG.
+   a paper: colours, grid, lettering, a journal's size, saved as SVG, PDF or PNG.
 6. **NEBULA Pilot** — open it from the sidebar; it docks beside every page.
    Connect a local (Ollama / LM Studio) or cloud (OpenAI / Gemini / Anthropic)
    model. Ask it to *Assess the run* or *Tune for the best result*, or ask

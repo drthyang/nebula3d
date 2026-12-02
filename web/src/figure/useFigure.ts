@@ -26,6 +26,7 @@ import {
   swapPlane, swapSlice, UNIT, withinHalf, type PlaneSpec, type Region,
 } from "./geometry";
 import { layoutFigure, type FigureLayout, type FigureWords, type TickSteps } from "./layout";
+import { coreFamily, renderPdf, type CoreFamily, type PdfFile } from "./pdf";
 import { blockSize, imageMatrix, rasterise, sampleWindow, type Raster } from "./raster";
 import { colormapOf, type FigureStyle } from "./style";
 import { renderSvg } from "./svg";
@@ -150,6 +151,8 @@ export interface FigureModel {
   layout: FigureLayout | null;
   svg: string | null; // as shown
   svgToSave: () => string | null; // the same, its image at full size
+  pdfToSave: () => Promise<PdfFile> | null; // the same layout and image as a PDF
+  pdfFont: CoreFamily; // the core font the PDF's lettering is set in
   description: string;
   fileName: string;
 }
@@ -342,6 +345,15 @@ export function useFigure(frame: { w: number; h: number }): FigureModel {
       const href = r ? rasterUrl(r) : null;
       return svgWith(r && href ? { href, width: r.width, height: r.height, window: r.window, k: r.k } : null);
     },
+    pdfToSave: () => {
+      if (!layout || !slice) return null;
+      const r = draw(SAVED_PX);
+      return renderPdf({
+        layout, style, lut, gridColour, overSlice, description,
+        image: r && { rgba: r.rgba, width: r.width, height: r.height, matrix: imageMatrix(slice.header, r.window, r.k, geom, layout.scale, layout.origin) },
+      });
+    },
+    pdfFont: coreFamily(style.fontFamily),
     description,
     fileName: safe([dataset?.stem ?? "figure", stage?.name ?? "", spec.id, `${AXIS_NAME[kind][spec.cut]}${cutText(value).replace("−", "-")}`].filter(Boolean).join("_")),
   };

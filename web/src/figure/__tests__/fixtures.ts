@@ -5,7 +5,8 @@ import { COLORMAPS } from "../../colormaps/luts";
 import { makeScaler } from "../../components/colorScale";
 import { coveredRange, fullRegion, type Region } from "../geometry";
 import { layoutFigure, type FigureLayout, type LayoutInput } from "../layout";
-import { imageMatrix, sampleWindow } from "../raster";
+import { renderPdf, type PdfFile } from "../pdf";
+import { imageMatrix, rasterise, sampleWindow } from "../raster";
 import { DEFAULT_STYLE, type FigureStyle } from "../style";
 import { renderSvg } from "../svg";
 import { adjustLut, autoGridColour } from "../colour";
@@ -52,5 +53,21 @@ export function svgOf(input: LayoutInput, layout: FigureLayout = layoutFigure(in
     overSlice: autoGridColour(lut, false),
     description: "a test",
     image: w && { href: "data:image/png;base64,AA==", width: 1, height: 1, matrix: imageMatrix(SLICE.header, w, 1, input.geom, layout.scale, layout.origin) },
+  });
+}
+
+/** The PDF of `input`, its image the slice (or `slice`) in the figure's colours, two pixels a sample. */
+export function pdfOf(input: LayoutInput, layout: FigureLayout = layoutFigure(input), slice: Slice = SLICE): Promise<PdfFile> {
+  const { style } = input;
+  const lut = adjustLut(COLORMAPS[style.mapHkl], { reverse: style.reverse, saturation: style.saturation });
+  const w = sampleWindow(slice.header, coveredRange(input.region, input.geom, style.frame));
+  const k = 2;
+  const r = w && rasterise(slice, w, { k, lut, toT: input.toT, smooth: style.smooth, noData: style.noData ? [217, 217, 217] : null });
+  return renderPdf({
+    layout, style, lut,
+    gridColour: style.gridColour ?? autoGridColour(lut, false),
+    overSlice: autoGridColour(lut, false),
+    description: "a test",
+    image: r && w && { rgba: r.rgba, width: r.width, height: r.height, matrix: imageMatrix(slice.header, w, k, input.geom, layout.scale, layout.origin) },
   });
 }

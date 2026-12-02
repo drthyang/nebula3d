@@ -1,7 +1,8 @@
 // Figure production: one slice of one volume as a figure for a paper or a
 // slide, laid out after MOTIF: the figure with its rulers on the left, a column
 // of controls in tabs (Info, Slice, Visual, Layout) on the right, and Save over
-// both. The SVG shown is the SVG saved; the PNG is drawn from it (web/src/figure/).
+// both. The SVG shown is the SVG saved; the PNG is drawn from it, and the PDF
+// from the same layout and image, in the PDF's own fonts (web/src/figure/).
 
 import { useCallback, useId, useRef, useState } from "react";
 
@@ -40,15 +41,33 @@ export function FigureViewer() {
 
   // Only a figure that is what the page says: the cut asked for has arrived, and the canvas can be drawn.
   const ready = fig.settled && fig.layout !== null && canvasOk(style);
-  const save = (how: (svg: string) => Promise<void> | void) => {
-    const svg = fig.svgToSave();
-    if (!svg) return setNotice("The figure could not be drawn.");
+  const busy = (task: () => Promise<void> | void) => {
     setNotice("");
     setSaving(true);
-    void Promise.resolve(how(svg))
+    void Promise.resolve()
+      .then(task)
       .catch((e: unknown) => setNotice(e instanceof Error ? e.message : String(e)))
       .finally(() => setSaving(false));
   };
+  const save = (how: (svg: string) => Promise<void> | void) => {
+    const svg = fig.svgToSave();
+    if (!svg) return setNotice("The figure could not be drawn.");
+    busy(() => how(svg));
+  };
+  const savePdf = () => {
+    const made = fig.pdfToSave();
+    if (!made) return setNotice("The figure could not be drawn.");
+    busy(async () => {
+      const pdf = await made;
+      download(new Blob([pdf.bytes], { type: "application/pdf" }), `${fig.fileName}.pdf`);
+      if (pdf.missing.length) {
+        setNotice(`The PDF's fonts have no ${pdf.missing.map((c) => `“${c}”`).join(" or ")}: the PDF has “?” in its place. The SVG and the PNG keep it.`);
+      }
+    });
+  };
+  const pdfTitle = `Vector figure for LaTeX or a journal, at its size on paper; the slice in it is one image. Lettering in ${fig.pdfFont}, which every PDF reader has${
+    fig.pdfFont === style.fontFamily ? "" : `, for ${style.fontFamily}`
+  }`;
   const px = fig.layout ? pngSize(fig.layout, style.dpi) : null;
   const names = AXIS_NAME[fig.kind];
 
@@ -81,6 +100,9 @@ export function FigureViewer() {
           onClick={() => save((svg) => download(new Blob([svg], { type: "image/svg+xml" }), `${fig.fileName}.svg`))}
         >
           Save SVG
+        </button>
+        <button type="button" className="btn btn-ghost btn-sm" disabled={!ready || saving} title={pdfTitle} onClick={savePdf}>
+          Save PDF
         </button>
         <span className="fig-joined">
           <button

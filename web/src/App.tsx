@@ -82,7 +82,7 @@ const NAV: { id: Tab; label: string; short?: string; desc?: string; icon: ReactN
     id: "figure",
     label: "Figure production",
     short: "Figure",
-    desc: "One slice of one volume as a figure for a paper: its colours, grid, lettering and size on paper, saved as SVG or PNG.",
+    desc: "One slice of one volume as a figure for a paper: its colours, grid, lettering and size on paper, saved as SVG, PDF or PNG.",
     icon: <IconFigure />,
   },
 ];

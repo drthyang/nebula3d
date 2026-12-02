@@ -31,7 +31,9 @@ release folds them in here; no release is cut yet.
   for a paper, as SVG or PNG
   ([figure-production](changes/unreleased/figure-production.md)); bold and
   italic for each kind of its lettering
-  ([figure-lettering-style](changes/unreleased/figure-lettering-style.md)).
+  ([figure-lettering-style](changes/unreleased/figure-lettering-style.md));
+  **Save PDF**, vector, in the PDF core fonts
+  ([figure-pdf](changes/unreleased/figure-pdf.md)).
 - Q–R page: **Use in pipeline** for the |Q| band
   ([qr-band-use-in-pipeline](changes/unreleased/qr-band-use-in-pipeline.md)).
 - Fix: the Q–R page opens at the |Q| band the run's ΔPDF was made with, so its
