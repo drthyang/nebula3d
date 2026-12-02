@@ -4,6 +4,7 @@ import { useDatasets, useHealth } from "./api/hooks";
 import { PYODIDE_MODE } from "./api/pyodideEngine";
 import {
   BrandGlyph,
+  IconFigure,
   IconFlow,
   IconLattice,
   IconOrbits,
@@ -24,6 +25,7 @@ import { useRememberedConfig } from "./state/configMemory";
 import { ConsistencyViewer } from "./pages/ConsistencyViewer";
 import { BraggProfileViewer } from "./pages/BraggProfileViewer";
 import { DeltaPdfViewer } from "./pages/DeltaPdfViewer";
+import { FigureViewer } from "./pages/FigureViewer";
 import { PipelineConfig } from "./pages/PipelineConfig";
 import { PipelineExecution } from "./pages/PipelineExecution";
 import { ReciprocalViewer } from "./pages/ReciprocalViewer";
@@ -75,6 +77,13 @@ const NAV: { id: Tab; label: string; short?: string; desc?: string; icon: ReactN
     short: "Q–R",
     desc: "Inverse-FFT the ΔPDF back to reciprocal space and compare to the data; band-limit |Q| to separate low- vs high-frequency signal.",
     icon: <IconTransform />,
+  },
+  {
+    id: "figure",
+    label: "Figure production",
+    short: "Figure",
+    desc: "One slice of one volume as a figure for a paper: its colours, grid, lettering and size on paper, saved as SVG or PNG.",
+    icon: <IconFigure />,
   },
 ];
 
@@ -139,6 +148,8 @@ function renderPage(tab: Tab, setTab: (t: Tab) => void): ReactNode {
       return <DeltaPdfViewer />;
     case "consistency":
       return <ConsistencyViewer />;
+    case "figure":
+      return <FigureViewer />;
   }
 }
 
