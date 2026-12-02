@@ -21,6 +21,8 @@ release folds them in here; no release is cut yet.
   [pilot-highlights-v2](changes/unreleased/pilot-highlights-v2.md)).
 - NEBULA Pilot: a **context meter** with Summarize and continue, and no turn
   dropped silently ([pilot-context-meter](changes/unreleased/pilot-context-meter.md)).
+- `main` now reports version **`0.5.0.dev0`** (web: `0.5.0-dev.0`), not the
+  released `0.4.0` ([dev-version](changes/unreleased/dev-version.md)).
 - **Figure production**, a tab that makes one slice of a volume into a figure
   for a paper, as SVG or PNG
   ([figure-production](changes/unreleased/figure-production.md)).
@@ -48,6 +50,10 @@ release folds them in here; no release is cut yet.
   ([tuning-verdict-in-answer-checks](changes/unreleased/tuning-verdict-in-answer-checks.md)).
 - Fix: a sent-back answer's revision has its own output cap and stops when it
   repeats itself ([revision-limits](changes/unreleased/revision-limits.md)).
+- Fix: **Compare Laue classes** on data whose equivalents agree exactly
+  (symmetrised already but declaring none, or noise-free) suggests the class
+  they hold exactly, flagged, instead of a lower class or no preference
+  ([laue-exact](changes/unreleased/laue-exact.md)).
 - Fix: at one |Q| band the Q–R page makes the ΔPDF the pipeline makes
   ([qr-band-same-as-run](changes/unreleased/qr-band-same-as-run.md)).
 - Validation: three grader artefacts fixed on 2026-11-07, before the THY-52

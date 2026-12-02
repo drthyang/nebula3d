@@ -80,6 +80,9 @@ if TYPE_CHECKING:
 __all__ = [
     "BLOCK_MIN",
     "DELTA",
+    "EXACT",
+    "EXACT_ORBITS",
+    "EXACT_RHO",
     "REPLICATES",
     "Z",
     "Candidate",
@@ -111,6 +114,26 @@ Z = 2.0
 #: bootstrap alone also counts the uneven reach of a real breaking over the
 #: coverage, which near the tolerance accepts a broken class.
 SE_CAP = True
+
+#: A class holds exactly when its R_int over the measured voxels is at most
+#: this: its equivalents agree to a millionth, far below any counting noise
+#: (a measured R_int that low needs some 10¹² counts a voxel), so the data
+#: were symmetrised over it already or are noise-free, and what is left is the
+#: storage's rounding (≤ 1e-14 in float64, ≤ 1e-7 in float32), which the rule
+#: cannot read as noise.  The rule is then not applied
+#: (:func:`_exact_outcome`, THY-86).
+EXACT = 1e-6
+
+#: ... and its R_int over its noise floor (ρ, the table's "× noise") at most
+#: this: the equivalents agree to a hundredth of their counting noise.  R_int
+#: alone shrinks under a pedestal or a few saturated voxels (it is divided by
+#: Σ|I|), where ρ does not, with σ given; the floor needs both (THY-86).
+EXACT_RHO = 1e-2
+
+#: ... on at least this many compared orbits with intensity: on fewer, integer
+#: counts can agree by chance (a pair of equal counts is at most about 0.21
+#: likely, so 32 such pairs 2e-22), and the rule decides (THY-86).
+EXACT_ORBITS = 32
 
 #: The bootstrap's replicates: the standard error it gives is itself within
 #: about 1/√(2·200) = 5 % of its value from the resampling alone.
@@ -225,6 +248,9 @@ class Reading:
     chi2: float | None = None
     dof: int = 0
     ratio_se_orbits: float | None = None
+    # The orbits compared whose measured members' Σ|I| is above 0 (the exact
+    # floor's count, EXACT_ORBITS); not in the payload.
+    nonzero: int = 0
     # The ratio on each bootstrap replicate, the same resamples for every
     # class and reading (for paired differences); not in the payload.
     replicates: NDArray[np.float64] | None = field(default=None, repr=False, compare=False)
@@ -244,7 +270,9 @@ class Verdict:
     the standard error of the tested difference (``se``: the class's ratio
     minus (1 + δ) times the subgroup's, over the same bootstrap resamples);
     ``rises`` when the rise itself fails the rule (not merely a subgroup's
-    failure inherited), ``judged`` False when the reading cannot judge it."""
+    failure inherited), ``judged`` False when the reading cannot judge it,
+    ``exact`` when the class holds exactly (R_int over the measured voxels at
+    most :data:`EXACT`) and the rule was not applied."""
 
     supported: bool
     rises: bool
@@ -252,10 +280,11 @@ class Verdict:
     rise: float | None
     judged: bool = True
     se: float | None = None
+    exact: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {"supported": self.supported, "rises": self.rises, "against": self.against,
-                "rise": self.rise, "se": self.se, "judged": self.judged}
+                "rise": self.rise, "se": self.se, "judged": self.judged, "exact": self.exact}
 
 
 #: The readings each candidate gets: every measured voxel, the diffuse, and
@@ -358,6 +387,12 @@ class LaueComparison:
     notes: list[str] = field(default_factory=list)
     bootstrap: dict[str, Any] = field(default_factory=dict)
     common: dict[str, Any] = field(default_factory=dict)
+    # The exact outcome (_exact_outcome): the largest class that holds exactly,
+    # the floors (R_int, ρ, orbits with intensity), that class's R_int and the
+    # flag; class and flag None otherwise.
+    exact: dict[str, Any] = field(default_factory=lambda: {
+        "class": None, "tau": EXACT, "tau_rho": EXACT_RHO, "orbits_min": EXACT_ORBITS,
+        "r_int": None, "flag": None})
 
     @property
     def rule(self) -> str:
@@ -383,6 +418,7 @@ class LaueComparison:
             "notes": list(self.notes),
             "bootstrap": dict(self.bootstrap),
             "common": dict(self.common),
+            "exact": dict(self.exact),
             "limits": LIMITS,
         }
 
@@ -408,7 +444,26 @@ def rule_text(delta: float = DELTA, z: float = Z) -> str:
         f"supported when it rises against none of its candidate subgroups and all of them are "
         f"supported. A reading tells the classes apart only when pooling whole |Q| shells rises "
         f"against the lowest class by the same test. The suggestion is the supported class with "
-        f"the most operations in every reading that tells them apart.")
+        f"the most operations in every reading that tells them apart. A class whose R_int is at "
+        f"most {_sci(EXACT)} and at most {EXACT_RHO:g} of its noise floor, on {EXACT_ORBITS} "
+        f"orbits with intensity or more, holds exactly, beyond any counting noise (data already "
+        f"symmetrised or noise-free): the rule is not applied, and the suggestion is the largest "
+        f"such class.")
+
+
+def _x_noise(x: float) -> str:
+    """A ratio to the noise floor as the Pilot's table writes x_noise: two
+    decimals, trailing zeros dropped (0, 0.01, 1.2)."""
+    v = float(f"{x:.2f}")
+    return str(int(v)) if v == int(v) else repr(v)
+
+
+def _sci(x: float) -> str:
+    """A small number in one figure, as the texts write it: 1e-6, 4e-17, 0."""
+    if x == 0:
+        return "0"
+    mant, exp = f"{x:.0e}".split("e")
+    return f"{mant}e{int(exp)}"
 
 
 # ---------------------------------------------------------------------------
@@ -795,6 +850,7 @@ class _Sums:
     orbits: int = 0
     voxels: int = 0
     pairs: int = 0
+    nonzero: int = 0
     chi2: float = 0.0
     dof: float = 0.0
     # Over orbits, for the ratio's standard error with orbits as independent
@@ -817,6 +873,7 @@ class _Sums:
         self.orbits += int(d.size)
         self.voxels += int(np.rint(members.sum()))
         self.pairs += int(np.rint((members * (members - 1.0) / 2.0).sum()))
+        self.nonzero += int(np.count_nonzero(a > 0))
         self.dd += float(np.dot(d, d))
         self.dn += float(np.dot(d, nu))
         self.nn += float(np.dot(nu, nu))
@@ -832,16 +889,17 @@ class _Sums:
         dof = int(np.rint(self.dof))
         chi2 = self.chi2 / dof if dof > 0 else None
         if self.orbits == 0 or self.mag <= 0:
-            return Reading(None, None, None, None, self.orbits, self.voxels, self.pairs)
+            return Reading(None, None, None, None, self.orbits, self.voxels, self.pairs,
+                           nonzero=self.nonzero)
         r_int = self.dev / self.mag
         if self.noise <= 0:
             return Reading(r_int, None, None, None, self.orbits, self.voxels, self.pairs,
-                           chi2, dof)
+                           chi2, dof, nonzero=self.nonzero)
         ratio = self.dev / self.noise
         var = max(0.0, self.dd - 2.0 * ratio * self.dn + ratio * ratio * self.nn)
         se = math.sqrt(var) / self.noise
         return Reading(r_int, self.noise / self.mag, ratio, se, self.orbits, self.voxels,
-                       self.pairs, chi2, dof, se)
+                       self.pairs, chi2, dof, se, nonzero=self.nonzero)
 
 
 def _sums(n: int, place: _Placement | None) -> list[_Sums]:
@@ -1232,6 +1290,21 @@ def _effective_blocks(s: _Sums) -> float | None:
 # ---------------------------------------------------------------------------
 # The rule
 # ---------------------------------------------------------------------------
+def _at_floor(r: Reading | None) -> bool:
+    """Whether *r*'s equivalents agree beyond any counting noise: R_int at most
+    :data:`EXACT` and ρ at most :data:`EXACT_RHO` (both, so a pedestal or a few
+    saturated voxels, which shrink R_int, do not pass for agreement)."""
+    return (r is not None and r.r_int is not None and r.ratio is not None
+            and r.r_int <= EXACT and r.ratio <= EXACT_RHO)
+
+
+def _holds(r: Reading | None) -> bool:
+    """Whether a class holds exactly in the reading *r*: at the floor
+    (:func:`_at_floor`) on at least :data:`EXACT_ORBITS` compared orbits with
+    intensity (on fewer, counts can agree by chance)."""
+    return _at_floor(r) and r is not None and r.nonzero >= EXACT_ORBITS
+
+
 def _rises(r: Reading, ref: Reading, delta: float,
            z: float) -> tuple[bool, float | None, float | None]:
     """Whether *r*'s ratio rises against *ref*'s by the rule, the rise, and the
@@ -1245,9 +1318,24 @@ def _rises(r: Reading, ref: Reading, delta: float,
     from where they fail, the uneven reach of a real breaking over the
     coverage (textured powder rings, rods), which is no noise and would
     otherwise let a breaking above the tolerance through.  Without
-    replicates, *r*'s own standard error."""
-    if r.ratio is None or ref.ratio is None or ref.ratio <= 0:
+    replicates, *r*'s own standard error.
+
+    In every reading the floor holds first: a class that holds exactly there
+    (:func:`_holds`) agrees beyond any counting noise and does not rise,
+    whatever the reference (its residue is rounding, not noise).  A reference
+    at exactly 0 that holds exactly (its equivalents agree to the last bit) is
+    no noise to weigh against: a class above the floor rises against it (the
+    rise, unbounded, is None).  One at 0 on fewer than :data:`EXACT_ORBITS`
+    orbits with intensity may agree by chance: nothing rises against it.  The
+    main outcome never weighs one where a class holds exactly over the
+    measured voxels (:func:`_exact_outcome`); the diffuse and common-subset
+    readings can."""
+    if r.ratio is None or ref.ratio is None or ref.ratio < 0:
         return False, None, None
+    if _holds(r):
+        return False, (r.ratio / ref.ratio if ref.ratio > 0 else None), None
+    if ref.ratio == 0:
+        return bool(_holds(ref) and not _at_floor(r)), None, None
     rise = r.ratio / ref.ratio
     excess = r.ratio - (1.0 + delta) * ref.ratio
     se: float | None = None
@@ -1361,7 +1449,8 @@ def _suggest(cmp: LaueComparison) -> None:
         first = min(above, key=lambda c: c.order)
         r_by = next(r for r in used if getattr(first, f"verdict_{r}").rises)
         fv = getattr(first, f"verdict_{r_by}")
-        risen = (f"; {first.label} rose {_fmt(fv.rise)}× against {fv.against}"
+        risen = (f"; {first.label} rose {'∞' if fv.rise is None else _fmt(fv.rise)}× against "
+                 f"{fv.against}"
                  f"{' on the diffuse' if r_by == 'diffuse' else ''}")
     which = ("in both readings" if len(used) == 2
              else "on every measured voxel" if used == ["all"] else "on the diffuse")
@@ -1387,6 +1476,60 @@ def _suggest(cmp: LaueComparison) -> None:
                 f"Every measured voxel supports only {a.label} where the diffuse supports "
                 f"{d.label}: the Bragg peaks break the higher symmetry (or carry errors such "
                 "as extinction or absorption that the diffuse does not).")
+
+
+def _exact_class(cands: Sequence[Candidate]) -> Candidate | None:
+    """The largest candidate that holds exactly over the measured voxels
+    (:func:`_holds`), or None when none does: the one that contains
+    every other class at the floor, else the one with the most operations and
+    then the lower R_int.  Each class is tested on its own: its R_int sums
+    over its own compared voxels, so with partial coverage a subgroup of a
+    class at the floor can read above it (it is then not judged)."""
+    exact = [c for c in cands if _holds(c.all)]
+    if not exact:
+        return None
+    tops = [c for c in exact if all(e is c or e.label in c.subgroups for e in exact)]
+    if len(tops) == 1:
+        return tops[0]
+    return max(exact, key=lambda c: (c.order, -(c.all.r_int if c.all and c.all.r_int else 0.0)))
+
+
+def _exact_outcome(cmp: LaueComparison, top: Candidate, lowest: Candidate | None,
+                   voxels: int) -> None:
+    """The outcome where a class holds exactly (:func:`_exact_class`).
+
+    Its equivalents agree to the storage's rounding, beyond any counting
+    noise: the data were symmetrised over it already or are noise-free.  The
+    rule weighs disagreements against counting noise, and rounding is none
+    (THY-86: mmm's rounding residue, 1.9× −1's, rose at z = 500 and 2/m (c)
+    was suggested), so it is not applied.  The suggestion is *top*, every
+    class that holds exactly is marked so, the others are not judged; no
+    reading tells the classes apart by the |Q|-shell test, and the common
+    subset makes no suggestion."""
+    exact = {c.label for c in cmp.candidates if _holds(c.all)}
+    for reading in (*READINGS, *COMMON):
+        for c in cmp.candidates:
+            v = (Verdict(True, False, None, None, exact=True) if c.label in exact
+                 else Verdict(False, False, None, None, judged=False))
+            setattr(c, f"verdict_{reading}", v)
+    x = top.label
+    r_int = top.all.r_int if top.all is not None else None
+    for reading in READINGS:
+        cmp.readings[reading] = {"tells_apart": False, "isotropic_rise": None,
+                                 "cannot_judge": "exact", "suggests": x}
+        cmp.suggested_by[reading] = x
+    cmp.suggestion = x
+    rho = top.all.ratio if top.all is not None else None
+    cmp.reason = (f"{x} holds exactly: over the measured voxels R_int {_sci(r_int or 0.0)} ≤ "
+                  f"{_sci(EXACT)} and x_noise {_x_noise(rho or 0.0)} ≤ {EXACT_RHO:g}, below any "
+                  f"counting noise, so the data are already symmetrised over {x} or noise-free.")
+    flag = (f"{x}'s equivalents agree beyond any counting noise: if the data were averaged over "
+            f"{x}, R_int cannot show the sample's own class. Classes above {x} are not judged.")
+    cmp.exact = {"class": x, "tau": EXACT, "tau_rho": EXACT_RHO, "orbits_min": EXACT_ORBITS,
+                 "r_int": r_int, "flag": flag}
+    share = voxels / cmp.measured if cmp.measured else None
+    cmp.common = {"lowest": None if lowest is None else lowest.label, "voxels": voxels,
+                  "share": share, "suggestion": None, "main": None, "flag": None}
 
 
 def _common_flag(cmp: LaueComparison, lowest: Candidate | None, voxels: int) -> None:
@@ -1608,7 +1751,11 @@ def compare_laue_classes(
         cmp.notes.append(
             "σ was estimated (√|I|): the noise floor and χ² are only as right as that estimate, "
             "and the ratios compare classes by their orbits' sizes rather than by counting noise.")
-    _suggest(cmp)
-    _common_flag(cmp, lowest, n_common)
+    top = _exact_class(candidates)
+    if top is not None:
+        _exact_outcome(cmp, top, lowest, n_common)
+    else:
+        _suggest(cmp)
+        _common_flag(cmp, lowest, n_common)
     emit(1.0, "done")
     return cmp
