@@ -29,7 +29,9 @@ release folds them in here; no release is cut yet.
   released `0.4.0` ([dev-version](changes/unreleased/dev-version.md)).
 - **Figure production**, a tab that makes one slice of a volume into a figure
   for a paper, as SVG or PNG
-  ([figure-production](changes/unreleased/figure-production.md)).
+  ([figure-production](changes/unreleased/figure-production.md)); bold and
+  italic for each kind of its lettering
+  ([figure-lettering-style](changes/unreleased/figure-lettering-style.md)).
 - Q–R page: **Use in pipeline** for the |Q| band
   ([qr-band-use-in-pipeline](changes/unreleased/qr-band-use-in-pipeline.md)).
 - Fix: the Q–R page opens at the |Q| band the run's ΔPDF was made with, so its

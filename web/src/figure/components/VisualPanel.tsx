@@ -7,11 +7,36 @@ import { AUTO_TITLES } from "../../components/viewerText";
 import { useFigureStore } from "../../state/figureStore";
 import { fontInstalled, FONT_GROUPS, FONTS } from "../fonts";
 import { AXIS_NAME } from "../geometry";
-import { colormapOf, LIMITS, type BarPlace, type FigureStyle, type GridKind, type LineKind, type TickKind } from "../style";
+import { colormapOf, LIMITS, type BarPlace, type Lettering, type FigureStyle, type GridKind, type LineKind, type TickKind } from "../style";
 import type { FigureModel } from "../useFigure";
 import { Check, Choice, ColourRow, NumField, OptionalNum, Row, Section, SliderRow, WordsField } from "./controls";
 
 const NO_DATA = "#d9d9d9";
+
+/** The kinds of lettering, each with its size (the panel letter takes the title's) and its bold and italic. */
+const LETTERING: readonly { kind: Lettering; label: string; size: "ptNames" | "ptTicks" | "ptBar" | "ptTitle" | null }[] = [
+  { kind: "Names", label: "axis names", size: "ptNames" },
+  { kind: "Ticks", label: "tick numbers", size: "ptTicks" },
+  { kind: "Bar", label: "colour bar", size: "ptBar" },
+  { kind: "Title", label: "title", size: "ptTitle" },
+  { kind: "Letter", label: "panel letter", size: null },
+];
+
+/** A B or an I that is on or off, as in a word processor. */
+function FaceToggle({ face, label, on, onChange }: { face: "bold" | "italic"; label: string; on: boolean; onChange: (on: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      className={`fig-face fig-face--${face}${on ? " on" : ""}`}
+      aria-pressed={on}
+      aria-label={`${face === "bold" ? "Bold" : "Italic"} ${label}`}
+      title={`${face === "bold" ? "Bold" : "Italic"} ${label}`}
+      onClick={() => onChange(!on)}
+    >
+      {face === "bold" ? "B" : "I"}
+    </button>
+  );
+}
 
 export function VisualPanel({ fig }: { fig: FigureModel }) {
   const st = useFigureStore();
@@ -186,7 +211,7 @@ export function VisualPanel({ fig }: { fig: FigureModel }) {
         )}
       </Section>
 
-      <Section title="Lettering" hint="A text size in pt is exact in the saved figure: 7 pt is 7 pt on paper. The font must be one of this computer: the PNG is drawn from the SVG alone, which cannot use a font loaded by the page. Text stays live text in the SVG. In a name, *H* is italic, x_{H} a subscript and Å^{-1} a superscript.">
+      <Section title="Lettering" hint="A text size in pt is exact in the saved figure: 7 pt is 7 pt on paper. B and I set each kind of lettering bold or italic, whatever the weight above. The font must be one of this computer: the PNG is drawn from the SVG alone, which cannot use a font loaded by the page. Text stays live text in the SVG. In a name, *H* is italic, x_{H} a subscript and Å^{-1} a superscript.">
         <Row label="font">
           <select className="fig-grow" aria-label="Font" value={customFont ? "other" : style.fontFamily} onChange={(e) => set({ fontFamily: e.target.value === "other" ? "Custom font" : e.target.value })}>
             {FONT_GROUPS.map((g) => (
@@ -209,20 +234,30 @@ export function VisualPanel({ fig }: { fig: FigureModel }) {
         {!fontInstalled(style.fontFamily) && (
           <p className="fig-sub">“{style.fontFamily}” is not installed on this computer, so another font is shown here and in the PNG. The SVG keeps the name.</p>
         )}
-        <Row label="weight">
+        <Row label="weight" title="Of all the lettering; B makes one kind bold">
           <select aria-label="Weight" value={style.fontWeight} onChange={(e) => set({ fontWeight: Number(e.target.value) as FigureStyle["fontWeight"] })}>
             <option value={400}>regular</option>
             <option value={500}>medium</option>
             <option value={700}>bold</option>
           </select>
         </Row>
-        <p className="fig-sub fig-group">Text size in pt</p>
-        <div className="fig-four">
-          {([["ptNames", "names"], ["ptTicks", "ticks"], ["ptBar", "bar"], ["ptTitle", "title"]] as const).map(([key, label]) => (
-            <label key={key}>
-              <span className="fig-sub">{label}</span>
-              <NumField label={`Size of the ${label} (pt)`} value={style[key]} min={1} max={400} step={0.5} onChange={(v) => set({ [key]: v })} />
-            </label>
+        <div className="fig-lettering" role="group" aria-label="Size, bold and italic of each kind of lettering">
+          <span className="fig-sub">lettering</span>
+          <span className="fig-sub">size, pt</span>
+          <span className="fig-sub" aria-hidden="true" />
+          {LETTERING.map(({ kind, label, size }) => (
+            <div key={kind} className="fig-lettering-row">
+              <span>{label}</span>
+              {size ? (
+                <NumField label={`Size of the ${label} (pt)`} value={style[size]} min={1} max={400} step={0.5} onChange={(v) => set({ [size]: v })} />
+              ) : (
+                <span className="fig-sub">as the title</span>
+              )}
+              <span className="fig-faces">
+                <FaceToggle face="bold" label={label} on={style[`bold${kind}`]} onChange={(b) => set({ [`bold${kind}`]: b })} />
+                <FaceToggle face="italic" label={label} on={style[`italic${kind}`]} onChange={(b) => set({ [`italic${kind}`]: b })} />
+              </span>
+            </div>
           ))}
         </div>
       </Section>

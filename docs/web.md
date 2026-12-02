@@ -297,7 +297,9 @@ the controls go under the figure.
   viewer pages' Auto, scales and Brightness; the colour bar; the **grid**
   (integer h, k, l or the unit cell's edges, or through the ticks; its step,
   line, width, colour and opacity); the frame, the ticks (in or out, on which
-  sides) and the axes' names; the **lettering** (font, weight, sizes in pt). In
+  sides) and the axes' names; the **lettering** (font, weight, and for each kind of
+  lettering, axis names, tick numbers, colour bar, title and panel letter, its
+  size in pt and *B* and *I* for bold and italic; the letter is bold at first). In
   a name `*H*` is italic, `x_{H}` a subscript, `Å^{-1}` a superscript.
 - **Layout:** saved settings (by name in this browser, or as a file; one can be
   the look the page opens with), the canvas (a journal's template, or a size in

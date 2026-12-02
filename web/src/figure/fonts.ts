@@ -67,8 +67,8 @@ export function capHeight(family: string): number {
 export function measureIn(family: string, weight: number): Measure {
   const ctx = context();
   if (!ctx) return roughMeasure;
-  return (text, pt) => {
-    ctx.font = `${weight} 100px '${fontName(family)}', sans-serif`;
+  return (text, pt, bold = false) => {
+    ctx.font = `${bold ? 700 : weight} 100px '${fontName(family)}', sans-serif`;
     return (ctx.measureText(text).width * pt) / 100;
   };
 }

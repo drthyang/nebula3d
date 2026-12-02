@@ -9545,6 +9545,58 @@ p.fig-group {
 .fig-page .fig-four input.fig-num {
   width: 100%;
 }
+/* the lettering: one row per kind, its size, then B and I */
+.fig-lettering {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 8px 0 4px;
+}
+.fig-lettering-row {
+  display: contents;
+}
+.fig-lettering-row > span:first-child {
+  color: var(--text-2);
+}
+.fig-faces {
+  display: inline-flex;
+  gap: 4px;
+}
+.fig-face {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text-2);
+  background: none;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.fig-face--bold {
+  font-weight: 800;
+}
+.fig-face--italic {
+  font-family: Georgia, "Times New Roman", serif;
+  font-style: italic;
+}
+.fig-face:hover {
+  color: var(--text);
+  border-color: var(--text-3);
+}
+.fig-face.on {
+  color: #fff;
+  background: var(--accent);
+  border-color: var(--accent);
+}
+@media (pointer: coarse) {
+  .fig-face {
+    width: 44px;
+    height: 44px;
+  }
+}
 .fig-table {
   width: 100%;
   border-collapse: collapse;

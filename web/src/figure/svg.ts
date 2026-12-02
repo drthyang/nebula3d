@@ -106,7 +106,8 @@ export function renderSvg({ layout, style, lut, gridColour, overSlice, image, de
     for (const t of layout.texts) {
       const turn = t.rotate !== 0 ? ` transform="rotate(${n(t.rotate)} ${n(t.x)} ${n(t.y)})"` : "";
       const weight = t.weight ? ` font-weight="${t.weight}"` : "";
-      out.push(`<text x="${n(t.x)}" y="${n(t.y)}" font-size="${n(t.pt)}" text-anchor="${t.anchor}"${weight}${turn}>${runsToSvg(parseMarkup(t.text), t.pt)}</text>`);
+      const italic = t.italic ? ' font-style="italic"' : "";
+      out.push(`<text x="${n(t.x)}" y="${n(t.y)}" font-size="${n(t.pt)}" text-anchor="${t.anchor}"${weight}${italic}${turn}>${runsToSvg(parseMarkup(t.text), t.pt)}</text>`);
     }
     out.push("</g>");
   }

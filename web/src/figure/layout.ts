@@ -10,7 +10,7 @@ import {
   axisDirections, boundsOf, coveredRange, frameCorners, xRangeOn, xTicksOn, yTicksOn,
   type Box, type Point, type Region,
 } from "./geometry";
-import { PT_PER, PT_PER_MM, PT_PER_PX, shapeRatio, type FigureStyle } from "./style";
+import { letteringOf, PT_PER, PT_PER_MM, PT_PER_PX, shapeRatio, type FigureStyle, type Lettering } from "./style";
 import { lineWidth, tickText, type Measure } from "./text";
 import { axisStep, barScale, minorStep, multiples, type BarTick } from "./ticks";
 
@@ -59,7 +59,8 @@ export interface Placed {
   pt: number;
   anchor: "start" | "middle" | "end";
   rotate: number; // degrees, about (x, y)
-  weight?: number;
+  weight?: number; // the figure's own when absent
+  italic?: boolean;
 }
 
 export type Line = [number, number, number, number];
@@ -107,7 +108,7 @@ function barOf(input: LayoutInput, length: number, vertical: boolean) {
   const spec = style.barTicks ? barScale(toT, levels, scale, length, vertical ? style.ptBar * 1.6 : widest) : { ticks: [], exponent: 0 };
   // The power of ten is part of the numbers: it stays where the name is left out.
   const name = [style.barName ? words.bar : "", spec.exponent !== 0 ? `(×10^{${spec.exponent}})` : ""].filter(Boolean).join(" ");
-  const numbers = Math.max(0, ...spec.ticks.map((t) => lineWidth(t.label, style.ptBar, measure)));
+  const numbers = Math.max(0, ...spec.ticks.map((t) => lineWidth(t.label, style.ptBar, measure, style.boldBar)));
   return { ...spec, name, numbers };
 }
 
@@ -147,7 +148,7 @@ export function layoutFigure(input: LayoutInput): FigureLayout {
     const sample = style.ptTicks * 2.4;
     xStep = steps.x ?? axisStep(bx1 - bx0, (display[1][0] - display[0][0]) * scale, sample * 1.5);
     yStep = steps.y ?? axisStep(region.y1 - region.y0, bh * scale, sample);
-    const widest = (vals: number[], step: number) => Math.max(0, ...vals.map((v) => measure(tickText(v, step), style.ptTicks)));
+    const widest = (vals: number[], step: number) => Math.max(0, ...vals.map((v) => measure(tickText(v, step), style.ptTicks, style.boldTicks)));
     xNums = numbers ? widest(multiples(bx0, bx1, xStep), xStep) : 0;
     yNums = numbers ? widest(multiples(region.y0, region.y1, yStep), yStep) : 0;
     const side = (vertical ? bh : bw) * scale * style.barLength;
@@ -216,22 +217,22 @@ export function layoutFigure(input: LayoutInput): FigureLayout {
     }
   }
 
-  const texts: Placed[] = [];
+  const texts: (Placed & { kind: Lettering })[] = [];
   const [bl, br, , tl] = corners;
   const panel = boundsOf(corners);
   // Numbers.
   if (numbers) {
     for (const t of xTicks) {
-      if (t.major) texts.push({ text: t.label, x: t.at[0] + outX[0] * out, y: bl[1] + outX[1] * out + GAP + style.ptTicks * 0.75, pt: style.ptTicks, anchor: "middle", rotate: 0 });
+      if (t.major) texts.push({ text: t.label, x: t.at[0] + outX[0] * out, y: bl[1] + outX[1] * out + GAP + style.ptTicks * 0.75, pt: style.ptTicks, anchor: "middle", rotate: 0, kind: "Ticks" });
     }
     for (const t of yTicks) {
-      if (t.major) texts.push({ text: t.label, x: t.at[0] - out - GAP, y: t.at[1] + middle(style.ptTicks), pt: style.ptTicks, anchor: "end", rotate: 0 });
+      if (t.major) texts.push({ text: t.label, x: t.at[0] - out - GAP, y: t.at[1] + middle(style.ptTicks), pt: style.ptTicks, anchor: "end", rotate: 0, kind: "Ticks" });
     }
   }
   // Names of the axes: under the bottom edge's middle, and along the left one.
   const under = bl[1] + out + (numbers ? GAP + style.ptTicks : 0);
   if (style.axisNames && words.x) {
-    texts.push({ text: words.x, x: (bl[0] + br[0]) / 2 + outX[0] * out, y: under + GAP + style.ptNames * 0.9, pt: style.ptNames, anchor: "middle", rotate: 0 });
+    texts.push({ text: words.x, x: (bl[0] + br[0]) / 2 + outX[0] * out, y: under + GAP + style.ptNames * 0.9, pt: style.ptNames, anchor: "middle", rotate: 0, kind: "Names" });
   }
   if (style.axisNames && words.y) {
     const lean = Math.atan2(bl[1] - tl[1], tl[0] - bl[0]); // the left edge's direction, from +x
@@ -244,13 +245,13 @@ export function layoutFigure(input: LayoutInput): FigureLayout {
     const mx = (bl[0] + tl[0]) / 2 - away, my = (bl[1] + tl[1]) / 2;
     // the baseline stands off the line's middle, across the text
     const a = (turn * Math.PI) / 180;
-    texts.push({ text: words.y, x: mx - Math.sin(a) * middle(style.ptNames), y: my + Math.cos(a) * middle(style.ptNames), pt: style.ptNames, anchor: "middle", rotate: turn });
+    texts.push({ text: words.y, x: mx - Math.sin(a) * middle(style.ptNames), y: my + Math.cos(a) * middle(style.ptNames), pt: style.ptNames, anchor: "middle", rotate: turn, kind: "Names" });
   }
   // Title over the panel, its letter at the left.
   const outTop = style.tickTop ? out : 0, outRight = style.tickRight ? out : 0;
   const headY = panel.y0 - outTop - GAP - style.ptTitle * 0.25;
-  if (words.title) texts.push({ text: words.title, x: (panel.x0 + panel.x1) / 2, y: headY, pt: style.ptTitle, anchor: "middle", rotate: 0 });
-  if (words.panel) texts.push({ text: words.panel, x: PAD, y: headY, pt: style.ptTitle, anchor: "start", rotate: 0, weight: 700 });
+  if (words.title) texts.push({ text: words.title, x: (panel.x0 + panel.x1) / 2, y: headY, pt: style.ptTitle, anchor: "middle", rotate: 0, kind: "Title" });
+  if (words.panel) texts.push({ text: words.panel, x: PAD, y: headY, pt: style.ptTitle, anchor: "start", rotate: 0, kind: "Letter" });
 
   // The colour bar.
   let barOut: FigureLayout["bar"] = null;
@@ -261,23 +262,26 @@ export function layoutFigure(input: LayoutInput): FigureLayout {
       const x = panel.x1 + outRight + GAP * 3, y = panel.y0 + (panelH - len) / 2;
       const ticks = bar.ticks.map((t) => ({ ...t, at: [x + style.barWidth, y + len * (1 - t.t)] as Point }));
       barOut = { x, y, w: style.barWidth, h: len, vertical, ticks };
-      for (const t of ticks) texts.push({ text: t.label, x: t.at[0] + GAP, y: t.at[1] + middle(style.ptBar), pt: style.ptBar, anchor: "start", rotate: 0 });
+      for (const t of ticks) texts.push({ text: t.label, x: t.at[0] + GAP, y: t.at[1] + middle(style.ptBar), pt: style.ptBar, anchor: "start", rotate: 0, kind: "Bar" });
       if (bar.name) {
         const nx = x + style.barWidth + (ticks.length ? GAP + bar.numbers : 0) + GAP + style.ptBar * 0.95;
-        texts.push({ text: bar.name, x: nx, y: y + len / 2, pt: style.ptBar, anchor: "middle", rotate: -90 });
+        texts.push({ text: bar.name, x: nx, y: y + len / 2, pt: style.ptBar, anchor: "middle", rotate: -90, kind: "Bar" });
       }
     } else {
       const x = panel.x0 + (panelW - len) / 2;
       const y = under + (style.axisNames && words.x ? GAP + style.ptNames * 1.25 : 0) + GAP * 3;
       const ticks = bar.ticks.map((t) => ({ ...t, at: [x + len * t.t, y + style.barWidth] as Point }));
       barOut = { x, y, w: len, h: style.barWidth, vertical, ticks };
-      for (const t of ticks) texts.push({ text: t.label, x: t.at[0], y: t.at[1] + GAP + style.ptBar * 0.75, pt: style.ptBar, anchor: "middle", rotate: 0 });
+      for (const t of ticks) texts.push({ text: t.label, x: t.at[0], y: t.at[1] + GAP + style.ptBar * 0.75, pt: style.ptBar, anchor: "middle", rotate: 0, kind: "Bar" });
       if (bar.name) {
         const ny = y + style.barWidth + (ticks.length ? GAP + style.ptBar : 0) + GAP + style.ptBar * 0.9;
-        texts.push({ text: bar.name, x: x + len / 2, y: ny, pt: style.ptBar, anchor: "middle", rotate: 0 });
+        texts.push({ text: bar.name, x: x + len / 2, y: ny, pt: style.ptBar, anchor: "middle", rotate: 0, kind: "Bar" });
       }
     }
   }
+
+  // Each line of lettering in the look of its kind.
+  for (const t of texts) Object.assign(t, letteringOf(style, t.kind));
 
   return {
     width, height, scale, origin, corners, xTicks, yTicks, topTicks, rightTicks, outX, outY, grid, texts, bar: barOut,

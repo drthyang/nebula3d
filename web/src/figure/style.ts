@@ -57,6 +57,17 @@ export interface FigureStyle {
   ptTicks: number;
   ptBar: number;
   ptTitle: number;
+  // Bold and italic, for each kind of lettering (bold: 700, whatever the weight above).
+  boldNames: boolean;
+  italicNames: boolean;
+  boldTicks: boolean;
+  italicTicks: boolean;
+  boldBar: boolean;
+  italicBar: boolean;
+  boldTitle: boolean;
+  italicTitle: boolean;
+  boldLetter: boolean;
+  italicLetter: boolean;
   cutTitle: boolean; // the cut over the panel when no title is typed
   // Canvas
   canvas: "paper" | "frame";
@@ -112,6 +123,16 @@ export const DEFAULT_STYLE: FigureStyle = {
   ptTicks: 9,
   ptBar: 9,
   ptTitle: 10,
+  boldNames: false,
+  italicNames: false,
+  boldTicks: false,
+  italicTicks: false,
+  boldBar: false,
+  italicBar: false,
+  boldTitle: false,
+  italicTitle: false,
+  boldLetter: true, // as panel letters are set
+  italicLetter: false,
   cutTitle: true,
   canvas: "paper",
   unit: "cm",
@@ -185,6 +206,15 @@ export function canvasOk(style: FigureStyle): boolean {
   return style.shape === "fit" || (within(style.height) && style.height / style.width >= 0.2 && style.height / style.width <= 5);
 }
 
+/** The kinds of lettering, each with its size, bold and italic. */
+export type Lettering = "Names" | "Ticks" | "Bar" | "Title" | "Letter";
+
+/** How one kind of lettering is set: its weight when bold (the figure's own otherwise), and whether italic. */
+export function letteringOf(style: FigureStyle, kind: Lettering): { weight?: number; italic?: boolean } {
+  const bold = style[`bold${kind}`], italic = style[`italic${kind}`];
+  return { ...(bold ? { weight: 700 } : {}), ...(italic ? { italic: true } : {}) };
+}
+
 export const colormapOf = (style: FigureStyle, kind: VolumeKind): string => (kind === "hkl" ? style.mapHkl : style.mapDpdf);
 
 /* ------------------------------------------------- which values each accepts */
@@ -248,6 +278,16 @@ const VALID: { [K in keyof FigureStyle]: (v: unknown) => boolean } = {
   ptTicks: pt,
   ptBar: pt,
   ptTitle: pt,
+  boldNames: isBool,
+  italicNames: isBool,
+  boldTicks: isBool,
+  italicTicks: isBool,
+  boldBar: isBool,
+  italicBar: isBool,
+  boldTitle: isBool,
+  italicTitle: isBool,
+  boldLetter: isBool,
+  italicLetter: isBool,
   cutTitle: isBool,
   canvas: oneOf("paper", "frame"),
   unit: oneOf("cm", "in"),

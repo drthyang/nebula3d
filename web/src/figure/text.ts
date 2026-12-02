@@ -75,15 +75,16 @@ export function runsToSvg(runs: readonly Run[], pt: number): string {
     .join("");
 }
 
-/** The width of `text` at `pt` in the figure's font. */
-export type Measure = (text: string, pt: number) => number;
+/** The width of `text` at `pt` in the figure's font, bold or at the figure's weight. */
+export type Measure = (text: string, pt: number, bold?: boolean) => number;
 
-/** A width without a font to measure: wide enough for a sans serif's digits and lower case. */
-export const roughMeasure: Measure = (text, pt) => [...text].reduce((w, c) => w + (/[il.,:;|' ]/.test(c) ? 0.3 : /[mwMW]/.test(c) ? 0.88 : 0.58), 0) * pt;
+/** A width without a font to measure: wide enough for a sans serif's digits and lower case; bold a little wider. */
+export const roughMeasure: Measure = (text, pt, bold = false) =>
+  [...text].reduce((w, c) => w + (/[il.,:;|' ]/.test(c) ? 0.3 : /[mwMW]/.test(c) ? 0.88 : 0.58), 0) * pt * (bold ? 1.08 : 1);
 
 /** The width of a marked-up line. */
-export function lineWidth(source: string, pt: number, measure: Measure): number {
-  return parseMarkup(source).reduce((w, r) => w + measure(r.text, r.shift === 0 ? pt : pt * SCRIPT), 0);
+export function lineWidth(source: string, pt: number, measure: Measure, bold = false): number {
+  return parseMarkup(source).reduce((w, r) => w + measure(r.text, r.shift === 0 ? pt : pt * SCRIPT, bold), 0);
 }
 
 /** A tick's number, to the decimals its step needs, with a true minus sign. */
