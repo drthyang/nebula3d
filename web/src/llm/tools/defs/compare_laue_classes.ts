@@ -11,24 +11,17 @@
 // in the reduction-qc skill, read on demand.
 
 import { compareLaueClasses } from "../../../api/client";
-import type { LaueCandidate, LaueComparison, LaueReading, LaueVerdict } from "../../../api/types";
+import type { LaueCandidate, LaueComparison, LaueReading } from "../../../api/types";
 import { labelOf, laueCompareParams } from "../../../state/laueCompare";
 import { formToParams, usePipelineStore } from "../../../state/pipelineStore";
 import { hklVolumeId, stageVolumeId } from "../../context/loadContext";
 import { evidence, remedy } from "../../inference";
 import { described, description } from "../shared/describe";
+import { verdictWords } from "../shared/laueVerdict";
 import type { ChatTool } from "../types";
 
 const r3 = (x: number | null | undefined): number | null => (x == null || !Number.isFinite(x) ? null : Number(x.toFixed(3)));
 const r2 = (x: number | null | undefined): number | null => (x == null || !Number.isFinite(x) ? null : Number(x.toFixed(2)));
-
-/** One reading's verdict, in words. */
-function verdictWords(v: LaueVerdict | null): string {
-  if (v?.exact) return "holds exactly";
-  if (!v || !v.judged) return "not judged";
-  if (v.rises) return `rose ${r2(v.rise)}× against ${v.against}`;
-  return v.supported ? "supported" : "a subgroup rose";
-}
 
 /** A class's verdict across both readings, short: the same word once, else each reading's. */
 function classVerdict(c: LaueCandidate): string {

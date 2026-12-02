@@ -159,3 +159,27 @@ describe("the raw edge trim on the form", () => {
     expect(edgeTrimLayers({ edgeTrim: "x" })).toBe(1);
   });
 });
+
+// THY-86: a class rising against a class whose equivalents agree to the last
+// bit has no finite rise; a class that holds exactly is suggested without the
+// rule, and the common subset is not read.
+describe("an unbounded rise and the exact outcome", () => {
+  const unbounded = (): LaueComparison => {
+    const cmp = structuredClone(HEX);
+    const six = cmp.candidates.find((c) => c.laue === "6/mmm")!;
+    six.verdict.diffuse = { supported: false, rises: true, against: "-1", rise: null, se: null, judged: true };
+    return cmp;
+  };
+
+  it("writes an unbounded rise as ∞ in the cell and its title", () => {
+    const row = laueRows(unbounded(), "").find((r) => r.laue === "6/mmm")!;
+    expect(row.diffuse.lead).toBe("rose ∞×");
+    expect(row.diffuse.title).toContain("rose ∞× against -1's");
+  });
+
+  it("hides the common subset's line when a class holds exactly", () => {
+    const exact = { ...structuredClone(REGION), exact: { class: "6/m", tau: 1e-6, r_int: 0, flag: "x" } };
+    expect(commonLine(exact)).toBeNull();
+    expect(commonLine(REGION)).not.toBeNull();
+  });
+});

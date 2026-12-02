@@ -137,12 +137,13 @@ function cell(r: LaueReading | null, v: LaueVerdict | null, flagged: boolean, ex
   }
   if (!v || !v.judged || r.ratio == null) return view(formatRint(r.r_int), "", "", "unjudged", numbers);
   if (v.rises) {
+    const rise = v.rise == null ? "∞" : times(v.rise);
     return view(
       formatRint(r.r_int),
-      `rose ${times(v.rise)}×`,
+      `rose ${rise}×`,
       ` vs ${v.against}`,
       flagged ? "flag" : "rose",
-      `${numbers}. Its ratio to the noise floor rose ${times(v.rise)}× against ${v.against}'s: more than the rule allows.`,
+      `${numbers}. Its ratio to the noise floor rose ${rise}× against ${v.against}'s: more than the rule allows.`,
     );
   }
   if (!v.supported) {
@@ -209,7 +210,7 @@ export function laueRows(cmp: LaueComparison, currentSpec: string): LaueRow[] {
 function commonCell(r: LaueReading | null | undefined, v: LaueVerdict | null | undefined): CommonRow["all"] {
   if (!r || r.ratio == null || !v || !v.judged) return { value: "–", state: "unjudged", title: "Not judged on the common subset" };
   const numbers = `${times(r.ratio)}× the noise floor (± ${times(r.ratio_se)}) on ${count(r.orbits)} orbits`;
-  if (v.rises) return { value: `${times(r.ratio)}×`, state: "rose", title: `${numbers}; rose ${times(v.rise)}× against ${v.against}` };
+  if (v.rises) return { value: `${times(r.ratio)}×`, state: "rose", title: `${numbers}; rose ${v.rise == null ? "∞" : times(v.rise)}× against ${v.against}` };
   if (!v.supported) return { value: `${times(r.ratio)}×`, state: "below", title: `${numbers}; a subgroup rose` };
   return { value: `${times(r.ratio)}×`, state: "ok", title: numbers };
 }
@@ -228,7 +229,8 @@ export function commonRows(cmp: LaueComparison): CommonRow[] {
 /** The common subset in one plain line: whose voxels, how many, and what the rule suggests there. */
 export function commonLine(cmp: LaueComparison): string | null {
   const c = cmp.common;
-  if (!c || !c.lowest) return null;
+  // A class that holds exactly is suggested without the rule: the common subset is not read.
+  if (!c || !c.lowest || cmp.exact?.class) return null;
   const share = c.share == null ? "" : ` (${Math.round(100 * c.share)}% of the measured)`;
   if (c.share != null && c.share >= 0.9995) return `Common subset: ${c.lowest} judges every measured voxel, so it reads the same as the table.`;
   const verdict = c.suggestion ? `suggests ${c.suggestion}` : "no suggestion";

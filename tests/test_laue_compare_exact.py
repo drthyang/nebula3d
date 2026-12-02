@@ -33,6 +33,8 @@ from nebula3d import webbridge
 from nebula3d.analysis import laue_compare as lc
 from nebula3d.analysis.laue_compare import (
     EXACT,
+    EXACT_ORBITS,
+    EXACT_RHO,
     Candidate,
     Reading,
     compare_laue_classes,
@@ -253,23 +255,50 @@ def test_floor_margin_noise_a_few_times_the_floor_is_not_exact():
     assert cmp.suggestion is None and cmp.reason.startswith("No meaningful preference")
 
 
-@pytest.mark.parametrize("dtype", [np.float64, np.float32])
-def test_a_pair_straddling_the_floor(dtype):
-    # The mmm model with relative noise s: R_int is 0.56 s (-1) to 0.72 s (mmm).
-    # At s = 1.2e-6 every class is at the floor: mmm holds exactly. At
-    # s = 1.9e-6 none is: the rule reads the noise (x_noise 0.99) and finds mmm.
+def _mmm_with_noise(s: float, sigma_share: float, dtype) -> HKLVolume:
+    """The mmm model with relative noise *s*, σ given as *sigma_share* of the
+    intensity: R_int is about 0.56 s (-1) to 0.72 s (mmm), ρ about s / share."""
     lam, _, ranges, ub, _ = _model("mmm", "ortho")
+    data = lam * (1 + s * np.random.default_rng(7).standard_normal(lam.shape))
+    return HKLVolume.from_arrays(data.astype(dtype), *ranges,
+                                 sigma=(sigma_share * lam).astype(dtype), ub_matrix=ub)
 
-    def at(s: float):
-        data = lam * (1 + s * np.random.default_rng(7).standard_normal(lam.shape))
-        vol = HKLVolume.from_arrays(data.astype(dtype), *ranges, sigma=(s * lam).astype(dtype),
-                                    ub_matrix=ub)
-        return compare_laue_classes(vol)
 
-    below, above = at(1.2e-6), at(1.9e-6)
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+@pytest.mark.parametrize("s", [1.2e-6, 1.5e-6, 1.9e-6])
+def test_counting_noise_of_a_millionth_is_noise_for_the_rule(s, dtype):
+    # Noise of 1-2 ppm with σ to match: R_int straddles 1e-6 (at 1.5e-6 the
+    # small orbits fall below it, mmm's not: by R_int alone 2/m (b) held
+    # exactly), but ρ is 0.99: counting noise, not agreement beyond it. The
+    # rule reads it and finds mmm.
+    cmp = compare_laue_classes(_mmm_with_noise(s, s, dtype))
+    assert min(c.all.ratio for c in cmp.candidates) > EXACT_RHO
+    assert cmp.exact["class"] is None and cmp.suggestion == "mmm"
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+def test_a_pair_straddling_the_r_int_floor(dtype):
+    # σ a thousand times the noise (ρ about 1e-3): at s = 1.2e-6 every class is
+    # at R_int ≤ 1e-6 and mmm holds exactly; at 1.9e-6 none is, and the rule
+    # finds mmm.
+    below = compare_laue_classes(_mmm_with_noise(1.2e-6, 1.2e-3, dtype))
+    above = compare_laue_classes(_mmm_with_noise(1.9e-6, 1.9e-3, dtype))
     assert max(c.all.r_int for c in below.candidates) <= EXACT
     _holds_exactly(below, "mmm")
     assert min(c.all.r_int for c in above.candidates) > EXACT
+    assert above.exact["class"] is None and above.suggestion == "mmm"
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+def test_a_pair_straddling_the_rho_floor(dtype):
+    # R_int below 1e-6 in both (noise 1e-6): with σ 200 ppm ρ is 5e-3 and mmm
+    # holds exactly; with σ 50 ppm ρ is 2e-2, above 1e-2, and the rule decides.
+    below = compare_laue_classes(_mmm_with_noise(1e-6, 2e-4, dtype))
+    above = compare_laue_classes(_mmm_with_noise(1e-6, 5e-5, dtype))
+    assert max(c.all.ratio for c in below.candidates) <= EXACT_RHO
+    _holds_exactly(below, "mmm")
+    assert max(c.all.r_int for c in above.candidates) <= EXACT
+    assert min(c.all.ratio for c in above.candidates) > EXACT_RHO
     assert above.exact["class"] is None and above.suggestion == "mmm"
 
 
@@ -380,9 +409,9 @@ def test_unmeasured_and_nan_voxels_leave_the_exact_class(variant):
 # ---------------------------------------------------------------------------
 # A reference at exactly 0
 # ---------------------------------------------------------------------------
-def _reading(ratio: float) -> Reading:
+def _reading(ratio: float, nonzero: int = 100) -> Reading:
     return Reading(r_int=ratio * 0.5, noise=0.5, ratio=ratio, ratio_se=0.01, orbits=100,
-                   voxels=200, pairs=100)
+                   voxels=200, pairs=100, nonzero=nonzero)
 
 
 def _candidate(label: str, ratio: float, subgroups: list[str]) -> Candidate:
@@ -400,10 +429,15 @@ def test_any_disagreement_rises_against_a_reference_at_zero():
     assert lc._rises(_reading(0.0), _reading(0.0), 0.1, 2.0) == (False, None, None)
     # ... but rounding residue at the floor is no disagreement, in any reading.
     residue = Reading(r_int=1e-17, noise=0.5, ratio=2e-17, ratio_se=0.0, orbits=100,
-                      voxels=200, pairs=100)
+                      voxels=200, pairs=100, nonzero=100)
     assert lc._rises(residue, _reading(0.0), 0.1, 2.0)[0] is False
     assert lc._rises(residue, Reading(r_int=1e-18, noise=0.5, ratio=2e-18, ratio_se=0.0,
-                                      orbits=100, voxels=200, pairs=100), 0.1, 2.0)[0] is False
+                                      orbits=100, voxels=200, pairs=100, nonzero=100),
+                     0.1, 2.0)[0] is False
+    # A reference at 0 on fewer than 32 orbits with intensity may agree by
+    # chance: nothing rises against it (the rule as before THY-86).
+    assert lc._rises(_reading(0.4), _reading(0.0, EXACT_ORBITS - 1), 0.1, 2.0)[0] is False
+    assert lc._rises(_reading(0.4), _reading(0.0, EXACT_ORBITS), 0.1, 2.0)[0] is True
     v = judge([_candidate("-1", 0.0, []), _candidate("2/m (c unique)", 0.4, ["-1"])], "all")
     assert v["-1"].supported
     assert v["2/m (c unique)"].rises and not v["2/m (c unique)"].supported
@@ -416,3 +450,103 @@ def test_shells_that_disagree_tell_the_classes_apart_from_a_class_at_zero():
     assert apart and rise is None and why is None
     still, _, _ = lc._tells_apart(cands, _reading(0.0), "all", 0.1, 2.0)
     assert not still
+    few = [_candidate("-1", 0.0, []), _candidate("2/m (c unique)", 0.4, ["-1"])]
+    few[0].all = _reading(0.0, EXACT_ORBITS - 1)
+    assert not lc._tells_apart(few, _reading(0.3), "all", 0.1, 2.0)[0]
+
+
+def test_an_unbounded_rise_reads_infinity_in_the_reason():
+    # mmm disagrees on the diffuse, where -1 and 2/m (c) agree to the last bit:
+    # its rise against -1's 0 is unbounded, written ∞ (not "–").
+    def cand(label, subgroups, all_ratio, dif_r_int, dif_ratio):
+        c = _candidate(label, all_ratio, subgroups)
+        c.diffuse = Reading(r_int=dif_r_int, noise=0.5, ratio=dif_ratio, ratio_se=0.01,
+                            orbits=100, voxels=200, pairs=100, nonzero=100)
+        return c
+
+    cands = [cand("-1", [], 1.0, 0.0, 0.0), cand("2/m (c unique)", ["-1"], 1.0, 0.0, 0.0),
+             cand("mmm", ["-1", "2/m (c unique)"], 1.02, 0.02, 0.4)]
+    shells = _reading(5.0)
+    cmp = lc.LaueComparison(candidates=cands, refused=[],
+                            isotropic={"all": shells, "diffuse": shells}, bragg={},
+                            measured=200, sigma_estimated=False)
+    lc._suggest(cmp)
+    assert cmp.suggestion == "2/m (c unique)"
+    mmm = cmp.candidate("mmm").verdict_diffuse
+    assert mmm.rises and mmm.rise is None
+    assert "; mmm rose ∞× against -1 on the diffuse." in cmp.reason
+
+
+# ---------------------------------------------------------------------------
+# What only looks exact: dilution, and chance agreement on few orbits
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("pedestal", [1e5, 1e6, 1e7])
+def test_a_pedestal_with_sigma_given_does_not_pass_for_agreement(pedestal):
+    # mmm data with counting noise on a tetragonal cell, plus a constant: R_int
+    # falls below 1e-6 (it is divided by Σ|I|), ρ stays at the noise (0.99).
+    lam, sigma, ranges, ub, _ = _model("mmm", "tetra")
+    data = lam + sigma * np.random.default_rng(1).standard_normal(lam.shape)
+    cmp = compare_laue_classes(HKLVolume.from_arrays(data + pedestal, *ranges, sigma=sigma,
+                                                     ub_matrix=ub))
+    assert max(c.all.r_int for c in cmp.candidates) <= EXACT
+    assert cmp.exact["class"] is None and cmp.suggestion == "mmm"
+
+
+@pytest.mark.parametrize("level", [1e8, 1e10])
+def test_saturated_peaks_with_sigma_given_do_not_pass_for_agreement(level):
+    # 2/m (c unique) data with noise, 216 voxels around (±1, ±1, ±1) clipped to
+    # one value: R_int over the measured voxels falls below 1e-6, ρ does not.
+    lam, sigma, ranges, ub, _ = _model("2/m (c unique)", "ortho")
+    data = lam + sigma * np.random.default_rng(4).standard_normal(lam.shape)
+    h, k, l_ = np.meshgrid(*[np.linspace(a, b, n) for (a, b), n in zip(ranges, lam.shape)],
+                           indexing="ij")
+    sat = ((np.abs(np.abs(h) - 1) < 0.15) & (np.abs(np.abs(k) - 1) < 0.15)
+           & (np.abs(np.abs(l_) - 1) < 0.15))
+    data[sat] = level
+    cmp = compare_laue_classes(HKLVolume.from_arrays(data, *ranges, sigma=sigma, ub_matrix=ub))
+    assert int(sat.sum()) == 216
+    assert cmp.candidate("mmm").all.r_int <= EXACT
+    assert cmp.exact["class"] is None and cmp.suggestion == "2/m (c unique)"
+
+
+def _pairs_only(values, n: int = 21) -> HKLVolume:
+    """Only the Friedel pairs of len(*values*) voxels measured, each pair at
+    its value, in distinct mmm orbits off the mirrors (so every class compares
+    one orbit per pair), counts: σ estimated."""
+    rng = np.random.default_rng(len(values))
+    c = n // 2
+    picks: set[tuple[int, int, int]] = set()
+    while len(picks) < len(values):
+        picks.add(tuple(int(x) for x in rng.integers(c + 1, n, size=3)))
+    data = np.zeros((n, n, n))
+    mask = np.zeros((n, n, n), dtype=bool)
+    for (i, j, l_), v in zip(sorted(picks), values):
+        for a, b, d in ((i, j, l_), (n - 1 - i, n - 1 - j, n - 1 - l_)):
+            data[a, b, d] = v
+            mask[a, b, d] = True
+    vol = HKLVolume.from_arrays(data, (-1.0, 1.0), (-1.0, 1.0), (-1.0, 1.0),
+                                ub_matrix=ub_from_lattice(4.5, 5.0, 5.6))
+    vol.mask[:] = mask
+    return vol
+
+
+def test_counts_that_agree_by_chance_on_few_orbits_fall_back_to_the_rule():
+    # Poisson counts of mean 0.3 on five measured Friedel pairs, as about one
+    # draw in fifty gives them: 1, 0, 0, 0, 1, each pair equal. Every R_int is
+    # 0, but on two orbits with counts that is chance: the rule decides, and
+    # it cannot.
+    cmp = compare_laue_classes(_pairs_only([1, 0, 0, 0, 1]))
+    assert all(c.all.r_int == 0.0 and c.all.nonzero == 2 for c in cmp.candidates)
+    assert cmp.exact["class"] is None
+    assert cmp.suggestion is None and cmp.reason.startswith("No meaningful preference")
+
+
+def test_thirty_two_orbits_with_intensity_hold_exactly_and_thirty_one_do_not():
+    values = np.arange(1, EXACT_ORBITS + 1, dtype=float)
+    held = compare_laue_classes(_pairs_only(values))
+    assert all(c.all.nonzero == EXACT_ORBITS for c in held.candidates)
+    _holds_exactly(held, "mmm")
+    short = compare_laue_classes(_pairs_only(values[:-1]))
+    assert all(c.all.nonzero == EXACT_ORBITS - 1 and c.all.r_int == 0.0
+               for c in short.candidates)
+    assert short.exact["class"] is None and short.suggestion is None
