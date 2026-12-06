@@ -17,8 +17,10 @@ import numpy as np
 import pytest
 
 from nebula3d.analysis.bragg_qa import refill_test
+from nebula3d.analysis.bragg_sense import sense_bragg
 from nebula3d.analysis.tail_sweep import NodeHole, sweep_tails, voxel_q
 from nebula3d.core import HKLVolume
+from nebula3d.pipeline import PunchParams
 from nebula3d.utils import reciprocal_axes_orthogonal, ub_from_lattice
 
 # a = b ≠ c, γ = 120°; and the same lengths with β = 120° (b unique).
@@ -69,6 +71,13 @@ def test_right_angled_cells_are_orthogonal_in_any_orientation(cell):
                          ids=["hexagonal", "monoclinic", "beta 90.001", "rhombohedral"])
 def test_oblique_cells_are_not_orthogonal(cell):
     assert not reciprocal_axes_orthogonal(ub_from_lattice(*cell))
+
+
+def test_one_section_of_a_monoclinic_cell_is_right_angled_and_one_is_not():
+    ub = ub_from_lattice(*MONOCLINIC)  # b unique: a* ⟂ b*, b* ⟂ c*, a* and c* at 60°
+    assert reciprocal_axes_orthogonal(ub, axes=(0, 1))
+    assert reciprocal_axes_orthogonal(ub, axes=(1, 2))
+    assert not reciprocal_axes_orthogonal(ub, axes=(0, 2))
 
 
 # ---------------------------------------------------------------------------
@@ -146,3 +155,84 @@ def test_sweep_level_follows_diffuse_at_one_distance_on_an_orthogonal_cell(cell)
     out = _shell_sweep(cell, (1, 1, 0), (0.0, 0.0, 1.0))
     assert out.nodes[0].hole > 100
     assert out.tail_voxels == (0, 0)
+
+
+# ---------------------------------------------------------------------------
+# Bragg sensing: a peak's tilt off the section's axes
+# ---------------------------------------------------------------------------
+# One section per cell whose two reciprocal axes are oblique, or right-angled:
+# (the cell, the thin axis, the section's name).
+_HK0 = ((5.2, 5.2, 4.5, 90.0, 90.0, 120.0), 2, "hk0")      # a* and b* at 60°
+_H0L = ((5.2, 4.5, 5.2, 90.0, 120.0, 90.0), 1, "h0l")      # a* and c* at 60°
+_HK0_RIGHT = ((4.5, 4.5, 4.5, 90.0, 90.0, 90.0), 2, "hk0")
+
+
+def _elongated_peaks(section: tuple, along: tuple[float, float]) -> HKLVolume:
+    """A volume thin along the section's third axis (±1.05 r.l.u.), with a peak
+    at every node of its planes 0 and ±1 past |Q| = 1 Å⁻¹: a Gaussian in Q,
+    3 voxels long along the in-plane direction *along* (its components on the
+    section's two reciprocal axes, r.l.u.) and 1 voxel across it."""
+    cell, thin_axis, _ = section
+    ub = ub_from_lattice(*cell)
+    ax, ay = (i for i in range(3) if i != thin_axis)
+    step, span = 0.05, 4.0
+    wide = np.arange(-span, span + step / 2, step)
+    thin = np.arange(-21, 22) * step
+    xs, ys = np.meshgrid(wide, wide, indexing="ij")
+    voxel = float(np.linalg.norm(ub[:, ax])) * step
+    long_dir = ub[:, ax] * along[0] + ub[:, ay] * along[1]
+    long_dir = long_dir / np.linalg.norm(long_dir)
+    normal = np.cross(ub[:, ax], ub[:, ay])
+    short_dir = np.cross(normal / np.linalg.norm(normal), long_dir)
+    planes = np.zeros((thin.size, wide.size, wide.size))
+    for it, tv in enumerate(thin):
+        tn = round(float(tv))
+        if abs(tv - tn) > 0.2:
+            continue
+        for nx in range(-3, 4):
+            for ny in range(-3, 4):
+                node = np.zeros(3)
+                node[ax], node[ay], node[thin_axis] = nx, ny, tn
+                if np.linalg.norm(ub @ node) < 1.0:
+                    continue
+                dq = (xs - nx)[..., None] * ub[:, ax] + (ys - ny)[..., None] * ub[:, ay]
+                u, w = dq @ long_dir / voxel, dq @ short_dir / voxel
+                planes[it] += 5.0 * np.exp(-0.5 * ((u / 3.0) ** 2 + w**2 + ((tv - tn) / step) ** 2))
+    planes += 1.0 + 0.01 * np.random.default_rng(0).standard_normal(planes.shape)
+    data = np.moveaxis(planes, 0, thin_axis)  # (thin, x, y) -> H, K, L order
+    ranges = [(wide[0], wide[-1])] * 3
+    ranges[thin_axis] = (thin[0], thin[-1])
+    return HKLVolume.from_arrays(data, *ranges, ub_matrix=ub)
+
+
+def _tilted_share(section: tuple, along: tuple[float, float]) -> float:
+    name = section[2]
+    record = sense_bragg(_elongated_peaks(section, along), PunchParams(), declared=False,
+                         cuts=((name, 0.0), (name, 1.0)))
+    assert record["not_judged"] is None
+    assert record["evidence"]["median_elongation"] > 2.0
+    return record["evidence"]["tilted_elongated_share"]
+
+
+@pytest.mark.parametrize("section", [_HK0, _H0L], ids=["hexagonal hk0", "monoclinic h0l"])
+@pytest.mark.parametrize("along", [(1.0, 0.0), (0.0, 1.0)], ids=["first axis", "second axis"])
+def test_a_peak_along_a_reciprocal_axis_of_an_oblique_section_is_not_tilted(section, along):
+    """Peaks elongated along a* or b* lie along an axis of the section, which
+    the default footprint (an ellipse on the section's r.l.u. axes) follows.
+    Measured in an orthonormal frame on the first axis, the second one, 60°
+    away, read as 30° off the axes."""
+    assert _tilted_share(section, along) == 0.0
+
+
+@pytest.mark.parametrize("section", [_HK0, _H0L], ids=["hexagonal hk0", "monoclinic h0l"])
+@pytest.mark.parametrize("along", [(1.0, 1.0), (-1.0, 2.0)],
+                         ids=["between the axes", "at 90° to the first"])
+def test_a_peak_30_degrees_off_both_axes_of_an_oblique_section_is_tilted(section, along):
+    """a* + b* lies 30° from each axis; 2b* − a* lies at 90° to a* and 30° from
+    b*, which the orthonormal frame read as on its second axis (0°)."""
+    assert _tilted_share(section, along) == 1.0
+
+
+def test_tilt_on_a_right_angled_section():
+    assert _tilted_share(_HK0_RIGHT, (0.0, 1.0)) == 0.0
+    assert _tilted_share(_HK0_RIGHT, (1.0, 1.0)) == 1.0

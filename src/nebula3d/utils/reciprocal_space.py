@@ -83,6 +83,7 @@ def direct_cell(
 
 def reciprocal_axes_orthogonal(
     ub_matrix: NDArray[np.float64], tol_deg: float = 1e-9,
+    axes: tuple[int, ...] = (0, 1, 2),
 ) -> bool:
     """Whether a*, b* and c* meet at right angles, each to within *tol_deg*.
 
@@ -91,7 +92,9 @@ def reciprocal_axes_orthogonal(
     quantity that has an orthogonal form uses it for these cells, so their
     results do not change by a rounding error when the general, metric form is
     added for the others; the tolerance is the one the ΔPDF's direct angles
-    snap to 90° with.
+    snap to 90° with.  *axes* limits the test to those axes (0, 1, 2 = a*, b*,
+    c*): two of them for one section, as a monoclinic cell's a*–b* plane is
+    right-angled and its a*–c* plane is not.
     """
     ub = np.asarray(ub_matrix, dtype=np.float64)
     # G* = UBᵀ·UB;  cos of the angle between axes i and j = G*ᵢⱼ / √(G*ᵢᵢ·G*ⱼⱼ);
@@ -99,8 +102,8 @@ def reciprocal_axes_orthogonal(
     g = ub.T @ ub
     norm = np.sqrt(np.diag(g))
     limit = float(np.sin(np.radians(tol_deg)))
-    return all(abs(float(g[i, j])) <= limit * float(norm[i] * norm[j])
-               for i, j in ((0, 1), (0, 2), (1, 2)))
+    pairs = [(i, j) for n, i in enumerate(axes) for j in axes[n + 1:]]
+    return all(abs(float(g[i, j])) <= limit * float(norm[i] * norm[j]) for i, j in pairs)
 
 
 def d_spacing(h: int, k: int, l: int, a: float, b: float, c: float) -> float:

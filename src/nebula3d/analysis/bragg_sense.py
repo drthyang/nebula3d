@@ -57,6 +57,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from nebula3d.core import HKLVolume
+from nebula3d.utils.reciprocal_space import reciprocal_axes_orthogonal
 
 if TYPE_CHECKING:
     from nebula3d.pipeline import PunchParams
@@ -280,6 +281,15 @@ def _peaks(
         pm = ub[:, [ax, ay]]
         basis, _ = np.linalg.qr(pm)
         m = basis.T @ pm  # r.l.u. offsets (dx, dy) -> plane Q
+        # The second axis's unit direction in that basis, where it is not at a right angle
+        # to the first (a hexagonal a*–b* section, a monoclinic a*–c* one): a peak's tilt is
+        # taken from the nearer of the two axes.  None on a right-angled section, where the
+        # second axis is the basis's own and the tilt is min(ang, 90° − ang).
+        y_dir = (
+            None
+            if reciprocal_axes_orthogonal(ub, axes=(ax, ay))
+            else m[:, 1] / float(np.linalg.norm(m[:, 1]))
+        )
         # a voxel's size along x and y in Å⁻¹: |axis*|·|step|
         qx, qy = (
             float(np.linalg.norm(ub[:, ax])) * abs(sx),
@@ -387,11 +397,23 @@ def _peaks(
                     float(lam[1]), 1e-300
                 )
                 # elongation = √(λ_max / λ_min), the ratio of the core's principal widths in Q;
-                # ang = the long axis's angle from the first axis of basis (degrees, 0–90);
-                # the tilt recorded below is min(ang, 90° − ang)
+                # ang = the long axis's angle from the section's first axis (degrees, 0–90),
+                # off_y = its angle from the second axis: 90° − ang where the axes are at
+                # right angles, else atan2(|ê × ŷ|, |ê·ŷ|) for the long axis ê and the second
+                # axis ŷ (both unit, in the plane; as lines, so 0–90).  The tilt recorded
+                # below is min(ang, off_y): how far the long axis is off the nearer axis.
                 elong = float(math.sqrt(lam[1] / lam[0])) if resolved else 1.0
                 major = u[:, 1]
                 ang = math.degrees(math.atan2(abs(major[1]), abs(major[0]))) if resolved else 0.0
+                if y_dir is None or not resolved:
+                    off_y = 90.0 - ang
+                else:
+                    off_y = math.degrees(
+                        math.atan2(
+                            abs(float(major[0] * y_dir[1] - major[1] * y_dir[0])),
+                            abs(float(major @ y_dir)),
+                        )
+                    )
                 peaks.append(
                     {
                         "plane": plane,
@@ -412,7 +434,7 @@ def _peaks(
                         "con": con,
                         "lobes": lobes,
                         "elong": elong,
-                        "tilt": min(ang, 90.0 - ang),
+                        "tilt": min(ang, off_y),
                         "cap_binds": cap_binds,
                         "resolved": resolved,
                         "qper": (
