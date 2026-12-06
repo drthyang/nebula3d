@@ -407,7 +407,7 @@ Backward compatibility (a hard requirement): `punch_radii` keeps working forever
 pipelines, and the web Run-pipeline ring/punch controls. Defaults move only in
 Phase 4.
 
-## Phase 7 — Performance  Planned (next focus)
+## Phase 7 — Performance  Planned
 
 Running the pipeline at **full ΔPDF resolution** (no downsampling of the HKL
 volume) has made the end-to-end computation heavy. The goal of this phase is to
