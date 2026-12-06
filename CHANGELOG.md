@@ -70,6 +70,44 @@ release folds them in here; no release is cut yet.
 - Validation: three grader artefacts fixed on 2026-11-07, before the THY-52
   re-baseline
   ([validation-grader-artefacts](changes/unreleased/validation-grader-artefacts.md)).
+- Validation: the Pilot's validation re-baselined on the synthetic dev split,
+  with Claude Haiku 5.5 and one capped spend ledger; the test split stays
+  sealed ([thy52-rebaseline](changes/unreleased/thy52-rebaseline.md),
+  [validation-claude-paid-dev](changes/unreleased/validation-claude-paid-dev.md)).
+- NEBULA Pilot, before a run: a **powder ring survey** (`ring_survey`) and a
+  **Bragg sensing** (`bragg_sense`), and the punch check sees what the punch
+  leaves beside its holes
+  ([pre-run-ring-survey](changes/unreleased/pre-run-ring-survey.md),
+  [bragg-sensing](changes/unreleased/bragg-sensing.md)).
+- NEBULA Pilot: the **magnetic reading** of a 3D-ΔPDF's signs in the ΔPDF
+  interpretation skill ([mdpdf-skill-reading](changes/unreleased/mdpdf-skill-reading.md)).
+- NEBULA Pilot: **one API key per provider**, sent to that provider only
+  ([pilot-key-per-provider](changes/unreleased/pilot-key-per-provider.md)).
+- Fixes from the demo test runs and layout fixes from the device check
+  (phones, tablets, laptop screens)
+  ([demo-test-fixes](changes/unreleased/demo-test-fixes.md),
+  [device-qa-layout](changes/unreleased/device-qa-layout.md)).
+- Fix: on the Q–R page, *Run from ΔPDF* stays after an Undo of a band set with
+  *Use in pipeline* ([qr-undo-run](changes/unreleased/qr-undo-run.md)).
+- Speed and memory, outputs unchanged: auto mode puts a worse fix back, and
+  keeps the sensed punch settings, by restoring outputs instead of a second
+  run; a tuning takes its first trial from the stage's existing output; the
+  native build writes a run's stage files without gzip
+  ([auto-put-back-restores](changes/unreleased/auto-put-back-restores.md),
+  [auto-sensed-compare-restores](changes/unreleased/auto-sensed-compare-restores.md),
+  [tuning-reuses-first-trial](changes/unreleased/tuning-reuses-first-trial.md),
+  [uncompressed-stage-files](changes/unreleased/uncompressed-stage-files.md)).
+- Speed and memory in the Pilot's checks and the server, outputs unchanged: a
+  check reads each volume once in the browser and computes a cut's metrics
+  once; the percentile routine sorts once; a slice no longer copies its
+  volume; simultaneous requests for one volume share one load; the server
+  keeps one version of a file
+  ([browser-checks-read-once](changes/unreleased/browser-checks-read-once.md),
+  [check-metrics-once](changes/unreleased/check-metrics-once.md),
+  [percentile-sorts-once](changes/unreleased/percentile-sorts-once.md),
+  [slice-without-volume-copy](changes/unreleased/slice-without-volume-copy.md),
+  [one-load-per-file](changes/unreleased/one-load-per-file.md),
+  [one-cached-version-per-file](changes/unreleased/one-cached-version-per-file.md)).
 
 ## 0.4.0 — 2026-11-02
 

@@ -11,7 +11,7 @@ authors:
     given-names: "Tsung-Han"
     orcid: "https://orcid.org/0000-0003-0186-302X"
 version: "0.4.0"
-date-released: "2026-11-03"
+date-released: "2026-11-02"
 license: AGPL-3.0-or-later
 repository-code: "https://github.com/drthyang/nebula3d"
 url: "https://drthyang.github.io/nebula3d/"

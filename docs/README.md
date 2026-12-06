@@ -10,8 +10,8 @@ viewers, and reproducible command recipes in more detail.
 2. [Quickstart](../QUICKSTART.md) - get the browser app running (native or
    in-browser) in a few commands.
 3. [Web UI](web.md) - the browser console that runs the pipeline and unifies the
-   cleanup, ΔPDF and consistency views; both run modes, architecture, and the
-   development workflow.
+   cleanup, ΔPDF and consistency views, with the Figure production tab; both
+   run modes, architecture, and the development workflow.
 4. [NEBULA Pilot](pilot.md) - the console's AI agent: its tools, guardrails,
    evals and how it works; the eval suite and its results are in
    [evals.md](evals.md).
@@ -42,13 +42,14 @@ viewers, and reproducible command recipes in more detail.
 | Page | Use it when you need to... |
 | --- | --- |
 | [../QUICKSTART.md](../QUICKSTART.md) | Get the app running (native or in-browser). |
-| [web.md](web.md) | Launch, use, or develop the browser console (both run modes + consistency check). |
+| [web.md](web.md) | Launch, use, or develop the browser console (both run modes + consistency check), and make a slice into a figure for a paper (Figure production). |
 | [pilot.md](pilot.md) | Use or understand NEBULA Pilot, the console's agent: Apply cards, auto mode, highlights, the context meter, tools, guardrails, tuning, local models. |
 | [pilot-setup.md](pilot-setup.md) | Connect a model to NEBULA Pilot from nothing: hosted (API key), local (Ollama, LM Studio), Safari, a check with the demo, troubleshooting. |
 | [pilot-auto-mode-design.md](pilot-auto-mode-design.md) | The design behind Apply cards, auto mode and the highlights (the code comments cite it). |
 | [demo-script.md](demo-script.md) | Rehearse a 5–10 minute live demo on the synthetic volume: the click path, timings, fallbacks and a checklist. |
 | [demo-qa.md](demo-qa.md) | Read the demo QA pass on both builds: what was tested, the timings, the fixes and the known issues. |
 | [evals.md](evals.md) | Read how the agent is graded, its results per model, and the validation on synthetic cases with a planted truth. |
+| [agent-tools-audit-2026-10-24.md](agent-tools-audit-2026-10-24.md) | Read the dated audit (2026-10-24) of which Pilot tools measure the data before the workflow and check the result after it. |
 | [pilot-review.md](pilot-review.md) | Read what each of the agent's tools computes, which are tested against a known answer, and what its skills lack. |
 | [pilot-context-design.md](pilot-context-design.md) | Read what each part of the agent's context costs in tokens (measured), and the proposed leaner design and token budget for new features. |
 | [pilot-tools.md](pilot-tools.md) | Read the method text each Pilot tool's description held before the descriptions became 500-character contracts (THY-63 R2). |
@@ -61,6 +62,7 @@ viewers, and reproducible command recipes in more detail.
 | [algorithms/bragg_cleanup.md](algorithms/bragg_cleanup.md) | Tune Bragg punching, satellite search, or q-shell backfill. |
 | [algorithms/delta_pdf.md](algorithms/delta_pdf.md) | Understand the FFT, centring, apodization, background subtraction, and round-trip consistency check. |
 | [algorithms/inpainting.md](algorithms/inpainting.md) | Compare general inpainting fallbacks such as symmetry and TV. |
+| [algorithms/turned_ub.md](algorithms/turned_ub.md) | Read how the punch reads a UB slightly turned in the reduction off its own peaks, and what the tail sweep and *Follow a turned UB* do. |
 | [algorithms/ub_refinement.md](algorithms/ub_refinement.md) | Refine the UB from the Bragg peaks' centres, or regrid a volume onto a refined UB. |
 | [algorithms/symmetry_average.md](algorithms/symmetry_average.md) | Average an unsymmetrized volume over its Laue class (stage 0), by the NeXus Viewer's rules. |
 | [algorithms/laue_compare.md](algorithms/laue_compare.md) | Choose that Laue class: every candidate compared by R_int, the noise floor, the rule behind the suggestion and its limits. |

@@ -31,6 +31,9 @@ Bragg punch check is drawn on the views.*
   browser; `nebula3d-web` serves the same console natively with no size limit.
 - **Mantid files in and out:** it reads NeXus Viewer and Mantid exports and
   writes volumes that Mantid's `LoadMD` opens.
+- **Figures for papers:** the *Figure production* tab makes one slice of any
+  stage or of the 3D-ΔPDF into a figure at a journal's size, saved as SVG,
+  PDF or PNG ([the console](docs/web.md#figure-production)).
 
 ![Reciprocal cleanup: raw, ring-removed, Bragg-punched, backfilled and background-corrected views of one H plane](docs/media/reciprocal-cleanup.jpg)
 
@@ -91,8 +94,8 @@ Safari and troubleshooting, in [docs/pilot-setup.md](docs/pilot-setup.md).
 ## NEBULA Pilot: how it works
 
 The Pilot is a panel docked beside every page. With *Tools* on, a reply is an
-agent loop of up to 12 rounds over **29 tools**: they read the run, survey the
-powder rings before it, assess each stage, set the display, and act (change
+agent loop of up to 12 rounds over **30 tools**: they read the run, survey the
+powder rings and sense the Bragg peaks before it, assess each stage, set the display, and act (change
 settings, run, tune, regrid). **Skills** are the user's written methods; a
 stage's settings change or are tuned only after its skill was read in the same
 reply. Each check's result is drawn on the views as

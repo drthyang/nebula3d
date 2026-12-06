@@ -68,8 +68,9 @@ step by step, is in [pilot-setup.md](pilot-setup.md).
 ## Tools
 
 With *Tools* on, a reply is an agent loop of up to twelve rounds. The model
-calls 29 tools (28 with the skills off: no `read_skill`), which run in the
-browser against the same API the viewers use:
+calls 30 tools (29 with the skills off: no `read_skill`), which run in the
+browser against the same API the viewers use. Two of them, `ring_survey` and
+`bragg_sense`, are offered only on a dataset before its run:
 
 - **Skills:** `read_skill` reads one of the user's methods (below).
 - **Reading:** `describe_dataset`, `current_view`, `measure_reciprocal_cut`,
@@ -88,7 +89,18 @@ browser against the same API the viewers use:
   dataset before its run (its facts' `preRun`), when reduction-qc's core
   also comes with its part "Before a run", which says to run it first; a
   reply after a run, the worst turn among them, carries neither. A call by
-  name runs all the same. Auto mode's preflight runs it.
+  name runs all the same. Auto mode's preflight runs it. `bragg_sense`, the
+  raw volume's Bragg peaks, nothing punched: it reads six raw sections and
+  measures the strong peaks' shapes as the punch's fit would (tilt and
+  elongation, lobes, where the fit's cap binds) and the share of each peak
+  every footprint would leave with the run's punch settings
+  (`nebula3d.analysis.bragg_sense`). Its rule names the method settings the
+  peaks ask for (the footprint, the fit's constraints), which the model sets
+  with `update_settings`, citing the numbers; a reach that grows with |Q| is
+  said, not set. On a grid too coarse for a peak's shape it judges nothing,
+  and says why. It is offered as `ring_survey` is, with bragg-node-audit's
+  part "Before a run"; auto mode's preflight runs it, and the flagged peaks
+  are drawn on the raw view.
 - **Assessing:** `assess_stage`, `radial_profile`, `texture_check`,
   `qmax_coverage`, `symmetry_check`, `grain_check`, `ub_check`, `dpdf_peaks`,
   and `compare_laue_classes`, the evidence for a Laue class: every class the
