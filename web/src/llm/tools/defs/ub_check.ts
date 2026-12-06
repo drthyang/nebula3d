@@ -32,6 +32,7 @@ function originShift(u: Pick<UbCheck, "rms_start" | "rms" | "voxel_q" | "ub" | "
   const after = u.mean_offset_rlu?.after;
   if (!unexplainedOffset(u) || !after || after.some((x) => x == null || !Number.isFinite(x))) return null;
   const v = after as number[];
+  // q = |UB·v|: the mean offset v (r.l.u.) as a length in reciprocal space, in the units of rms
   const q = Math.hypot(...[0, 1, 2].map((i) => u.ub[i][0] * v[0] + u.ub[i][1] * v[1] + u.ub[i][2] * v[2]));
   return q >= 0.8 * u.rms ? v : null;
 }

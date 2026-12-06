@@ -32,6 +32,9 @@ export interface SectionSymmetry {
 
 type OffsetMap = (dx: number, dy: number) => [number, number];
 
+// Offsets (dx, dy) count voxels along a and b, 120° apart (the maps take the steps along
+// both as equal). The 60° turn sends a → a + b, b → −a; the 120° turn a → b, b → −a − b; the
+// mirror swaps a and b.
 const HEXAGONAL: Record<string, OffsetMap> = {
   "six-fold (60°)": (dx, dy) => [dx - dy, dx],
   "three-fold (120°)": (dx, dy) => [-dy, dx - dy],
@@ -51,6 +54,7 @@ const originIndex = (axis: number[]): number | null => {
   let c = 0;
   for (let i = 1; i < axis.length; i++) if (Math.abs(axis[i]) < Math.abs(axis[c])) c = i;
   const step = axis.length > 1 ? Math.abs(axis[1] - axis[0]) : 1;
+  // Accepted when the value nearest 0 is within 1 % of the grid step (|axis[1] − axis[0]|) of 0.
   if (Math.abs(axis[c]) > 0.01 * step) return null;
   return c;
 };
@@ -90,6 +94,7 @@ export const sectionSymmetry = (
         pairs += 1;
       }
     }
+    // rms_difference = √(Σ (v − w)² / Σ v²) over the pairs: v a voxel, w its image's value.
     if (pairs && val2 > 0) ops.push({ op, rms_difference: roundSig(Math.sqrt(diff2 / val2), 2), pairs });
   }
   return { kind, ops };
@@ -244,6 +249,8 @@ function axisOf(r: Mat3): number[] {
   const rows = r.map((row, i) => row.map((x, j) => x - (i === j ? 1 : 0)));
   for (let i = 0; i < 3; i++) {
     for (let j = i + 1; j < 3; j++) {
+      // (R − I)·v = 0: v is perpendicular (component by component) to every row of R − I, so it is
+      // the cross product of two independent rows.
       const c = cross(rows[i], rows[j]);
       if (c.some((x) => x !== 0)) return direction(c);
     }
@@ -265,6 +272,7 @@ const ORDER: Record<number, number> = { [-1]: 2, 0: 3, 1: 4, 2: 6 };
 export function operationName(m: Mat3): string {
   const proper = det3(m) > 0;
   const r = proper ? m : m.map((row) => row.map((x) => -x));
+  // tr R = 1 + 2·cos θ, the same in the lattice's basis as in a Cartesian one; tr R = 3 is θ = 0.
   const t = r[0][0] + r[1][1] + r[2][2];
   if (t === 3) return proper ? "identity" : "inversion";
   const n = ORDER[t];
@@ -273,6 +281,8 @@ export function operationName(m: Mat3): string {
   if (n === 2) return proper ? `two-fold ∥ ${where}` : `mirror ⊥ ${where}`;
   // The sense: a vector off the axis, turned by R, goes round the axis one way or the other.
   const off = IDENTITY.find((e) => cross(axis, e).some((x) => x !== 0))!;
+  // angle = ±360°/n, with the sign of the triple product axis · (e × R·e), e a basis vector off
+  // the axis.
   const angle = (360 / n) * Math.sign(dot(axis, cross(off, times(r, off))));
   return proper ? `${FOLD[n]}-fold ∥ ${where} (${angle}°)` : `-${n} ∥ ${where} (${angle}°)`;
 }
@@ -305,6 +315,8 @@ function valueAt(s: Prepared, e: readonly number[]): number | undefined {
 
 /** Whether m maps the whole of section s into section t's plane. */
 const mapsOnto = (m: Mat3, s: Prepared, t: Prepared): boolean => {
+  // (M·d)[t.k] = M[t.k][s.p]·d_p + M[t.k][s.q]·d_q + M[t.k][s.k]·at_s must be at_t for every d_p,
+  // d_q: the two in-plane entries are 0, and the third takes at_s to at_t.
   const row = m[t.k];
   return row[s.p] === 0 && row[s.q] === 0 && row[s.k] * s.section.at === t.section.at;
 };
@@ -337,6 +349,7 @@ function compare(m: Mat3, from: Prepared, targets: readonly Prepared[], tally: T
       const v = data[iy * from.nx + ix];
       if (!Number.isFinite(v)) continue;
       d[from.p] = ix - from.ox;
+      // e = M·d: the image of the voxel offset d (voxels from the origin voxel along x, y, z).
       e[0] = m00 * d[0] + m01 * d[1] + m02 * d[2];
       e[1] = m10 * d[0] + m11 * d[1] + m12 * d[2];
       e[2] = m20 * d[0] + m21 * d[1] + m22 * d[2];
@@ -353,6 +366,7 @@ function compare(m: Mat3, from: Prepared, targets: readonly Prepared[], tally: T
         if (seen.has(key)) continue;
         seen.add(key);
       }
+      // Sums for the share √(Σ (v − w)² / Σ v²): v the voxel, w the value at its image.
       tally.diff2 += (v - w) ** 2;
       tally.val2 += v * v;
       tally.pairs += 1;
@@ -371,6 +385,9 @@ function gridMismatch(m: Mat3, steps: readonly number[], half: readonly number[]
     let most = 0;
     for (let j = 0; j < 3; j++) {
       if (j === i || m[i][j] === 0) continue;
+      // A voxel d_j steps out along j lands M_ij·d_j·(step_j / step_i) voxels out along i, not the
+      // whole number M_ij·d_j: off by |M_ij·(step_j / step_i − 1)|·d_j voxels. The shift along i is
+      // the sum of that over j at the grid's edge, d_j = half_j.
       const part = Math.abs(m[i][j] * (steps[j] / steps[i] - 1)) * half[j];
       shift += part;
       if (part >= most) [most, from] = [part, j];

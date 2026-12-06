@@ -56,6 +56,7 @@ export const bragg_peaks: ChatTool = {
     // Larger key first; a missing value sorts last.
     const LAST = -Number.MAX_VALUE;
     const key = (p: (typeof peaks)[number]): number => {
+      // −√(Δh² + Δk² + Δl²): the distance in r.l.u. (index space, not |ΔQ| in Å⁻¹), negated
       if (near) return -Math.hypot(...p.hkl.map((v, i) => v - near[i]));
       if (sortBy === "width") return p.measured_width_q?.length ? Math.max(...p.measured_width_q) : LAST;
       if (sortBy === "q") return p.q != null ? -p.q : LAST;

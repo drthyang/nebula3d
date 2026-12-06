@@ -167,16 +167,20 @@ export function layoutFigure(input: LayoutInput): FigureLayout {
     m = set ? { left: set[0] * PT_PER_MM, right: set[1] * PT_PER_MM, top: set[2] * PT_PER_MM, bottom: set[3] * PT_PER_MM } : auto;
     const roomW = Math.max(MIN_PANEL, width - m.left - m.right);
     if (fit) {
+      // The height at which the panel fills the width in its true shape: (roomW/bw)·bh + margins
       const want = (roomW / bw) * bh + m.top + m.bottom;
       height = Math.min(want, width * TALLEST);
     }
     const roomH = Math.max(MIN_PANEL, height - m.top - m.bottom);
+    // pt per display unit: the largest at which the bw × bh box (display units) fits the room
     scale = Math.min(roomW / bw, roomH / bh);
   }
 
   // The panel in the middle of the room left to it.
   const px0 = m.left + (Math.max(MIN_PANEL, width - m.left - m.right) - bw * scale) / 2;
   const py0 = m.top + (Math.max(MIN_PANEL, height - m.top - m.bottom) - bh * scale) / 2;
+  // Display (X, Y), y up → figure (pt), y down: x = origin.x + X·scale, y = origin.y − Y·scale;
+  // origin puts the box's left (X = box.x0) at px0 and its top (Y = box.y1) at py0
   const origin: Point = [px0 - box.x0 * scale, py0 + box.y1 * scale];
   const place = ([X, Y]: Point): Point => [origin[0] + X * scale, origin[1] - Y * scale];
   const corners = display.map(place) as FigureLayout["corners"];
@@ -207,6 +211,8 @@ export function layoutFigure(input: LayoutInput): FigureLayout {
   if (style.grid !== "none") {
     const covered = coveredRange(region, geom, style.frame);
     const rect: Box = boundsOf(display);
+    // pt per native unit across the lattice's lines: sx·scale between lines of constant x,
+    // measured along the bottom edge; sy·sin θ·scale between lines of constant y, up the page
     const gx = style.grid === "ticks" ? xStep : latticeStep(input.lattice[0], style.gridEvery, geom.sx * scale);
     const gy = style.grid === "ticks" ? yStep : latticeStep(input.lattice[1], style.gridEvery, geom.sy * scale * dir.y[1]);
     // A step far too fine for the region draws nothing (gridSegments' own limit, and the ticks').
@@ -289,6 +295,7 @@ export function layoutFigure(input: LayoutInput): FigureLayout {
   };
 }
 
+// X = (x − origin.x)/scale, Y = (origin.y − y)/scale: the inverse of layoutFigure's `place`
 /** A point of the figure (pt) → display units of the section. */
 export const toDisplayPoint = (l: Pick<FigureLayout, "origin" | "scale">, x: number, y: number): Point => [(x - l.origin[0]) / l.scale, (l.origin[1] - y) / l.scale];
 
@@ -298,6 +305,8 @@ export function insidePanel(l: Pick<FigureLayout, "corners">, x: number, y: numb
   let sign = 0;
   for (let i = 0; i < 4; i++) {
     const [ax, ay] = c[i], [bx, by] = c[(i + 1) % 4];
+    // s = sign of the z component of (b − a) × (p − a), p = (x, y): the side of edge a → b
+    // that p is on; inside the (convex) panel p is on the same side of all four edges
     const s = Math.sign((bx - ax) * (y - ay) - (by - ay) * (x - ax));
     if (s === 0) continue;
     if (sign === 0) sign = s;

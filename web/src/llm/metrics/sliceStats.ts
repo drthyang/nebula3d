@@ -35,6 +35,7 @@ export const roundSig = (value: number, digits = 3): number =>
 export const mean = (values: number[]): number =>
   values.length ? values.reduce((s, v) => s + v, 0) / values.length : 0;
 
+// Population standard deviation: σ = √(Σ (vᵢ − v̄)² / N), divided by N (not N − 1); 0 for N < 2.
 export const std = (values: number[]): number => {
   if (values.length < 2) return 0;
   const m = mean(values);
@@ -82,6 +83,8 @@ export const sortedCopy = (values: number[]): ArrayLike<number> => {
 /** The percentile of values already sorted (sortedCopy), for several of one data. */
 export const percentileOfSorted = (sorted: ArrayLike<number>, p: number): number => {
   if (!sorted.length) return 0;
+  // Linear interpolation between order statistics: idx = p·(N − 1), clamped to [0, N − 1];
+  // value = s[⌊idx⌋] + (s[⌈idx⌉] − s[⌊idx⌋])·(idx − ⌊idx⌋).
   const idx = Math.max(0, Math.min(sorted.length - 1, p * (sorted.length - 1)));
   const lo = Math.floor(idx);
   const hi = Math.ceil(idx);
@@ -115,6 +118,7 @@ export const robustStats = (data: Float32Array | number[]): RobustStats | null =
   // One sort for the median and the two percentiles below.
   const sorted = sortedCopy(values);
   const med = percentileOfSorted(sorted, 0.5);
+  // MAD = median |vᵢ − median(v)|; the σ returned is 1.4826 · MAD (a Gaussian's σ).
   const mad = median(values.map((v) => Math.abs(v - med)));
   let negatives = 0;
   let max = -Infinity;
@@ -179,6 +183,8 @@ export const radialProfile = (
   const counts = new Array(nbins).fill(0);
   const rSums = new Array(nbins).fill(0);
   const shells: number[][] | null = stat === "median" ? Array.from({ length: nbins }, () => []) : null;
+  // Shell index b = ⌊r · nbins / rMax⌋, with rMax the largest radius on the grid (r = rMax goes
+  // to the last shell).
   const binScale = rMax > 0 ? nbins / rMax : 0;
   for (let iy = 0; iy < ny; iy++) {
     const row = iy * nx;
@@ -197,6 +203,7 @@ export const radialProfile = (
   const intensity = shells
     ? shells.map((s) => (s.length ? median(s) : NaN))
     : sums.map((s, i) => (counts[i] ? s / counts[i] : NaN));
+  // Shell radius: the mean r of its finite voxels; an empty shell's centre (i + ½)·rMax / nbins.
   const r = rSums.map((s, i) => (counts[i] ? s / counts[i] : ((i + 0.5) * rMax) / nbins));
   return { r, intensity, counts };
 };
@@ -235,6 +242,7 @@ export const radialFloorShells = (
   }
   const shells: number[][] = Array.from({ length: nbins }, () => []);
   const totals = new Array<number>(nbins).fill(0);
+  // Shell b = min(nbins − 1, ⌊r · nbins / rMax⌋); its centre is (b + ½)·rMax / nbins.
   const binScale = rMax > 0 ? nbins / rMax : 0;
   for (let i = 0; i < nx * ny; i++) {
     const b = Math.min(nbins - 1, Math.floor(radii[i] * binScale));

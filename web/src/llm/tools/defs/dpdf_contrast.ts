@@ -15,6 +15,7 @@ import { described, description } from "../shared/describe";
 import { ToolArgError, type ChatTool } from "../types";
 
 // The q-quantile of ascending magnitudes.
+// entry ⌊q·n⌋ of the n values, kept within 0 … n − 1
 const quantileOf = (sorted: number[], q: number): number =>
   sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(q * sorted.length)))];
 
@@ -54,6 +55,7 @@ export const dpdf_contrast: ChatTool = {
     for (const s of sections) for (const v of withoutOrigin(s)) if (Number.isFinite(v)) values.push(v);
     if (values.length < 16) throw new Error("the ΔPDF sections hold too few values to measure");
     const centre = median(values);
+    // robust σ = 1.4826·MAD, MAD = median(|v − median(v)|); 1.4826·MAD = σ for a Gaussian
     const sigma = 1.4826 * median(values.map((v) => Math.abs(v - centre)));
     const mags = values.map(Math.abs).sort((a, b) => a - b);
     const strongest = mags[mags.length - 1];

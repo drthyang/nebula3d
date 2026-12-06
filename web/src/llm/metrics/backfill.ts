@@ -10,6 +10,8 @@
 import type { GridSlice } from "./sliceStats";
 import { median, percentileOfSorted, robustStats, roundSig, sortedCopy } from "./sliceStats";
 
+// Local background of (ix, iy): the median of the finite, non-filled voxels in the 7 × 7 box
+// |dx|, |dy| ≤ 3 around it (NaN when there is none).
 const localBackground = (grid: GridSlice, filled: Uint8Array, ix: number, iy: number): number => {
   const { nx, ny } = grid.header;
   const data = grid.data;
@@ -79,6 +81,7 @@ export const backfillMetrics = (
   }
 
   const stats = robustStats(fd);
+  // σ = 1.4826 · MAD of the whole backfilled slice's finite voxels (robustStats); 1 when that is 0.
   const sigma = stats && stats.sigma > 0 ? stats.sigma : 1;
 
   const residual = new Float64Array(nx * ny);
@@ -91,6 +94,8 @@ export const backfillMetrics = (
       if (!filled[idx]) continue;
       const bg = localBackground(filledSlice, filled, ix, iy);
       if (!Number.isFinite(bg)) continue;
+      // Seam of a filled voxel: res = fill − local background. |res| / σ goes to the seam
+      // statistics; res > 3σ counts the voxel as a bright fill.
       const res = fd[idx] - bg;
       residual[idx] = res;
       hasResidual[idx] = 1;
@@ -115,6 +120,7 @@ export const backfillMetrics = (
 
   // One sort for the 95th percentile and the median.
   const sortedSeams = sortedCopy(seams);
+  // p95 = s[⌊0.95·(N − 1)⌋]: an order statistic, not interpolated (the median below is).
   const p95 = sortedSeams.length
     ? sortedSeams[Math.min(sortedSeams.length - 1, Math.floor(0.95 * (sortedSeams.length - 1)))]
     : null;

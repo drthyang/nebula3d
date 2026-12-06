@@ -77,6 +77,7 @@ export function withResolution(png: Uint8Array, dpi: number): Uint8Array<ArrayBu
 }
 
 function physChunk(dpi: number): Uint8Array {
+  // pixels per metre = dpi / 0.0254 (1 in = 0.0254 m), as the pHYs chunk states it
   const perMetre = Math.round(dpi / 0.0254);
   const chunk = new Uint8Array(21);
   const view = new DataView(chunk.buffer);

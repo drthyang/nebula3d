@@ -47,6 +47,11 @@ export const renderSliceToDataUrl = (slice: Slice, opts: RenderOptions): string 
         out[o + 3] = 255;
         continue;
       }
+      // t ∈ [0, 1] picks the colour, entry ⌊255·t⌋ of the table:
+      //   diverging: t = ½ + ½·clamp(v / vmax, −1, 1), so v = 0 is the table's middle
+      //   log:       t = clamp(log₁₀(max(v, 0) + 1) / log₁₀(vmax + 1), 0, 1)   (vmin is not used)
+      //   linear:    t = clamp((v − vmin) / (vmax − vmin), 0, 1)
+      // (vmax, and vmax − vmin, are taken as 1 where they are not positive)
       let t: number;
       if (diverging) t = 0.5 + 0.5 * Math.max(-1, Math.min(1, v / vmaxSafe));
       else if (log) t = Math.max(0, Math.min(1, Math.log10(Math.max(v, 0) + 1) / logMax));

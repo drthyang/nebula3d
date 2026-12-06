@@ -64,6 +64,7 @@ export interface SuspiciousPeak {
   sigma: number;
 }
 
+// Robust scatter about a given level: 1.4826 · median |v − level| (a Gaussian's σ).
 const robustScatter = (vals: number[], level: number): number => 1.4826 * median(vals.map((v) => Math.abs(v - level)));
 
 // Median and robust scatter (1.4826·MAD) of a square annulus (inner..outer
@@ -165,6 +166,8 @@ const fwhmVoxels = (grid: GridSlice, ix: number, iy: number, dx: number, dy: num
     const y = iy + k * dy;
     return x >= 0 && x < nx && y >= 0 && y < ny && grid.data[y * nx + x] > half;
   };
+  // Counted in whole voxels, not interpolated: the run of contiguous voxels above `half` through
+  // the peak, FWHM = lo + hi + 1 (at most 15 on either side).
   let lo = 0;
   while (lo < 15 && above(-(lo + 1))) lo++;
   let hi = 0;
@@ -340,10 +343,14 @@ export const scanLeftoverPeaks = (
     const ex = toHkl(x_axis[1], y_axis[0]);
     const ey = toHkl(x_axis[0], y_axis[1]);
     for (let i = 0; i < 3; i++) {
+      // tolᵢ = NODE_TOL_VOXELS · (|Δhklᵢ| of one voxel step along x + |Δhklᵢ| of one along y)
+      // + 10⁻⁹, in r.l.u.
       const moved = Math.abs(ex[i] - o[i]) + Math.abs(ey[i] - o[i]);
       if (moved > 0) tol[i] = NODE_TOL_VOXELS * moved + 1e-9;
     }
   }
+  // Nearest node of the punch supercell s: nodeᵢ = sᵢ · round(hklᵢ / sᵢ); a point is near it when
+  // |hklᵢ − nodeᵢ| ≤ tolᵢ on every axis.
   const nodeOf = (hkl: [number, number, number]): [number, number, number] =>
     hkl.map((c, i) => supercell[i] * Math.round(c / supercell[i])) as [number, number, number];
   const near = (hkl: [number, number, number]) => hkl.every((c, i) => Math.abs(c - supercell[i] * Math.round(c / supercell[i])) <= tol[i]);
@@ -357,6 +364,7 @@ export const scanLeftoverPeaks = (
   // Each Bragg hole's peak, in H K L, for the reach of its tail.
   const holePeakHkl = holes && toHkl ? holes.at.map(([hx, hy], h) => (holes.bragg[h] ? toHkl(x_axis[hx], y_axis[hy]) : null)) : [];
   // A cheap pre-cut; the real test is against the local scatter.
+  // floor = median + 3σ of the whole slice (σ = 1.4826 · MAD).
   const floor = stats.median + 3 * stats.sigma;
   const found: SuspiciousPeak[] = [];
   let noisy = 0;
@@ -396,6 +404,8 @@ export const scanLeftoverPeaks = (
         continue;
       }
       if (!(bg.scatter > 0)) continue;
+      // Significance in the local scatter: (v − level) / scatter, level the annulus's median
+      // and scatter 1.4826 · its MAD about that median.
       const sigma = (v - bg.level) / bg.scatter;
       if (sigma < sigmaThreshold) continue;
       if (neighboursAbove(grid, ix, iy, bg.level + 3 * bg.scatter) < minNeighbours) continue;
@@ -407,6 +417,7 @@ export const scanLeftoverPeaks = (
       const hkl = toHkl ? toHkl(x, y) : null;
       // The direct beam's neighbourhood: no Bragg node.
       if (holes && hkl && (adjacent.some((h) => holes.beam[h]) || (qOf && qOf(hkl) <= BEAM_Q))) continue;
+      // Half maximum above the local level: level + ½ · (v − level).
       const halfMax = bg.level + (v - bg.level) / 2;
       const fwhm: [number, number] = [fwhmVoxels(grid, ix, iy, 1, 0, halfMax), fwhmVoxels(grid, ix, iy, 0, 1, halfMax)];
       const peak: SuspiciousPeak = {
@@ -433,6 +444,7 @@ export const scanLeftoverPeaks = (
             for (let h = 1; h < holePeakHkl.length; h++) {
               const p = holePeakHkl[h];
               if (!p) continue;
+              // d = |Q(Δhkl)| (Å⁻¹): the distance in Q from that hole's peak before the punch.
               const d = qOf([hkl[0] - p[0], hkl[1] - p[1], hkl[2] - p[2]]);
               if (d <= BRAGG_REACH_Q && d < best) [best, parent] = [d, h];
             }
@@ -440,6 +452,8 @@ export const scanLeftoverPeaks = (
           // Its share of the peak punched beside it: its own hole's, else the brightest it touches.
           let ref = parent;
           if (ref === null) for (const h of adjacent) if (ref === null || holes.peak[h] > holes.peak[ref]) ref = h;
+          // share = (v − level) / (hole's peak before the punch − level): both heights above this
+          // maximum's own local level.
           if (ref !== null && holes.peak[ref] > bg.level) peak.share = roundSig((v - bg.level) / (holes.peak[ref] - bg.level), 2);
           const onProtected = labels ? labels[iy * nx + ix] > 0 : false;
           if (!onProtected && peak.share !== undefined && peak.share < TAIL_SHARE) peak.faint = true;
@@ -514,6 +528,8 @@ export const summarizePeakProfile = (profile: BraggProfile | null | undefined): 
       });
       const finite = mw.filter((w) => Number.isFinite(w) && w > 0);
       if (finite.length >= 2) {
+        // Per peak: the largest over the smallest of its measured widths (measured_width_q, one per
+        // axis; those that are finite and above zero, two or more).
         anisotropies.push(Math.max(...finite) / Math.min(...finite));
       }
     }

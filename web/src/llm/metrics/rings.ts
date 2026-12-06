@@ -27,6 +27,8 @@ const guardedProfile = (grid: GridSlice, radius: RadiusFn | undefined, nbins: nu
 export const ringEnergy = (grid: GridSlice, radius?: RadiusFn): number => {
   const { intensity } = guardedProfile(grid, radius, 64);
   const baseline = rollingBaseline(intensity, 4);
+  // ring energy = Σ max(0, Iᵢ − Bᵢ) / Σ |Iᵢ| over the shells: I the median radial profile, B its
+  // rolling-median baseline (±4 shells).
   let excess = 0;
   let total = 0;
   for (let i = 0; i < intensity.length; i++) {
@@ -77,6 +79,7 @@ export const ringResiduals = (before: GridSlice, after: GridSlice, radius?: Radi
   const centre = median(finite);
   // Floored at 0.2 % of the profile level, so a noiseless profile still has a scale.
   const level = median(raw.intensity.filter(Number.isFinite).map(Math.abs));
+  // scatter = max(1.4826 · median |bump − median(bump)|, 0.002 · median |I|), bump = I − baseline.
   const scatter = Math.max(1.4826 * median(finite.map((v) => Math.abs(v - centre))), 0.002 * level);
   if (!(scatter > 0)) return [];
   const above = (i: number, k: number) => Number.isFinite(bump[i]) && bump[i] > k * scatter;
@@ -112,6 +115,8 @@ export const ringResiduals = (before: GridSlice, after: GridSlice, radius?: Radi
     // Least-squares line through the flanks.
     const xs = [...left, ...right].map((i) => raw.r[i]);
     const ys = [...left, ...right].map((i) => cleaned[i]);
+    // slope = Σ (r − r̄)(I − Ī) / Σ (r − r̄)², line(r) = Ī + slope·(r − r̄): r the flank
+    // shells' |Q|, I the ring-removed profile there.
     const mx = xs.reduce((s, x) => s + x, 0) / xs.length;
     const my = ys.reduce((s, y) => s + y, 0) / ys.length;
     const sxx = xs.reduce((s, x) => s + (x - mx) ** 2, 0);
@@ -127,10 +132,15 @@ export const ringResiduals = (before: GridSlice, after: GridSlice, radius?: Radi
       n += 1;
     }
     if (!n || !(under > 0)) continue;
+    // scatter² = Σ (I − line)² / max(N − 2, 1) over the N flank bins;
+    // residual_fraction = Σ (after − line) / Σ line over the ring's bins (a ratio of the sums);
+    // noise_fraction = √scatter² / (the line's mean over the ring's bins).
     const scatter2 = xs.reduce((acc, x, k) => acc + (ys[k] - (my + slope * (x - mx))) ** 2, 0) / Math.max(xs.length - 2, 1);
     const fraction = resid / under;
     const noise = Math.sqrt(scatter2) / (under / n);
     // The bins at or above half the peak's height, either side of it.
+    // fwhm = (the count of those bins, the peak's included) × binWidth: whole bins of |Q|, with the
+    // height taken above the rolling baseline.
     let half = 1;
     for (let i = peak - 1; i >= lo && bump[i] >= 0.5 * bump[peak]; i--) half += 1;
     for (let i = peak + 1; i <= hi && bump[i] >= 0.5 * bump[peak]; i++) half += 1;
@@ -199,9 +209,11 @@ export const ringMetrics = (
         if (Number.isFinite(a[i]) && a[i] < 0) flipped += 1;
       }
     }
+    // = N(before > 0 and after < 0) / N(before > 0).
     overSub = positives > 0 ? flipped / positives : null;
   }
 
+  // The 99th percentile (interpolated) of the ring-removed slice's finite voxels above zero.
   const suggestedVmax = after
     ? percentile(
         Array.from(after.data).filter((v) => Number.isFinite(v) && v > 0),

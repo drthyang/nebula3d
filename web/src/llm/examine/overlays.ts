@@ -627,6 +627,8 @@ export function ubOmega(ub: M3, fitted: M3): V3 | null {
   const inv = inv3(ub);
   if (!inv) return null;
   const m = mm(fitted, inv);
+  // m = fitted·UB⁻¹; ω = (m₃₂ − m₂₃, m₁₃ − m₃₁, m₂₁ − m₁₂)/2,
+  // the axial vector of its antisymmetric part ½·(m − mᵀ)
   const w: V3 = [(m[2][1] - m[1][2]) / 2, (m[0][2] - m[2][0]) / 2, (m[1][0] - m[0][1]) / 2];
   return w.every(Number.isFinite) ? w : null;
 }

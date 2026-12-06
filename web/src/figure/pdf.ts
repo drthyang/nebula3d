@@ -177,6 +177,7 @@ function pieces(t: Placed, style: FigureStyle, fonts: Fonts): { pieces: Piece[];
       const last = out[out.length - 1];
       if (last && last.font === g.font && last.pt === pt && last.rise === rise && last.slant === slant) last.codes.push(g.code);
       else out.push({ font: g.font, codes: [g.code], pt, rise, slant, at });
+      // advance (pt) = width·pt/1000: a core font's widths are in 1/1000 of the font size
       at += (g.width * pt) / 1000;
     }
   }
@@ -201,6 +202,8 @@ function lettering(t: Placed, style: FigureStyle, fonts: Fonts): string {
       // Along the baseline by `at - back`, up by `rise`; in the page's y-down space, turned by the rotation.
       const u = p.at - back, v = -p.rise;
       const x = t.x + cos * u - sin * v, y = t.y + sin * u + cos * v;
+      // Text matrix [a b c d e f]: glyph x → (cos, sin), along the baseline; glyph y →
+      // (sin, −cos) + slant·(cos, sin): up on the y-down page, sheared along the baseline
       const tm = [cos, sin, p.slant * cos + sin, p.slant * sin - cos, x, y].map(n6).join(" ");
       const hex = p.codes.map((c) => c.toString(16).padStart(2, "0")).join("");
       return `/${p.font.key} ${n(p.pt)} Tf ${tm} Tm <${hex}> Tj`;
@@ -210,6 +213,8 @@ function lettering(t: Placed, style: FigureStyle, fonts: Fonts): string {
 
 /** The image's matrix for PDF's unit square (its first row at the top), from the SVG's for its pixels. */
 export function unitSquareMatrix([a, b, c, d, e, f]: Matrix, width: number, height: number): Matrix {
+  // The SVG's matrix: x = a·i + c·j + e, y = b·i + d·j + f for pixel (i, j). PDF's unit square
+  // (s, t), t up, holds the image with i = s·width, j = (1 − t)·height: substitute
   return [a * width, b * width, -c * height, -d * height, c * height + e, d * height + f];
 }
 

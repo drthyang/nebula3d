@@ -22,6 +22,8 @@ export function sampleWindow(h: { x_axis: number[]; y_axis: number[] }, r: Regio
   const range = (axis: number[], lo: number, hi: number): [number, number] | null => {
     const n = axis.length;
     const step = n > 1 ? (axis[n - 1] - axis[0]) / (n - 1) : 1;
+    // Sample i covers axis[0] + (i − ½)·step … axis[0] + (i + ½)·step: i0 is the sample that holds
+    // lo, i1 the one that holds hi (a bound on the edge between two samples takes the inner one)
     const i0 = Math.max(0, Math.floor((lo - axis[0]) / step + 0.5 + 1e-9));
     const i1 = Math.min(n - 1, Math.ceil((hi - axis[0]) / step - 0.5 - 1e-9));
     if (i0 <= i1) return [i0, i1];
@@ -84,6 +86,8 @@ export function rasterise(s: Slice, w: Window, { k, lut, toT, smooth, noData }: 
     rgba[o + 2] = lut[li + 2];
     rgba[o + 3] = 255;
   };
+  // Pixel centre → sample coordinate (sample i at i, k pixels wide): u = (px + ½)/k − ½ across,
+  // v = rows − (py + ½)/k − ½ up the slice (py counts down from the top row)
   for (let py = 0; py < height; py++) {
     const v = rows - (py + 0.5) / k - 0.5; // sample coordinate, row 0 the lowest
     const j = Math.min(rows - 1, Math.max(0, Math.round(v)));
@@ -110,6 +114,8 @@ function blend(t: Float32Array, cols: number, rows: number, u: number, v: number
       weight += w;
     }
   };
+  // Bilinear weights, fx = u − i0 and fy = v − j0: (1 − fx or fx)·(1 − fy or fy);
+  // the value is Σ w·t / Σ w over the samples that have data
   add(i0, j0, (1 - fx) * (1 - fy));
   add(i1, j0, fx * (1 - fy));
   add(i0, j1, (1 - fx) * fy);
@@ -137,6 +143,10 @@ export function imageMatrix(
   const stepOf = (a: number[]) => (a.length > 1 ? (a[a.length - 1] - a[0]) / (a.length - 1) : 1);
   const dx = stepOf(h.x_axis), dy = stepOf(h.y_axis);
   const { cos, sin } = axesTrig(g.angle);
+  // Pixel (u, v), v down → native x = xLeft + u·dx/k, y = yTop − v·dy/k (xLeft, yTop: the
+  // window's outer edges); then X, Y as above, and figure x = origin.x + scale·X,
+  // y = origin.y − scale·Y. The matrix (a b c d e f) is that map:
+  // x = a·u + c·v + e, y = b·u + d·v + f
   const xLeft = h.x_axis[0] + (w.ix0 - 0.5) * dx;
   const yTop = h.y_axis[0] + (w.iy1 + 0.5) * dy;
   return [
