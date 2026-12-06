@@ -497,7 +497,7 @@ def refill_test(
         "hole_z_abs_median": float(np.median(np.abs(mean_err[ok] / np.maximum(sem[ok], 1e-300)))),
     }
     if delta_pdf:
-        from nebula3d.analysis.delta_pdf import compute_delta_pdf
+        from nebula3d.analysis.delta_pdf import compute_delta_pdf, real_space_radius
 
         err = np.zeros(vol.shape, dtype=np.float64)
         err[test] = err_vals
@@ -507,11 +507,14 @@ def refill_test(
                                     mask=np.ones(vol.shape, dtype=bool))
         d = compute_delta_pdf(e_vol, **kw)
         # lens = |a|, |b|, |c| (Å), the column norms of the direct lattice 2π·(UB⁻¹)ᵀ;
-        # x = u·|a|, y = v·|b|, z = w·|c| and r = √(x² + y² + z²), which is the distance |r|
-        # in Å when a, b and c are orthogonal
+        # x = u·|a|, y = v·|b|, z = w·|c| are oblique coordinates along a, b, c, and the
+        # distance is |r|² = uᵀ·G·u with the direct metric G:
+        # |r|² = x² + y² + z² + 2·(x·y·cos γ + x·z·cos β + y·z·cos α), in Å².  The cosines
+        # of right angles are exact zeros, so an orthogonal cell keeps √(x² + y² + z²).
         lens = np.linalg.norm(2 * np.pi * np.linalg.inv(vol.ub_matrix).T, axis=0)
         x, y, z = (d.x_axis * lens[0], d.y_axis * lens[1], d.z_axis * lens[2])
-        r = np.sqrt(x[:, None, None] ** 2 + y[None, :, None] ** 2 + z[None, None, :] ** 2)
+        r = real_space_radius(x[:, None, None], y[None, :, None], z[None, None, :],
+                              d.cell_angles)
         pts = lattice_points(d.data.shape, (d.x_axis, d.y_axis, d.z_axis))
         rl, vl = r[pts], d.data[pts]
         bands = {}
