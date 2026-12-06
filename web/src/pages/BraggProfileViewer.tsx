@@ -156,6 +156,8 @@ function fitGaussian(values: number[], domain: [number, number], bins: number): 
   const maxCount = Math.max(...counts);
   const total = counts.reduce((a, c) => a + c, 0);
   if (maxCount <= 0 || total <= 0) return null;
+  // count-weighted moments of the histogram (bin centres xᵢ, counts cᵢ):
+  // μ_w = Σ cᵢ·xᵢ / Σ cᵢ,  σ_w = √(Σ cᵢ·(xᵢ − μ_w)² / Σ cᵢ)
   const wMean = centers.reduce((a, c, i) => a + c * counts[i], 0) / total;
   const wSigma = Math.sqrt(Math.max(centers.reduce((a, c, i) => a + counts[i] * (c - wMean) ** 2, 0) / total, 0));
   const peakMean = centers[counts.indexOf(maxCount)];
@@ -165,6 +167,9 @@ function fitGaussian(values: number[], domain: [number, number], bins: number): 
   const score = (mean: number, sigma: number): FitStats | null => {
     if (!Number.isFinite(mean) || !Number.isFinite(sigma) || sigma <= 0) return null;
     if (mean < domain[0] || mean > domain[1]) return null;
+    // Model A·gᵢ, gᵢ = exp(−½·((xᵢ − μ)/σ)²).  For a trial (μ, σ) the least-squares amplitude is
+    // A = Σ cᵢ·gᵢ / Σ gᵢ² (not below 0) and the error is Σ (cᵢ − A·gᵢ)².
+    // FWHM = 2·√(2·ln 2)·σ ≈ 2.3548·σ.
     const g = centers.map((c) => Math.exp(-0.5 * ((c - mean) / sigma) ** 2));
     const gg = g.reduce((a, v) => a + v * v, 0);
     if (gg <= 0) return null;
@@ -367,6 +372,7 @@ function Histograms({ peaks, axes, showMeasured }: { peaks: BraggPeakWidth[]; ax
         const curve = fit
           ? Array.from({ length: 64 }, (_, i) => {
               const x = lo + (i / 63) * (hi - lo);
+              // the fitted curve y = A·exp(−½·((x − μ)/σ)²)
               const yv = fit.amplitude * Math.exp(-0.5 * ((x - fit.mean) / fit.sigma) ** 2);
               return `${(i / 63) * 100},${Math.max(0, 100 - (yv / yMax) * 100)}`;
             }).join(" ")
@@ -732,6 +738,7 @@ export function BraggProfileViewer() {
   const peakFocus = useViewerStore((s) => s.peakFocus);
   useEffect(() => {
     if (!peakFocus || !rawPeaks.length) return;
+    // |Δhkl| = √(Δh² + Δk² + Δl²): a distance between indices in r.l.u., not |ΔQ| in Å⁻¹
     const dist = (hkl: number[]) => Math.hypot(...hkl.map((v, i) => v - peakFocus[i]));
     const nearest = rawPeaks.reduce((best, p) => (dist(p.center_hkl) < dist(best.center_hkl) ? p : best));
     const at = peaks.indexOf(nearest);

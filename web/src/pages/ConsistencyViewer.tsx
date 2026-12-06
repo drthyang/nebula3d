@@ -275,6 +275,7 @@ export function ConsistencyViewer() {
   const latX = qLat[qx];
   const latY = qLat[qy];
   const latCut = qLat[fixedAxis];
+  // r.l.u. → display Å⁻¹: X = x·2π/latX, Y = y·2π/latY, the two axes drawn at a right angle
   const qGeom: SliceGeom = useMemo(
     () => ({ sx: (2 * Math.PI) / latX, sy: (2 * Math.PI) / latY, angle: 90 }),
     [latX, latY],

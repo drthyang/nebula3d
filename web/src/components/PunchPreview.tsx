@@ -110,6 +110,7 @@ function PunchOverlay({
   if (w <= 1 || h <= 1) return null;
   const { lattice, ub_matrix: ub } = meta;
   const [axisX, axisY] = planeHklAxes(plane);
+  // Å⁻¹ per r.l.u. on the display: X = x·2π/a, Y = y·2π/b for the plane's two cell lengths (Å)
   const qScaleX = (2 * Math.PI) / (axisLattice(axisX, lattice) ?? 1);
   const qScaleY = (2 * Math.PI) / (axisLattice(axisY, lattice) ?? 1);
   const extentX = rangeOf(meta, axisX);
@@ -234,6 +235,7 @@ function planeFrame(meta: VolumeMeta | undefined, spec: PlaneSpec): PlaneFrame {
   const latX = axisLattice(axisX, meta?.lattice) ?? 1;
   const latY = axisLattice(axisY, meta?.lattice) ?? 1;
   const latCut = axisLattice(spec.cutAxis, meta?.lattice) ?? 1;
+  // r.l.u. → display Å⁻¹: X = x·2π/latX, Y = y·2π/latY, the two axes drawn at a right angle
   const geom: SliceGeom = { sx: (2 * Math.PI) / latX, sy: (2 * Math.PI) / latY, angle: 90 };
   const extent = meta ? { x_axis: rangeOf(meta, axisX), y_axis: rangeOf(meta, axisY) } : null;
   return {

@@ -27,6 +27,7 @@ export function withoutOrigin(slice: Slice): Float32Array {
     Math.abs(y_axis[0] ?? 0),
     Math.abs(y_axis[ny - 1] ?? 0),
   );
+  // left out where X² + Y² < r², r = 0.05·half (Å), (X, Y) the sample's true in-plane position
   const r2 = (ORIGIN_EXCLUDED * half) ** 2;
   const out = Float32Array.from(slice.data);
   for (let iy = 0; iy < ny; iy++) {

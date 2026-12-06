@@ -285,6 +285,8 @@ export function ViewFrame({
       const mid: [number, number] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
       const { v0, d0, mid0 } = pinch.current;
       const [X, Y] = pixelToDisplay(v0, mid0[0], mid0[1], w, h);
+      // pinch: zoom factor d₀/d (the fingers' distance at the start over now; < 1 zooms in)
+      // about the display point under the first midpoint, then a pan by the midpoint's travel
       const zoomed = zoomAbout(v0, X, Y, d0 / d, limit);
       emit(panBy(zoomed, mid[0] - mid0[0], mid[1] - mid0[1], w, h));
       return;
@@ -485,6 +487,8 @@ function Overlay({
     const hi = (c + half) / s;
     const step = niceStep(hi - lo, Math.max(3, Math.round(len / (small ? 70 : 90))));
     for (let t = Math.ceil(lo / step) * step; t <= hi + step * 1e-6; t += step) {
+      // tick value t (axis units) → display t·s → fraction of the view
+      // f = (t·s − (c − half)) / (2·half);  pixel X = f·w, or Y = (1 − f)·h (pixel y points down)
       const f = (t * s - (c - half)) / (2 * half);
       const label = tickText(t, step);
       if (axis === "x") {

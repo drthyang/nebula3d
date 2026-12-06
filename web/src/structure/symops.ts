@@ -125,6 +125,7 @@ export function splitSymops(text: string): string[] {
 }
 
 export function applyOp(op: SymOp, r: Vec3): Vec3 {
+  // r′ = R·r + t in fractional coordinates (R row-major, 3×3)
   const m = op.rot;
   return [
     m[0] * r[0] + m[1] * r[1] + m[2] * r[2] + op.trans[0],
@@ -141,6 +142,7 @@ export function compose(a: SymOp, b: SymOp): SymOp {
       rot.push(a.rot[3 * i] * b.rot[j] + a.rot[3 * i + 1] * b.rot[3 + j] + a.rot[3 * i + 2] * b.rot[6 + j]);
     }
   }
+  // (R_a, t_a)∘(R_b, t_b) = (R_a·R_b, R_a·t_b + t_a), the translation taken modulo 1
   const t = applyOp(a, b.trans);
   return { rot, trans: t.map(wrap01) as Vec3 };
 }

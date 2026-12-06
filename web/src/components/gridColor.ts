@@ -9,6 +9,7 @@ import { COLORMAPS, DIVERGING_NAMES } from "../colormaps/luts";
 export const GRID_WHITE = "rgba(255, 255, 255, 0.85)";
 export const GRID_BLACK = "rgba(16, 18, 24, 0.85)";
 
+// sRGB decoding to linear light, c in 0–1: c/12.92 for c ≤ 0.04045, else ((c + 0.055)/1.055)^2.4
 const linear = (c: number) => {
   c /= 255;
   return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
@@ -17,6 +18,8 @@ const linear = (c: number) => {
 /** OKLab lightness (0–1) of LUT entry `i`. */
 export function lightnessAt(lut: Uint8ClampedArray, i: number): number {
   const R = linear(lut[i * 4]), G = linear(lut[i * 4 + 1]), B = linear(lut[i * 4 + 2]);
+  // OKLab: linear RGB → cone responses (l, m, s) = M₁·(R, G, B), their cube roots, then
+  // (L, a, b) = M₂·(l, m, s); only L, the lightness, is kept here
   const l = Math.cbrt(0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B);
   const m = Math.cbrt(0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B);
   const s = Math.cbrt(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B);

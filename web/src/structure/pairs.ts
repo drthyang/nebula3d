@@ -43,6 +43,8 @@ export function expandSites(sites: Site[], ops: SymOp[], cell: Cell | null = nul
   // cell along each axis — DUPLICATE_TOLERANCE in a 10 Å cell.
   const g = cell ? metric(cell) : null;
   const tol2 = g ? DUPLICATE_TOLERANCE ** 2 : 25e-6;
+  // |d|² = Σᵢⱼ dᵢ·Gᵢⱼ·dⱼ (Å²) for a fractional d:
+  // G₁₁d₁² + G₂₂d₂² + G₃₃d₃² + 2·(G₁₂d₁d₂ + G₁₃d₁d₃ + G₂₃d₂d₃)
   const len2 = (d: Vec3) =>
     g
       ? g[0] * d[0] * d[0] + g[1] * d[1] * d[1] + g[2] * d[2] * d[2] +
@@ -54,6 +56,7 @@ export function expandSites(sites: Site[], ops: SymOp[], cell: Cell | null = nul
     for (const op of ops) {
       const p = applyOp(op, [s.x, s.y, s.z]).map(wrap01) as Vec3;
       const dup = mine.some((q) => {
+        // the nearest image: each fractional difference Δ − round(Δ), in [−½, ½]
         const d = q.map((v, k) => v - p[k] - Math.round(v - p[k])) as Vec3;
         return len2(d) < tol2;
       });
@@ -68,6 +71,7 @@ export function expandSites(sites: Site[], ops: SymOp[], cell: Cell | null = nul
 /** The metric tensor's (G11, G22, G33, G12, G13, G23), Å². */
 function metric(c: Cell): number[] {
   const cos = (x: number) => (Math.abs(x - 90) < 1e-9 ? 0 : Math.cos((x * Math.PI) / 180));
+  // Gᵢⱼ = aᵢ·aⱼ: (a², b², c², a·b·cos γ, a·c·cos β, b·c·cos α)
   return [c.a * c.a, c.b * c.b, c.c * c.c, c.a * c.b * cos(c.gamma), c.a * c.c * cos(c.beta), c.b * c.c * cos(c.alpha)];
 }
 
@@ -187,6 +191,7 @@ export function pairDifferences(atoms: Atom[]): PairDiff[] {
       const groups = from.length * to.length > 1 ? new Map<number, PairDiff>() : null;
       for (const ai of from) {
         for (const aj of to) {
+          // r_j − r_i mod the lattice on the 1e-5 grid: n = (g_j − g_i) mod S in [0, S), d = n/S
           const n0 = (((aj.g[0] - ai.g[0]) % S) + S) % S;
           const n1 = (((aj.g[1] - ai.g[1]) % S) + S) % S;
           const n2 = (((aj.g[2] - ai.g[2]) % S) + S) % S;
@@ -256,6 +261,8 @@ export function sliceMarkers(diffs: PairDiff[], s: SliceSpec): Marker[] {
     if (s.origin && p.from !== s.origin) continue;
     if (s.hidden?.has(p.key)) continue;
     const dc = p.d[ic], dh = p.d[ih], dv = p.d[iv];
+    // u = (d + n)·L along each axis (Å): the difference d plus n whole cells.  lo ≤ (d + n)·L ≤ hi
+    // gives the integers n from ⌈lo/L − d⌉ to ⌊hi/L − d⌋ (cut: the slab; in-plane: the slice).
     for (let nc = Math.ceil((s.cut - s.depth) / Lc - dc - eps); nc <= Math.floor((s.cut + s.depth) / Lc - dc + eps); nc++) {
       const c = (dc + nc) * Lc;
       for (let nh = Math.ceil(s.hRange[0] / Lh - dh - eps); nh <= Math.floor(s.hRange[1] / Lh - dh + eps); nh++) {
@@ -291,6 +298,7 @@ export function sliceMarkers(diffs: PairDiff[], s: SliceSpec): Marker[] {
 /** True length (Å) of a vector given along a, b, c in Å, for cell angles in degrees. */
 export function vectorLength(u: Vec3, angles: Vec3): number {
   const [ca, cb, cg] = angles.map((x) => (Math.abs(x - 90) < 1e-9 ? 0 : Math.cos((x * Math.PI) / 180)));
+  // |u|² = u_a² + u_b² + u_c² + 2·(u_a·u_b·cos γ + u_a·u_c·cos β + u_b·u_c·cos α), Å²
   const q = u[0] ** 2 + u[1] ** 2 + u[2] ** 2 + 2 * (u[0] * u[1] * cg + u[0] * u[2] * cb + u[1] * u[2] * ca);
   return Math.sqrt(Math.max(0, q));
 }

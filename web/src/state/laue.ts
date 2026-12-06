@@ -174,6 +174,7 @@ export function metricChange(ops: readonly Op[], ub: readonly (readonly number[]
     for (let i = 0; i < 3; i++) {
       for (let j = 0; j < 3; j++) {
         let v = 0;
+        // v = (Rᵀ·G*·R)ᵢⱼ = Σₐᵦ Rₐᵢ·G*ₐᵦ·Rᵦⱼ; the change is max |Rᵀ·G*·R − G*|ᵢⱼ / max |G*|
         for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) v += r[a][i] * g[a][b] * r[b][j];
         worst = Math.max(worst, Math.abs(v - g[i][j]) / scale);
       }
@@ -203,6 +204,9 @@ export function gridProblem(ops: readonly Op[], grid: Grid): string | null {
   const near = (x: number) => Math.abs(x - Math.round(x)) <= 1e-3;
   for (const m of ops) {
     for (let d = 0; d < 3; d++) {
+      // With h[d] = start[d] + i[d]·step[d], h′ = M·h moves voxel indices by
+      // i′[d] = Σₑ (M[d][e]·step[e]/step[d])·i[e] + (Σₑ M[d][e]·start[e] − start[d])/step[d];
+      // each coefficient and the offset must be an integer.
       let offset = -start[d];
       for (let e = 0; e < 3; e++) {
         if (!near((m[d][e] * step[e]) / step[d])) {

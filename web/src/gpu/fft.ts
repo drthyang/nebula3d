@@ -396,6 +396,7 @@ export class CentredFft3d {
         u32.set([opts.outShape[0], opts.outShape[1], opts.outShape[2], outSize,
           p0, p1, p2, grid.x,
           opts.cropLo[0], opts.cropLo[1], opts.cropLo[2], 0]);
+        // scale = 1/P for the inverse (P = p0·p1·p2 padded voxels, numpy's ifftn); else 1
         f32[12] = opts.sign === 1 ? 1 / P : 1;
         const paramBuf = this.uniform(params);
         scratch.push(paramBuf);

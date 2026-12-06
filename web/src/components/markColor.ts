@@ -16,6 +16,7 @@ export const MARK_CANDIDATES: Readonly<Record<string, RGB>> = {
   lime: [118, 255, 3],
 };
 
+// sRGB decoding to linear light, c in 0–1: c/12.92 for c ≤ 0.04045, else ((c + 0.055)/1.055)^2.4
 const linear = (c: number) => {
   c /= 255;
   return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
@@ -24,6 +25,8 @@ const linear = (c: number) => {
 /** sRGB (0–255) → OKLab [L, a, b]. */
 export function oklab([r, g, b]: RGB): [number, number, number] {
   const R = linear(r), G = linear(g), B = linear(b);
+  // OKLab: linear RGB → cone responses (l, m, s) = M₁·(R, G, B), their cube roots, then
+  // (L, a, b) = M₂·(l, m, s)
   const l = Math.cbrt(0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B);
   const m = Math.cbrt(0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B);
   const s = Math.cbrt(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B);
@@ -40,6 +43,7 @@ export function distanceFromLut(rgb: RGB, lut: Uint8ClampedArray): number {
   let min = Infinity;
   for (let i = 0; i < 256; i += 4) {
     const [l, a, b] = oklab([lut[i * 4], lut[i * 4 + 1], lut[i * 4 + 2]]);
+    // d = √((2·ΔL)² + Δa² + Δb²): the OKLab distance with the lightness difference doubled
     min = Math.min(min, Math.hypot(2 * (L - l), A - a, B - b));
   }
   return min;

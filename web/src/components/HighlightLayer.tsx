@@ -35,6 +35,7 @@ interface Props {
 // An ellipse in pixels as a closed path (tilted as the view draws it).
 function ellipsePath(p: DisplayEllipse, n = 72): string {
   const t = (p.angle * Math.PI) / 180;
+  // point at parameter a: (cx, cy) + R(t)·(rx·cos a, ry·sin a), R(t) the rotation by the tilt t
   const [c, s] = [Math.cos(t), Math.sin(t)];
   let d = "";
   for (let k = 0; k < n; k++) {
@@ -49,6 +50,7 @@ function ellipsePath(p: DisplayEllipse, n = 72): string {
 function onEllipse(p: DisplayEllipse, a: number): [number, number] {
   const t = (p.angle * Math.PI) / 180;
   const [u, v] = [p.rx * Math.cos(a), p.ry * Math.sin(a)];
+  // (x, y) = (cx, cy) + (u·cos t − v·sin t, u·sin t + v·cos t), (u, v) = (rx·cos a, ry·sin a)
   return [p.cx + u * Math.cos(t) - v * Math.sin(t), p.cy + u * Math.sin(t) + v * Math.cos(t)];
 }
 
@@ -98,6 +100,7 @@ function label(x: number, y: number, text: string, color: string, key: string) {
 
 // A spot's radius (px): fixed by its class, or growing with its size (a ΔPDF feature's |σ|).
 function spotRadius(cls: ClassId, sigma: number): number {
+  // r = 4.5 + 2·log₁₀(σ/5) px for σ > 5, kept within 4.5–10 px: +2 px per decade of σ
   if (cls === "dpos" || cls === "dneg") return Math.min(10, Math.max(4.5, 4.5 + 2 * Math.log10(Math.max(1, sigma / 5))));
   if (cls === "rotated") return 4;
   return cls === "broad" ? 9 : 7;
@@ -119,6 +122,8 @@ export function HighlightLayer({ draw, tones, codes, off, viewport, sx, sy, angl
   const shown = (cls: ClassId) => !off.includes(cls);
   const color = (cls: ClassId) => TONE[tones[cls] ?? "white"];
   // display → pixel: one scale, y up.
+  // px = tx + k·X, py = ty − k·Y, with k = min(w, h) / (2·half) px per display unit,
+  // tx = w/2 − cx·k and ty = h/2 + cy·k (viewport.ts displayToPixel).
   const k = (Math.min(w, h) || 1) / (2 * viewport.half);
   const tx = w / 2 - viewport.cx * k;
   const ty = h / 2 + viewport.cy * k;
@@ -149,6 +154,8 @@ export function HighlightLayer({ draw, tones, codes, off, viewport, sx, sy, angl
   const lines = (draw.lines ?? []).filter((x) => shown(x.cls));
   // The slice's units to pixels: through its geometry (the angle between its axes), y up.
   const t = (angle * Math.PI) / 180;
+  // SVG matrix(a b c d e f) for slice (x, y): X = x·sx + y·sy·cos θ, Y = y·sy·sin θ (display), so
+  // px = k·sx·x + k·sy·cos θ·y + tx,  py = −k·sy·sin θ·y + ty.
   const pathMatrix = `matrix(${k * sx} 0 ${k * sy * Math.cos(t)} ${-k * sy * Math.sin(t)} ${tx} ${ty})`;
   const strongest = primary && !small ? peaks.find((p) => p.style === "full" && SIGMA_CHIP.has(p.cls)) : undefined;
 

@@ -13,6 +13,7 @@ function buildLut(stops: Stop[]): Uint8ClampedArray {
     while (si < stops.length - 2 && t > stops[si + 1][0]) si++;
     const [t0, c0] = stops[si];
     const [t1, c1] = stops[si + 1];
+    // linear between the two stops around t = i/255: c = c₀ + (c₁ − c₀)·f, f = (t − t₀)/(t₁ − t₀)
     const f = t1 > t0 ? (t - t0) / (t1 - t0) : 0;
     lut[i * 4] = c0[0] + (c1[0] - c0[0]) * f;
     lut[i * 4 + 1] = c0[1] + (c1[1] - c0[1]) * f;
