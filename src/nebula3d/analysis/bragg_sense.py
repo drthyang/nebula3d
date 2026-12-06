@@ -181,6 +181,8 @@ def _core_kappa(frac: float) -> float:
     """The variance a 2-D Gaussian keeps when cut at *frac* of its peak, over its own."""
     from scipy.special import gammainc
 
+    # κ = P(2, x) / P(1, x), x = ln(1/frac): P(χ²₄ ≤ c) / P(χ²₂ ≤ c) with c = 2x, the 2-D
+    # form of the punch's core-cut correction (P = regularised lower incomplete gamma)
     x = -math.log(max(min(frac, 1.0 - 1e-12), 1e-12))
     return float(gammainc(2.0, x) / gammainc(1.0, x))
 
@@ -195,6 +197,9 @@ def _line_fwhm(w: NDArray[np.float64], iy: int, ix: int, dy: int, dx: int, n: in
     line = np.asarray(pts)
     if not (np.isfinite(line[0]) and np.isfinite(line[-1]) and np.isfinite(line[n])):
         return float("nan")
+    # base = the mean of the line's two ends; half maximum = base + ½·(top − base);
+    # its crossings are interpolated linearly between voxels (half a voxel past lo or hi
+    # where they cannot be), and FWHM = right − left in voxels
     base, top = 0.5 * (line[0] + line[-1]), line[n]
     if not top > base:
         return float("nan")
@@ -233,6 +238,8 @@ def _frame_floor(
     frame = BraggRemover._spherical_frame(vol, (float(node[0]), float(node[1]), float(node[2])))
     if frame is None:
         return None
+    # A_Q = Σ v̂·v̂ᵀ / r² over (ρ̂, θ̂, φ̂) with their radii r (Å⁻¹); its section by the plane
+    # is Bᵀ·A_Q·B (B = the plane's orthonormal basis); the radius matrix is its inverse
     shape = sum(np.outer(v, v) / float(r) ** 2 for v, r in zip(frame, radii))
     return np.asarray(np.linalg.inv(basis.T @ shape @ basis), dtype=np.float64)
 
@@ -268,9 +275,12 @@ def _peaks(
         if xa.size < 3 or ya.size < 3:
             continue
         sx, sy = float(xa[1] - xa[0]), float(ya[1] - ya[0])
+        # pm = the section's two reciprocal axes as columns (Å⁻¹ per r.l.u.); basis = an
+        # orthonormal basis of their plane (QR); m = basisᵀ·pm
         pm = ub[:, [ax, ay]]
         basis, _ = np.linalg.qr(pm)
         m = basis.T @ pm  # r.l.u. offsets (dx, dy) -> plane Q
+        # a voxel's size along x and y in Å⁻¹: |axis*|·|step|
         qx, qy = (
             float(np.linalg.norm(ub[:, ax])) * abs(sx),
             float(np.linalg.norm(ub[:, ay])) * abs(sy),
@@ -282,6 +292,7 @@ def _peaks(
             continue
         hx, hy = int(math.ceil(BG_RING[1] / qx)) + 1, int(math.ceil(BG_RING[1] / qy)) + 1
         gx, gy = np.meshgrid(np.arange(-hx, hx + 1) * sx, np.arange(-hy, hy + 1) * sy)
+        # ΔQ = m·(dx, dy) for every voxel of the window; d = |ΔQ| from its centre (Å⁻¹)
         dq = np.stack([gx, gy], -1) @ m.T
         d = np.linalg.norm(dq, axis=-1)
         ring = (d >= BG_RING[0]) & (d <= BG_RING[1])
@@ -316,6 +327,7 @@ def _peaks(
                     continue
                 bgv = w[fin & ring]
                 bg = float(np.median(bgv))
+                # robust σ of the background ring: 1.4826·MAD
                 noise = float(1.4826 * np.median(np.abs(bgv - bg)))
                 if not noise > 0 or not (fin & near).any():
                     continue
@@ -332,11 +344,17 @@ def _peaks(
                 core = lab == lab[py, px]
                 wt = np.where(core, ex, 0.0)
                 wsum = float(wt.sum())
+                # excess-weighted centroid and covariance of the core (r.l.u., from the
+                # window's centre): c = Σw·x / Σw, Cᵢⱼ = Σw·dᵢ·dⱼ / Σw, d = x − c,
+                # then C / κ to undo the core cut
                 cx, cy = float((wt * gx).sum() / wsum), float((wt * gy).sum() / wsum)
                 cov = (
                     np.cov(np.vstack([gx[core] - cx, gy[core] - cy]), aweights=wt[core], bias=True)
                     / kappa
                 )
+                # as the punch's fit: Σ_Q = m·C·mᵀ = U·diag(λ)·Uᵀ (Å⁻²); rᵢ = n_σ·√λᵢ + padᵢ,
+                # padᵢ = half the voxel's extent along ûᵢ; unconstrained radius matrix
+                # U·diag(r²)·Uᵀ
                 sq = m @ cov @ m.T
                 lam, u = np.linalg.eigh(sq)
                 pad = 0.5 * np.sqrt(((u.T @ (m * np.array([sx, sy]))) ** 2).sum(axis=1))
@@ -345,6 +363,8 @@ def _peaks(
                 floor = _frame_floor(vol, hkl, basis, radii)
                 if floor is None:
                     continue
+                # the constrained fit: clipped to lie inside cap²·floor (the floor's radii
+                # × max_radius_scale), then to contain floor
                 con = _clip_ellipsoid(
                     _clip_ellipsoid(unc, cap2 * floor, upper=True), floor, upper=False
                 )
@@ -352,6 +372,7 @@ def _peaks(
                 # eigenvalues of (unc, cap) above 1.
                 cap_binds = bool(np.max(eigh(unc, cap2 * floor, eigvals_only=True)) > 1.0 + 1e-9)
                 fw = (_line_fwhm(w, py, px, 0, 1) * abs(sx), _line_fwhm(w, py, px, 1, 0) * abs(sy))
+                # offsets from the centroid in plane Q (Å⁻¹)
                 dc = np.stack([gx - cx, gy - cy], -1) @ m.T
                 lobes = int(
                     (
@@ -365,6 +386,9 @@ def _peaks(
                 resolved = int(core.sum()) >= 3 and float(lam[0]) > 1e-12 * max(
                     float(lam[1]), 1e-300
                 )
+                # elongation = √(λ_max / λ_min), the ratio of the core's principal widths in Q;
+                # ang = the long axis's angle from the first axis of basis (degrees, 0–90);
+                # the tilt recorded below is min(ang, 90° − ang)
                 elong = float(math.sqrt(lam[1] / lam[0])) if resolved else 1.0
                 major = u[:, 1]
                 ang = math.degrees(math.atan2(abs(major[1]), abs(major[0]))) if resolved else 0.0
@@ -454,6 +478,8 @@ def _footprints(
                     0.5 * np.array(p["step"]),
                 ),
             )
+            # σ = FWHM / 2.3548 (2·√(2 ln 2)); amp·exp(−r²/2σ²) = level at
+            # r = σ·√(2·ln(amp/level)) (r.l.u.)
             sig = width / 2.3548
             level = level_n * p["noise"]
             reach = (
@@ -461,6 +487,8 @@ def _footprints(
                 if p["amp"] > level
                 else 0.5 * width
             )
+            # cap_q / qper and margin / qper: Å⁻¹ to r.l.u. along each axis
+            # (qper = |axis*|, Å⁻¹ per r.l.u.)
             rad = (
                 np.minimum(np.maximum(reach, 0.5 * width), np.maximum(cap_q / qper, 0.5 * width))
                 + margin / qper
@@ -469,8 +497,12 @@ def _footprints(
             # A width it cannot measure: the profile footprint, floored at the resolution.
             rad = np.array(p["floor_w"]) + margin / qper
         rad = np.maximum(rad, 1e-9)
+        # the own footprint: the axis-aligned ellipse (x/rx)² + (y/ry)² ≤ 1 about
+        # the centroid (r.l.u.)
         own = (p["gx"] / rad[0]) ** 2 + (p["gy"] / rad[1]) ** 2 <= 1.0
         out["own"].append((p["q"], *_left(p, own)))
+        # intensity scaling, here on the excess: s = (amp / median amp)^⅓ clipped to
+        # [1, max_radius_scale]; each principal radius becomes √λ·s + margin (Å⁻¹)
         s = float(np.clip((p["amp"] / iref) ** (1.0 / 3.0), 1.0, scale_max))
         for name, mr in (("ellipsoid", p["con"]), ("ellipsoid_unc", p["unc"])):
             lam, u = np.linalg.eigh(mr)
@@ -486,6 +518,7 @@ def _summary(rows: list[tuple[float, float, float, int]]) -> dict[str, Any]:
     for lo, hi in _Q_BINS:
         sel = (q >= lo) & (q < hi)
         by_q[f"{lo:g}-{hi:g}"] = float(np.median(left[sel])) if sel.sum() >= 5 else None
+    # least-squares slope of the share left against |Q| (per Å⁻¹)
     slope = float(np.polyfit(q, left, 1)[0]) if len(q) >= 3 and np.ptp(q) > 0 else 0.0
     high = q >= np.quantile(q, 0.75) if len(q) >= 8 else np.zeros_like(q, dtype=bool)
     low = q <= np.quantile(q, 0.25) if len(q) >= 8 else np.zeros_like(q, dtype=bool)
@@ -592,6 +625,7 @@ def _mirrors(vol: HKLVolume, cuts: Sequence[tuple[str, float]]) -> dict[str, Any
                 continue
             # The voxels whose mirror image is on the grid.
             idx = np.array([int(np.argmin(np.abs(coords + c))) for c in coords])
+            # the image of coordinate c is the voxel nearest −c, kept when within ¼ step of −c
             ok = np.abs(coords[idx] + coords) <= 0.25 * abs(float(coords[1] - coords[0]))
             keep = np.nonzero(ok)[0]
             if keep.size < 3:
@@ -715,6 +749,7 @@ def sense_bragg(
         # widths and directions there (orthonormal in H K L components), the
         # cut's own axis a voxel thin, as a fitted Bragg footprint is drawn.
         minv = np.linalg.inv(p["m"])
+        # radius matrix back in r.l.u.: m⁻¹·M_Q·m⁻ᵀ = U·diag(λ)·Uᵀ, principal half-widths √λ
         lam, u = np.linalg.eigh(minv @ p["unc"] @ minv.T)
         ax, ay, af = _AXES[p["plane"]]
         dirs, widths = [], []

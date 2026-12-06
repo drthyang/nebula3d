@@ -721,16 +721,22 @@ def _measure_hole(
     if core.all():
         return not_judged("no outside", int(v.size))
     depth = ndimage.distance_transform_cdt(core, metric="chessboard")
+    # s̄ = 1 − mean depth: the hole voxels' mean s (0 on the hole's outer layer, negative inside)
     s_mean = 1.0 - float(np.mean(depth[core], dtype=np.float64))
     del depth, core
+    # least-squares line I = a + b·s through the rim:
+    # b = Σ(s − ⟨s⟩)·(I − ⟨I⟩) / Σ(s − ⟨s⟩)², a = ⟨I⟩ − b·⟨s⟩
     ms, mv = float(np.mean(s)), float(np.mean(v))
     sxx = float(np.sum((s - ms) ** 2))
     b = float(np.sum((s - ms) * (v - mv))) / sxx if sxx > 0 else 0.0
     a = mv - b * ms
     level = float(np.median(v))
+    # σ = 1.4826 × median |I − (a + b·s)|: the rim's robust scatter about its trend
     sigma = 1.4826 * float(np.median(np.abs(v - (a + b * s))))
     if not sigma > 0:
         return not_judged("flat rim", int(v.size))
+    # edge = a + b (the trend at s = 1), peaked = a + b·s̄; bias = fill − high above
+    # the range, fill − low below it, 0 inside
     edge, peaked = a + b, a + b * s_mean
     low, high = min(edge, peaked), max(edge, peaked)
     bias = fill - high if fill > high else (fill - low if fill < low else 0.0)

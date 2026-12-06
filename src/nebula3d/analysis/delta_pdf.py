@@ -78,6 +78,8 @@ def _unit_axes(
 ) -> dict[str, NDArray[np.float64]]:
     """Unit vectors â, b̂, ĉ in an orthonormal frame (â along x, b̂ in xy)."""
     ca, cb, cg = _axis_cosines(cell_angles)
+    # b̂ = (cos γ, sin γ, 0);  ĉ = (cos β, (cos α − cos β·cos γ) / sin γ, √(1 − ĉx² − ĉy²)),
+    # so that â·b̂ = cos γ, â·ĉ = cos β, b̂·ĉ = cos α and |ĉ| = 1.
     sg = float(np.sqrt(1.0 - cg * cg))
     cy = (ca - cb * cg) / sg
     c_hat = np.array([cb, cy, np.sqrt(max(1.0 - cb * cb - cy * cy, 0.0))])
@@ -105,6 +107,10 @@ def section_geometry(
     units = _unit_axes(cell_angles)
     fixed = next(ax for ax in _AXES if ax not in (horizontal, vertical))
     e_h, e_v = units[horizontal], units[vertical]
+    # cos θ = ê_h·ê_v;  ŷ = (ê_v − cos θ·ê_h) / |…| is the in-plane unit vector ⊥ ê_h.
+    # p₀ = cut·ê_fixed is the plane's point on the third axis: (x0, y0) are its in-plane
+    # components along (ê_h, ŷ) and d = |p₀ − x0·ê_h − y0·ŷ| its out-of-plane part, so the
+    # point drawn at (X, Y) is r = (X + x0)·ê_h + (Y + y0)·ŷ + (out-of-plane part of p₀).
     cos_t = float(e_h @ e_v)
     y_hat = e_v - cos_t * e_h
     y_hat /= np.linalg.norm(y_hat)
@@ -319,6 +325,8 @@ def _fft_core_forward(plan: _ForwardPlan) -> NDArray[np.floating]:
     data = ifftshift(data)
     # pocketfft dispatches on dtype: float64 -> complex128, float32 ->
     # complex64 — the float32 mode halves the transform's peak automatically.
+    # Unnormalised DFT, per axis: F[n] = Σ_m I[m]·exp(−2πi·m·n / N), with m, n counted from
+    # the centre voxel (the two shifts) — no 1/N and no Δh·Δk·Δl volume factor.
     ft = fftn(data, workers=_FFT_WORKERS)
     del data  # free the padded input before the real-part copy below
     # Materialise the real part (valid for centrosymmetric I(Q)): np.real()
@@ -340,6 +348,8 @@ def _finish_forward(
     dl = (l_axis[-1] - l_axis[0]) / max(len(l_axis) - 1, 1)
 
     # FFT frequency grid (in reciprocal of HKL step → direct lattice units)
+    # u_j = j / (N·Δh), j centred on 0: the conjugate of h in exp(−2πi·h·u), so u counts
+    # unit cells along a (range ±1/(2Δh), step 1/(N·Δh)); likewise v along b, w along c.
     x_frac = fftshift(fftfreq(nh, d=dh))
     y_frac = fftshift(fftfreq(nk, d=dk))
     z_frac = fftshift(fftfreq(nl, d=dl))
@@ -660,6 +670,7 @@ def _prepare_forward(
         dh0 = (h_axis[-1] - h_axis[0]) / max(len(h_axis) - 1, 1)
         dk0 = (k_axis[-1] - k_axis[0]) / max(len(k_axis) - 1, 1)
         dl0 = (l_axis[-1] - l_axis[0]) / max(len(l_axis) - 1, 1)
+        # Blur width in voxels: σ_px = σ (r.l.u.) / step (r.l.u. per voxel), per axis.
         sigma_px = (sig_h / dh0, sig_k / dk0, sig_l / dl0)
         smooth_bg = gaussian_filter(data, sigma=sigma_px, mode="nearest")
         data = data - smooth_bg
@@ -868,6 +879,7 @@ def _fft_core_inverse(dpdf: DeltaPDF, *, consume: bool) -> NDArray[np.floating]:
     work = ifftshift(dpdf.data)
     if consume:
         dpdf.data = np.empty((0, 0, 0), dtype=work.dtype)
+    # Inverse DFT, per axis: I[m] = (1/N)·Σ_n F[n]·exp(+2πi·m·n / N) (the 1/N sits here).
     ft = ifftn(work, workers=_FFT_WORKERS)
     del work
     prep_pad = np.ascontiguousarray(ft.real)
@@ -915,6 +927,8 @@ def _finish_inverse(
         # 3-D window (+ a fresh zero-filled output): peak drops by ~2 volumes.
         # The where-divide + zero-fill reproduces
         # ``np.divide(..., out=np.zeros_like(prep), where=reliable)``.
+        # I = prep / w + c where w ≥ window_floor·max(w) (and inside the support); set to 0
+        # elsewhere (a smooth background, if any, is added to every voxel afterwards).
         thr = window_floor * peak
         reliable = np.empty(prep.shape, dtype=bool)
         for i, win_i in enumerate(planes):
@@ -929,6 +943,7 @@ def _finish_inverse(
     else:
         if mean:
             for i, win_i in enumerate(planes):
+                # prep + c·w = w·(I − bg) on the support (off it prep = 0, leaving c·w).
                 prep[i] += mean * win_i.astype(prep.dtype)
         recon = prep
         reliable = (np.ones(recon.shape, dtype=bool) if dpdf.support is None
@@ -973,8 +988,11 @@ def _window_axes(
         if n == 1:
             return np.ones(1, dtype=np.float64)
         if kind == "hann":
+            # Hann: w_i = ½·(1 − cos(2π·i / (n − 1))) = cos²(π·x / 2), x = −1 … 1 across the axis.
             return np.hanning(n).astype(np.float64)
         if kind == "gaussian":
+            # g(x) = exp(−x² / (2σ²)), x = −1 … 1 across the axis (box faces at ±1, σ in the same
+            # units); g_edge = g(±1) = exp(−1 / (2σ²));  w = max((g − g_edge) / (1 − g_edge), 0).
             x = np.linspace(-1, 1, n)
             g = np.exp(-0.5 * (x / sigma) ** 2)
             edge = np.exp(-0.5 / sigma**2)
@@ -997,8 +1015,10 @@ def _window_weighted_mean(
     """
     wh, wk, wl = window_axes
     if support is None:
+        # Σ_ijk w_ijk with w_ijk = wh_i·wk_j·wl_k factorises into the three 1-D sums.
         total = float((wh.sum() * wk.sum()) * wl.sum())
     else:
+        # Σ_ijk wh_i·wk_j·wl_k·S_ijk = Σ_i wh_i·(wkᵀ·S_i·wl), S = 1 on the support, 0 off it.
         total = sum(float(wh[i]) * float(wk @ (support[i] @ wl))
                     for i in range(len(wh)) if wh[i] != 0.0)
     if total == 0.0:
@@ -1006,6 +1026,7 @@ def _window_weighted_mean(
     acc = 0.0
     for i in range(data.shape[0]):
         if wh[i] != 0.0:
+            # Σ_ijk wh_i·wk_j·wl_k·data_ijk, one H plane at a time: wh_i·(wkᵀ·data_i·wl).
             acc += float(wh[i]) * float(wk @ (data[i].astype(np.float64) @ wl))
     return acc / total
 
@@ -1028,11 +1049,13 @@ def _radial_taper(
     """
     outside = rho2 >= _RHO2_EDGE
     if kind == "hann":
+        # w = cos²(π·ρ / 2), ρ = √(ρ² clipped to [0, 1]).
         w = np.sqrt(np.clip(rho2, 0.0, 1.0, out=rho2), out=rho2)
         w *= 0.5 * np.pi
         np.cos(w, out=w)
         w *= w
     elif kind == "gaussian":
+        # w = (exp(−ρ² / (2σ²)) − e) / (1 − e), e = exp(−1 / (2σ²)) the Gaussian's value at ρ = 1.
         edge = np.exp(-0.5 / sigma**2)
         w = np.exp(rho2 * (-0.5 / sigma**2), out=rho2)
         w -= edge
@@ -1078,6 +1101,8 @@ def _lattice_point_group(
         return np.array([np.eye(3, dtype=np.int64), -np.eye(3, dtype=np.int64)])
     cand = _unimodular_candidates()
     r = cand.astype(np.float64)
+    # moved_n = R_nᵀ·G*·R_n;  err_n = max_ij |moved_n − G*|_ij / √(G*_ii·G*_jj).
+    # G* = UBᵀ·UB is the reciprocal metric (Å⁻²): |Q|² = hklᵀ·G*·hkl.
     moved = np.einsum("nji,jk,nkl->nil", r, g, r)
     err = (np.abs(moved - g) / np.sqrt(np.outer(diag, diag))).max(axis=(1, 2))
     return cand[err <= tol]
@@ -1106,10 +1131,12 @@ def _invariant_ellipsoid(
     if dim == 0:
         return np.zeros((0, 0))
     r = ops.astype(np.float64)
+    # F_i = ⟨r_i·r_iᵀ⟩_R / half_i², r_i the i-th row of R (mean over the group).
     faces = np.einsum("nij,nik->ijk", r, r) / len(r)
     faces /= (np.asarray(half, dtype=np.float64) ** 2)[:, None, None]
     lam = np.ones(dim)
     for _ in range(1000):
+        # A = M⁻¹ with M = Σ_i λ_i·F_i;  λ_i ← λ_i·tr(F_i·A)  (Σ_jk F_i[j,k]·A[j,k], A symmetric).
         shape = np.linalg.inv(np.tensordot(lam, faces, axes=1))
         new = lam * np.einsum("ijk,jk->i", faces, shape)
         done = float(np.abs(new - lam).max()) < 1e-13
@@ -1117,6 +1144,8 @@ def _invariant_ellipsoid(
         if done:
             break
     form = np.tensordot(lam, faces, axes=1)
+    # Rescale M by s = max_i (M⁻¹)_ii / half_i²: the extent along axis i is √((M⁻¹)_ii), so
+    # after M → s·M the largest extent / half-width ratio is exactly 1 (touches that face).
     form *= float(np.max(np.diag(np.linalg.inv(form)) / np.asarray(half) ** 2))
     return 0.5 * (form + form.T)
 
@@ -1252,6 +1281,7 @@ def _fit_to_support(
     h, k, l_ = ell.h_axis, ell.k_axis, ell.l_axis
     corners = np.array([(a, b, c) for a in (h[0], h[-1]) for b in (k[0], k[-1])
                         for c in (l_[0], l_[-1])])
+    # ρ_max = max over the 8 box corners x of √(xᵀ·form·x): the largest ρ on the grid.
     rho_max = float(np.sqrt(np.einsum("ni,ij,nj->n", corners, ell.form, corners).max()))
     rho_max = max(rho_max, 1.0) * (1.0 + 1e-9)
     hist_all = np.zeros(_FIT_BINS)
@@ -1259,6 +1289,7 @@ def _fit_to_support(
     rho_open_min = np.inf
     for i, rho2 in enumerate(ell.rho2_planes()):
         rho = np.sqrt(np.maximum(rho2, 0.0, out=rho2), out=rho2)
+        # Histogram bin of ρ: b = ⌊ρ·n_bins / ρ_max⌋ (bin width ρ_max / n_bins).
         b = np.minimum((rho * (_FIT_BINS / rho_max)).astype(np.intp), _FIT_BINS - 1)
         hist_all += bincount(b.ravel(), minlength=_FIT_BINS)
         if open_[i].any():
@@ -1267,6 +1298,8 @@ def _fit_to_support(
     if tol <= 0.0:
         scale = min(1.0, rho_open_min)
     else:
+        # Bin centres ρ_b = (b + ½)·ρ_max / n_bins.  For scale s the shrunk window is f(ρ / s);
+        # keep the largest s with Σ_b f(ρ_b / s)·n_open[b] ≤ tol·Σ_b f(ρ_b / s)·n_all[b].
         centres = (np.arange(_FIT_BINS) + 0.5) * (rho_max / _FIT_BINS)
         scale = 0.0
         for s in _FIT_SCALES:
@@ -1279,6 +1312,7 @@ def _fit_to_support(
         raise WindowSupportError(WINDOW_SUPPORT_MESSAGE)
     if scale >= 1.0:
         return ell
+    # form → form / s² makes ρ → ρ / s: the same ellipsoid with every semi-axis times s.
     return dataclasses.replace(ell, form=ell.form / scale**2, scale=scale)
 
 

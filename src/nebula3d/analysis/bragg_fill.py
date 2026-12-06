@@ -553,6 +553,8 @@ def _laplace_solve_batch(
     """
     m = idx.size
     itype = np.int32 if 7 * m < np.iinfo(np.int32).max else np.int64
+    # flat index = h·(nk·nl) + k·nl + l; the coordinate along an axis is
+    # (index // stride) mod n
     strides = (shape[1] * shape[2], shape[2], 1)
     deg = np.zeros(m)
     rhs = np.zeros(m)
@@ -569,6 +571,9 @@ def _laplace_solve_batch(
             pos = np.minimum(np.searchsorted(idx, nb), m - 1)
             is_u = idx[pos] == nb
             is_k = ~is_u & known[nb]
+            # row i of the system deg_i·u_i − Σ u_j = Σ y_k: deg_i counts the unknown (u_j)
+            # and the known (y_k) 6-neighbours of voxel i, rhs_i = Σ y_k; Σ y_k² and the
+            # number of known links give the boundary's spread below
             y = flat[nb[is_k]].astype(np.float64, copy=False)
             # each src appears once per direction, so fancy += is exact
             deg[src[is_u | is_k]] += 1.0
@@ -586,6 +591,8 @@ def _laplace_solve_batch(
     k = int(lc.max()) + 1
     c_links = bincount(lc, weights=n_links, minlength=k)
     c_n = np.maximum(c_links, 1.0)
+    # per block, over its links to known neighbours: mean = Σy / n,
+    # variance = Σy² / n − mean², σ = √variance
     c_mean = bincount(lc, weights=rhs, minlength=k) / c_n
     c_var = bincount(lc, weights=rhs_sq, minlength=k) / c_n - c_mean ** 2
     c_sig = np.sqrt(np.maximum(c_var, 0.0))
@@ -620,6 +627,7 @@ def _laplace_solve_batch(
     if not solvable.all():  # rare — skip the sub-matrix copies otherwise
         lap = lap[solvable][:, solvable]
     if solvable.any():
+        # Jacobi preconditioner M⁻¹ = diag(1 / deg); CG starts from each block's boundary mean
         u[solvable], converged = _pcg(lap, rhs[solvable], c_mean[lc[solvable]],
                                       1.0 / deg[solvable])
     return u, c_sig[lc], solvable, converged
@@ -647,6 +655,9 @@ def _pcg(
     tolerance keyword changed (``tol`` → ``rtol``) inside our scipy>=1.10 range.
     """
     x = x0.copy()
+    # preconditioned CG for A·x = b, M⁻¹ = diag(dinv): r = b − A·x, z = M⁻¹·r, p = z;
+    # each step α = rᵀz / pᵀA·p, x += α·p, r −= α·A·p, z = M⁻¹·r,
+    # β = rᵀz (new) / rᵀz (old), p = z + β·p; stops when |r| ≤ rtol·|b|
     r = b - a @ x
     z = dinv * r
     p = z.copy()
@@ -831,6 +842,8 @@ def _fill_direct_beam(
         dqs = np.diff(qc)
         pos = dqs[dqs > 1e-9]
         step = float(np.median(pos)) if pos.size else 0.0
+        # a gap: a jump in the sorted |Q| larger than max(q_gap, 5 × the median
+        # non-zero spacing) (Å⁻¹)
         brk = np.where(dqs > max(q_gap, 5.0 * step))[0]
         if brk.size:
             q_beam = float(qc[brk[0]])
@@ -850,6 +863,7 @@ def _fill_direct_beam(
         solid_box &= ~exterior[region]
 
     valid_box = valid[region]
+    # the sampling shell: q_beam + q_gap < |Q| ≤ q_beam + q_gap + q_width (Å⁻¹)
     shell = valid_box & (q_box > q_beam + q_gap) & (q_box <= q_beam + q_gap + q_width)
     if int(shell.sum()) < min_count:
         return resolved  # no clean outside shell → fall back to generic fill

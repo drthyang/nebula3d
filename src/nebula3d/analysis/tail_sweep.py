@@ -232,6 +232,8 @@ def voxel_q(vol: HKLVolume) -> tuple[float, NDArray[np.float64]]:
     steps = np.array([abs(float(a[1] - a[0])) if a.size > 1 else 1.0
                       for a in (vol.h_axis, vol.k_axis, vol.l_axis)])
     ub = np.asarray(vol.ub_matrix, dtype=np.float64)
+    # Voxel volume in Q = |det UB|·Δh·Δk·Δl (Å⁻³); its cube root is the voxel size v (Å⁻¹).
+    # Edges along the axes: |a*|·Δh, |b*|·Δk, |c*|·Δl (column norms of UB × steps).
     edge = float((abs(float(np.linalg.det(ub))) * float(np.prod(steps))) ** (1.0 / 3.0))
     return edge, np.linalg.norm(ub, axis=0) * steps
 
@@ -255,6 +257,7 @@ def _guard(grids: Sequence[NDArray[np.float64]],
         offset: NDArray[np.float64] | float = 0.0
         for c, grid, n0 in zip(form, grids, node):
             if c:
+                # form·(hkl − node) = Σ_i c_i·(x_i − n_i); inside the guard where |…| ≤ half.
                 d = grid - n0
                 offset = offset + (d if c == 1 else float(c) * d)
         ok = np.abs(offset) <= max(float(half), 0.0)
@@ -311,6 +314,8 @@ def sweep_tails(
     axes = (vol.h_axis, vol.k_axis, vol.l_axis)
     shape = vol.shape
     for hole in holes:
+        # q = UB·node (Å⁻¹).  A rotation by the small vector ω (rad) moves it by ω × q;
+        # d = |ω × q| is the predicted shift (Å⁻¹) and û = (ω × q) / d its direction.
         q = ub @ np.asarray(hole.node, dtype=np.float64)
         shift = np.cross(omega, q)
         d = float(np.linalg.norm(shift))
@@ -322,9 +327,13 @@ def sweep_tails(
         u = shift / d
         s1 = (np.zeros(3) if hole.stretch is None
               else np.asarray(hole.stretch, dtype=np.float64))
+        # Half-segment of the search capsule, in HKL: s_tot = UB⁻¹·((d₁ + d + EXTRA_VOXELS·v)·û),
+        # d₁ = |UB·s₁| the half-length (Å⁻¹) of round 1's own stretch.
         d1 = float(np.linalg.norm(ub @ s1))
         s_tot = ub_inv @ ((d1 + d + EXTRA_VOXELS * v) * u)
         a = np.asarray(hole.shape, dtype=np.float64)
+        # Half-extent of the capsule along each HKL axis: √((A⁻¹)_ii) for the ellipsoid
+        # δᵀ·A·δ ≤ 1, plus |s_tot,i|; the window adds the confinement band and 2 voxels.
         reach = np.sqrt(np.clip(np.diag(np.linalg.inv(a)), 0.0, None)) + np.abs(s_tot)
         half = np.ceil(reach / steps).astype(int) + CONFINE_VOXELS + 2
         b0, b1, b2 = (slice(max(0, i - w), min(n, i + w + 1))
@@ -352,6 +361,8 @@ def sweep_tails(
         guard = _guard(grids, hole.h_guard, h_forms)
         if guard is not None:
             allowed &= guard
+        # Distance (Å⁻¹) from the node's hole, the grid's axes taken as orthogonal with voxel
+        # edges qvox; ring index = ⌊distance / v⌋ (rings one voxel size wide).
         dist = ndimage.distance_transform_edt(~own, sampling=qvox)
         ring = np.floor(dist / v).astype(np.int64)
         ref = allowed & ~dilated
@@ -361,6 +372,7 @@ def sweep_tails(
             continue
         pooled = data_w[ref]
         lvl0 = float(np.median(pooled))
+        # Window level = median, scatter = 1.4826·MAD of the reference voxels.
         sc0 = 1.4826 * float(np.median(np.abs(pooled - lvl0)))
         cnt = bincount(ring[ref], minlength=n_ring)
         level = np.full(n_ring, lvl0)
@@ -377,6 +389,7 @@ def sweep_tails(
         sig = np.asarray(vol.sigma[box], dtype=np.float64)
         sig = np.where(np.isfinite(sig) & (sig > 0), sig, scatter[ring])
         with np.errstate(divide="ignore", invalid="ignore"):
+            # z = (I − level(ring)) / σ, σ the volume's own (the ring's scatter where it has none).
             z = (data_w - lev) / sig
         bright = allowed & (z >= float(z_gate))
         tail = bright & region
@@ -405,6 +418,10 @@ def sweep_tails(
         # Narrow: a tail is the peak moved along ω × q̂, so across that
         # direction it is no wider than the peak's own core (excess-weighted
         # RMS distance from the line through the centre along ω × q̂).
+        # ΔQ = UB·(hkl − centre) (Å⁻¹);  along = ΔQ·û;  perp² = |ΔQ|² − along², the squared
+        # distance from the line through the centre along û.  Widths: √(Σ w·perp² / Σ w),
+        # w = excess over the level.  Broad when
+        # width_tail > NARROW_RATIO·width_core + NARROW_FLOOR_VOXELS·v.
         dq = np.stack([dh, dk, dl], axis=-1) @ ub.T
         along = dq @ u
         perp2 = np.sum(dq * dq, axis=-1) - along * along
@@ -426,6 +443,8 @@ def sweep_tails(
         for when, filled_holes, judged in (("before", holes_w, own),
                                            ("after", holes_w | cluster, own | cluster)):
             fill = _local_fill(vol, box, measured, filled_holes, fill_gap)
+            # Bright fill: fill − level ≥ BRIGHT_SIGMA·σ, the level that of the voxel's ring
+            # (ring 1's level for ring 0: the hole and the voxels under one voxel size from it).
             hot = (fill - ring_edge) >= BRIGHT_SIGMA * sig
             n_f, n_b = int(judged.sum()), int((hot & judged).sum())
             if when == "before":
@@ -439,6 +458,8 @@ def sweep_tails(
         added = np.concatenate([n.added for n in swept])
         idx = np.unravel_index(added, shape)
         hkl = np.stack([vol.h_axis[idx[0]], vol.k_axis[idx[1]], vol.l_axis[idx[2]]], axis=1)
+        # |Q| = ‖UB·hkl‖ (Å⁻¹);  shell index = ⌊|Q| / SHELL_STEP⌋;  a shell is over the cap when
+        # the voxels added there exceed SHELL_CAP × its measured voxels.
         q_add = np.linalg.norm(hkl @ ub.T, axis=1)
         shell_add = np.floor(q_add / SHELL_STEP).astype(np.int64)
         n_sh = int(shell_add.max()) + 1

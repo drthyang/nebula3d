@@ -166,6 +166,8 @@ class UBCheck:
 def cell_parameters(ub: NDArray[np.floating]) -> Cell:
     """a, b, c (Å) and α, β, γ (°) of the cell *ub* describes (2π included)."""
     ub = np.asarray(ub, dtype=np.float64)
+    # Direct metric G = (2π)²·(UBᵀ·UB)⁻¹ (Å²), G_ij = a_i·a_j:  a = √G₁₁, b = √G₂₂, c = √G₃₃,
+    # cos α = G₂₃ / (b·c), cos β = G₁₃ / (a·c), cos γ = G₁₂ / (a·b).
     g = _TWO_PI ** 2 * np.linalg.inv(ub.T @ ub)
     a, b, c = (float(x) for x in np.sqrt(np.diag(g)))
 
@@ -197,6 +199,8 @@ def symmetry_break(vol: HKLVolume, ops: Ops, *, n_sample: int = 200_000,
     own = np.asarray(vol.data[idx[:, 0], idx[:, 1], idx[:, 2]], dtype=np.float64)
     diff2 = total2 = 0.0
     for r, t in sym.index_ops[1:]:
+        # Image voxel index = R·i + t.  Result: √( Σ(I − I′)² / ΣI² ) over the voxel–image pairs
+        # both measured, I′ the value at the image.
         img = idx @ r.T + t
         both = np.all((img >= 0) & (img < shape), axis=1)
         both[both] = valid[img[both, 0], img[both, 1], img[both, 2]]
@@ -246,17 +250,22 @@ def measure_centres(
     start = np.array([a[0] for a in axes])
     step = np.array([(a[-1] - a[0]) / (a.size - 1) if a.size > 1 else 1.0 for a in axes])
     stop = np.array([a[-1] for a in axes])
+    # σ_window (Å⁻¹) = WINDOW_VOXELS·|det(UB·diag(Δh, Δk, Δl))|^⅓: the cube root of a voxel's
+    # volume in Q.  half_i = outer·‖row i of UB⁻¹‖ is the largest |Δhkl_i| (r.l.u.) on a
+    # Q-sphere of radius outer (Å⁻¹), since Δhkl = UB⁻¹·ΔQ.
     width = WINDOW_VOXELS * abs(float(np.linalg.det(ub_vol * step[None, :]))) ** (1 / 3)
     outer = max(2.0 * reach, reach + 3.0 * width)  # the box's reach from the prediction
     half = outer * np.linalg.norm(inv_vol, axis=1)  # ... along each HKL axis
 
     # Candidate nodes: every multiple of the cell whose prediction can fall in the box.
     corners = np.array(np.meshgrid(*zip(start, stop), indexing="ij")).reshape(3, -1).T
+    # Node coordinates of the box corners: node = to_vol⁻¹·hkl (to_vol = UB_vol⁻¹·UB_pred).
     g_corners = corners @ np.linalg.inv(to_vol).T
     ranges = [np.arange(int(np.ceil(g_corners[:, i].min() / cell[i])) * cell[i],
                         int(np.floor(g_corners[:, i].max() / cell[i])) * cell[i] + 1, cell[i])
               for i in range(3)]
     nodes = np.array(np.meshgrid(*ranges, indexing="ij")).reshape(3, -1).T
+    # Predicted position in the volume's HKL = to_vol·node;  |Q_node| = ‖UB_pred·node‖ (Å⁻¹).
     predicted = nodes @ to_vol.T
     q_node = np.linalg.norm(nodes @ ub_pred.T, axis=1)
     keep = (np.all((predicted - half >= start) & (predicted + half <= stop), axis=1)
@@ -272,6 +281,7 @@ def measure_centres(
                slice(int(lo[2]), int(hi[2])))
         sub = np.asarray(vol.data[box], dtype=np.float64)
         coords = [axes[i][box[i]] - centre[i] for i in range(3)]
+        # ΔQ = UB_vol·(hkl − predicted) for every voxel of the box (Å⁻¹); dist = |ΔQ|.
         qv = np.stack(np.meshgrid(*coords, indexing="ij"), axis=-1) @ ub_vol.T
         dist = np.linalg.norm(qv, axis=-1)
         measured = np.asarray(vol.mask[box], dtype=bool) & np.isfinite(sub)
@@ -281,6 +291,7 @@ def measure_centres(
             continue
         vals = sub[shell]
         bg = float(np.median(vals))
+        # Robust σ of the shell: 1.4826·MAD (= σ for a normal distribution); z = excess / σ.
         noise = 1.4826 * float(np.median(np.abs(vals - bg)))
         top = np.unravel_index(int(np.argmax(np.where(inner, sub, -np.inf))), sub.shape)
         excess = float(sub[top]) - bg
@@ -291,6 +302,7 @@ def measure_centres(
         if found is None:
             continue
         found_nodes.append(node)
+        # Centre in the volume's HKL: predicted + UB_vol⁻¹·ΔQ_centre.
         found_hkl.append(centre + inv_vol @ found)
         found_excess.append(excess)
         found_z.append(z)
@@ -332,6 +344,8 @@ def _windowed_centre(q: NDArray[np.float64], excess: NDArray[np.float64],
         if float(np.linalg.norm(x - at)) > margin:
             at = x.copy()
             q_near, e_near = candidates(at)
+        # One round: w_i = e_i·exp(−|d_i|² / (2σ²)) for |d_i| ≤ 3σ, d_i = q_i − x (e_i the
+        # background-subtracted value, σ = width);  x ← x + Σ w_i·d_i / Σ w_i.
         d = q_near - x
         r2 = np.sum(d * d, axis=1)
         near = r2 <= 9.0 * width * width
@@ -375,6 +389,7 @@ def fit_ub(
         raise ValueError(f"fit must be one of {FITS}, not {fit!r}")
     ub0 = np.asarray(ub, dtype=np.float64)
     h = np.asarray(nodes, dtype=np.float64).reshape(-1, 3)
+    # Q_i = UB₀·centre_i (Å⁻¹), the measured peak positions.
     q = np.asarray(centres_hkl, dtype=np.float64).reshape(-1, 3) @ ub0.T
     w = np.ones(len(h)) if weights is None else np.asarray(weights, dtype=np.float64)
     group = _group(ops)
@@ -387,11 +402,13 @@ def fit_ub(
 
     def solve(sel: NDArray[np.bool_]) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         new = _solve(fit, q[sel], h[sel], w[sel], ub0, group, basis)
+        # Residual per centre: |Q_i − UB′·h_i| (Å⁻¹), h_i the node.
         return new, np.linalg.norm(q - h @ new.T, axis=1)
 
     used = np.ones(len(h), dtype=bool)
     for _round in range(5):
         ub_fit, residual = solve(used)
+        # Kept: residual ≤ max(reject·median(residual of the kept), keep_within).
         kept = residual <= max(reject * float(np.median(residual[used])), keep_within)
         if int(kept.sum()) < need or np.array_equal(kept, used):
             break
@@ -399,6 +416,9 @@ def fit_ub(
     else:
         ub_fit, residual = solve(used)
 
+    # Change of orientation R = U′·U₀ᵀ (U from UB = U·B).  Its axis n (unit vector in Q) as
+    # a real-space direction [uvw]: n = u·a + v·b + w·c with a_i·a*_j = 2π·δ_ij, so
+    # (u, v, w) = UB₀ᵀ·n / 2π, then scaled to largest |component| 1.
     rotation = _orientation(ub_fit) @ _orientation(ub0).T
     angle, axis = _angle_axis(rotation)
     uvw = ub0.T @ axis / _TWO_PI
@@ -459,14 +479,17 @@ def radial_offsets(fit: UBFit, centres: Centres, *, min_peaks: int = 3) -> list[
     changes with |Q| is not a UB error, and refining the UB only averages it.
     Classes with fewer than *min_peaks* peaks are left out.
     """
+    # Q_obs = UB_start·centre;  ĉ* = third column of the refined UB, normalised.
     q_obs = centres.hkl @ fit.ub_start.T
     axis = fit.ub[:, 2] / np.linalg.norm(fit.ub[:, 2])
     rel, cos2, qn = {}, None, None
     for key, ub in (("before", fit.ub_start), ("after", fit.ub)):
         q_node = centres.nodes @ ub.T
         norm = np.linalg.norm(q_node, axis=1)
+        # Relative radial offset: (Q_obs − Q_node)·Q_node / |Q_node|², with Q_node = UB·node.
         rel[key] = np.sum((q_obs - q_node) * q_node, axis=1) / norm ** 2
         if key == "after":
+            # cos² of the angle between Q_node and ĉ*: (Q_node·ĉ* / |Q_node|)².
             qn, cos2 = norm, (q_node @ axis / norm) ** 2
     assert qn is not None and cos2 is not None
     out = []
@@ -509,6 +532,7 @@ def mean_offset(fit: UBFit, centres: Centres) -> MeanOffset:
     to_refined = np.linalg.inv(fit.ub) @ fit.ub_start
     after = centres.hkl[used] @ to_refined.T - centres.nodes[used]
     n = int(used.sum())
+    # Standard error of the mean: s / √n per component (s the sample standard deviation).
     se = (before.std(axis=0, ddof=1) / np.sqrt(n)) if n > 1 else np.full(3, np.nan)
 
     def vec(v: NDArray[np.float64]) -> tuple[float, float, float]:
@@ -564,6 +588,7 @@ def refine_ub(
     ub = np.asarray(vol.ub_matrix, dtype=np.float64)
     step = np.array([(float(a[-1]) - float(a[0])) / (a.size - 1) if a.size > 1 else 1.0
                      for a in (vol.h_axis, vol.k_axis, vol.l_axis)])
+    # Half a voxel in Q (Å⁻¹): ½·|det(UB·diag(Δh, Δk, Δl))|^⅓.
     half_voxel = 0.5 * abs(float(np.linalg.det(ub * step[None, :]))) ** (1 / 3)
     history: list[RefinePass] = []
     result: UBFit | None = None
@@ -614,6 +639,8 @@ def _index_map(vol: HKLVolume, ub: NDArray[np.floating]
     axes = [np.asarray(a, dtype=np.float64) for a in (vol.h_axis, vol.k_axis, vol.l_axis)]
     start = np.array([a[0] for a in axes])
     step = np.array([(a[-1] - a[0]) / (a.size - 1) if a.size > 1 else 1.0 for a in axes])
+    # Same Q: UB_vol·h_in = UB·h_out, so h_in = T·h_out with T = UB_vol⁻¹·UB.  With
+    # h = a₀ + S·i (a₀ the first bin, S = diag(steps)): i_in = S⁻¹·T·S·i_out + S⁻¹·(T − I)·a₀.
     t = np.linalg.inv(np.asarray(vol.ub_matrix, dtype=np.float64)) @ np.asarray(ub, np.float64)
     matrix = t * step[None, :] / step[:, None]  # S⁻¹·T·S: output index → input index
     offset = ((t - np.eye(3)) @ start) / step  # S⁻¹·(T − I)·a₀
@@ -685,6 +712,8 @@ def regrid(vol: HKLVolume, ub: NDArray[np.floating], *, chunk: int = 8) -> HKLVo
         valid = np.asarray(vol.mask[box], dtype=bool) & np.isfinite(sub)
         sub_sigma = np.asarray(vol.sigma[box], dtype=np.float64)
         valid &= np.isfinite(sub_sigma)
+        # The chunk's output index starts at (j0, 0, 0) and the input sub-box at lo:
+        # i_sub = matrix·i_chunk + [matrix·(j0, 0, 0) + offset − lo].
         local_offset = matrix @ np.array([j0, 0.0, 0.0]) + offset - lo
         out_shape = (j1 - j0, int(shape[1]), int(shape[2]))
 
@@ -693,6 +722,7 @@ def regrid(vol: HKLVolume, ub: NDArray[np.floating], *, chunk: int = 8) -> HKLVo
                 values, matrix, offset=local_offset, output_shape=out_shape,
                 order=1, mode="constant", cval=0.0, prefilter=False)
 
+        # Trilinear weight of the measured neighbours; 1 only when all eight are measured.
         weight = resample(valid.astype(np.float64))
         ok = weight >= 1.0 - 1e-6
         value = resample(np.where(valid, sub, 0.0))
@@ -737,6 +767,8 @@ def _commutant(group: Ops) -> NDArray[np.float64]:
     every M in *group*: 9 for the identity alone, 2 for 6/mmm, 1 for m-3m."""
     eye = np.eye(3)
     # Row-major vec: vec(M·D) = (M ⊗ I)·vec(D), vec(D·M) = (I ⊗ Mᵀ)·vec(D).
+    # M·D − D·M = 0 for every M: the commutant is the null space of the stacked
+    # (M ⊗ I − I ⊗ Mᵀ), read off the SVD's right singular vectors beyond the rank.
     a = np.vstack([np.kron(m, eye) - np.kron(eye, m.T) for m in group])
     _u, s, vt = np.linalg.svd(a)
     rank = int(np.sum(s > 1e-9 * max(float(s[0]), 1.0)))
@@ -746,6 +778,7 @@ def _commutant(group: Ops) -> NDArray[np.float64]:
 def _orientation(ub: NDArray[np.float64]) -> NDArray[np.float64]:
     """U of UB = U·B, B upper triangular with a positive diagonal (Busing &
     Levy's B, the cell alone)."""
+    # G* = UBᵀ·UB = Bᵀ·B (Cholesky: G* = L·Lᵀ, B = Lᵀ);  U = UB·B⁻¹ is then orthogonal.
     b = np.linalg.cholesky(ub.T @ ub).T
     return np.asarray(ub @ np.linalg.inv(b), dtype=np.float64)
 
@@ -753,6 +786,8 @@ def _orientation(ub: NDArray[np.float64]) -> NDArray[np.float64]:
 def _kabsch(a: NDArray[np.float64], b: NDArray[np.float64],
             w: NDArray[np.float64]) -> NDArray[np.float64]:
     """The proper rotation R minimising Σ w·|a − R·b|²."""
+    # Kabsch: H = Σ w_i·b_i·a_iᵀ = U·S·Vᵀ;  R = V·diag(1, 1, d)·Uᵀ, d = sign det(V·Uᵀ)
+    # (d = −1 flips the weakest axis so that det R = +1).
     u, _s, vt = np.linalg.svd((b * w[:, None]).T @ a)
     d = float(np.sign(np.linalg.det(vt.T @ u.T))) or 1.0
     return np.asarray(vt.T @ np.diag([1.0, 1.0, d]) @ u.T, dtype=np.float64)
@@ -760,6 +795,7 @@ def _kabsch(a: NDArray[np.float64], b: NDArray[np.float64],
 
 def _angle_axis(r: NDArray[np.float64]) -> tuple[float, NDArray[np.float64]]:
     """The angle (°) and unit axis of rotation *r*; a zero axis for no rotation."""
+    # θ = arccos((tr R − 1) / 2);  axis ∝ (R₃₂ − R₂₃, R₁₃ − R₃₁, R₂₁ − R₁₂) = 2·sin θ·n.
     angle = float(np.degrees(np.arccos(np.clip((np.trace(r) - 1.0) / 2.0, -1.0, 1.0))))
     v = np.array([r[2, 1] - r[1, 2], r[0, 2] - r[2, 0], r[1, 0] - r[0, 1]])
     n = float(np.linalg.norm(v))
@@ -772,8 +808,12 @@ def _solve(fit: str, q: NDArray[np.float64], h: NDArray[np.float64], w: NDArray[
     """The UB of the kind *fit* allows closest to Q ≈ UB·h, from *ub0*;
     *basis* is the commutant for ``"symmetric"``, else the invariant metrics."""
     if fit == "orientation":
+        # UB′ = R·UB₀, R the rotation minimising Σ w·|Q − R·UB₀·h|².
         return _kabsch(q, h @ ub0.T, w) @ ub0
     if fit == "symmetric":  # Q = UB0·D·h, linear in D's coordinates
+        # D = Σ_e c_e·E_e over the commutant's basis E_e; column e of the design matrix is
+        # UB₀·E_e·h stacked over the peaks; weighted least squares (rows × √w) for c;
+        # UB′ = UB₀·D.
         sw = np.repeat(np.sqrt(w), 3)
         design = np.stack([(h @ (ub0 @ e).T).ravel() for e in basis], axis=1)
         coef, *_ = np.linalg.lstsq(design * sw[:, None], q.ravel() * sw, rcond=None)
@@ -782,12 +822,16 @@ def _solve(fit: str, q: NDArray[np.float64], h: NDArray[np.float64], w: NDArray[
     from scipy.spatial.transform import Rotation
 
     u0 = _orientation(ub0)
+    # Start: p₀ = coordinates of the group-averaged reciprocal metric ⟨Mᵀ·G*·M⟩,
+    # G* = UB₀ᵀ·UB₀, on the basis of invariant metrics.
     p0 = basis.reshape(len(basis), 9) @ _average(ub0.T @ ub0, group).ravel()
     rotate = fit == "both"
     sw = np.sqrt(w)[:, None]
 
     def model(x: NDArray[np.float64]) -> NDArray[np.float64]:
         omega, p = (x[:3], x[3:]) if rotate else (np.zeros(3), x)
+        # Model: UB(ω, p) = Rot(ω)·U₀·B(p), with G*(p) = Σ_e p_e·E_e = Bᵀ·B (B upper
+        # triangular) and Rot(ω) the rotation by |ω| rad about ω (ω = 0 in the lattice fit).
         b = np.linalg.cholesky(np.tensordot(p, basis, axes=1)).T
         return np.asarray(Rotation.from_rotvec(omega).as_matrix() @ u0 @ b,
                           dtype=np.float64)
@@ -797,6 +841,7 @@ def _solve(fit: str, q: NDArray[np.float64], h: NDArray[np.float64], w: NDArray[
             m = model(x)
         except np.linalg.LinAlgError:  # not a metric: no cell
             return np.full(q.size, 1e3)
+        # Residuals √w·(UB·h − Q), three per peak (Å⁻¹).
         return np.asarray((sw * (h @ m.T - q)).ravel(), dtype=np.float64)
 
     x0 = np.concatenate([np.zeros(3), p0]) if rotate else p0

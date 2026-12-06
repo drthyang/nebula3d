@@ -152,6 +152,7 @@ class DpdfFeatures:
 
 
 def _robust_sigma(values: NDArray[np.floating]) -> float:
+    # σ_robust = 1.4826·median|v − median(v)| (1.4826·MAD = σ for a normal distribution).
     centre = float(np.median(values))
     return 1.4826 * float(np.median(np.abs(values - centre)))
 
@@ -175,8 +176,10 @@ def sigma_outside_origin(
     """
     d = np.asarray(data)
     axes = [np.asarray(a, dtype=np.float64) for a in (x_axis, y_axis, z_axis)]
+    # Disk radius (Å) = ORIGIN_EXCLUDED × the largest |x|, |y| or |z| the axes reach.
     half = max(max(abs(float(a[0])), abs(float(a[-1]))) for a in axes)
     origin_radius = ORIGIN_EXCLUDED * half
+    # Subsample stride s = ⌈(N / SIGMA_VOXELS)^⅓⌉ per axis, so about N / s³ voxels are read.
     step = max(1, int(np.ceil((d.size / SIGMA_VOXELS) ** (1 / 3))))
     sub = d[::step, ::step, ::step]
     if not np.isfinite(sub).all():
@@ -200,6 +203,8 @@ def _refine(data: NDArray[np.floating], idx: NDArray[np.integer]) -> NDArray[np.
         lo[ax] -= 1
         hi[ax] += 1
         f_lo, f_0, f_hi = float(data[tuple(lo)]), float(data[tuple(idx)]), float(data[tuple(hi)])
+        # Vertex of the parabola through (−1, f₋), (0, f₀), (+1, f₊):
+        # δ = ½·(f₋ − f₊) / (f₋ − 2f₀ + f₊) voxels, clipped to ±½.
         curv = f_lo - 2.0 * f_0 + f_hi
         if curv != 0.0:
             out[ax] = float(np.clip(0.5 * (f_lo - f_hi) / curv, -0.5, 0.5))
@@ -210,6 +215,7 @@ def _metric(lengths: Sequence[float], angles: Sequence[float]) -> NDArray[np.flo
     """The direct cell's metric tensor G (Å²): ``G_ij = a_i·a_j``."""
     a = np.asarray(lengths, dtype=np.float64)
     ca, cb, cg = np.cos(np.radians(np.asarray(angles, dtype=np.float64)))
+    # G = [[a², ab·cos γ, ac·cos β], [ab·cos γ, b², bc·cos α], [ac·cos β, bc·cos α, c²]]
     return np.array([[1.0, cg, cb], [cg, 1.0, ca], [cb, ca, 1.0]]) * np.outer(a, a)
 
 
@@ -252,6 +258,8 @@ def _grouping(
     if len(lengths) != 3 or not all(np.isfinite(c) and c > 0 for c in lengths):
         return not_applied("the ΔPDF file records no cell")
     metric = _metric(lengths, cell_angles)
+    # u → R·u with R = Mᵀ keeps every length |r|² = uᵀ·G·u iff Rᵀ·G·R = G; the change is
+    # max_ij |Rᵀ·G·R − G|_ij / √(G_ii·G_jj).
     scale = np.sqrt(np.outer(np.diag(metric), np.diag(metric)))
     for m in group:
         r = m.T.astype(np.float64)
@@ -301,6 +309,8 @@ def _by_symmetry(found: list[_Found], sigma: float, ops: NDArray[np.int64],
 
     def voxels(delta: NDArray[np.float64]) -> NDArray[np.float64]:
         """The length of offsets along a, b, c (Å, last axis) in voxels."""
+        # Offsets in voxels along a, b, c, then their oblique length:
+        # |d|² = dx² + dy² + dz² + 2·(dx·dy·cos γ + dx·dz·cos β + dy·dz·cos α).
         d = delta / step
         return real_space_radius(d[..., 0], d[..., 1], d[..., 2], cell_angles)
 
@@ -311,6 +321,7 @@ def _by_symmetry(found: list[_Found], sigma: float, ops: NDArray[np.int64],
             continue
         if len(out) == limit:
             break
+        # Images of r under the group: fractional u = (x/a, y/b, z/c), u′ = R·u, back to Å.
         images = (ops @ (vec[i] / cell)) * cell  # (operations, 3), Å along a, b, c
         free = np.flatnonzero((owner < 0) & (sign == sign[i]))
         dist = voxels(vec[free, None, :] - images[None, :, :])  # (free, operations)
@@ -401,6 +412,7 @@ def strongest_features(
             if float(real_space_radius(at[0], at[1], at[2], cell_angles)) < origin_radius:
                 continue
             shift = _refine(d, idx)
+            # Refined position (Å along a, b, c) = voxel centre + δ·step per axis.
             vec = tuple(float(at[a] + shift[a] * steps[a]) for a in range(3))
             length = float(real_space_radius(vec[0], vec[1], vec[2], cell_angles))
             found.append((abs(float(d[tuple(idx)])), sign, vec, length))  # type: ignore[arg-type]
@@ -492,6 +504,8 @@ def pair_vector_signal(
     end = np.array([float(a[-1]) for a in axes])
     lo, hi = np.minimum(start, end), np.maximum(start, end)
     slack = 1e-6 * np.abs(steps)  # a vector on the volume's face is inside it
+    # Translations n (integers, per axis) with lo ≤ (d + n)·L ≤ hi, L the cell length:
+    # n from ⌈lo/L − d⌉ to ⌊hi/L − d⌋ (the faces included, by the slack).
     first = np.ceil((lo - slack) / lat - diffs).astype(np.int64)
     last = np.floor((hi + slack) / lat - diffs).astype(np.int64)
     count = np.maximum(last - first + 1, 0)
@@ -511,8 +525,11 @@ def pair_vector_signal(
         local = flat - starts[k]
         c1, c2 = count[k, 1], count[k, 2]
         n = np.stack([local // (c1 * c2), (local // c2) % c1, local % c2], axis=1)
+        # r = (d + n)·L along a, b, c (Å);  t = (r − axis start) / step is its place in voxels.
         pos = (diffs[k] + first[k] + n) * lat  # Å along a, b, c
         t = (pos - start) / steps  # in voxels
+        # Trilinear read: with i₀ = ⌊t⌋ and w = t − i₀ per axis, the value is
+        # Σ over the 8 corners of ΔPDF[corner]·Π_axis (w or 1 − w), then divided by σ.
         i0 = np.clip(np.floor(t).astype(np.int64), 0, top)
         w = np.clip(t - i0, 0.0, 1.0)
         i1 = np.minimum(i0 + 1, np.array(d.shape) - 1)

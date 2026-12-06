@@ -166,6 +166,7 @@ CORR_SAMPLE = 1 << 20
 
 ProgressFn = Callable[[float, str], None]
 
+# E|x| = √(2/π)·sd for a normal x of mean 0 (the mean absolute deviation).
 _MEAN_ABS_NORMAL = math.sqrt(2.0 / math.pi)
 
 # The voxel classes the readings select, as bits of one uint8 array (one byte
@@ -609,6 +610,7 @@ def bragg_radius_from_punch(punch: PunchParams | None = None) -> tuple[float, fl
 
 def _metric(vol: HKLVolume) -> NDArray[np.float64]:
     ub = np.asarray(vol.ub_matrix, dtype=np.float64)
+    # Reciprocal metric G* = UBᵀ·UB (Å⁻²): |Q|² = hklᵀ·G*·hkl.
     return ub.T @ ub
 
 
@@ -616,6 +618,8 @@ def _node_spacing_limit(vol: HKLVolume, cell: ArrayLike) -> float:
     """The largest radius whose sphere around a node holds no voxel nearer
     (in index space) to another node: half the smallest singular value of the
     node lattice's basis, UB·diag(cell)."""
+    # r_limit = ½·s_min(UB·diag(cell)), s_min the smallest singular value (Å⁻¹): then
+    # |ΔQ| ≤ r_limit keeps every index offset within ½ of a node spacing.
     basis = np.asarray(vol.ub_matrix, dtype=np.float64) @ np.diag(np.asarray(cell, dtype=float))
     return 0.5 * float(np.linalg.svd(basis, compute_uv=False).min())
 
@@ -644,6 +648,8 @@ def bragg_neighbourhood(
     r0 = max(radius, float(origin_radius_q or 0.0))
     g = _metric(vol)
     axes = [np.asarray(a, dtype=np.float64) for a in (vol.h_axis, vol.k_axis, vol.l_axis)]
+    # δ = x − c·round(x / c): each axis coordinate's offset (r.l.u.) from the nearest node,
+    # nodes at the multiples of c along that axis.
     offs = [a - c * np.rint(a / c) for a, c in zip(axes, cell_arr)]
     nh, nk, nl = vol.data.shape
     planes = max(1, int(slab_voxels) // max(1, nk * nl))
@@ -653,6 +659,7 @@ def bragg_neighbourhood(
     for lo in range(0, nh, planes):
         hi = min(nh, lo + planes)
         dh = offs[0][lo:hi, None, None]
+        # |ΔQ|² = δᵀ·G*·δ (Å⁻²), δ = (δh, δk, δl): the squared distance from the nearest node.
         q2 = (g[0, 0] * dh * dh + g[1, 1] * dk * dk + g[2, 2] * dl * dl
               + 2.0 * (g[0, 1] * dh * dk + g[0, 2] * dh * dl + g[1, 2] * dk * dl))
         block = q2 <= radius * radius
@@ -679,6 +686,7 @@ class _Blocks:
     @property
     def shape(self) -> tuple[int, int, int]:
         e = self.edge
+        # ⌈n / e⌉ blocks along each axis.
         return (-(-self.grid[0] // e), -(-self.grid[1] // e), -(-self.grid[2] // e))
 
     @property
@@ -809,6 +817,9 @@ def _variance_kept(rho: Sequence[Sequence[float]], b: int) -> float:
     axes multiply (a separable correlation)."""
     kept = 1.0
     for r in rho:
+        # τ = 1 + 2·Σ_k ρ(k) (variance per voxel of an endless run);
+        # own = Σ_{i,j ≤ b} ρ(|i − j|) = b·(1 + 2·Σ_{k<b} ρ(k)) − 2·Σ_{k<b} k·ρ(k);
+        # share kept along this axis = own / (b·τ).
         lags = np.arange(1, len(r) + 1, dtype=np.float64)
         rr = np.asarray(r, dtype=np.float64)
         inside = lags < b
@@ -828,6 +839,8 @@ def _block_edge(rho: Sequence[Sequence[float]], reaches_past: bool, n_grid: int,
     *rho*; twice :data:`CORR_LAGS` at least where the correlation reaches past
     the lags measured.  :func:`compare_laue_classes` then caps it where fewer
     than :data:`MIN_BLOCKS` blocks would hold a representative."""
+    # Smallest edge e with (n_grid / order) / e³ ≤ MAX_BLOCKS:
+    # e = ⌈(n_grid / order / MAX_BLOCKS)^⅓⌉, and at least BLOCK_MIN.
     lo = max(BLOCK_MIN, math.ceil((n_grid / max(1, order) / MAX_BLOCKS) ** (1.0 / 3.0) - 1e-9))
     b = lo
     while _variance_kept(rho, b) < VARIANCE_KEPT and b < 4 * CORR_LAGS:
@@ -872,6 +885,7 @@ class _Sums:
         self.noise += float(nu.sum())
         self.orbits += int(d.size)
         self.voxels += int(np.rint(members.sum()))
+        # n·(n − 1) / 2 pairs among the n measured members of an orbit.
         self.pairs += int(np.rint((members * (members - 1.0) / 2.0).sum()))
         self.nonzero += int(np.count_nonzero(a > 0))
         self.dd += float(np.dot(d, d))
@@ -886,6 +900,9 @@ class _Sums:
             self.block_noise += bincount(block, nu, minlength=n)[:n]
 
     def reading(self) -> Reading:
+        # R_int = Σd / Σ|I|;  noise floor = Σν / Σ|I|;  ρ = R_int / noise floor = Σd / Σν;
+        # χ²/dof = Σ(I − ⟨I⟩_w)²/σ² / Σ(n − 1).  SE(ρ) with orbits as independent samples (ratio
+        # estimator): SE² = Σ(d − ρ·ν)² / (Σν)², with Σ(d − ρ·ν)² = Σd² − 2ρ·Σdν + ρ²·Σν².
         dof = int(np.rint(self.dof))
         chi2 = self.chi2 / dof if dof > 0 else None
         if self.orbits == 0 or self.mag <= 0:
@@ -912,6 +929,8 @@ def _orbit_rows(t: OrbitTerms, stab: NDArray[np.int32]) -> tuple[NDArray[np.bool
     """One mask's per-orbit terms on the orbits measured twice, each distinct
     member once: d, |I|, ν, the members, χ² and its degrees of freedom."""
     tw = t.twice
+    # Each OrbitTerms sum counts a distinct member stab times: ÷ stab gives the sum over
+    # distinct members.  dof = (members with σ > 0) − 1 per orbit.
     st = stab[tw].astype(np.float64)
     assert t.dev is not None and t.mag is not None  # orbit_terms' deviations pass ran
     nu = (t.noise[tw] / st) if t.noise is not None else np.zeros(int(tw.sum()))
@@ -1028,6 +1047,7 @@ def _autocorrelation(
                 if row is not None:
                     num[k] += float(row[1].sum())
                     den[k] += float(row[2].sum())
+    # ρ = Σd / Σν over the sampled slabs (0 without a noise floor).
     ratio = np.where(den > 0, num / np.where(den > 0, den, 1.0), 0.0)
     prod = np.zeros((m, 3, lags))
     pairs = np.zeros((m, 3, lags))
@@ -1043,11 +1063,14 @@ def _autocorrelation(
                 have = np.zeros((hi - lo, nk, nl), dtype=bool)
                 if row is not None:
                     tw, d, nu = row
+                    # Residual of an orbit: u = d − ρ·ν (Σu = 0 over the sample).
                     u = d - ratio[k] * nu
                     field_[ri[tw] - lo, rj[tw], rl[tw]] = u
                     have[ri[tw] - lo, rj[tw], rl[tw]] = True
                     sq[k] += float(np.dot(u, u))
                     count[k] += u.size
+                # Σ u(x)·u(x + lag) over the voxel pairs lag apart along this axis (u = 0 where no
+                # orbit sits), and the number of pairs with an orbit at both ends.
                 for axis in (1, 2):
                     for lag in range(1, min(lags, field_.shape[axis] - 1) + 1):
                         a = [slice(None)] * 3
@@ -1076,6 +1099,8 @@ def _autocorrelation(
     rho: list[list[list[float]]] = []
     past: list[list[bool]] = []
     for k in range(m):
+        # ρ(lag) = [Σ u·u′ / n_pairs] / ⟨u²⟩, ⟨u²⟩ = Σu² / n_orbits; kept while above 2/√n_pairs,
+        # two standard errors of an absent correlation read on n_pairs pairs.
         var = sq[k] / count[k] if count[k] > 0 else 0.0
         per_axis: list[list[float]] = []
         reach: list[bool] = []
@@ -1152,6 +1177,8 @@ def _isotropic_sums(
     ub = np.asarray(vol.ub_matrix, dtype=np.float64)
     axes = [np.asarray(a, dtype=np.float64) for a in (vol.h_axis, vol.k_axis, vol.l_axis)]
     steps = [abs(float(a[1] - a[0])) if a.size > 1 else 1.0 for a in axes]
+    # Shell width (Å⁻¹): the smallest of |a*|·Δh, |b*|·Δk, |c*|·Δl, the Q steps of the grid
+    # along its axes (columns of UB = a*, b*, c*).
     width = min(float(np.linalg.norm(ub[:, i])) * steps[i] for i in range(3))
     nh, nk, nl = vol.data.shape
     planes = max(1, int(slab_voxels) // max(1, nk * nl))
@@ -1167,6 +1194,7 @@ def _isotropic_sums(
         q = q_magnitude_from_axes(axes[0][lo:hi], axes[1], axes[2], ub)
         v = data[lo:hi].astype(np.float64)
         finite = np.isfinite(v)
+        # Variance σ², or |I| where σ² is not finite; shell index b = ⌊|Q| / width⌋.
         var = np.square(sigma[lo:hi].astype(np.float64))
         var = np.where(np.isfinite(var), var, np.abs(np.where(finite, v, 0.0)))
         return slice(lo, hi), np.floor(q / width).astype(np.intp), v, var, finite
@@ -1178,6 +1206,7 @@ def _isotropic_sums(
     total, count, var2, wsum, wtotal, wcount = (zeros() for _ in range(6))
     for lo in range(0, nh, planes):
         sl, b, v, var, finite = slab(lo)
+        # Inverse-variance weight 1/σ² (0 where σ² = 0).
         weight = np.where(var > 0, 1.0 / np.where(var > 0, var, 1.0), 0.0)
         for m, mask in enumerate(masks):
             ok = mask[sl] & finite
@@ -1188,6 +1217,7 @@ def _isotropic_sums(
             wsum[m] += bincount(idx, weight[ok], minlength=nbin)[:nbin]
             wtotal[m] += bincount(idx, weight[ok] * v[ok], minlength=nbin)[:nbin]
             wcount[m] += bincount(idx, (weight[ok] > 0).astype(np.float64), minlength=nbin)[:nbin]
+    # Per shell: ⟨I⟩ = ΣI / n and the inverse-variance mean ⟨I⟩_w = Σ(I/σ²) / Σ(1/σ²).
     means = [np.divide(t, c, out=np.zeros_like(t), where=c > 0) for t, c in zip(total, count)]
     wmeans = [np.divide(t, w, out=np.zeros_like(t), where=w > 0) for t, w in zip(wtotal, wsum)]
     dev, mag, noise, chi2 = (zeros() for _ in range(4))
@@ -1204,12 +1234,15 @@ def _isotropic_sums(
             n = count[m][idx]
             use = n >= 2
             idx, vv, n, vr = idx[use], v[ok][use], n[use], var[ok][use]
+            # d = |I − ⟨I⟩|;  sd²(I − ⟨I⟩) = σᵢ²·(1 − 2/n) + Σσ²/n² for n voxels of independent
+            # errors in the shell;  ν = √(2/π)·sd, the |I − ⟨I⟩| expected from the noise alone.
             d = np.abs(vv - means[m][idx])
             sd2 = vr * (1.0 - 2.0 / n) + var2[m][idx] / (n * n)
             nu = _MEAN_ABS_NORMAL * np.sqrt(np.maximum(sd2, 0.0))
             dev[m] += bincount(idx, d, minlength=nbin)[:nbin]
             mag[m] += bincount(idx, np.abs(vv), minlength=nbin)[:nbin]
             noise[m] += bincount(idx, nu, minlength=nbin)[:nbin]
+            # χ² term: (I − ⟨I⟩_w)² / σ² on the voxels with σ² > 0.
             kw = vr > 0
             res = np.where(kw, vv - wmeans[m][idx], 0.0)
             chi2[m] += bincount(idx, res * res / np.where(kw, vr, 1.0), minlength=nbin)[:nbin]
@@ -1261,6 +1294,8 @@ def _bootstrap(series: Sequence[_Sums], *, replicates: int = REPLICATES,
         hi = min(replicates, lo + chunk)
         weights = np.empty((hi - lo, n))
         for r in range(hi - lo):
+            # w_b = how often block b is drawn in n draws with replacement; the replicate's ratio
+            # is ρ* = Σ_b w_b·d_b / Σ_b w_b·ν_b (d_b, ν_b the block's sums of d and ν).
             weights[r] = bincount(rng.integers(0, n, size=n), minlength=n)[:n]
         num = weights @ dev.T
         den = weights @ noise.T
@@ -1346,6 +1381,7 @@ def _rises(r: Reading, ref: Reading, delta: float,
             se = min(se, cap)
     if se is None:
         se = r.ratio_se
+    # Rises when ρ − (1 + δ)·ρ_ref > 0 and > z·SE.
     return bool(excess > 0 and excess > z * (se or 0.0)), rise, se
 
 
@@ -1716,6 +1752,7 @@ def compare_laue_classes(
         c.all, c.diffuse = read[0], read[1]
         c.common_all, c.common_diffuse = (read[0], read[1]) if whole else (read[2], read[3])
     eff = _effective_blocks(sums[0][0]) if sums else None
+    # Σ_k ρ(k) per axis (voxels): the correlation summed over the lags kept.
     ell = [float(sum(r)) for r in rho[k_edge]]
     cmp = LaueComparison(
         candidates=candidates, refused=refused,

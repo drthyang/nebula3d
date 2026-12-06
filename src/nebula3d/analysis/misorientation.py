@@ -104,12 +104,15 @@ class RotationFit:
 
     @property
     def r2(self) -> float:
+        # R² = 1 − RSS₁ / RSS₀: the share of the weighted transverse offsets the rotation explains.
         return float(1.0 - self.rss1 / self.rss0) if self.rss0 > 0 else 0.0
 
     @property
     def f_stat(self) -> float:
         if self.dof <= 0 or self.rss1 <= 0:
             return float("inf") if self.rss0 > self.rss1 else 0.0
+        # F = [(RSS₀ − RSS₁) / 3] / [RSS₁ / dof]: 3 parameters (ω) against dof = 2n − 3;
+        # p = P(F₃,dof ≥ F), the upper tail of the F distribution.
         return float(((self.rss0 - self.rss1) / 3.0) / (self.rss1 / self.dof))
 
     @property
@@ -123,6 +126,7 @@ class RotationFit:
     @property
     def sigma_angle(self) -> float:
         """Standard error of |ω| (radians), by the delta method."""
+        # Var(|ω|) ≈ ûᵀ·C·û, û = ω / |ω|, C the covariance (rad²); √(tr C / 3) when ω = 0.
         a = self.angle
         if a <= 0:
             return float(np.sqrt(max(np.trace(self.covariance), 0.0) / 3.0))
@@ -132,6 +136,8 @@ class RotationFit:
     @property
     def sigma_axis(self) -> float:
         """RMS angular error of the axis (radians), per direction across it."""
+        # Variance of ω across û, both directions: tr C − ûᵀ·C·û; per direction half of it;
+        # as an angle of the axis: √((tr C − ûᵀ·C·û) / 2) / |ω|.
         a = self.angle
         if a <= 0:
             return float(np.pi)
@@ -142,6 +148,7 @@ class RotationFit:
 
 def _transverse(q: NDArray[np.float64], dq: NDArray[np.float64]) -> NDArray[np.float64]:
     """*dq* with its component along each *q* removed."""
+    # δq⊥ = δq − (δq·q̂)·q̂, q̂ = q / |q| (zero where q = 0).
     qn = np.linalg.norm(q, axis=1, keepdims=True)
     qhat = np.divide(q, qn, out=np.zeros_like(q), where=qn > 0)
     return dq - np.sum(dq * qhat, axis=1, keepdims=True) * qhat
@@ -177,6 +184,8 @@ def fit_rotation(
 
     def solve(sel: NDArray[np.bool_]) -> tuple[NDArray[np.float64], NDArray[np.float64], bool]:
         ws, qs = w[sel], q[sel]
+        # Normal equations N·ω = b:  N = Σ wᵢ·(|qᵢ|²·I − qᵢ·qᵢᵀ) (Å⁻²),  b = Σ wᵢ·qᵢ × δqᵢ⊥.
+        # Degenerate when N's smallest eigenvalue is ≤ 1e-8 of its largest (pseudo-inverse then).
         nmat = (np.sum(ws * qq[sel]) * np.eye(3)
                 - np.einsum("i,ij,ik->jk", ws, qs, qs))
         b = np.sum(ws[:, None] * np.cross(qs, dperp[sel]), axis=0)
@@ -188,6 +197,7 @@ def fit_rotation(
     used = np.ones(n, dtype=bool)
     omega, ninv, degenerate = solve(used)
     for _round in range(5):
+        # Residual per peak: |δq⊥ − ω × q| (Å⁻¹); kept while ≤ max(reject·median, keep_within).
         resid = np.linalg.norm(dperp - np.cross(omega, q), axis=1)
         limit = max(reject * float(np.median(resid[used])), float(keep_within))
         kept = resid <= limit
@@ -195,6 +205,8 @@ def fit_rotation(
             break
         used = kept
         omega, ninv, degenerate = solve(used)
+    # RSS₀ = Σ wᵢ·|δqᵢ⊥|²,  RSS₁ = Σ wᵢ·|δqᵢ⊥ − ω × qᵢ|²,  dof = 2n − 3 (two transverse
+    # components a peak, three parameters),  s² = RSS₁ / dof,  cov(ω) = s²·N⁻¹.
     r = dperp - np.cross(omega, q)
     rss0 = float(np.sum(w[used] * np.sum(dperp[used] ** 2, axis=1)))
     rss1 = float(np.sum(w[used] * np.sum(r[used] ** 2, axis=1)))
@@ -319,9 +331,12 @@ def judge(fit: RotationFit, ub: NDArray[np.floating], node_q: NDArray[np.floatin
     axis = omega / angle if angle > 0 else None
     uvw = None
     if axis is not None:
+        # The axis n̂ (Cartesian Q frame) as a real-space direction [uvw]: n̂ = u·a + v·b + w·c
+        # and a_i·a*_j = 2π·δ_ij give (u, v, w) = UBᵀ·n̂ / 2π; scaled to largest |component| 1.
         u = np.asarray(ub, dtype=np.float64).T @ axis / (2.0 * np.pi)
         uvw = u / u[np.argmax(np.abs(u))]
     nq = np.asarray(node_q, dtype=np.float64).reshape(-1, 3)
+    # Largest predicted shift max |ω × q| over the punched nodes (Å⁻¹).
     max_shift = float(np.max(np.linalg.norm(np.cross(omega, nq), axis=1))) if len(nq) else 0.0
     significant = (not fit.degenerate) and fit.p_value < P_SIGNIFICANT
     explains = fit.r2 >= R2_EXPLAINS
@@ -375,6 +390,7 @@ def diagnose(
         return Misorientation(status="no_peaks")
     if len(h) < MIN_PEAKS:
         return Misorientation(status="too_few_peaks", n_peaks=len(h))
+    # q = UB·node and δq = UB·(centre − node), Cartesian Q (Å⁻¹).
     q = h @ ub.T
     dq = (c - h) @ ub.T
     fit = fit_rotation(q, dq, centre_weights(significance, voxel_q),
@@ -404,6 +420,8 @@ def capsule_inside(
     s = np.asarray(segment, dtype=np.float64)
     a_s = a @ s
     sas = float(s @ a_s)
+    # (δ − t·s)ᵀ·A·(δ − t·s) = δᵀAδ − 2t·sᵀAδ + t²·sᵀAs, with quad = δᵀAδ, proj = sᵀAδ,
+    # sas = sᵀAs, evaluated at t* = clip(proj / sas, −1, 1).
     quad = (a[0, 0] * dh * dh + a[1, 1] * dk * dk + a[2, 2] * dl * dl
             + 2.0 * a[0, 1] * dh * dk + 2.0 * a[0, 2] * dh * dl + 2.0 * a[1, 2] * dk * dl)
     if not sas > 0:
