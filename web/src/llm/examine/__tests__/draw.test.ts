@@ -221,6 +221,49 @@ describe("v2 on a view", () => {
     expect(new Set(d.keys!.rotated).size).toBe(24);
   });
 
+  describe("a rotated copy whose nodes are oblique in H K L", () => {
+    // A slice over ±6 r.l.u. (61 points, 0.2 apart).
+    const wide = (): Slice => {
+      const axis = Array.from({ length: 61 }, (_, i) => Number(((i - 30) * 0.2).toFixed(4)));
+      return { header: { nx: 61, ny: 61, x_axis: axis, y_axis: axis, x_label: "H", y_label: "K", cut_label: "L = 0", robust_max: 1 }, data: new Float32Array(61 * 61).fill(1) };
+    };
+    // Every node n of the plane (integers, far past any that can land on the slice) at H K L = map · n on it.
+    const onSlice = (map: number[][]): number => {
+      let count = 0;
+      for (let a = -60; a <= 60; a++)
+        for (let b = -60; b <= 60; b++) {
+          if (!a && !b) continue;
+          const [h, k] = [map[0][0] * a + map[0][1] * b, map[1][0] * a + map[1][1] * b];
+          if (Math.abs(h) <= 6 && Math.abs(k) <= 6) count += 1;
+        }
+      return count;
+    };
+    const drawn = (map: number[][]) => {
+      const set = setOf("grain_check", {}, { far: [] }, { grains: { far: [], rotated: map } });
+      const d = viewDraw(set, unit({ stage: "raw", plane: "hk0", cut: 0, slice: wide() }));
+      expect(new Set(d.keys!.rotated).size).toBe(d.counts.rotated);
+      return d.counts.rotated;
+    };
+
+    it("a hexagonal lattice turned 30° about c*: all of its nodes on the slice", () => {
+      // R·a* = (a* + b*)/√3 and R·b* = (2b* − a*)/√3, as columns in H K L. The node
+      // n = (10, 0, 0) lies at H = K = 5.77, on the slice; ⌈7 / |column|⌉ ends at 9.
+      const t = 1 / Math.sqrt(3);
+      const map = [[t, -t, 0], [t, 2 * t, 0], [0, 0, 1]];
+      expect(onSlice(map)).toBe(146);
+      expect(drawn(map)).toBe(146);
+    });
+
+    it("an orthorhombic lattice (b = 4a) turned 45° about c*: all of its nodes on the slice", () => {
+      // map = D⁻¹·R·D with D = diag(|a*|, |b*|), |a*| = 4·|b*|: the turn mixes two axes of
+      // unequal scale, so the copy's nodes are oblique in H K L though the cell is not.
+      const r = Math.SQRT1_2;
+      const map = [[r, -r / 4, 0], [4 * r, r, 0], [0, 0, 1]];
+      expect(onSlice(map)).toBe(142);
+      expect(drawn(map)).toBe(142);
+    });
+  });
+
   it("a line along one of the view's axes, at its place, across the slice", () => {
     const set = setOf("line_profile", {}, { stage: "raw", along: "K", through: { H: 0, L: 0.2 } });
     // 0kl at H = 0: K along x, at L = 0.2.

@@ -388,10 +388,16 @@ function computeDraw(set: OverlaySet, v: ViewContext): ViewDraw {
         if (!lim) break;
         // The nodes n whose H K L (map · n) lie within a voxel of the cut, on the slice.
         const span = Math.max(Math.abs(lim.x0), Math.abs(lim.x1), Math.abs(lim.y0), Math.abs(lim.y1), Math.abs(v.cut)) + 1;
-        // |column j of map| = r.l.u. per step of node index j; the search runs over
-        // |a|, |b|, |c| ≤ n = ⌈span / minⱼ |column j|⌉, span in r.l.u.
+        // A node on the slice has |H|, |K|, |L| ≤ span (r.l.u.), and its index j is
+        // nⱼ = Σᵢ (map⁻¹)ⱼᵢ·hᵢ, so |nⱼ| ≤ span·Σᵢ |(map⁻¹)ⱼᵢ|: the search runs over
+        // |a|, |b|, |c| ≤ n, the largest of those three bounds. With the map's columns along
+        // H, K, L that is ⌈span / minⱼ |column j|⌉, which n is never under; a turned or sheared
+        // lattice (a rotated copy on any cell but a cubic one) reaches further.
         const cols = [0, 1, 2].map((j) => Math.hypot(item.map[0][j], item.map[1][j], item.map[2][j]));
-        const n = Math.ceil(span / Math.max(1e-6, Math.min(...cols)));
+        const rows = inv3(item.map) ?? [];
+        // (1 − 10⁻¹²): a bound that is a whole number stays it under rounding
+        const reach = rows.map((row) => Math.ceil(span * (Math.abs(row[0]) + Math.abs(row[1]) + Math.abs(row[2])) * (1 - 1e-12)));
+        const n = Math.max(Math.ceil(span / Math.max(1e-6, Math.min(...cols))), ...reach);
         if ((2 * n + 1) ** 3 > 50 * MAX_NODES) break;
         for (let a = -n; a <= n; a++)
           for (let b = -n; b <= n; b++)
