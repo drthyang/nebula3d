@@ -27,5 +27,6 @@
     the values it reports change with the map. No tool, key or wording
     changed.
 
-  Details: `docs/algorithms/delta_pdf.md`, "A |Q| band is a cut, not data at
-  zero". Tests: `tests/test_delta_pdf_band_mean.py`.
+  Details: `docs/reports/2026-12-06_dpdf_band_mean.md`; the recipe in
+  `docs/algorithms/delta_pdf.md` (step 2). Tests:
+  `tests/test_delta_pdf_band_mean.py`.

@@ -171,6 +171,8 @@ def _page(vol, p, band):
     return consistency_reconstruction(vol, dataclasses.replace(p, q_band=None), q_band=band)
 
 
+# A flat volume has no variance, so the page's Pearson r is 0/0 (NaN, with numpy's warning).
+@pytest.mark.filterwarnings("ignore:invalid value encountered in divide:RuntimeWarning")
 @pytest.mark.parametrize("band", [BAND, LOW_PASS])
 def test_the_run_and_the_qr_page_make_nothing_of_a_flat_volume_in_a_band(band):
     vol = _volume(np.full((N, N, N), 7.0))
