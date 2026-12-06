@@ -67,6 +67,11 @@ release folds them in here; no release is cut yet.
   ([laue-exact](changes/unreleased/laue-exact.md)).
 - Fix: at one |Q| band the Q–R page makes the ΔPDF the pipeline makes
   ([qr-band-same-as-run](changes/unreleased/qr-band-same-as-run.md)).
+- Fix: distances on **hexagonal and monoclinic cells** in the moved-hole
+  test, the tail sweep, the Bragg sensing's tilt, the grain check, the
+  Highlights of a turned lattice and the ticks of oblique real-space sections;
+  orthogonal cells unchanged
+  ([oblique-cell-geometry](changes/unreleased/oblique-cell-geometry.md)).
 - Validation: three grader artefacts fixed on 2026-11-07, before the THY-52
   re-baseline
   ([validation-grader-artefacts](changes/unreleased/validation-grader-artefacts.md)).
