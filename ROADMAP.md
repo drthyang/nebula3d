@@ -6,6 +6,7 @@
 [ Mantid / symmetrised HKL volume ]
         |
         v
+  0. Symmetry average               implemented (optional, default OFF)
   1. Powder-ring subtraction        implemented, real-data QA active
   2. Bragg/satellite punch          implemented, real-data QA active
   3. Bragg-hole backfill            implemented, real-data QA active
@@ -449,7 +450,7 @@ Before treating the pipeline as a stable release candidate:
   reproduce.
 - Done: `scripts/check.sh` mirrors GitHub CI (`.github/workflows/ci.yml`) —
   pytest + `ruff check src/ tests/` + `mypy src/nebula3d` — and can be installed as
-  a `pre-push` hook; the suite is at 162 passing tests.
+  a `pre-push` hook.
 - Done for `v0.2.0`: the recommended workflow now has a documented endpoint
   (`pdf_check` / consistency viewer), and package/web/API version metadata is
   aligned.
@@ -457,6 +458,14 @@ Before treating the pipeline as a stable release candidate:
   from client-side metrics; sidebar UI refresh (global dataset switcher,
   persistent chat); in-browser low-memory mode; ~22–31 % pipeline speed-up. The
   frontend Vitest suite now runs in CI alongside lint/type-check/build.
+- Done for `v0.4.0`: NEBULA Pilot, the console's agent (the AI Assistant
+  renamed), with tools, skills, guardrails and evals
+  ([docs/pilot.md](docs/pilot.md), [docs/evals.md](docs/evals.md)); the
+  optional symmetry average (stage 0) and the Laue comparison; the UB check,
+  refinement and regrid; the background correction named so in the console.
+  The full list is in [CHANGELOG.md](CHANGELOG.md).
+- Unreleased on `main` (`0.5.0.dev0`): listed in
+  [CHANGELOG.md](CHANGELOG.md#unreleased).
 - Still open: add CI coverage that specifically exercises the Bragg
   guard/exclusion behavior, not just import/type checks.
 
@@ -537,12 +546,13 @@ band; the interpolation is unchanged (same |Q|-radial weighting, same neighbour
 distances) — only exactly-equidistant tie resolution can differ, confined to the
 fabricated estimates at punched voxels and **< 1e-5 relative in the ΔPDF**
 (verified: `tests/test_backfill_blocked.py`). Normal-size volumes take the
-single-tree, byte-for-byte-identical path.
+single-tree, byte-for-byte-identical path. (`backfill_ring_shells` and its
+test were since removed with the fill methods that had no physical basis.)
 
 (The early float32 / parallel-worker prototypes on the since-deleted
 `feat/in-browser-parallel-float32` branch were superseded first by this float64
 resolution, and then properly landed in the 2026-08 pass above — with
 bit-identity tests for the worker pool and tolerance gates for float32 that
 the prototypes lacked.)  Volumes beyond the ~80 M-voxel gate still go through
-the native build (`pip install "nebula3d[web]" && nebula3d-web`), which has no
+the native build (`pip install -e ".[web]" && nebula3d-web` from a clone), which has no
 size limit.
