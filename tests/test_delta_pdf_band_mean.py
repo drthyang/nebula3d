@@ -1,0 +1,148 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Tsung-han Yang
+
+"""A |Q| band cuts the data; it must not put a step at its own edge.
+
+Outside the band nothing is transformed: the input there is ΔI = 0, as it is
+outside a support.  The transform once set those voxels to I = 0 and then took
+the mean over the whole box, so the zeros pulled the mean c down and the input
+stepped by −c at the band edge.  A constant I(Q), which holds no correlation
+at all, transformed into the band's own shape.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from nebula3d.analysis.delta_pdf import (
+    _prepare_forward,
+    compute_delta_pdf,
+    invert_delta_pdf,
+)
+from nebula3d.core import HKLVolume
+from nebula3d.utils import ub_from_lattice
+
+N = 31
+BAND = (0.8, 2.4)      # Å⁻¹; the box faces are at 3 Å⁻¹, its corners at 5.2
+LOW_PASS = (0.0, 2.0)  # the form the console's |Q| max takes
+
+
+def _volume(data: np.ndarray, ub: np.ndarray | None = None) -> HKLVolume:
+    axes = [np.linspace(-3.0, 3.0, s) for s in data.shape]
+    return HKLVolume(
+        data=data, sigma=np.zeros_like(data), mask=np.ones(data.shape, dtype=bool),
+        h_axis=axes[0], k_axis=axes[1], l_axis=axes[2],
+        ub_matrix=np.eye(3) if ub is None else ub,
+    )
+
+
+def _smooth(n: int = N) -> np.ndarray:
+    """A smooth, centrosymmetric I(Q) > 0: a broad hump with a slow modulation."""
+    ax = np.linspace(-3.0, 3.0, n)
+    h, k, l_ = np.meshgrid(ax, ax, ax, indexing="ij")
+    return (4.0 + 3.0 * np.exp(-(h * h + k * k + l_ * l_) / 8.0)
+            + 0.5 * np.cos(2.0 * np.pi * 0.4 * h) * np.cos(2.0 * np.pi * 0.3 * k))
+
+
+def _in_band(vol: HKLVolume, band: tuple[float, float]) -> np.ndarray:
+    q = vol.q_magnitude()
+    return (q >= band[0]) & (q <= band[1])
+
+
+def _window(plan) -> np.ndarray:
+    if plan.window_ellipsoid is not None:
+        return np.stack(list(plan.window_ellipsoid.planes()))
+    wh, wk, wl = plan.window_axes
+    return wh[:, None, None] * wk[None, :, None] * wl[None, None, :]
+
+
+@pytest.mark.parametrize("band", [BAND, LOW_PASS])
+@pytest.mark.parametrize("apodization", ["gaussian", "hann", "none"])
+def test_constant_intensity_in_a_band_transforms_to_nothing(apodization, band):
+    """A flat I(Q) has ΔI = 0 inside the band and nothing outside it."""
+    vol = _volume(np.full((N, N, N), 7.0))
+    dp = compute_delta_pdf(vol, apodization=apodization, q_band=band)
+    assert np.abs(dp.data).max() < 1e-9 * 7.0 * N**3
+
+
+@pytest.mark.parametrize("band", [BAND, LOW_PASS])
+@pytest.mark.parametrize("window_shape", ["separable", "ellipsoid"])
+def test_the_mean_is_taken_over_the_band_and_no_step_is_left_at_its_edge(window_shape, band):
+    vol = _volume(_smooth())
+    inside = _in_band(vol, band)
+    plan = _prepare_forward(vol, apodization="gaussian", q_band=band, window_shape=window_shape)
+    w = _window(plan)
+    expect = float((w * vol.data)[inside].sum() / w[inside].sum())
+    assert plan.subtracted_mean == pytest.approx(expect, rel=1e-12)
+    # the windowed input is w·(I − c) inside the band and exactly 0 outside it
+    assert not plan.data[~inside].any()
+    np.testing.assert_allclose(plan.data[inside], (w * (vol.data - expect))[inside],
+                               rtol=1e-9, atol=1e-12)
+    assert abs(float(plan.data.sum(dtype=np.float64))) < 1e-9 * float(np.abs(plan.data).sum())
+
+
+@pytest.mark.parametrize("band", [BAND, LOW_PASS])
+def test_a_constant_added_under_a_band_changes_nothing(band):
+    """A constant in I(Q) may change the ΔPDF at r = 0 only; with the mean
+    removed it changes nothing, band or no band."""
+    data = _smooth()
+    ref = compute_delta_pdf(_volume(data), q_band=band)
+    got = compute_delta_pdf(_volume(data + 25.0), q_band=band)
+    assert np.abs(got.data - ref.data).max() < 1e-9 * np.abs(ref.data).max()
+
+
+def test_a_band_is_the_same_cut_as_a_support_under_one_window():
+    """Under the same (separable) window, cutting with ``q_band`` and passing
+    the band as the ``support`` are one transform: ΔI = 0 outside either."""
+    vol = _volume(_smooth())
+    inside = _in_band(vol, BAND)
+    band = compute_delta_pdf(vol, q_band=BAND, window_shape="separable")
+    supp = compute_delta_pdf(vol, support=inside, window_shape="separable")
+    assert band.subtracted_mean == pytest.approx(supp.subtracted_mean, rel=1e-12)
+    np.testing.assert_allclose(band.data, supp.data, rtol=1e-9,
+                               atol=1e-9 * np.abs(supp.data).max())
+
+
+def test_a_band_does_not_move_the_window():
+    """The band cuts the data, not the coverage: the window stays the one the
+    volume's own support fits (a band given as the support would shrink it)."""
+    vol = _volume(_smooth(), ub_from_lattice(5.0, 6.0, 7.0))
+    support = vol.q_magnitude() <= 0.5 * vol.q_magnitude().max()
+    ref = compute_delta_pdf(vol, support=support)
+    got = compute_delta_pdf(vol, support=support, q_band=(0.0, 1.2))
+    assert ref.window_shape == got.window_shape == "ellipsoid"
+    assert got.window_ellipsoid.scale == ref.window_ellipsoid.scale < 1.0
+    assert got.window_open_weight == ref.window_open_weight
+
+
+def test_with_a_support_the_mean_is_over_the_supported_part_of_the_band():
+    vol = _volume(_smooth())
+    support = np.ones(vol.data.shape, dtype=bool)
+    support[12:16, 14:18, 10:13] = False     # an enclosed hole, partly in the band
+    kept = support & _in_band(vol, BAND)
+    plan = _prepare_forward(vol, apodization="gaussian", q_band=BAND, support=support)
+    w = _window(plan)
+    expect = float((w * vol.data)[kept].sum() / w[kept].sum())
+    assert plan.subtracted_mean == pytest.approx(expect, rel=1e-12)
+    assert not plan.data[~kept].any()
+
+
+@pytest.mark.parametrize("band", [BAND, LOW_PASS])
+@pytest.mark.parametrize("apodization", ["gaussian", "hann", "none"])
+def test_inverse_restores_the_data_in_the_band_and_nothing_outside_it(apodization, band):
+    vol = _volume(_smooth())
+    inside = _in_band(vol, band)
+    dp = compute_delta_pdf(vol, apodization=apodization, q_band=band)
+    rec = invert_delta_pdf(dp)
+    assert rec.mask.any() and not (rec.mask & ~inside).any()
+    np.testing.assert_allclose(rec.data[rec.mask], vol.data[rec.mask], rtol=1e-9)
+    assert not rec.data[~rec.mask].any()
+
+
+def test_a_band_that_cuts_nothing_is_no_band():
+    vol = _volume(_smooth())
+    ref = compute_delta_pdf(vol)
+    got = compute_delta_pdf(vol, q_band=(0.0, 6.0))
+    assert np.array_equal(ref.data, got.data) and got.support is None
+    assert got.subtracted_mean == ref.subtracted_mean
