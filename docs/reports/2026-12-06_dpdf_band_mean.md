@@ -97,11 +97,19 @@ check; the WebGPU glue with a band; the `transform_config` stamp.
 | the validation's scorer (`validation/score.py`) | remakes the truth's ΔPDF with the run's recorded settings | consistent for runs made after the fix; its baselines have no band |
 | NEBULA Pilot | reads the run's ΔPDF and its check | the values of a banded run change with the map; no tool, key or wording changed |
 
+## The windowed inverse
+
+`invert_delta_pdf(deapodize=False)` puts the mean back as `c·w` without
+dividing the window out. It used to add `c·w` to every voxel. With the band's
+voxels entering as 0 instead of `−c·w`, that would leave `c·w` outside the
+band where it gave 0 before, and it already left `c·w` on the voxels off a
+support. It now adds `c·w` only where data were transformed (the support
+inside the band), so the result is `w·I` there and 0 elsewhere, as the forward
+input has it. Without a support or a band nothing changes. No caller in the
+package uses the windowed inverse; the deapodized one always zeroed those
+voxels.
+
 ## Not changed
 
-- The inverse with `deapodize=False` returns `c·w` outside the support, as it
-  did for a support; with a band that now holds outside the band too (it gave
-  0 there before). No caller in the package uses it; the mask marks those
-  voxels.
 - `subtract_smooth_bg` still blurs the uncut volume and the band is cut after
   it.

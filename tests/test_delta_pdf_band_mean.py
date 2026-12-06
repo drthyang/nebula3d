@@ -163,6 +163,32 @@ def test_inverse_restores_the_data_in_the_band_and_nothing_outside_it(apodizatio
     assert not rec.data[~rec.mask].any()
 
 
+@pytest.mark.parametrize("band", [BAND, LOW_PASS, None])
+@pytest.mark.parametrize("hole", [False, True])
+@pytest.mark.parametrize("apodization", ["gaussian", "hann", "none"])
+def test_the_windowed_inverse_is_the_forward_input_with_the_mean_put_back(apodization, hole, band):
+    """Without deapodizing, the inverse is w·I where data were transformed
+    (the support, inside the band) and 0 elsewhere, where 0 went in: the mean
+    goes back as c·w on the voxels it was taken from, and on no others."""
+    vol = _volume(_smooth())
+    kept = np.ones(vol.data.shape, dtype=bool)
+    if hole:
+        kept[10:13, 14:17, 12:19] = False     # centrosymmetric about the centre voxel (15, 15, 15)
+        kept &= kept[::-1, ::-1, ::-1]
+    support = kept.copy() if hole else None
+    if band is not None:
+        kept &= _in_band(vol, band)
+    dp = compute_delta_pdf(vol, apodization=apodization, q_band=band, support=support,
+                           window_shape="separable")
+    rec = invert_delta_pdf(dp, deapodize=False)
+    wh, wk, wl = dp.window_axes
+    w = wh[:, None, None] * wk[None, :, None] * wl[None, None, :]
+    scale = float(np.abs(vol.data).max())
+    np.testing.assert_allclose(rec.data[kept], (w * vol.data)[kept], rtol=1e-9, atol=1e-12 * scale)
+    assert np.abs(rec.data[~kept]).max(initial=0.0) < 1e-12 * scale
+    assert np.array_equal(rec.mask, kept)
+
+
 def test_a_band_that_cuts_nothing_is_no_band():
     vol = _volume(_smooth())
     ref = compute_delta_pdf(vol)

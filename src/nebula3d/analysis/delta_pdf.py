@@ -917,8 +917,8 @@ def _finish_inverse(
     meeting point of the scipy and WebGPU cores.  ``c`` goes back after the
     window is divided out (or as ``c·win`` when it is not).  Outside
     ``dpdf.support`` (off the support given, or outside the |Q| band) the
-    input was ``ΔI = 0``, not data: those voxels are left out of the reliable
-    ``mask``.
+    input was ``ΔI = 0``, not data: ``c`` does not go back there, and those
+    voxels are left out of the reliable ``mask``.
     """
     # invert_delta_pdf validated these; repeat for direct callers + narrowing.
     assert (dpdf.h_axis_c is not None
@@ -959,8 +959,12 @@ def _finish_inverse(
     else:
         if mean:
             for i, win_i in enumerate(planes):
-                # prep + c·w = w·(I − bg) on the support (off it prep = 0, leaving c·w).
-                prep[i] += mean * win_i.astype(prep.dtype)
+                # prep + c·w = w·(I − bg) where data were transformed.  Off the support and
+                # outside the band 0 went in, not −c·w: nothing is added there, prep stays 0.
+                back = mean * win_i.astype(prep.dtype)
+                if dpdf.support is not None:
+                    back[~dpdf.support[i]] = 0.0
+                prep[i] += back
         recon = prep
         reliable = (np.ones(recon.shape, dtype=bool) if dpdf.support is None
                     else dpdf.support.copy())
