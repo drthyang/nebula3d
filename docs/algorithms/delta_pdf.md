@@ -211,7 +211,8 @@ I_recon = I_recon / window + mean                       # deapodize, restore DC
 Both windows reach zero on the box faces (the Gaussian is shifted to do so), so
 voxels where the window is below `window_floor` (10⁻³ of its peak) are not
 deapodized and are left out of the recovered volume's `mask`, which marks the
-reliably recovered region.
+reliably recovered region. So are the voxels outside the support and outside a
+`q_band`, where no data went in.
 
 `pdf_consistency_check` (pipeline stage `pdf_check`, default ON; standalone
 `examples/delta_pdf_consistency.py`) runs this inverse and compares it to the
@@ -452,6 +453,8 @@ default on, passes the input volume's `mask`; server `pdf_window_support`;
   ellipsoid at scale 1.0, kept a negligible share there and nothing on a box
   face.
 - `invert_delta_pdf` leaves unsupported voxels out of the reliable `mask`.
+- A `q_band` takes its mean the same way but leaves the window alone (see
+  "A |Q| band is a cut, not data at zero" below).
 - An all-True support (a backfill that fills the whole box, e.g.
   `unmeasured="all"`) changes nothing, bit for bit.
 
@@ -497,6 +500,78 @@ all-True no-op, ΔI = 0 and the support-weighted mean for an enclosed hole, the
 shrink to a coverage sphere at three tolerances (still 6-fold symmetric), a
 thin channel that does not collapse the window, the inverse's mask, the
 pipeline and server wiring, and the WebGPU glue with a support.
+
+## A |Q| band is a cut, not data at zero (fixed 2026-12-06)
+
+`compute_delta_pdf(q_band=(q_min, q_max))` (pipeline `DeltaPdfParams.q_band`;
+the console's ΔPDF |Q| min and max, and the Q–R page's |Q| band) keeps a
+spherical shell of `|Q|` and transforms nothing outside it. The cut is hard
+and deliberate: no taper is added at the band's edges.
+
+Until this fix the voxels outside the band were set to `I = 0` and the mean
+was then taken over the whole support. That is the support's artifact again.
+With `f = Σ_band w / Σ w` the share of the window's weight inside the band and
+`c` the weighted mean over the band, the mean removed was `f·c`, so the input
+was the right one plus
+
+```
+c · w · (1_band − f)
+```
+
+`+c(1 − f)` inside the band and `−f·c` outside it: a step of `c` at each band
+edge. Its transform is the band's own shape seen through the window, a ripple
+of period ≈ 2π/Q_edge, scaled by the band's mean intensity. It sums to zero,
+so `r = 0` shows nothing, and it holds no pair correlation: a constant `I(Q)`
+gave a map.
+
+Now the band is treated as the support is (`_prepare_forward`):
+
+- **ΔI = 0 outside the band.** The mean is weighted over the support inside
+  the band, and the voxels outside are zeroed after it is subtracted. The
+  input still sums to zero.
+- **The window does not move.** It is fitted to the box and to the support
+  alone. A band given as a support would shrink the window to the band; a
+  `q_band` does not, so a band changes which data are transformed and nothing
+  else.
+- **The inverse knows the band.** `DeltaPDF.support` records the support cut
+  to the band, so `invert_delta_pdf` puts `c` back only where data were
+  transformed and leaves the rest out of its reliable `mask`.
+- A run without a band, or with a band that cuts no voxel, is unchanged bit
+  for bit. The browser's WebGPU path swaps the FFT core only, so it takes the
+  same mean.
+
+**Size.** On synthetic data only. A flat 31³ volume of 7.0 (box faces at
+3 Å⁻¹): `max|ΔPDF|` 1,357 → 4·10⁻¹² for the band 0.83–2.43 Å⁻¹ and 2,333 → 0
+for 0–2.05 Å⁻¹. A smooth volume at the same bands: 1,246 → 261 and
+2,335 → 355, so the artifact was several times the map. The demo volume
+(161³, faces at 6 Å⁻¹, corners at 10.4) through the whole pipeline, change
+between 1.5 and 15 Å:
+
+| band (Å⁻¹) | largest change, of the strongest correlation | RMS change, of the map's RMS |
+|---|---|---|
+| none | 0 (bit-identical) | 0 |
+| 0–8 (cuts the corners only) | 0.02 % | 0.04 % |
+| 0–5 (inside the faces) | 7.5 % | 6.9 % |
+| 2–6.5 | 23 % | 26 % |
+| 1–4 | 33 % | 29 % |
+
+The change grows with the band's mean intensity `c` and with the window's
+weight at the band edge. With `subtract_smooth_bg = 1.5` the band's mean is
+small, and the last three bands change by 1.6 %, 1.4 % and 9.7 % at most
+(RMS 1.4 %, 1.5 % and 8.6 %).
+
+**The round trip could not see it.** `pdf_consistency_check` inverts whatever
+was transformed, step included: on the demo run its metrics agree to rounding
+before and after the fix. Only a round trip that is not exact reads
+differently, the Q–R page's with an |R| band applied, whose ΔPDF no longer
+holds the ripple.
+
+Tests: `tests/test_delta_pdf_band_mean.py`. A constant in a band transforms
+to nothing, and a constant added under a band changes nothing; the mean and
+the windowed input against a direct sum; the band against the same cut given
+as a support under one window; the window's scale and open weight with and
+without a band; the inverse and its mask; the run, the Q–R round trip and its
+check; the WebGPU glue with a band; the `transform_config` stamp.
 
 ## The axis cross is the residual diffuse background (diagnosed 2026-06-05)
 
