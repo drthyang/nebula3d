@@ -51,6 +51,8 @@ def q_magnitude_from_axes(
     l_ = np.asarray(l_axis, dtype=np.float64)[None, None, :]
     ub = np.asarray(ub_matrix, dtype=np.float64)
     q2: NDArray[np.float64] | None = None
+    # Q = UB · (h, k, l)ᵀ: Cartesian component Qᵢ = UBᵢ₀·h + UBᵢ₁·k + UBᵢ₂·l (row i of UB),
+    # then |Q| = √(Q₀² + Q₁² + Q₂²).  h, k, l in r.l.u.; Q in Å⁻¹ for a UB in Å⁻¹.
     for row in ub:
         qc = row[0] * h + row[1] * k   # (nh, nk, 1) — small
         qc = qc + row[2] * l_          # one full-volume array per component
@@ -167,6 +169,7 @@ class HKLVolume:
                 sigma = sigma.astype(dtype, copy=False)
         estimated = sigma is None
         if sigma is None:
+            # No σ given: σ = √|I|, a count's standard error (see sigma_note for normalized values).
             sigma = np.sqrt(np.abs(data))
         mask = np.ones(data.shape, dtype=bool)
         ub = ub_matrix if ub_matrix is not None else np.eye(3, dtype=np.float64)

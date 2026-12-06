@@ -185,6 +185,7 @@ def _emit(progress: ProgressFn | None, stage: str, status: Status,
 
 
 def _q_at(vol: HKLVolume, hkl: tuple[float, float, float]) -> float:
+    # |Q| = ‖UB · (h, k, l)ᵀ‖ in Å⁻¹ (hkl @ UBᵀ is the same product for a row vector)
     return float(np.linalg.norm(np.asarray(hkl, dtype=float) @ vol.ub_matrix.T))
 
 
@@ -193,11 +194,15 @@ def _principal_widths_from_shape(
     shape_hkl: np.ndarray,
 ) -> tuple[list[float], list[float], list[list[float]]]:
     """Return ellipsoid semi-widths in HKL and Q units, sorted largest first."""
+    # Shape matrix A (r.l.u.⁻²): the ellipsoid is δᵀ·A·δ = 1, δ = hkl − centre.  With
+    # A = Σᵢ λᵢ · v̂ᵢ·v̂ᵢᵀ the semi-axis along v̂ᵢ is rᵢ = 1/√λᵢ (r.l.u.).  The v̂ᵢ are A's
+    # eigenvectors in (h, k, l) components, orthonormal as plain 3-vectors.
     lam, vecs = np.linalg.eigh(shape_hkl)
     radii = 1.0 / np.sqrt(np.clip(lam, 1e-300, None))
     order = np.argsort(radii)[::-1]
     widths_hkl = [float(radii[i]) for i in order]
     directions = [np.asarray(vecs[:, i], dtype=float) for i in order]
+    # the same semi-axis in Å⁻¹: ‖UB · (rᵢ·v̂ᵢ)‖ = rᵢ · ‖UB·v̂ᵢ‖
     widths_q = [
         float(widths_hkl[i] * np.linalg.norm(vol.ub_matrix @ directions[i]))
         for i in range(3)
@@ -220,10 +225,13 @@ def _axis_widths_from_shape(
     ``LinAlgError: Singular matrix``.
     """
     cov_hkl = np.linalg.pinv(shape_hkl)
+    # Σ = A⁺ (r.l.u.²).  Half-width along grid axis i = √(Σ_ii): how far the ellipsoid
+    # δᵀ·A·δ = 1 reaches along that axis.
     widths_hkl = [
         float(np.sqrt(max(float(cov_hkl[i, i]), 0.0))) for i in range(3)
     ]
     cov_q = vol.ub_matrix @ cov_hkl @ vol.ub_matrix.T
+    # along Cartesian Q axis i: √((UB·Σ·UBᵀ)_ii), in Å⁻¹
     widths_q = [
         float(np.sqrt(max(float(cov_q[i, i]), 0.0))) for i in range(3)
     ]
@@ -231,6 +239,8 @@ def _axis_widths_from_shape(
 
 
 def _shape_from_radii(radii: tuple[float, float, float]) -> np.ndarray:
+    # A = diag(1/r_h², 1/r_k², 1/r_l²): the axis-aligned ellipsoid
+    # (δh/r_h)² + (δk/r_k)² + (δl/r_l)² = 1
     return np.diag([1.0 / (float(r) * float(r)) for r in radii])
 
 
@@ -329,6 +339,8 @@ def bragg_profile_from_records(
                     measured_width_q = [
                         n_sigma * w for w in _widths_along_dirs(cov_q_meas, dirs)
                     ]
+                    # half-voxel pad along û: ½ · √(Σⱼ (û·vⱼ)²), with vⱼ one voxel step along grid
+                    # axis j as a Q vector (Å⁻¹)
                     pad_q = [
                         0.5 * float(np.sqrt(sum((u @ vq) ** 2 for vq in voxel_q)))
                         for u in dirs
@@ -2655,6 +2667,9 @@ def _consistency_metrics(
     if n_tot > 0:
         mean_a = sum_a / n_tot
         mean_b = sum_b / n_tot
+        # a = back-FFT, b = data, over the N voxels of the region:
+        #   Pearson r = S_ab / √(S_aa · S_bb),  S_xy = Σ (x − x̄)·(y − ȳ)
+        #   RMS = √(Σ (a − b)² / N);  normalised RMS = RMS / √(Σ b² / N)  (b's mean not removed)
         s_aa = s_bb = s_ab = s_dd = s_bb_raw = 0.0
         for i in range(n_planes):
             m = region_at(i)
@@ -2705,6 +2720,7 @@ def _mirror_index(n: int, i: int) -> int | None:
     """The index of −Q along an axis of *n* voxels whose Q = 0 sits at n//2
     (the transform's origin, :func:`~nebula3d.analysis.delta_pdf.check_fft_origin`),
     or None where −Q is off the grid (index 0 of an even axis)."""
+    # Q = 0 sits at index n//2, so −Q of index i is at j with j − n//2 = −(i − n//2)
     j = 2 * (n // 2) - i
     return j if 0 <= j < n else None
 
@@ -2789,6 +2805,10 @@ def _even_part_metrics(
         return {"pearson_r_even": float("nan"), "normalized_rms_even": float("nan"),
                 "odd_share": float("nan"), "n_voxels_even": n}
     mean_a, mean_e, mean_d = sum_a / n, sum_e / n, sum_d / n
+    # a = back-FFT, e = the even part E, d = data, over the n voxels with Q and −Q in the region:
+    #   r_even = S_ae / √(S_aa · S_ee),  S_xy = Σ (x − x̄)·(y − ȳ)
+    #   normalised RMS = √(Σ (a − e)² / n) / √(Σ e² / n)
+    #   odd share = Σ (d − e)² / Σ (d − d̄)²
     s_aa = s_ee = s_ae = s_diff = s_ee_raw = s_odd = s_dd = 0.0
     for a, e, d in planes():
         da, de = a - mean_a, e - mean_e

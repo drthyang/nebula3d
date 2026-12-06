@@ -41,6 +41,8 @@ def rotation(axis: Sequence[float], angle_deg: float) -> NDArray[np.float64]:
     u = np.asarray(axis, dtype=np.float64)
     u = u / np.linalg.norm(u)
     t = np.radians(angle_deg)
+    # R = I + sin θ · K + (1 − cos θ) · K², K the cross-product matrix of the unit axis û
+    # (K·v = û × v), θ the angle in radians
     k = np.array([[0.0, -u[2], u[1]], [u[2], 0.0, -u[0]], [-u[1], u[0], 0.0]])
     return np.eye(3) + np.sin(t) * k + (1.0 - np.cos(t)) * (k @ k)
 
@@ -90,6 +92,7 @@ def add_rings(vol: HKLVolume, q_rings: Sequence[float], amplitude: float,
     Gaussian shell of *amplitude* (data units) and σ *width* (Å⁻¹), on the
     measured voxels only."""
     q = vol.q_magnitude()
+    # I → I + amplitude · Σ_rings exp(−½ · ((|Q| − Q₀) / width)²); |Q|, Q₀ and width in Å⁻¹
     rings = sum(np.exp(-0.5 * ((q - q0) / width) ** 2) for q0 in q_rings)
     data = np.where(vol.mask, vol.data + amplitude * rings, vol.data).astype(vol.data.dtype)
     return replace(vol, data=data)

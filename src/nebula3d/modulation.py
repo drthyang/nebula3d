@@ -122,6 +122,8 @@ def _offset(x: ArrayLike, centre: float, period: float | None) -> NDArray[np.flo
     if period is None:
         return np.abs(x - float(centre))
     p = float(period)
+    # Distance on a circle of circumference P: d = |(x mod P) − (c mod P)|, then
+    # min(d, P − d), the shorter way round.  All in r.l.u.
     d = np.abs(np.mod(x, p) - float(centre) % p)
     return np.minimum(d, p - d)
 
@@ -524,6 +526,8 @@ def _point_positions(mod: Modulation, group: tuple[NDArray[np.int64], ...],
             rk = _apply(r, v)
             for m in range(1, mod.order + 1):
                 for sign in (1, -1):
+                    # Satellite offset from a node: s = ±m·(R·k), component i mod nᵢ, the parent
+                    # lattice's period on axis i in the indexing cell's r.l.u., cell = (n₀, n₁, n₂).
                     s = tuple((sign * m * c) % n for c, n in zip(rk, cell))
                     if all(_quantised(c, n) == 0 for c, n in zip(s, cell)):
                         continue  # on the parent lattice
@@ -534,6 +538,8 @@ def _point_positions(mod: Modulation, group: tuple[NDArray[np.int64], ...],
     for s in star:
         regions: list[tuple[Band, ...]] = []
         for r in reps:
+            # The box about the image R·s, read on the coordinates R·x of a point x:
+            # |(R·x)ᵢ − (R·s)ᵢ| ≤ half_width (mod nᵢ) for i = 0, 1, 2.
             image = tuple(c % n for c, n in zip(_apply(r, s), cell))
             region = tuple(Band(_form(r[i]), _quantised(image[i], cell[i]), float(cell[i]))
                            for i in range(3))
@@ -601,6 +607,7 @@ class Bunching:
     @property
     def expected(self) -> float:
         """The hits chance would give."""
+        # E[X] = n·p₀ for X ~ Binomial(n, p₀): n peaks, each a hit with probability p₀.
         return self.peaks * self.p0
 
     @property
@@ -730,6 +737,8 @@ def detect_commensurate(
         unused = tuple(i for i in range(3) if i not in used)
         counts = region.sum(axis=unused, keepdims=True, dtype=np.int64) if unused else region
         q = 2
+        # Denominators q whose bands (half-width w = one grid step) do not meet:
+        # 2·w·q / P < 1, i.e. 1/q > 2w/P, with P = cells[c].
         while q * 2 * steps[c] / cells[c] < 1 - 1e-9:
             plans.append((c, axis, forms, counts, q))
             q += 1
@@ -742,6 +751,7 @@ def detect_commensurate(
     # Each peak's symmetry images, and each image within one grid step of a
     # node's plane, axis by axis: a satellite of k along one axis lies on the
     # lattice along the others (in one of its images, on symmetrised data).
+    # M·x for each peak x (the rows of pts, so pts · Mᵀ), one array per operation M.
     images = [pts @ np.asarray(g, dtype=np.float64).T for g in group]
     planar = [[_band(img[:, i], 0.0, steps[i], float(cells[i])) if steps[i] > 0
                else np.ones(n, dtype=bool) for i in range(3)] for img in images]
@@ -777,10 +787,14 @@ def detect_commensurate(
             total, inside = int(np.count_nonzero(counts)), int(np.count_nonzero(counts & covered))
         else:
             total, inside = int(counts.sum()), int((counts * covered).sum())
+        # p₀ = (eligible voxels within w of a fraction p/q, on any equivalent coordinate)
+        #      / (eligible voxels).
         p0 = inside / total if total else 0.0
         hits = int(hit.sum())
         if hits < min_hits or not 0.0 < p0 < 1.0:
             continue
+        # Binomial tail P(X ≥ hits) for X ~ Binomial(n, p₀), as the regularised incomplete beta
+        # function I_p₀(hits, n − hits + 1); Bonferroni over the tests: it must be ≤ α / tests.
         tail = float(betainc(hits, n - hits + 1, p0))
         if tail > alpha / tests:
             continue

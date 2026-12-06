@@ -33,15 +33,21 @@ def ub_from_lattice(
     alpha_r, beta_r, gamma_r = np.radians([alpha, beta, gamma])
     ca, cb, cg = np.cos([alpha_r, beta_r, gamma_r])
     sa, sb, sg = np.sin([alpha_r, beta_r, gamma_r])
+    # Cell volume V = a·b·c·√(1 − cos²α − cos²β − cos²γ + 2·cosα·cosβ·cosγ), in Å³.
     V = a * b * c * np.sqrt(1 - ca**2 - cb**2 - cg**2 + 2 * ca * cb * cg)
     # reciprocal lattice parameters (crystallographic, 1/d)
+    # a* = b·c·sinα / V,  b* = a·c·sinβ / V,  c* = a·b·sinγ / V, in Å⁻¹ (no 2π yet).
     b_star = a * c * sb / V
     c_star = a * b * sg / V
     a_star = b * c * sa / V
+    # Reciprocal angles: cosβ* = (cosα·cosγ − cosβ) / (sinα·sinγ),
+    # cosγ* = (cosα·cosβ − cosγ) / (sinα·sinβ);  sin = √(1 − cos²), taken positive.
     cos_beta_star = (ca * cg - cb) / (sa * sg)
     cos_gamma_star = (ca * cb - cg) / (sa * sb)
     sin_beta_star = np.sqrt(1 - cos_beta_star**2)
     sin_gamma_star = np.sqrt(1 - cos_gamma_star**2)
+    # Busing–Levy B, columns = a*, b*, c* on Cartesian axes with x ∥ a* and y in the (a*, b*) plane:
+    # a* = (|a*|, 0, 0),  b* = |b*|·(cosγ*, sinγ*, 0),  c* = (|c*|·cosβ*, −|c*|·sinβ*·cosα, 1/c).
     B = np.array([
         [a_star, b_star * cos_gamma_star, c_star * cos_beta_star],
         [0.0,    b_star * sin_gamma_star, -c_star * sin_beta_star * ca],
@@ -60,20 +66,24 @@ def direct_cell(
     the direct basis is ``2π·inv(UB)ᵀ``.  The orientation U drops out: only
     lengths and angles are returned.  Raises ``LinAlgError`` for a singular UB.
     """
+    # aᵢ · a*ⱼ = 2π·δᵢⱼ, so the columns of 2π·(UB⁻¹)ᵀ are the direct vectors a, b, c in Å.
     direct = 2 * np.pi * np.linalg.inv(np.asarray(ub_matrix, dtype=np.float64)).T
     vecs = direct.T  # rows a, b, c
     lengths = np.linalg.norm(vecs, axis=1)
 
     def angle(i: int, j: int) -> float:
+        # cos θᵢⱼ = (vᵢ · vⱼ) / (|vᵢ|·|vⱼ|), clipped to [−1, 1] against rounding.
         cos = float(vecs[i] @ vecs[j]) / float(lengths[i] * lengths[j])
         return float(np.degrees(np.arccos(np.clip(cos, -1.0, 1.0))))
 
     a, b, c = (float(v) for v in lengths)
+    # α = ∠(b, c),  β = ∠(a, c),  γ = ∠(a, b).
     return a, b, c, angle(1, 2), angle(0, 2), angle(0, 1)
 
 
 def d_spacing(h: int, k: int, l: int, a: float, b: float, c: float) -> float:
     """Return d-spacing (Å) for (hkl) in an orthorhombic lattice."""
+    # 1/d² = (h/a)² + (k/b)² + (l/c)²  (orthogonal axes only; no 2π: Q = 2π/d).
     return 1.0 / np.sqrt((h / a) ** 2 + (k / b) ** 2 + (l / c) ** 2)
 
 
@@ -95,4 +105,5 @@ def q_to_hkl(
     hkl:
         Array of shape (..., 3).
     """
+    # (h, k, l)ᵀ = UB⁻¹ · Q, written for row vectors: hkl = Q · (UB⁻¹)ᵀ.  Q in Å⁻¹, hkl in r.l.u.
     return q_cart @ np.linalg.inv(ub_matrix).T

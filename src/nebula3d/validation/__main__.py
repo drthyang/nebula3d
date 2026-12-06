@@ -77,6 +77,8 @@ def manifest(selected: Sequence[Case] | None = None, *, report: bool = False) ->
                     {
                         "vector": list(p.vector),
                         "sign": "+" if p.amplitude > 0 else "-",
+                        # |r| = a · √(u² + v² + w²) in Å (cubic cell; the vector in
+                        # fractions of the cell)
                         "distance_A": round(c.crystal.a * sum(x * x for x in p.vector) ** 0.5, 3),
                     }
                     for p in c.crystal.planted
