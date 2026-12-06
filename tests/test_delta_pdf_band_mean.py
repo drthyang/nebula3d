@@ -24,8 +24,10 @@ from nebula3d.core import HKLVolume
 from nebula3d.utils import ub_from_lattice
 
 N = 31
-BAND = (0.8, 2.4)      # Å⁻¹; the box faces are at 3 Å⁻¹, its corners at 5.2
-LOW_PASS = (0.0, 2.0)  # the form the console's |Q| max takes
+# Å⁻¹; the box faces are at 3 Å⁻¹, its corners at 5.2.  The edges fall between
+# the grid's |Q| values (0.2·√n), so Q and −Q are always on the same side.
+BAND = (0.83, 2.43)
+LOW_PASS = (0.0, 2.05)  # the form the console's |Q| max takes
 
 
 def _volume(data: np.ndarray, ub: np.ndarray | None = None) -> HKLVolume:

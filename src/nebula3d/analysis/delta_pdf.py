@@ -234,8 +234,9 @@ class DeltaPDF:
     k_axis_c: NDArray[np.float64] | None = None
     l_axis_c: NDArray[np.float64] | None = None
     ub_matrix: NDArray[np.float64] | None = None
-    # Voxels that carried data (cropped grid); outside it the transform input
-    # was ΔI = 0.  None when every voxel did (no support given, or all True).
+    # Voxels whose data were transformed (cropped grid): the support given,
+    # cut to the |Q| band.  Outside it the transform input was ΔI = 0.  None
+    # when every voxel was (no support or all True, and no band that cuts).
     support: NDArray[np.bool_] | None = None
     # Share of the window's weight on unmeasured space reaching a box face
     # (where the coverage ends): ~0 means the transform never reached past the
@@ -446,9 +447,13 @@ def compute_delta_pdf(
         smaller, more uniform region of Q-space suppresses edge artifacts
         that arise from incomplete coverage or detector gaps at high Q.
     q_band:
-        Optional spherical ``(q_min, q_max)`` shell in Å⁻¹.  Voxels outside
-        the shell are set to zero before windowing/FFT.  ``None`` keeps the
-        full cropped reciprocal-space range.
+        Optional spherical ``(q_min, q_max)`` shell in Å⁻¹, a hard cut:
+        outside the shell nothing is transformed.  As outside a *support*,
+        the input there is ``ΔI = 0`` rather than ``I = 0``: the mean is taken
+        over the shell (and the support) only, so the cut adds no step of
+        ``−c`` at its edge.  Unlike a support, the band does not move the
+        window, which stays fitted to the box and the coverage.  ``None``
+        keeps the full cropped reciprocal-space range.
     subtract_smooth_bg:
         Optional Gaussian-blur sigma in r.l.u.  When set, a smooth
         Gaussian-blurred background is subtracted from the (filled) volume
@@ -675,7 +680,12 @@ def _prepare_forward(
         smooth_bg = gaussian_filter(data, sigma=sigma_px, mode="nearest")
         data = data - smooth_bg
 
+    # ``kept``: the voxels whose ΔI is transformed, the support cut to the
+    # |Q| band (None when that is every voxel).  The band is a hard cut of the
+    # data, not of the coverage: the window below is still fitted to ``supp``
+    # alone, so a band neither reshapes nor shrinks it.
     q_mag = None
+    kept = supp
     if q_band is not None:
         qmin, qmax = q_band
         if qmax <= qmin:
@@ -685,6 +695,8 @@ def _prepare_forward(
         if not np.any(in_band):
             raise ValueError(f"q_band {q_band} selects no voxels")
         data = np.where(in_band, data, 0.0)
+        if not in_band.all():  # a band that cuts nothing is no band
+            kept = in_band if supp is None else np.logical_and(supp, in_band, out=in_band)
 
     # Shape of the (cropped, bg-subtracted) volume that actually enters the
     # transform — recorded so invert_delta_pdf can un-pad back to it.
@@ -705,7 +717,9 @@ def _prepare_forward(
     # support only, and those voxels are zeroed after it is subtracted.  Read
     # as I = 0 instead, a missing region pulls c down and leaves a step of −c
     # at its edge (the larger the unmeasured share of the box, the further c
-    # falls below the mean over the data).
+    # falls below the mean over the data).  The space a |Q| band cuts away is
+    # no different: the mean is weighted over ``kept``, the support inside
+    # the band, and everything outside it is zeroed after the subtraction.
     window_axes, ellipsoid = _apodization_window(
         window_shape, apodization, gaussian_sigma,
         (h_axis, k_axis, l_axis), vol.ub_matrix, support=supp, tol=support_tol)
@@ -714,12 +728,12 @@ def _prepare_forward(
     subtracted_mean = 0.0
     if subtract_mean:
         subtracted_mean = (
-            ellipsoid.weighted_mean(data, supp) if ellipsoid is not None
-            else _window_weighted_mean(data, window_axes, supp))  # type: ignore[arg-type]
+            ellipsoid.weighted_mean(data, kept) if ellipsoid is not None
+            else _window_weighted_mean(data, window_axes, kept))  # type: ignore[arg-type]
         data -= data.dtype.type(subtracted_mean)
-        if supp is not None:
+        if kept is not None:
             for i in range(data.shape[0]):
-                data[i][~supp[i]] = 0.0
+                data[i][~kept[i]] = 0.0
     if ellipsoid is not None:
         ellipsoid.apply(data)  # plane by plane; no 3-D window either
     else:
@@ -785,7 +799,7 @@ def _prepare_forward(
         apodization=apodization,
         real_space_angstrom=real_space_angstrom,
         ub_matrix=vol.ub_matrix,
-        support=supp,
+        support=kept,
         window_open_weight=open_weight,
     )
     del data  # the plan owns the compact volume now
@@ -843,7 +857,8 @@ def invert_delta_pdf(
     HKLVolume
         Reciprocal-space reconstruction on the (possibly cropped) HKL grid of
         the transform input.  ``mask`` marks where the window exceeds
-        *window_floor* (the reliably recoverable region).
+        *window_floor*, inside the support and the |Q| band the transform
+        kept (the reliably recoverable region).
     """
     if (dpdf.pad_width is None or dpdf.cropped_shape is None
             or (dpdf.window_axes is None and dpdf.window_ellipsoid is None)
@@ -901,8 +916,9 @@ def _finish_inverse(
     the window-weighted mean :func:`compute_delta_pdf` removed — the common
     meeting point of the scipy and WebGPU cores.  ``c`` goes back after the
     window is divided out (or as ``c·win`` when it is not).  Outside
-    ``dpdf.support`` the input was ``ΔI = 0``, not data: those voxels are
-    left out of the reliable ``mask``.
+    ``dpdf.support`` (off the support given, or outside the |Q| band) the
+    input was ``ΔI = 0``, not data: those voxels are left out of the reliable
+    ``mask``.
     """
     # invert_delta_pdf validated these; repeat for direct callers + narrowing.
     assert (dpdf.h_axis_c is not None
