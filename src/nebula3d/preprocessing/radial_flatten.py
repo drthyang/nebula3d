@@ -280,6 +280,7 @@ def flatten_radial_background(
         # SNIP baseline of the median radial profile: the floor under broad humps.
         bg_curve = _estimate_baseline(_fill_nan_1d(raw), qs, snip_width, smooth)
     elif smooth > 0:
+        # Gaussian smoothing along |Q|: σ = smooth (Å⁻¹) = smooth / q_step shells
         bg_curve = gaussian_filter1d(_fill_nan_1d(raw), smooth / qs, mode="nearest")
     else:
         bg_curve = _fill_nan_1d(raw)
@@ -390,6 +391,8 @@ def _fit_pedestal(
     negative constant, which must come out too.  Returns ``((const, c), b, R²)``
     (``c`` 0 without an ion, ``b`` 0 without *q2_term*).
     """
+    # Linear least squares: level(Q) ≈ const·1 + c·F(Q)² + b·Q² at the shell centres Q (Å⁻¹);
+    # the design matrix's columns are 1, F(Q)² (with an ion) and Q² (with q2_term).
     cols = [np.ones_like(q_grid)]
     if ion is not None:
         cols.append(magnetic_form_factor(q_grid, ion) ** 2)
@@ -408,6 +411,7 @@ def _fit_pedestal(
         return (const, 0.0), 0.0, None
     y = levels[sel]
     coef, *_ = np.linalg.lstsq(x[sel], y, rcond=None)
+    # R² = 1 − var(y − X·coef) / var(y) over the fitted shells (None when the levels do not vary)
     resid = y - x[sel] @ coef
     var = float(np.var(y))
     r2 = 1.0 - float(np.var(resid)) / var if var > 0 else None

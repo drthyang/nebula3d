@@ -78,6 +78,7 @@ class RingProfile:
 
     @property
     def fwhm(self) -> float:
+        # FWHM = 2·√(2·ln 2)·σ ≈ 2.3548·σ (Gaussian)
         return 2.3548 * self.sigma
 
 
@@ -93,6 +94,7 @@ def al_ring_q_positions(a: float = 4.0494, q_max: float = 10.0) -> list[float]:
     """
     seen: set[float] = set()
     q_vals: list[float] = []
+    # largest index needed: |Q| = 2π·h / a ≤ q_max  →  h ≤ q_max·a / 2π (+1 as a margin)
     hmax = int(np.ceil(q_max * a / (2 * np.pi))) + 1
     for h in range(0, hmax + 1):
         for k in range(0, hmax + 1):
@@ -101,6 +103,7 @@ def al_ring_q_positions(a: float = 4.0494, q_max: float = 10.0) -> list[float]:
                     continue
                 if len({h % 2, k % 2, l % 2}) > 1:
                     continue
+                # cubic lattice: |Q| = 2π·√(h² + k² + l²) / a  (Å⁻¹, a in Å)
                 q = 2 * np.pi * np.sqrt(h**2 + k**2 + l**2) / a
                 if q > q_max:
                     continue
@@ -207,6 +210,7 @@ def line_profile(
         bounds_error=False, fill_value=np.nan,
     )
     intensity = interp(hkl)
+    # Q = UB·(h, k, l)ᵀ for each sample (Cartesian, Å⁻¹);  |Q| = √(Qx² + Qy² + Qz²)
     q_mag = np.linalg.norm(hkl @ vol.ub_matrix.T, axis=1)
     return q_mag, intensity, hkl
 
@@ -268,6 +272,8 @@ def fit_ring_profiles(
         else:
             clusters.append([c])
 
+    # y(x) = b₀ + b₁·(x − x̄) + Σᵢ Aᵢ·exp(−½·((x − xᵢ) / σᵢ)²),  x = |Q| in Å⁻¹, x̄ = the mean of
+    # the fitted x; parameters p = (A₁, x₁, σ₁, …, b₀, b₁), so b₀ is the baseline at x̄.
     def _model(x: NDArray, *p: float) -> NDArray:
         n = (len(p) - 2) // 3
         x0_ref = x.mean()
@@ -371,6 +377,8 @@ def detect_ring_shells(
     residual = np.where(good, profile - baseline, 0.0)
 
     # Noise: MAD of residual (ring-free bins dominate the MAD)
+    # noise = median(|R|) over the bins with data, R = I − B: not centred on median(R), and
+    # without the factor 1.4826 that turns a MAD into a Gaussian σ
     noise = float(np.median(np.abs(residual[good]))) + 1e-12
 
     # Detect bins above threshold
@@ -454,6 +462,8 @@ def mask_ring_shells(
         signed_dist = np.where(q_mag < q_mid, -dist_lo, -dist_hi)
         # signed_dist < 0 → inside shell (to be masked)
 
+        # w = 1 / (1 + exp(−d / taper_width)), d = signed_dist (Å⁻¹); keep where w > ½, i.e. d > 0:
+        # |Q| < q_lo or |Q| > q_hi, whatever the (positive) taper_width
         weight = _sigmoid(signed_dist, taper_width)
         keep &= weight > 0.5
 
@@ -466,6 +476,7 @@ def mask_ring_shells(
 
 def _sigmoid(x: NDArray, width: float) -> NDArray:
     """Smooth step: 0 at x << 0, 1 at x >> 0, transition width ≈ width."""
+    # s(x) = 1 / (1 + exp(−x / width)),  s(0) = ½; 1e-12 guards width = 0
     return 1.0 / (1.0 + np.exp(-x / (width + 1e-12)))
 
 

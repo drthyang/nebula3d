@@ -125,6 +125,7 @@ class FittedRingModel:
         """
         if len(self.singular_values) == 0:
             return float("nan")
+        # rank-1 variance fraction = s₀² / Σⱼ sⱼ²  (sⱼ = the singular values of A_matrix)
         s2 = self.singular_values ** 2
         return float(s2[0] / s2.sum()) if s2.sum() > 0 else float("nan")
 
@@ -137,6 +138,8 @@ class FittedRingModel:
         """
         if self.A_matrix.size == 0:
             return np.array([])
+        # Per ring i: T̂ = T / mean(T),  predicted = (mean(Aᵢ) / mean(T̂)) · T̂ over the patches P,
+        # residual = √(mean_P (Aᵢ[P] − predicted[P])²) / mean(Aᵢ)   (relative RMS; 1e-12 guards 0/0)
         T_norm = self.texture_values / (self.texture_values.mean() + 1e-12)
         residuals = []
         for i, ring in enumerate(self.rings):
@@ -343,11 +346,14 @@ class PatchedRingModel:
         phi = self._azimuthal_angle(vol)
         I_ring = m.evaluate(q_mag, phi)
 
+        # I_sub = I − I_ring,  σ_sub = √(σ² + (0.1·|I_ring|)²): 10 % of the subtracted ring is added
+        # in quadrature to σ.
         data_sub = vol.data - I_ring
         sigma_sub = np.sqrt(vol.sigma**2 + (0.1 * np.abs(I_ring))**2)
 
         # Mask where ring dominates
         with np.errstate(divide="ignore", invalid="ignore"):
+            # snr = I_ring / σ (0 where σ = 0); a voxel stays valid where snr < snr_mask_threshold
             snr = np.where(vol.sigma > 0, I_ring / vol.sigma, 0.0)
         keep = vol.mask & (snr < self.snr_mask_threshold)
 
@@ -391,6 +397,7 @@ class PatchedRingModel:
         A_matrix      : (n_rings, n_good_patches)
         ring_params   : list[RingParams] with shared qᵢ and σᵢ
         """
+        # Δφ = 2π / n_patches (rad); patch centres φ_c = j·Δφ, j = 0 … n_patches − 1
         patch_width = 2 * np.pi / self.n_patches
         half_overlap = self.overlap_frac * patch_width
         phi_centers = np.linspace(0, 2 * np.pi, self.n_patches, endpoint=False)
@@ -408,6 +415,8 @@ class PatchedRingModel:
         for phi_c in phi_centers:
             # Select voxels in this patch (with wrap-around at ±π)
             dphi = _angular_distance(phi, phi_c)
+            # patch half-width w = ½·Δφ + overlap_frac·Δφ; the patch takes the voxels with
+            # |φ − φ_c| ≤ w (wrapped difference), each counting equally
             half_w = 0.5 * patch_width + half_overlap
             in_patch = vol.mask & (np.abs(dphi) <= half_w)
 
@@ -454,6 +463,7 @@ class PatchedRingModel:
             sigma_threshold=4.0,
             min_q=q_range[0],
         )
+        # σᵢ = (detected shell half-width) / 3, the half-width being ½·(q_hi − q_lo) in Å⁻¹
         return [RingParams(q_center=r.q_center, q_sigma=r.q_halfwidth / 3.0)
                 for r in rings_auto]
 
@@ -543,6 +553,7 @@ def _fit_fourier(
 
 def _eval_fourier(coeffs: NDArray, phi: NDArray) -> NDArray[np.float64]:
     """Evaluate Fourier series at angles *phi*."""
+    # T(φ) = c₀ + Σₖ (aₖ·cos kφ + bₖ·sin kφ), k = 1 … K, coeffs = [c₀, a₁, b₁, …, a_K, b_K]
     result = np.full_like(phi, coeffs[0], dtype=np.float64)
     K = (len(coeffs) - 1) // 2
     for k in range(1, K + 1):
@@ -576,12 +587,15 @@ def _rank1_factorize(
     singular_values : (min(n_rings, n_patches),) — full spectrum for diagnostics
     """
     U, S, Vt = np.linalg.svd(A, full_matrices=False)
+    # Rank-1 part of the SVD A = U·S·Vᵀ:  A ≈ s₀·u₀·v₀ᵀ; left = s₀·u₀ (per ring), right = v₀
+    # (per patch)
     left = U[:, 0] * S[0]
     right = Vt[0, :]
 
     if left.mean() < 0:
         left, right = -left, -right
 
+    # Normalise to mean(T) = 1: T = v₀ / mean(v₀), Aᵢ = s₀·u₀ᵢ·mean(v₀); Aᵢ·T[P] is unchanged
     t_mean = right.mean() if right.mean() != 0 else 1.0
     texture = right / t_mean
     ring_amps = left * t_mean
@@ -594,10 +608,12 @@ def _rank1_factorize(
 # ---------------------------------------------------------------------------
 
 def _gaussian(x: NDArray, amp: float, x0: float, sigma: float) -> NDArray:
+    # G(x) = amp · exp(−½·((x − x₀) / σ)²): peak height amp (not unit area); 1e-12 guards σ = 0
     return amp * np.exp(-0.5 * ((x - x0) / (sigma + 1e-12)) ** 2)
 
 
 def _angular_distance(phi: NDArray, phi_c: float) -> NDArray:
     """Signed angular distance in (-π, π], accounting for wrap-around."""
     d = phi - phi_c
+    # wrap: ((d + π) mod 2π) − π, which lies in [−π, π)
     return (d + np.pi) % (2 * np.pi) - np.pi

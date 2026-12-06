@@ -150,6 +150,8 @@ class RadialRingProfiles:
             coeff_at[:, m] = np.interp(
                 flat_q, self.q_grid, self.texture_coeffs[:, m], left=0.0, right=0.0
             )
+        # I_ring(|Q|, φ) = max(0, Σₘ cₘ(|Q|) · Bₘ(φ));  cₘ = coefficient m interpolated in |Q|,
+        # Bₘ = azimuthal basis function m
         I = np.einsum("nm,nm->n", basis, coeff_at)
         np.maximum(I, 0.0, out=I)
         return I.reshape(q_mag.shape)
@@ -168,6 +170,8 @@ class RadialRingProfiles:
             if not np.any(in_p):
                 continue
             # Hann weight: 1 at patch centre, 0 at the edge of the window.
+            # w = ½ · (1 + cos(π · d / h)),  d = angular distance from the patch centre,
+            # h = half-width of the window (both in rad)
             w = 0.5 * (1.0 + np.cos(np.pi * d[in_p] / self.half_width))
             ring_at = np.interp(
                 flat_q[in_p], self.q_grid, self.ring_profile[p],
@@ -176,6 +180,7 @@ class RadialRingProfiles:
             I[in_p] += w * ring_at
             wsum[in_p] += w
 
+        # Blend of the overlapping patches: I(|Q|, φ) = Σₚ wₚ · ringₚ(|Q|) / Σₚ wₚ
         good = wsum > 0
         I[good] /= wsum[good]
         return I.reshape(q_mag.shape)
@@ -195,6 +200,9 @@ class RadialRingProfiles:
                 flat_q, self.q_grid, self.texture_values[p], left=0.0, right=0.0
             )
 
+        # Periodic linear interpolation between the patch centres φₚ = p · Δφ, Δφ = 2π / P:
+        #   x = (φ mod 2π) / Δφ,  i₀ = ⌊x⌋ mod P,  i₁ = (i₀ + 1) mod P,  t = x − ⌊x⌋
+        #   I = max(0, (1 − t) · v[i₀] + t · v[i₁]),  v = the patch values at the voxel's |Q|
         period = 2 * np.pi
         phi_mod = flat_phi % period
         centers = self.patch_centers
@@ -496,6 +504,7 @@ class PatchedRadialRingModel:
             else:
                 c = t.q_center
                 s = t.sigma
+            # Gᵢ(|Q|) = exp(−½ · ((|Q| − cᵢ) / σᵢ)²): unit height at the centre cᵢ, σᵢ in Å⁻¹
             gauss.append(np.exp(-0.5 * ((q_grid - float(c)) / float(s)) ** 2))
         return gauss
 
@@ -520,6 +529,8 @@ class PatchedRadialRingModel:
         for c, w in zip(centers, np.atleast_1d(half)):
             w = max(float(w), self.q_step)
             d = np.abs(q_grid - float(c))
+            # bump(d) = 1 for d ≤ w;  ½ · (1 + cos(π · (d − w) / w)) for w < d ≤ 2w;  0 beyond;
+            # d = |Q − c|
             bump = np.where(
                 d <= w, 1.0,
                 np.where(d <= 2.0 * w, 0.5 * (1.0 + np.cos(np.pi * (d - w) / w)), 0.0),
@@ -604,6 +615,7 @@ class PatchedRadialRingModel:
         edges = np.arange(q0, q1 + self.q_step, self.q_step)
         q_grid = 0.5 * (edges[:-1] + edges[1:])
 
+        # Patch spacing Δφ = 2π / n_patches;  Hann half-width h = ½ · Δφ · (1 + 2 · overlap_frac)
         patch_width = 2 * np.pi / self.n_patches
         half_width = 0.5 * patch_width * (1.0 + 2.0 * self.overlap_frac)
         patch_centers = np.linspace(
@@ -682,6 +694,7 @@ class PatchedRadialRingModel:
             if ring_ceiling is not None:
                 ring[p] = np.minimum(ring[p], ring_ceiling)
             if self.ring_smooth > 0:
+                # Gaussian σ in bins = ring_smooth (Å⁻¹) / q_step (Å⁻¹ per bin)
                 ring[p] = gaussian_filter1d(
                     ring[p], self.ring_smooth / self.q_step, mode="nearest"
                 )
@@ -739,6 +752,8 @@ class PatchedRadialRingModel:
         I_ring = prof.evaluate(q_mag, phi)
 
         data_sub = vol.data - I_ring
+        # σ_sub = √(σ² + (0.1 · |I_ring|)²): 10 % of the subtracted ring intensity,
+        # added in quadrature
         sigma_sub = np.sqrt(vol.sigma**2 + (0.1 * np.abs(I_ring)) ** 2)
 
         mask = vol.mask
@@ -855,6 +870,7 @@ def _confirm_shells_from_plane_profiles(
     # SNIP baseline (the same excess _detect_rings keys on).  Sets the amplitude
     # scale a per-plane ceiling caps a Bragg-inflated plane back to.
     g = _fill_nan_1d(pooled)
+    # SNIP with max(3, round(ring_width / q_step)) iterations;  excess = max(0, profile − baseline)
     rough = _snip_baseline(g, max(3, int(round(ring_width / q_step))))
     exc = np.maximum(0.0, g - rough)
     amplitudes = np.interp(centers, q_grid, exc)
@@ -887,6 +903,7 @@ def _plane_components(
     # (Gram–Schmidt, so it is correct even if the axes are not orthogonal).
     a1 = vol.ub_matrix[:, i].astype(np.float64)
     a2 = vol.ub_matrix[:, j].astype(np.float64)
+    # e₁ = a₁ / |a₁|;  e₂ = a₂⊥ / |a₂⊥| with a₂⊥ = a₂ − (a₂·e₁)·e₁;  a₁, a₂ = columns of UB (Å⁻¹)
     e1 = a1 / (np.linalg.norm(a1) + 1e-12)
     a2_perp = a2 - (a2 @ e1) * e1
     e2 = a2_perp / (np.linalg.norm(a2_perp) + 1e-12)
@@ -899,12 +916,14 @@ def _plane_components(
         out = coeff[0] * h + coeff[1] * k  # (nh, nk, 1) — small
         return out + coeff[2] * l_
 
+    # Q = UB · (h, k, l)ᵀ in Å⁻¹ (UB includes the 2π);  in-plane coordinates x = Q·e₁, y = Q·e₂
     ub = vol.ub_matrix
     x = _linear(ub.T @ e1)  # Q·e1 = hkl·(UBᵀe1)
     y = _linear(ub.T @ e2)
 
     q2: NDArray[np.float64] | None = None
     if with_q2:
+        # |Q|² = Σᵢ (UBᵢ₁·h + UBᵢ₂·k + UBᵢ₃·l)²: the sum of the squared Cartesian components of Q
         for row in ub:
             qc = _linear(np.asarray(row, dtype=np.float64))
             np.square(qc, out=qc)
@@ -926,8 +945,11 @@ def _offset_q_magnitude(
     if cx0 == 0.0 and cy0 == 0.0 and sx == 0.0 and sy == 0.0:
         return np.sqrt(q2, out=q2)
     H = vol.h_axis[:, None, None]
+    # Ring centre drifting with H: c(H) = c₀ + s · H  (Å⁻¹;  H in r.l.u.)
     cx = cx0 + sx * H  # (nh, 1, 1) — broadcasts against the projections
     cy = cy0 + sy * H
+    # Distance from that centre: |Q − c|² = |Q|² − x² − y² + (x − cx)² + (y − cy)²
+    # (the part of Q out of the (e₁, e₂) plane is unchanged)
     q2 = q2 - x * x - y * y + (x - cx) ** 2 + (y - cy) ** 2
     return np.sqrt(np.maximum(q2, 0.0))
 
@@ -971,6 +993,7 @@ def _azimuthal_angle(
     _, x, y = _plane_components(vol, plane, with_q2=False)
     cx0, cy0 = center_offset
     sx, sy = center_offset_h_slope
+    # φ = atan2(y − cy, x − cx): the azimuth about the ring centre in the (e₁, e₂) frame
     if sx == 0.0 and sy == 0.0:
         return np.arctan2(y - cy0, x - cx0)
     H = vol.h_axis[:, None, None]
@@ -981,6 +1004,7 @@ def _azimuthal_angle(
 
 def _angular_distance(phi: NDArray, phi_c: float) -> NDArray:
     """Signed angular distance in (-π, π], accounting for wrap-around."""
+    # d = ((φ − φ_c + π) mod 2π) − π, which lies in [−π, π)
     d = phi - phi_c
     return (d + np.pi) % (2 * np.pi) - np.pi
 
@@ -1000,6 +1024,7 @@ def _project_templates(excess: NDArray, templates: list[NDArray]) -> NDArray[np.
     good = np.isfinite(excess) & np.isfinite(G).all(axis=1)
     if int(good.sum()) < len(templates):
         return np.zeros_like(excess)
+    # Non-negative least squares: the a ≥ 0 that minimises ‖G·a − excess‖²;  the profile is G·a
     amps, _ = nnls(G[good], excess[good])
     return G @ amps
 
@@ -1093,6 +1118,7 @@ def _robust_bin_stat(
         mad = float(np.median(np.abs(vals - med)))
         if mad <= 0:
             return med
+        # scale = 1.4826 · MAD (the σ of a Gaussian with that MAD);  clip to med ± 3 · scale
         scale = 1.4826 * mad
         clipped = np.clip(vals, med - 3.0 * scale, med + 3.0 * scale)
         return float(clipped.mean())
@@ -1132,6 +1158,8 @@ def _smooth_texture_shape_along_q(
     A = coeffs[:, 0]
     if sigma_bins <= 0 or coeffs.shape[1] < 2 or not np.any(A > 0):
         return coeffs
+    # t(q, m) = c(q, m) / A(q);  t_sm = G ∗ (w · t) / (G ∗ w) with w = max(A, 0);  out = A · t_sm
+    # (G ∗ : Gaussian smoothing along |Q|, σ = sigma_bins bins)
     w = np.maximum(A, 0.0)
     wsm = gaussian_filter1d(w, sigma_bins, mode="nearest")
     out = coeffs.copy()
@@ -1178,6 +1206,8 @@ def _fit_azimuthal_texture(
     # order (∝ harmonic *index*², so the first/primary harmonic is only lightly
     # penalised), leaving c₀ (the mean amplitude) free.  Scaled to the weighted
     # normal matrix below so `ridge` is dimensionless.
+    # reg = diag(0, 1², 2², …) for {1, cos 2jφ} (j = 1, 2, …), or
+    # reg = diag(0, 1², 1², 2², 2², …) for {1, cos kφ, sin kφ} (k = 1, 2, …)
     if symmetric:
         order = np.array([0] + [j ** 2 for j in range(1, n_fourier + 1)], float)
     else:
@@ -1200,6 +1230,9 @@ def _fit_azimuthal_texture(
         w[w < min_count_frac * w.max()] = 0.0   # trust only well-sampled patches
         if w.sum() <= 0:
             continue
+        # Weighted ridge normal equations of one |Q| bin, W = diag(wₙ),
+        # wₙ = w / (mean of the non-zero w):
+        #   (BᵀWB + ridge · s · reg) · c = BᵀW·y,   s = trace(BᵀWB) / M
         wn = w / w[w > 0].mean()                 # normalise weight scale
         AtA = B.T @ (B * wn[:, None])
         # Scale the prior to the data term so `ridge` is relative, not absolute.
@@ -1267,6 +1300,7 @@ def _fit_smooth_texture(
             x0 = 0.5 * x0 + 0.5 * prev
         x0 = np.maximum(x0, 0.0)
 
+        # wₙ = w / mean(w) over the active patches;  λ = smoothness · mean(wₙ), and mean(wₙ) is 1
         wn = np.zeros_like(w)
         wn[active] = w[active] / w[active].mean()
         scale = float(np.mean(wn[active]))
@@ -1338,6 +1372,8 @@ def _measured_noise(resid: NDArray, measured: NDArray[np.bool_]) -> float:
     pairs = measured[:-1] & measured[1:]
     if not np.any(pairs):
         return float("inf")
+    # σ ≈ 1.4826 · median|Δ| / √2: 1.4826 turns a median absolute deviation into a Gaussian σ,
+    # and the difference Δ of two independent bins has the standard deviation √2 · σ
     d = np.abs(np.diff(resid))[pairs]
     return 1.4826 * float(np.median(d)) / np.sqrt(2.0)
 
@@ -1388,18 +1424,23 @@ def _detect_rings(
             idx = np.arange(g.size)
             g = g.copy()
             g[sparse] = np.interp(idx[sparse], idx[~sparse], g[~sparse])
+    # SNIP with max(3, round(base_width / q_step)) iterations;  excess = max(0, profile − baseline)
     rough = _snip_baseline(g, max(3, int(round(base_width / q_step))))
     exc = np.maximum(0.0, g - rough)
     if not np.any(exc > 0):
         return empty
+    # Prominence cut = max(rel_prominence · max(excess), min_snr · σ_noise)
     prom = rel_prominence * float(np.max(exc))
     if min_snr is not None:
         prom = max(prom, float(min_snr) * _measured_noise(g - rough, measured))
+    # Peaks at least 0.05 Å⁻¹ apart (0.05 / q_step bins)
     min_sep = max(1, int(round(0.05 / q_step)))
     peaks, _ = find_peaks(exc, prominence=max(prom, 1e-9), distance=min_sep)
     if peaks.size == 0:
         return empty
 
+    # Width at half of each peak's prominence (scipy peak_widths, rel_height = 0.5), in bins;
+    # FWHM (Å⁻¹) = bins · q_step
     fwhm_bins = peak_widths(exc, peaks, rel_height=0.5)[0]
     # Keep only genuine *rings* — narrow peaks.  Broad bumps (≳ the fallback
     # window) are diffuse structure, not rings.
@@ -1441,6 +1482,8 @@ def _adaptive_ring_width_profile(
     if centers.size == 0:
         return out
 
+    # win = max( min(scale · FWHM, cap_frac · Δq), 1.5 · FWHM, ½ · base_width, 4 · q_step )  (Å⁻¹),
+    # Δq = distance to the nearest neighbouring ring's centre
     # Cap each ring's window so it cannot bridge to its nearest neighbour ring.
     win = scale * fwhm_q
     if centers.size > 1:
@@ -1492,6 +1535,7 @@ def _snip_baseline(prof: NDArray, n_iter: int | NDArray) -> NDArray[np.float64]:
         if 2 * i >= n:
             break
         # interior bins i…n-i-1
+        # base[b] ← min(base[b], ½ · (base[b − i] + base[b + i]))
         mid = 0.5 * (base[..., : n - 2 * i] + base[..., 2 * i :])
         clipped = np.minimum(base[..., i : n - i], mid)
         if per_bin is None:
@@ -1523,6 +1567,8 @@ def _estimate_baseline(
         per-|Q|-bin array gives an adaptive window matched to each ring's
         thickness.
     """
+    # SNIP iterations n = max(3, round(ring_width / (2 · q_step))): the clip reaches ± n bins,
+    # a full window of about ring_width
     if np.ndim(ring_width) == 0:
         scalar_width = float(np.asarray(ring_width).item())
         n_iter: int | NDArray[np.int_] = max(
@@ -1533,5 +1579,6 @@ def _estimate_baseline(
         )
     base = _snip_baseline(prof, n_iter)
     if smooth > 0:
+        # Gaussian σ in bins = smooth (Å⁻¹) / q_step
         base = gaussian_filter1d(base, smooth / q_step, mode="nearest")
     return np.minimum(base, prof)

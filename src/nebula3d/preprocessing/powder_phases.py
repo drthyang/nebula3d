@@ -191,6 +191,8 @@ class Phase:
 
 def _direct_matrix(cell: Sequence[float]) -> NDArray[np.float64]:
     """Columns a, b, c in Cartesian coordinates (a along x, b in the xy plane)."""
+    # a = (a, 0, 0);  b = (b·cos γ, b·sin γ, 0);
+    # c = (c·cos β,  c·(cos α − cos β·cos γ) / sin γ,  √(c² − c_x² − c_y²))
     a, b, c, al, be, ga = cell
     ca, cb, cg = (math.cos(math.radians(x)) for x in (al, be, ga))
     sg = math.sin(math.radians(ga))
@@ -219,13 +221,16 @@ def _compute_lines(phase: Phase, q_max: float, radiation: str, q_min: float) -> 
     if radiation not in ("neutron", "xray"):
         raise ValueError(f"radiation must be 'neutron' or 'xray', got {radiation!r}")
     direct = _direct_matrix(phase.cell)
+    # Reciprocal basis (A⁻¹)ᵀ: aᵢ · aⱼ* = δᵢⱼ, so |h·a* + k·b* + l·c*| = 1/d
     recip = np.linalg.inv(direct).T          # columns a*, b*, c* (no 2π)
+    # Index bound: h = a · G with |G| = 1/d ≤ q_max / 2π, so |h| ≤ |a| · q_max / 2π (and one more)
     d_max = q_max / (2.0 * np.pi)
     lens = np.linalg.norm(direct, axis=0)
     hmax = [int(np.floor(d_max * n)) + 1 for n in lens]
     h, k, l = (np.arange(-m, m + 1) for m in hmax)
     hkl = np.stack(np.meshgrid(h, k, l, indexing="ij"), axis=-1).reshape(-1, 3)
     hkl = hkl[np.any(hkl != 0, axis=1)]
+    # d* = |h·a* + k·b* + l·c*| = 1/d  (Å⁻¹);  Q = 2π · d* = 2π / d
     dstar = np.linalg.norm(hkl @ recip.T, axis=1)
     q = 2.0 * np.pi * dstar
     keep = (q <= q_max * (1.0 + 1e-12)) & (q > q_min)
@@ -237,11 +242,15 @@ def _compute_lines(phase: Phase, q_max: float, radiation: str, q_min: float) -> 
     occ = np.array([a[4] for a in phase.atoms], dtype=np.float64)
     weight = np.array([phase.b_coh[e] if radiation == "neutron" else float(_Z[e]) for e in el])
     amp = occ * weight
+    # F_hkl = Σⱼ occⱼ · bⱼ · exp(2πi · (h·xⱼ + k·yⱼ + l·zⱼ)) over the atoms of the cell
+    # (bⱼ: coherent scattering length for neutrons, Zⱼ for X-rays; no Debye–Waller factor);
+    # |F|² = (Re F)² + (Im F)²
     phases = 2.0 * np.pi * (hkl.astype(np.float64) @ xyz.T)
     f_re = np.cos(phases) @ amp
     f_im = np.sin(phases) @ amp
     f2 = f_re ** 2 + f_im ** 2
     # An absent reflection: |F|² vanishes against the cell's scattering.
+    # allowed: |F|² > 10⁻⁸ · (Σⱼ |occⱼ · bⱼ|)²
     allowed = f2 > 1e-8 * float(np.sum(np.abs(amp))) ** 2
     hkl, q, f2 = hkl[allowed], q[allowed], f2[allowed]
     if q.size == 0:
@@ -249,6 +258,7 @@ def _compute_lines(phase: Phase, q_max: float, radiation: str, q_min: float) -> 
     # Merge the reflections at one d-spacing (equivalents and coincidences).
     order = np.argsort(q, kind="stable")
     hkl, q, f2 = hkl[order], q[order], f2[order]
+    # A new line starts where Q rises by more than 10⁻⁷ of itself
     edges = np.flatnonzero(np.diff(q) > 1e-7 * q[1:]) + 1
     vol = phase.volume
     out: list[Line] = []
@@ -259,6 +269,7 @@ def _compute_lines(phase: Phase, q_max: float, radiation: str, q_min: float) -> 
         best = max(idx, key=lambda i: (round(float(f2[i]), 6),
                                        -int(np.sum(hkl[i] < 0)),
                                        tuple(int(x) for x in hkl[i])))
+        # d = 2π / Q;  f2 = Σ|F|² over the line's reflections;  intensity = Σ|F|² / (V² · Q²)
         out.append(Line(_hkl_label(*(int(x) for x in hkl[best])), 2.0 * np.pi / qq, qq,
                         int(idx.size), total, total / (vol * vol * qq * qq)))
     return out
@@ -334,6 +345,8 @@ def _phase(entry: Mapping[str, object], b_coh: Mapping[str, float]) -> Phase:
         seen: list[NDArray[np.float64]] = []
         for rot, tr in ops:
             for t in _CENTERING[centering]:
+                # r′ = (R·r + t + centring vector) mod 1;  two positions are one atom when
+                # every coordinate differs by less than 10⁻⁴ modulo 1: |((Δ + ½) mod 1) − ½| < 10⁻⁴
                 p = np.mod(rot @ r + tr + np.asarray(t), 1.0)
                 p[np.isclose(p, 1.0, atol=1e-6)] = 0.0
                 if not any(np.all(np.abs(((p - o) + 0.5) % 1.0 - 0.5) < 1e-4) for o in seen):
@@ -476,6 +489,7 @@ MAX_CANDIDATES = 3
 #: The phase-match record's format.
 RECORD_VERSION = 1
 
+# Area of a Gaussian peak = height · FWHM · ½ · √(π / ln 2) ≈ 1.0645 · height · FWHM
 _GAUSS_AREA = 0.5 * math.sqrt(math.pi / math.log(2.0))   # ∫ of a unit-peak Gaussian / FWHM
 
 
@@ -527,6 +541,7 @@ def al_reference(rings: Sequence[tuple[float, float, float]], al_a: float,
         al = lib.get("Al")
     except KeyError:
         return None
+    # s = a_library / a_fitted: a library line at Q sits at Q · s on the fitted lattice
     s = al.cell[0] / al_a
     lines = al.lines(max((r[0] for r in rings), default=0.0) / s + 0.5)
     pts = []
@@ -540,13 +555,19 @@ def al_reference(rings: Sequence[tuple[float, float, float]], al_a: float,
         pts.append((q, math.log(amp * f * _GAUSS_AREA / pred), amp))
     if not pts:
         return None
+    # Each ring: y = ln(observed / predicted), observed = amplitude · FWHM · ½ · √(π / ln 2);
+    # model y = ln k − b · x with x = Q² / 8π²  (Å⁻²): the fall-off exp(−b · Q² / 8π²), b in Å²
     x = np.array([p[0] ** 2 / (8.0 * np.pi ** 2) for p in pts])
     y = np.array([p[1] for p in pts])
     w = np.array([p[2] for p in pts])
     b = 0.0
     if len(pts) >= 3 and np.ptp(x) > 0:
+        # np.polyfit's weights multiply the residuals: √amplitude weights their squares
+        # by the amplitude.
+        # b = −slope, kept within 0 … 2 Å²
         slope = np.polyfit(x, y, 1, w=np.sqrt(w))[0]
         b = float(np.clip(-slope, 0.0, 2.0))
+    # ln k = amplitude-weighted mean of y + b · x
     lnk = float(np.average(y + b * x, weights=w))
     return AlReference(k=math.exp(lnk), b=b, rings=len(pts))
 
@@ -554,12 +575,14 @@ def al_reference(rings: Sequence[tuple[float, float, float]], al_a: float,
 def _gauss(q: NDArray[np.float64], centres: NDArray[np.float64],
            widths: NDArray[np.float64]) -> NDArray[np.float64]:
     """Unit-peak Gaussians (lines × bins)."""
+    # σ = FWHM / (2 · √(2 · ln 2));  G(Q) = exp(−½ · ((Q − Q₀) / σ)²)
     sig = widths[:, None] / (2.0 * math.sqrt(2.0 * math.log(2.0)))
     return np.exp(-0.5 * ((q[None, :] - centres[:, None]) / sig) ** 2)
 
 
 def _norm_sf(z: float) -> float:
     """One-sided tail of the normal distribution."""
+    # P(Z > z) = ½ · erfc(z / √2) for a standard normal Z
     return 0.5 * math.erfc(z / math.sqrt(2.0))
 
 
@@ -674,6 +697,7 @@ def _kernels(q: NDArray[np.float64], centres: NDArray[np.float64],
     """Each line's peak (unit height, its FWHM) and its zero-sum kernel: the
     peak less half of one twice as wide, so a smooth excess under it reads as
     nothing, and a ring beside it little (lines × bins)."""
+    # K(Q) = G_w(Q) − ½ · G_2w(Q) (subscript = FWHM);  ∫K dQ = 0, since ∫G_2w = 2 · ∫G_w
     g = _gauss(q, centres, widths)
     return g, g - _gauss(q, centres, 2.0 * widths) / 2.0
 
@@ -682,6 +706,8 @@ def _cover_reach(c: Cover, e: NDArray[np.float64], q: NDArray[np.float64], noise
     """How far from its centre a covering ring's own peak stands above the
     noise: σ √(2 ln(height/noise)) for its height in the excess, at least half
     its FWHM."""
+    # σ = FWHM / (2 · √(2 · ln 2));  a Gaussian peak of that height falls to the noise at
+    # d = σ · √(2 · ln(height / noise))
     sig = c.fwhm / (2.0 * math.sqrt(2.0 * math.log(2.0)))
     height = float(np.interp(c.q, q, e)) if q.size else 0.0
     ratio = height / noise if noise > 0 else 0.0
@@ -712,10 +738,12 @@ def _match_one(phase: Phase, q: NDArray[np.float64], e: NDArray[np.float64],
     q0 = np.array([ln.q for ln in lines])
     if radiation == "neutron":
         b = al.b if al is not None else 0.0
+        # I = I_line · exp(−b · Q² / 8π²): the fall-off read off the Al lines, b in Å²
         inten = np.array([ln.intensity for ln in lines]) * np.exp(-b * q0 ** 2 / (8.0 * np.pi ** 2))
     else:
         inten = np.ones(q0.size)                     # positions only
     w = np.asarray(wfun(q0), dtype=np.float64)
+    # Peak height = integrated intensity / (FWHM · ½ · √(π / ln 2))
     weight = inten / (_GAUSS_AREA * w)               # peak height per unit amount
     keep = weight >= 1e-3 * float(weight.max())
     lines = [ln for ln, kk in zip(lines, keep) if kk]
@@ -723,11 +751,13 @@ def _match_one(phase: Phase, q: NDArray[np.float64], e: NDArray[np.float64],
     # Each line's kernel in ln|Q|, where a lattice scale is a shift: built
     # once on a fine grid, read at each scale (a line's width in |Q| changes
     # with the scale by under 1.5 % in the fit, 25 % in the null: neglected).
+    # u = ln|Q|: a line's FWHM is about w / Q₀ in u;  the grid step du is 1/12 of the narrowest
     du = float(np.min(w / q0)) / 12.0
     u = np.arange(math.log(max(q_lo * (1.0 - hi_s), 1e-3)) - 0.05,
                   math.log(q_hi * (1.0 + hi_s)) + 0.05, du)
     # (lines × grid points: at most about 400 × 5,500 on a full volume, 16 MB)
     k_u = _kernels(np.exp(u), q0, w)[1]
+    # σ = FWHM / 2.3548  (2.3548 = 2 · √(2 · ln 2))
     sig_min = float(w.min()) / 2.3548
 
     def fit_on(use: NDArray[np.bool_], null: tuple[float, float] | None = None) -> _Fit | None:
@@ -742,10 +772,18 @@ def _match_one(phase: Phase, q: NDArray[np.float64], e: NDArray[np.float64],
         def stats(eps_i: float) -> tuple[float, float]:
             # The matched filter's significance at one scale, and the same
             # with the line that carries most of it left out (bin-noise units).
+            # A line moved to Q₀ / (1 + ε) is read at a bin |Q| as its unscaled kernel at
+            # u = ln|Q| + ln(1 + ε), by linear interpolation on the u grid
             pos = (lnq + math.log1p(eps_i) - u[0]) / du
             i0 = np.clip(np.floor(pos).astype(np.intp), 0, u.size - 2)
             f = np.clip(pos - i0, 0.0, 1.0)
             kb = k_u[:, i0] * (1.0 - f) + k_u[:, i0 + 1] * f    # lines × bins
+            # Template t = Σⱼ wⱼ · Kⱼ over the bins (wⱼ = peak height per unit amount),
+            # excess e, bin noise σ, dⱼ = wⱼ · (Kⱼ · e):
+            #   z_full = (t · e) / (σ · |t|)                    the matched filter's significance
+            #   z_less(j) = (t · e − dⱼ) / (σ · |t − wⱼ·Kⱼ|)    the same with line j left out
+            #   |t − wⱼ·Kⱼ|² = |t|² − 2 · wⱼ · (Kⱼ · t) + wⱼ² · |Kⱼ|²
+            # Returned: z_full and the smallest z_less (z_full for a line that is all of t)
             d = weight * (kb @ eu)
             t = weight @ kb
             tn2 = float(t @ t)
@@ -758,6 +796,7 @@ def _match_one(phase: Phase, q: NDArray[np.float64], e: NDArray[np.float64],
             z_less = (float(d.sum()) - d) / (noise * np.sqrt(rest))
             return z_full, float(np.min(np.where(rest > 1e-12 * tn2, z_less, z_full)))
 
+        # Scale steps: the highest |Q| moves by at most 0.1 · σ_min per step (ΔQ ≈ Δε · |Q|)
         n_eps = max(int(np.ceil((window[1] - window[0]) * q_hi / (0.1 * sig_min))) + 1, 3)
         eps = np.linspace(window[0], window[1], n_eps)
         fit = [stats(x) for x in eps]
@@ -768,19 +807,26 @@ def _match_one(phase: Phase, q: NDArray[np.float64], e: NDArray[np.float64],
         # out there too keeps one strong ring of another phase, which some
         # line of this one crosses at many wrong scales, from inflating it.
         if null is None:
+            # Null scales on both sides (± NULL_SCALES): steps of about 0.5 · σ_min at the highest
+            # |Q| or finer, 24 or more a side
             n_null = max(int(np.ceil((hi_s - lo_s) * q_hi / (0.5 * sig_min))), 24)
             zs_null = np.array([stats(sg * x)[1] for sg in (-1.0, 1.0)
                                 for x in np.linspace(lo_s, hi_s, n_null)])
+            # Null centre m₀ = median;  spread s₀ = max(1.4826 · MAD, 1)  (bin-noise units)
             m0 = float(np.median(zs_null))
             s0 = max(1.4826 * float(np.median(np.abs(zs_null - m0))), 1.0)
         else:
             m0, s0 = null
         eps_best = float(eps[i_best])
+        # Lines at the fitted scale: Q = Q₀ / (1 + ε)  (ε > 0: a larger cell, lines at lower |Q|)
         qs = q0 / (1.0 + eps_best)
         g, kern = _kernels(qu, qs, w)
+        # Amount k of e ≈ k · p, p = Σⱼ wⱼ · Gⱼ, read through the zero-sum template t = Σⱼ wⱼ · Kⱼ:
+        # k = (t · e) / (t · p)
         t = weight @ kern
         den = float(t @ (weight @ g))
         k = float(t @ eu) / den if den > 0 else 0.0  # the amount: observed per unit predicted
+        # z_cal = (z_loo − m₀) / s₀
         return _Fit(eps_best, z, (z_loo - m0) / s0, m0, s0, qs, g, kern, k, eu)
 
     def explained_by(fit: _Fit) -> tuple[list[tuple[int, int]], float]:
@@ -799,12 +845,17 @@ def _match_one(phase: Phase, q: NDArray[np.float64], e: NDArray[np.float64],
             # phase too close to resolve make one ring as wide as they
             # spread: a ring far narrower or broader is not theirs.
             w_r = float(wfun(np.array([r.q]))[0])
+            # Accepted when w_r / WIDTH_FACTOR ≤ FWHM_ring ≤ WIDTH_FACTOR · w_r + spread;
+            # spread = the |Q| range of the phase's lines within ½ · (FWHM_ring + w_r) of the ring
             close = fit.qs[np.abs(fit.qs - r.q) <= 0.5 * (r.fwhm + w_r)]
             spread = float(np.ptp(close)) if close.size else 0.0
             if w_r / WIDTH_FACTOR <= r.fwhm <= WIDTH_FACTOR * w_r + spread:
                 near[i] = js
         amount = 0.0
         for _round_ in range(2 if radiation == "neutron" else 0):
+            # ratio = the ring's integrated excess (amplitude · FWHM · ½ · √(π / ln 2)) over the
+            # summed predicted intensity of its lines;  amount = exp(median(ln ratio));
+            # kept: MODEL_FACTOR⁻² ≤ ratio / amount ≤ MODEL_FACTOR²
             ratio = {i: rings[i].amplitude * rings[i].fwhm * _GAUSS_AREA
                      / float(np.sum(inten[js])) for i, js in near.items()}
             if not ratio:
@@ -843,6 +894,9 @@ def _match_one(phase: Phase, q: NDArray[np.float64], e: NDArray[np.float64],
     # The amount is the one the matched rings imply: what else the phase
     # predicts at it must be there too.
     qs, kern, eps_best = fit.qs, fit.kern, fit.eps
+    # q_eff = Σⱼ wⱼ·rⱼ·Qⱼ / Σⱼ wⱼ·rⱼ with rⱼ = Σ|Kⱼ| over the bins;
+    # trials = max(1, (scale window) · q_eff / σ), σ = median FWHM / 2.3548;
+    # p = min(1, P(Z > z_cal) · trials · n_phases);  score = −log₁₀ p
     reach = np.abs(kern).sum(axis=1)
     q_eff = float(np.sum(weight * reach * qs) / max(float(np.sum(weight * reach)), 1e-30))
     trials = max(1.0, (window[1] - window[0]) * q_eff / float(np.median(w) / 2.3548))
@@ -850,6 +904,7 @@ def _match_one(phase: Phase, q: NDArray[np.float64], e: NDArray[np.float64],
     score = -math.log10(max(p_eff, 1e-300))
     # Each line: matched to a ring, hidden under another, unmeasured, or judged.
     g_full = _gauss(q, qs, w)
+    # Σ G² of each line over all the bins, the usable bins and the measured bins
     full_norm = np.sum(g_full ** 2, axis=1)
     use_norm = np.sum((g_full * usable[None, :]) ** 2, axis=1)
     meas_norm = np.sum((g_full * meas[None, :]) ** 2, axis=1)
@@ -880,6 +935,9 @@ def _match_one(phase: Phase, q: NDArray[np.float64], e: NDArray[np.float64],
             n_core = int(core.sum())
             if n_core == 0:
                 continue
+            # n = bins in the core (|Q − Q_line| ≤ ½ · FWHM), σ = bin noise:
+            #   seen = max(mean excess, 0) + 2 · σ / √n;  judged only if predicted ≥ 3 · σ / √n
+            #   cost = max(0, −log₁₀ P(Z > ln(predicted / seen) / ln(MODEL_FACTOR)) − log₁₀ 2)
             pred = float(np.mean(predicted[core]))
             seen = max(float(np.mean(e[core])), 0.0) + 2.0 * noise / math.sqrt(n_core)
             if pred < 3.0 * noise / math.sqrt(n_core):
@@ -892,6 +950,7 @@ def _match_one(phase: Phase, q: NDArray[np.float64], e: NDArray[np.float64],
                 missing.append({"hkl": lines[j].hkl, "q": _round(qs[j])})
     score -= penalty
     n_match = len(explained)
+    # Amount against the Al: k / k_Al, each the observed intensity per unit predicted
     amount = k / al.k if (al is not None and radiation == "neutron" and al.k > 0) else None
     too_much = amount is not None and amount > MAX_AMOUNT_VS_AL
     # A scale at the edge of those tried is where the fit was stopped, not
@@ -967,7 +1026,10 @@ def match_broad(q_grid: NDArray[np.float64], profile: NDArray[np.float64],
                 if sel.sum() < 8 or np.ptp(q[sel]) < 2.0 * wh:
                     continue
                 x = q[sel] - centre
+                # Unit-peak Gaussian of FWHM w: g(x) = exp(−4 · ln 2 · (x / w)²), x = Q − centre
                 g = np.exp(-4.0 * math.log(2.0) * (x / wh) ** 2)
+                # Least squares y ≈ c₀ + c₁ · x + A · g(x);  rms = √(Σ resid² / (n − 3));
+                # error of A = rms · √[(XᵀX)⁻¹]_AA;  significance = A / error
                 design = np.stack([np.ones_like(x), x, g], axis=1)
                 coef, *_ = np.linalg.lstsq(design, y[sel], rcond=None)
                 resid = y[sel] - design @ coef

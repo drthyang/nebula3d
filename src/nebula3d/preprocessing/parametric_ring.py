@@ -64,6 +64,7 @@ from nebula3d.preprocessing.radial_background import (
     _robust_radial_profile,
 )
 
+# Gaussian σ = FWHM / (2 · √(2 · ln 2)) ≈ 0.4247 · FWHM
 _FWHM_TO_SIGMA = 1.0 / (2.0 * np.sqrt(2.0 * np.log(2.0)))
 
 
@@ -82,6 +83,9 @@ def _pseudo_voigt(
     fwhm = max(float(fwhm), 1e-6)
     eta = float(np.clip(eta, 0.0, 1.0))
     dq = (np.asarray(q, dtype=np.float64) - float(q0))
+    # PV(Q) = η · L(Q) + (1 − η) · G(Q), both of unit height and the same FWHM (Å⁻¹), Δq = Q − q₀:
+    #   G = exp(−½ · (Δq / σ)²),  σ = FWHM / (2 · √(2 · ln 2))
+    #   L = 1 / (1 + (Δq / γ)²),  γ = FWHM / 2
     sigma = fwhm * _FWHM_TO_SIGMA
     gamma = 0.5 * fwhm
     gauss = np.exp(-0.5 * (dq / sigma) ** 2)
@@ -102,6 +106,7 @@ def _pseudo_voigt_phi(
     fwhm = np.maximum(np.asarray(fwhm, dtype=np.float64), 1e-6)
     eta = float(np.clip(eta, 0.0, 1.0))
     dq = q - q0
+    # The same PV = η · L + (1 − η) · G as _pseudo_voigt, with q₀ and FWHM given per voxel
     sigma = fwhm * _FWHM_TO_SIGMA
     gamma = 0.5 * fwhm
     gauss = np.exp(-0.5 * (dq / sigma) ** 2)
@@ -192,6 +197,8 @@ class FittedParametricRingModel:
             return np.full(shp, r.q_center), np.full(shp, r.fwhm)
         flat = np.asarray(phi, dtype=np.float64).ravel()
         basis = _azimuthal_basis(flat, self.radial_n_fourier, False)
+        # q₀(φ) = Σₘ aₘ · Bₘ(φ), kept within q_center ± 2 · FWHM;
+        # fwhm(φ) = Σₘ bₘ · Bₘ(φ), kept within 0.3 … 3 × FWHM
         if r.q0_coeffs is not None:
             q0 = np.clip(basis @ r.q0_coeffs,
                          r.q_center - 2.0 * r.fwhm, r.q_center + 2.0 * r.fwhm)
@@ -207,6 +214,7 @@ class FittedParametricRingModel:
         """Evaluate peak *i*'s non-negative azimuthal amplitude ``Tᵢ(φ)``."""
         flat = np.asarray(phi, dtype=np.float64).ravel()
         basis = _azimuthal_basis(flat, self.n_fourier, self.symmetric)
+        # Tᵢ(φ) = Σₘ cₘ · Bₘ(φ), capped at the ring's ceiling (if any), then clipped at 0
         t = basis @ self.rings[i].texture_coeffs
         if self.ceilings is not None and i < self.ceilings.size:
             t = np.minimum(t, float(self.ceilings[i]))
@@ -232,6 +240,7 @@ class FittedParametricRingModel:
             else:
                 q0, fwhm = self.ring_shape(i, phi)
                 shape = _pseudo_voigt_phi(q_mag, q0, fwhm, r.eta)
+            # I_ring(|Q|, φ) = Σᵢ Tᵢ(φ) · PVᵢ(|Q|), clipped at 0 after the sum
             out += self.ring_texture(i, phi) * shape
         return np.maximum(out, 0.0)
 
@@ -605,6 +614,8 @@ class ParametricRingModel:
         I_ring = m.evaluate(q_mag, phi)
 
         data_sub = vol.data - I_ring
+        # σ_sub = √(σ² + (0.1 · |I_ring|)²): 10 % of the subtracted ring intensity,
+        # added in quadrature
         sigma_sub = np.sqrt(vol.sigma**2 + (0.1 * np.abs(I_ring)) ** 2)
 
         mask = vol.mask
@@ -649,6 +660,7 @@ class ParametricRingModel:
         flat = np.zeros(n_basis, dtype=np.float64)
         flat[0] = max(amp, 0.0)
 
+        # Shell: |Q − q₀| ≤ texture_shell_scale · max(FWHM, q_step)  (Å⁻¹)
         half = self.texture_shell_scale * max(fwhm, self.q_step)
         shell = np.abs(q - q0) <= half
         if int(shell.sum()) < 3 * n_basis:
@@ -663,6 +675,7 @@ class ParametricRingModel:
         q_s = q_s[near]
         template = template[near]
         base_at = np.interp(q_s, q_grid, baseline, left=baseline[0], right=baseline[-1])
+        # ratio = (I − baseline(|Q|)) / PV(|Q|) ≈ Tᵢ(φ) for each voxel;  base weight w₀ = PV²
         target = intensity[shell][near] - base_at
         ratio = target / template
         phi_s = phi[shell][near]
@@ -672,6 +685,8 @@ class ParametricRingModel:
         w0 = template**2
 
         # smoothness prior ∝ harmonic order², scaled to the data term, c₀ free
+        # reg = diag(0, 1², 2², …) for {1, cos 2jφ}, or diag(0, 1², 1², 2², 2², …) for
+        # {1, cos kφ, sin kφ}
         if self.symmetric:
             order = np.array([0] + [j**2 for j in range(1, self.n_fourier + 1)], float)
         else:
@@ -703,6 +718,8 @@ class ParametricRingModel:
         arcs included — and so under-subtracts textured rings).
         """
         def _solve(w: NDArray[np.floating]) -> NDArray[np.floating]:
+            # Weighted ridge normal equations, W = diag(w):
+            #   (BᵀWB + texture_ridge · s · reg) · c = BᵀW · ratio,   s = trace(BᵀWB) / n_basis
             AtA = B.T @ (B * w[:, None])
             scale = np.trace(AtA) / n_basis
             Aty = B.T @ (w * ratio)
@@ -724,6 +741,8 @@ class ParametricRingModel:
         for _ in range(max(1, self.texture_irls_iter)):
             c = _solve(w)  # type: ignore[assignment]
             resid = ratio - B @ c
+            # s = 1.4826 · MAD(resid);  Tukey biweight (1 − (r / 4s)²)² for |r| < 4s, else 0,
+            # applied to the positive residuals only (r ≤ 0 keeps the weight 1)
             mad = float(np.median(np.abs(resid - np.median(resid)))) + 1e-12
             scale_r = 1.4826 * mad
             tukey = np.clip(1.0 - (resid / (4.0 * scale_r)) ** 2, 0.0, 1.0) ** 2
@@ -781,6 +800,8 @@ class ParametricRingModel:
             m = sec == s
             if int(m.sum()) < minv:
                 continue
+            # Per sector: a · PV(|Q|; c, f, η) fitted to the excess, with a ≥ 0,
+            # c within q₀ ± 1.5 · w and f within 0.3 … 3 × w
             try:
                 popt, _ = curve_fit(
                     lambda qq, a, c, f: a * _pseudo_voigt(qq, c, f, eta),
@@ -795,10 +816,13 @@ class ParametricRingModel:
 
         valid = np.isfinite(q0_s) & np.isfinite(fw_s)
         nh = self.radial_n_fourier
+        # The 2·nh + 1 Fourier coefficients need at least 2·nh + 2 fitted sectors
         if int(valid.sum()) < 2 * nh + 2:
             return None, None
 
         B = _azimuthal_basis(ctr[valid], nh, False)
+        # q₀(φ) = a₀ + Σₖ (aₖ · cos kφ + bₖ · sin kφ), k = 1 … nh: unweighted least squares
+        # over the fitted sectors' centres;  the same series for fwhm(φ)
         q0_coeffs, *_ = np.linalg.lstsq(B, q0_s[valid], rcond=None)
         fw_coeffs, *_ = np.linalg.lstsq(B, fw_s[valid], rcond=None)
 
@@ -812,6 +836,8 @@ class ParametricRingModel:
         fw_dc = float(np.clip(np.median(fw_s[valid]), 0.3 * fwhm, 3.0 * fwhm))
         tex = np.maximum(
             0.0, _azimuthal_basis(phs, self.n_fourier, self.symmetric) @ texture_coeffs)
+        # res = (I − baseline) − T(φ) · PV(|Q|; q₀, FWHM): res_h with q₀(φ), FWHM(φ);
+        # res_c with the medians of the sectors' values
         res_h = exc - tex * _pseudo_voigt_phi(qs, q0_phi, fw_phi, eta)
         res_c = exc - tex * _pseudo_voigt(qs, q0_dc, fw_dc, eta)
         inh_h = self._shell_inhom(res_h, sec, nsec)
@@ -872,6 +898,7 @@ class ParametricRingModel:
         centers = np.arange(q_lo, q_hi + self.roll_step, self.roll_step)
         coeffs = np.zeros((centers.size, n_basis), dtype=np.float64)
 
+        # Window half-width W = max(ring_width, 2 · roll_step)  (Å⁻¹)
         W = max(self.ring_width, 2.0 * self.roll_step)
 
         # smoothness prior ∝ harmonic order², scaled to the data term, c₀ free
@@ -898,6 +925,8 @@ class ParametricRingModel:
             shell = np.abs(dq) <= W
             if int(shell.sum()) < 3 * n_basis:
                 continue
+            # r(q) = excess(q) / excess(q₀);  ratio = (I − baseline) / r;
+            # Hann = ½ · (1 + cos(π · Δq / W)): 1 at q₀, 0 at |Δq| = W;  weight w₀ = r² · Hann
             template = excess_at[shell] / a0   # local radial shape, 1 at q0
             near = template >= self.texture_min_template
             if int(near.sum()) < 3 * n_basis:
@@ -940,6 +969,8 @@ class ParametricRingModel:
         for c, w in zip(cc, np.atleast_1d(half)):
             w = max(float(w), self.roll_step)
             d = np.abs(centers - float(c))
+            # bump(d) = 1 for d ≤ w;  ½ · (1 + cos(π · (d − w) / w)) for w < d ≤ 2w;  0 beyond;
+            # d = |Q − c|
             bump = np.where(
                 d <= w, 1.0,
                 np.where(d <= 2.0 * w,
@@ -1015,6 +1046,8 @@ def _phi_spike_weight(
             base[k] = np.median(win)
     excess = level - base
     ex = excess[valid]
+    # s = 1.4826 · MAD(excess);  a bin with excess > 0 gets the weight
+    # (1 − (excess / (cut · s))²)², 0 beyond cut · s
     mad = float(np.median(np.abs(ex - np.median(ex)))) + 1e-12
     scale = 1.4826 * mad
     bin_w = np.ones(nb, dtype=np.float64)
@@ -1034,6 +1067,8 @@ def _profile_noise(prof: NDArray[np.floating]) -> float:
     d = d[np.isfinite(d)]
     if d.size == 0:
         return 0.0
+    # σ ≈ 1.4826 · MAD(Δ) / √2: 1.4826 turns a MAD into a Gaussian σ;  a difference of
+    # two independent bins has the standard deviation √2 · σ
     mad = float(np.median(np.abs(d - np.median(d))))
     return 1.4826 * mad / np.sqrt(2.0)
 
@@ -1094,6 +1129,8 @@ def _fit_multi_pseudo_voigt(
         p0: list[float] = []
         lb: list[float] = []
         ub: list[float] = []
+        # Per ring: amplitude ≥ 0;  centre within c₀ ± 3 · q_step;  q_step ≤ FWHM ≤ ring_width;
+        # 0 ≤ η ≤ 1
         for idx in cl:
             c0 = float(centers[idx])
             f0 = float(np.clip(fwhm0[idx], 2.0 * q_step, ring_width))

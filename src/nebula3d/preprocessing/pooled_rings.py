@@ -340,7 +340,9 @@ def fit_pooled_rings(
     # ---- radial quantities shared by every plane ----
     windows = _cluster_windows(q_grid, centers, fwhm, q_step, cfg.max_fwhm,
                                cfg.window_scale, cfg.window_cap_frac)
+    # SNIP iterations n = max(3, round(window / (2 · q_step))): the clip reaches ± n bins
     n_iter = np.maximum(3, np.round(windows / (2.0 * q_step)).astype(int))
+    # Envelope: 1 within ± envelope_scale · FWHM of a shell's centre, 0 beyond twice that (Å⁻¹)
     halfwidths = cfg.envelope_scale * fwhm
     envelope = _spare_rejected(q_grid, _shell_envelope(q_grid, centers, halfwidths, q_step),
                                centers, fwhm, rejected, q_step)
@@ -351,6 +353,8 @@ def fit_pooled_rings(
     # plane normal — so plane j sits Δ(Q·n̂)/|Q| = |a_j − a_i|·|d|/|Q| from
     # plane i on the ring sphere (Δcos θ; Δθ at the equator).
     d_stack = _stack_normal_component(vol, cfg.plane)
+    # reach(|Q|) = κ · |Q| / |d|: the stack offset (r.l.u.) at which Δ(Q·n̂) / |Q| = κ;
+    # κ = pool_deg in rad, d = Å⁻¹ along n̂ per unit of the stack index
     kappa = np.deg2rad(cfg.pool_deg)
     reach = kappa * q_grid / max(abs(d_stack), 1e-12)          # stack-axis units
     # Expected voxels in the pooling solid angle, by geometry: a plane meets the
@@ -361,8 +365,11 @@ def fit_pooled_rings(
     step = float(np.median(np.abs(np.diff(axis_values)))) if n_planes > 1 else 1.0
     per_cell = 2.0 * np.pi * q_grid * q_step / (_in_plane_voxel_area(vol, cfg.plane) * n_sec)
     expected = per_cell * np.maximum(reach / max(step, 1e-12), 1.0) * (cfg.pool_sectors + 1)
+    # widen = max(1, √(pool_target_count / expected)): it scales the plane reach and the sector
+    # half-width alike, so the expected count grows about as widen²
     widen = np.maximum(1.0, np.sqrt(cfg.pool_target_count / np.maximum(expected, 1e-12)))
     reach = reach * widen
+    # Sector half-width n_s = ⌈(pool_sectors + 1) · widen − 1⌉, at most ⌊(n_sec − 1) / 2⌋
     half_sectors = np.minimum(
         np.ceil((cfg.pool_sectors + 1) * widen - 1.0 - 1e-9).astype(int), (n_sec - 1) // 2)
     bands = _pool_bands(half_sectors, n_bins)
@@ -379,6 +386,8 @@ def fit_pooled_rings(
         dist = np.abs(axis_values - axis_values[i])
         for b0, b1 in bands:
             planes = np.nonzero(dist < reach[b1 - 1])[0]
+            # Weight of plane j at |Q|: voxel count · max(0, 1 − |a_j − a_i| / reach(|Q|)),
+            # a triangle kernel;  a profile shifted by s sectors gets a further 1 − |s| / (n_s + 1)
             tri = np.clip(1.0 - dist[planes, None] / reach[None, b0:b1], 0.0, None)
             w = sector_cnt[planes, :, b0:b1] * tri[:, None, :].astype(np.float32)
             v = sector_med[planes, :, b0:b1]
@@ -405,6 +414,7 @@ def fit_pooled_rings(
             progress(0.4 + 0.6 * (i + 1) / n_planes, f"pooled subtraction {i + 1}/{n_planes}")
 
     diagnostics["status"] = "fitted"
+    # removed_fraction = Σ I_ring / Σ |I| over the valid voxels
     diagnostics["removed_fraction"] = removed / abs_total if abs_total > 0 else 0.0
     diagnostics["timing_s"] = {"pass1": t_pass1, "detect": t_detect,
                                "total": time.perf_counter() - t_start}
@@ -525,6 +535,7 @@ def _sector_profiles(
     """Median and voxel count per (azimuthal sector, |Q| bin) — one sort."""
     n_bins = edges.size - 1
     qi = np.digitize(q, edges) - 1
+    # Sector index s = ⌊(φ + π) / 2π · n_sec⌋ mod n_sec: sector 0 starts at φ = −π
     si = np.floor((phi + np.pi) / (2.0 * np.pi) * n_sec).astype(np.intp) % n_sec
     ok = (qi >= 0) & (qi < n_bins)
     key = si[ok] * n_bins + qi[ok]
@@ -535,6 +546,7 @@ def _sector_profiles(
     np.cumsum(n[:-1], out=starts[1:])
     med = np.full(n_sec * n_bins, np.nan)
     nz = np.nonzero(n > 0)[0]
+    # Median of each cell = mean of its two central order statistics (one and the same for odd n)
     med[nz] = 0.5 * (sorted_vals[starts[nz] + (n[nz] - 1) // 2]
                      + sorted_vals[starts[nz] + n[nz] // 2])
     return (med.reshape(n_sec, n_bins).astype(np.float32),
@@ -545,6 +557,7 @@ def _weighted_median(
     values: NDArray[np.float32], weights: NDArray[np.float32],
 ) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
     """Weighted median along axis 0 (NaN where the total weight is 0)."""
+    # Weighted median: sort the values, take the first whose cumulative weight reaches ½ · Σw
     weights = np.where(np.isfinite(values), weights, np.float32(0.0))
     v = np.where(weights > 0, values, np.float32(np.inf))
     order = np.argsort(v, axis=0)
@@ -588,6 +601,7 @@ def _sector_excess(
     base = _snip_baseline(filled, n_iter)
     if smooth_bins > 0:
         base = gaussian_filter1d(base, smooth_bins, axis=-1, mode="nearest")
+    # excess = max(0, profile − baseline) · envelope, then capped at the per-bin ceiling
     excess = np.maximum(0.0, filled - np.minimum(base, filled)) * envelope
     excess = np.minimum(excess, ceiling)
     excess[:, ~bins_ok] = 0.0
@@ -600,6 +614,10 @@ def _evaluate(
 ) -> NDArray[np.float64]:
     """Bilinear (periodic φ × |Q|) interpolation of the sector excess at voxels."""
     n_sec, n_bins = excess.shape
+    # Sector centres φ_s = −π + (s + ½) · 2π / n_sec;  bin centres q_b = q_grid[0] + b · q_step:
+    #   f = (φ + π) / 2π · n_sec − ½,  s₀ = ⌊f⌋,  t = f − s₀  (s₁ = s₀ + 1, periodic)
+    #   p = (|Q| − q_grid[0]) / q_step,  b₀ = ⌊p⌋,  u = p − b₀  (b₁ = b₀ + 1)
+    #   ring = (1 − t)·[(1 − u)·E(s₀, b₀) + u·E(s₀, b₁)] + t·[(1 − u)·E(s₁, b₀) + u·E(s₁, b₁)]
     f = (phi + np.pi) / (2.0 * np.pi) * n_sec - 0.5
     s0f = np.floor(f)
     t = f - s0f
@@ -621,6 +639,7 @@ def _pool_bands(half_sectors: NDArray[np.int_], n_bins: int) -> list[tuple[int, 
     no range spans more than ~1/``_N_POOL_BANDS`` of the bins (the plane window
     of a range is that of its largest |Q|)."""
     out: list[tuple[int, int]] = []
+    # chunk = ⌈n_bins / _N_POOL_BANDS⌉ (ceiling division)
     chunk = max(1, -(-n_bins // _N_POOL_BANDS))
     start = 0
     for b in range(1, n_bins + 1):
@@ -636,6 +655,7 @@ def _voxel_q_spacing(vol: HKLVolume) -> float:
              for ax in (vol.h_axis, vol.k_axis, vol.l_axis)]
     if min(steps) <= 0:
         return 0.0
+    # V_voxel = |det(UB)| · Δh · Δk · Δl  (Å⁻³);  spacing = V_voxel^(1/3)  (Å⁻¹)
     ub = np.asarray(vol.ub_matrix, dtype=np.float64)
     return float(abs(np.linalg.det(ub)) * steps[0] * steps[1] * steps[2]) ** (1.0 / 3.0)
 
@@ -647,6 +667,8 @@ def _in_plane_voxel_area(vol: HKLVolume, plane: str) -> float:
     ub = np.asarray(vol.ub_matrix, dtype=np.float64)
     di = float(np.median(np.abs(np.diff(axes[i])))) if axes[i].size > 1 else 1.0
     dj = float(np.median(np.abs(np.diff(axes[j])))) if axes[j].size > 1 else 1.0
+    # Area = |(aᵢ* · Δi) × (aⱼ* · Δj)|  (Å⁻²);  aᵢ*, aⱼ* = the in-plane columns of UB,
+    # Δi, Δj = the grid steps along them (r.l.u.)
     return float(np.linalg.norm(np.cross(ub[:, i] * di, ub[:, j] * dj))) or 1.0
 
 
@@ -805,6 +827,8 @@ def _judge_al_lines(shells: _Shells, lines: NDArray[np.float64], tol: float, q_s
         return
     ring_q = np.array([lines[j] for _, j in on_ring])
     ring_f = np.array([f[k] for k, _ in on_ring])
+    # Al width over |Q|: the least-squares line FWHM(|Q|) = p₁ · |Q| + p₀ through the
+    # confirmed Al rings
     trend = (np.polyfit(ring_q, ring_f, 1) if np.unique(ring_q).size >= 2
              else np.array([0.0, float(np.mean(ring_f))]))
 
@@ -825,6 +849,7 @@ def _judge_al_lines(shells: _Shells, lines: NDArray[np.float64], tol: float, q_s
     groups: list[list[tuple[float, float, str, int]]] = []
     for it in items:
         last = groups[-1][-1] if groups else None
+        # One cluster while neighbouring lines are closer than the sum of their Al widths + 2 bins
         if last is not None and it[0] - last[0] < it[1] + last[1] + 2.0 * q_step:
             groups[-1].append(it)
         else:
@@ -838,6 +863,7 @@ def _judge_al_lines(shells: _Shells, lines: NDArray[np.float64], tol: float, q_s
     frame = []
     for (k, j), q_line in zip(on_ring, ring_q):
         w = min(float(f[k]), cfg.isotropy.fwhm_cap)
+        # reach = AL_MAX_SCALE · |Q| + 2 · w  (Å⁻¹): the largest shift searched plus two widths
         reach = AL_MAX_SCALE * q_line + 2.0 * w
         near = [o for o in others_q if abs(o - q_line) < reach
                 and abs(o - q_line) > 1e-9 and abs(o - float(c[k])) > 1e-9]
@@ -889,6 +915,7 @@ def _stack_normal_component(vol: HKLVolume, plane: str) -> float:
     the stack index (|a*| for an orthogonal cell)."""
     axis, _, (i, j) = _PLANES[plane]
     ub = np.asarray(vol.ub_matrix, dtype=np.float64)
+    # n̂ = (aᵢ* × aⱼ*) / |aᵢ* × aⱼ*|, the plane normal;  d = a_stack* · n̂  (Å⁻¹ per r.l.u.)
     normal = np.cross(ub[:, i], ub[:, j])
     normal /= np.linalg.norm(normal) + 1e-15
     return float(ub[:, axis] @ normal)
@@ -918,6 +945,8 @@ def _cluster_windows(
         return out
     order = np.argsort(centers)
     c, f = centers[order], fwhm[order]
+    # Each ring spans c ± FWHM;  ring k joins the cluster when
+    # c_k − FWHM_k ≤ (upper edge of the cluster's last ring) + ½ · FWHM_k
     lo, hi = c - f, c + f
     groups: list[list[int]] = [[0]]
     for k in range(1, c.size):
@@ -927,6 +956,8 @@ def _cluster_windows(
             groups.append([k])
     g_lo = np.array([lo[g].min() for g in groups])
     g_hi = np.array([hi[g].max() for g in groups])
+    # win = max( min(scale · ½ · span, cap_frac · gap), ¾ · span, ½ · base_width, 4 · q_step ),
+    # in Å⁻¹;  span = the cluster's extent, gap = distance to the nearest other cluster's centre
     g_c = 0.5 * (g_lo + g_hi)
     span = g_hi - g_lo
     win = scale * 0.5 * span
@@ -952,6 +983,8 @@ def _shell_envelope(
     for c, w in zip(centers, halfwidths):
         w = max(float(w), q_step)
         d = np.abs(q_grid - float(c))
+        # bump(d) = 1 for d ≤ w;  ½ · (1 + cos(π · (d − w) / w)) for w < d ≤ 2w;  0 beyond;
+        # d = |Q − c|
         bump = np.where(d <= w, 1.0, np.where(
             d <= 2.0 * w, 0.5 * (1.0 + np.cos(np.pi * (d - w) / w)), 0.0))
         env = np.maximum(env, bump)
@@ -973,6 +1006,8 @@ def _spare_rejected(
         verdict = s.get("isotropy")
         if not isinstance(verdict, dict) or verdict.get("not_judged") or verdict.get("is_ring"):
             continue
+        # keep = 1 − bump(d): 0 within ± core, a raised cosine back to 1 at ± 2 · core;
+        # core = max(¾ · FWHM, q_step)
         core = max(0.75 * float(s["fwhm"]), q_step)  # type: ignore[arg-type]
         d = np.abs(q_grid - float(s["q_center"]))  # type: ignore[arg-type]
         bump = np.where(d <= core, 1.0, np.where(
@@ -1034,6 +1069,8 @@ def _profile_excess(
     measured = np.isfinite(pooled)
     if np.any(n_sampled > 0):
         measured &= ~(n_sampled < 0.1 * np.median(n_sampled[n_sampled > 0]))
+    # exc = profile − SNIP baseline (signed, not clipped at 0);
+    # SNIP with max(3, round(max_fwhm / q_step)) iterations
     exc = g - _snip_baseline(g, max(3, int(round(cfg.max_fwhm / q_step))))
     return g, measured, exc, _measured_noise(exc, measured)
 
@@ -1044,6 +1081,9 @@ def _peak_centre(q_grid: NDArray[np.float64], exc: NDArray[np.float64], q0: floa
     b = int(np.argmin(np.abs(q_grid - q0)))
     if b <= 0 or b >= q_grid.size - 1:
         return float(q0)
+    # Vertex of the parabola through (−1, y₀), (0, y₁), (1, y₂):
+    #   δ = ½ · (y₀ − y₂) / (y₀ − 2·y₁ + y₂) bins;  centre = q_b + δ · step
+    # used only for a maximum (denominator < 0), δ kept within ± ½ bin
     y0, y1, y2 = exc[b - 1], exc[b], exc[b + 1]
     den = y0 - 2.0 * y1 + y2
     if not den < 0:
