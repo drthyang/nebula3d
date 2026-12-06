@@ -15,9 +15,13 @@
     5 Å⁻¹ (inside the box faces at 6), 23 % for the band 2–6.5 Å⁻¹, 33 % for
     1–4 Å⁻¹, and 0.02 % for a |Q| max of 8 Å⁻¹, which cuts the corners only.
   - A run without a band, or with a band that cuts no voxel, is unchanged bit
-    for bit. So are the recorded settings (`transform_config`), which means a
-    banded ΔPDF made before this fix still reads as current: **Run from ΔPDF**
-    remakes it.
+    for bit, and so is its record (`transform_config`): its ΔPDF on disk stays
+    current.
+  - A banded ΔPDF made before this fix reads as stale, on the Configure
+    page's stage track and to NEBULA Pilot, and the next run remakes it: a
+    banded run's record now ends with `band_mean=in_band`, which the older
+    file lacks. The reason shown is the general one, "it was made with other
+    ΔPDF settings".
   - The round-trip check could not show the step, since it inverts whatever
     was transformed; its metrics agree to rounding before and after. Its
     reliable region now ends at the band (`invert_delta_pdf`'s `mask`), and

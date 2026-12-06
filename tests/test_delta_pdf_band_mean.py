@@ -20,6 +20,7 @@ import types
 import numpy as np
 import pytest
 
+import nebula3d
 from nebula3d.analysis.delta_pdf import (
     _finish_forward,
     _prepare_forward,
@@ -27,12 +28,19 @@ from nebula3d.analysis.delta_pdf import (
     invert_delta_pdf,
 )
 from nebula3d.core import HKLVolume
+from nebula3d.demo import demo_volume
+from nebula3d.io import load_delta_pdf, save_delta_pdf
 from nebula3d.pipeline import (
     DeltaPdfParams,
+    PipelineParams,
     consistency_reconstruction,
     delta_pdf,
+    delta_pdf_settings_from_config,
     delta_pdf_transform_config,
     pdf_consistency_check,
+    pipeline_paths,
+    resume_plan,
+    run_pipeline,
 )
 from nebula3d.utils import ub_from_lattice
 
@@ -204,11 +212,51 @@ def test_the_round_trip_check_restores_the_band_with_the_bands_mean(settings):
     assert np.array_equal(page["recon"].mask, invert_delta_pdf(dp).mask)
 
 
-def test_the_band_is_recorded_as_before():
-    """The fix changes what a band computes, not how a run records it."""
-    assert delta_pdf_transform_config(DeltaPdfParams(q_band=BAND)) == (
-        "apodize=gaussian;gaussian_sigma=0.4;zero_pad=1;subtract_mean=1;crop_hkl=;"
-        "q_band=0.83,2.43;subtract_bg=;window_shape=auto;window_support=1")
+# The stamp a run of the default settings wrote before the fix, band or no band.
+STAMP_BEFORE = ("apodize=gaussian;gaussian_sigma=0.4;zero_pad=1;subtract_mean=1;crop_hkl=;"
+                "q_band={band};subtract_bg=;window_shape=auto;window_support=1")
+
+
+def test_a_banded_run_is_stamped_with_the_bands_mean_and_no_other_run_is():
+    assert delta_pdf_transform_config(DeltaPdfParams()) == STAMP_BEFORE.format(band="")
+    banded = delta_pdf_transform_config(DeltaPdfParams(q_band=BAND))
+    assert banded == STAMP_BEFORE.format(band="0.83,2.43") + ";band_mean=in_band"
+    # the key is no setting: the stamp reads back as the run's settings
+    assert DeltaPdfParams(**delta_pdf_settings_from_config(banded)) == DeltaPdfParams(q_band=BAND)
+
+
+def _stamp_as_before_the_fix(path, band: str) -> None:
+    """Rewrite a run's ΔPDF file with the stamp a build before the fix gave it."""
+    f = load_delta_pdf(path)
+    save_delta_pdf(path, f.data, f.x_axis, f.y_axis, f.z_axis, ub_matrix=f.ub_matrix,
+                   logs={**f.logs, "transform_config": STAMP_BEFORE.format(band=band)})
+
+
+@pytest.mark.parametrize("band, text", [((2.0, 6.5), "2,6.5"), (None, "")])
+def test_only_a_banded_dpdf_from_before_the_fix_reads_as_stale(tmp_path, band, text):
+    proc = tmp_path / "processed"
+    paths = pipeline_paths(tmp_path / "raw" / "synthetic.nxs", proc_dir=proc)
+    paths.input.parent.mkdir(parents=True)
+    nebula3d.save(demo_volume(25), paths.input)
+    p = PipelineParams(delta_pdf=DeltaPdfParams(q_band=band))
+    run_pipeline(paths.input, p, proc_dir=proc, force=True)
+    assert resume_plan(paths.input, p, proc_dir=proc) == {}
+    made = load_delta_pdf(paths.delta_pdf).data
+
+    _stamp_as_before_the_fix(paths.delta_pdf, text)
+    plan = resume_plan(paths.input, p, proc_dir=proc)
+    if band is None:
+        # no band: what an older build made is what this one makes, and stays current
+        assert plan == {}
+        return
+    assert plan["pdf"] == "it was made with other ΔPDF settings"
+    assert "pdf_check" in plan and "flatten" not in plan
+    # a plain run remakes it (and only it), and nothing is stale after
+    run_pipeline(paths.input, p, proc_dir=proc)
+    assert resume_plan(paths.input, p, proc_dir=proc) == {}
+    again = load_delta_pdf(paths.delta_pdf)
+    assert again.logs["transform_config"].endswith(";band_mean=in_band")
+    assert np.array_equal(again.data, made)
 
 
 class _Proxy:

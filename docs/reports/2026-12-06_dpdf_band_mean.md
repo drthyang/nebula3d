@@ -93,7 +93,7 @@ check; the WebGPU glue with a band; the `transform_config` stamp.
 | `invert_delta_pdf`, `_finish_inverse` | read the ΔPDF's `support` and `subtracted_mean` | `c` goes back inside the band only; the mask ends at the band |
 | the round-trip check (`pdf_consistency_check`, `_even_part_metrics`) | compare inside `recon.mask` and the band | metrics agree to rounding |
 | the browser (`webbridge`, `web/src/gpu`) | Python prepares and finishes; the GPU runs the FFT core only | the same mean; no TypeScript holds a band, a mean or a window |
-| `transform_config`, the ΔPDF file's logs | record `q_band` | unchanged, so a banded ΔPDF from before the fix still reads as current until **Run from ΔPDF** remakes it |
+| `transform_config`, the ΔPDF file's logs | record `q_band` | a banded run's stamp ends with `band_mean=in_band`; a banded ΔPDF from before the fix lacks it, reads as stale ("it was made with other ΔPDF settings") and the next run remakes it. A stamp without a band is unchanged |
 | the validation's scorer (`validation/score.py`) | remakes the truth's ΔPDF with the run's recorded settings | consistent for runs made after the fix; its baselines have no band |
 | NEBULA Pilot | reads the run's ΔPDF and its check | the values of a banded run change with the map; no tool, key or wording changed |
 
