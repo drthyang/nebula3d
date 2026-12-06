@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  axisTicks,
   boxViewport,
   clampHalf,
   clampToBounds,
@@ -170,6 +171,63 @@ describe("niceStep", () => {
     expect(niceStep(10, 5)).toBe(2);
     expect(niceStep(24, 5)).toBe(5);
     expect(niceStep(0.6, 5)).toBeCloseTo(0.1);
+  });
+});
+
+// The ticks ViewFrame draws on a view's bottom (x) and left (y) edges.
+describe("axisTicks", () => {
+  it("on a right-angled view: the coordinate times its scale, along the edge", () => {
+    const v = { cx: 0, cy: 0, half: 10 };
+    const x = axisTicks("x", v, 400, 400, ortho, 5);
+    expect(x.map((t) => t.value)).toEqual([-10, -5, 0, 5, 10]);
+    expect(x.map((t) => t.px)).toEqual([0, 100, 200, 300, 400]);
+    expect(x.every((t) => t.step === 5)).toBe(true);
+    // y up: the pixel row counts from the top
+    expect(axisTicks("y", v, 400, 400, ortho, 5).map((t) => t.px)).toEqual([400, 300, 200, 100, 0]);
+    // r.l.u. on a view in Å⁻¹ (sx = 2π/a): the tick at h = 1 is 2π/a from the centre
+    const recip = { sx: 2, sy: 4, angle: 90 };
+    const h1 = axisTicks("x", { cx: 0, cy: 0, half: 4 }, 400, 400, recip, 4).find((t) => t.value === 1)!;
+    expect(h1.px).toBe(300);
+  });
+
+  it("on an oblique section: where the line of that coordinate meets the edge", () => {
+    // A hexagonal a–b section (120°), a monoclinic a–c one (100°) and their supplements, off centre.
+    const v = { cx: 3, cy: -4, half: 20 };
+    const [w, h] = [400, 300];
+    for (const angle of [120, 60, 100, 80]) {
+      const g = { sx: 1, sy: 1, angle };
+      const xs = axisTicks("x", v, w, h, g, 5);
+      const ys = axisTicks("y", v, w, h, g, 5);
+      expect(xs.length).toBeGreaterThan(3);
+      expect(ys.length).toBeGreaterThan(3);
+      for (const t of xs) {
+        // the point of the bottom edge at that pixel reads the tick's value, as the cursor does
+        const [X, Y] = pixelToDisplay(v, t.px, h, w, h);
+        expect(displayToSlice(X, Y, g)[0]).toBeCloseTo(t.value, 9);
+      }
+      for (const t of ys) {
+        const [X, Y] = pixelToDisplay(v, 0, t.px, w, h);
+        expect(displayToSlice(X, Y, g)[1]).toBeCloseTo(t.value, 9);
+      }
+      // every multiple of the step on the edge, and none off it
+      const [x0] = displayToSlice(...pixelToDisplay(v, 0, h, w, h), g);
+      const [x1] = displayToSlice(...pixelToDisplay(v, w, h, w, h), g);
+      const step = xs[0].step;
+      expect(xs[0].value - step).toBeLessThan(x0);
+      expect(xs[0].value).toBeGreaterThanOrEqual(x0 - 1e-9);
+      expect(xs[xs.length - 1].value + step).toBeGreaterThan(x1);
+      expect(xs[xs.length - 1].value).toBeLessThanOrEqual(x1 + 1e-9);
+    }
+  });
+
+  it("at 120°, 20 Å below the origin the a ticks stand 11.5 Å to the right of a·1", () => {
+    // X = x + y·cos θ and Y = y·sin θ: on the edge Y = −20, X − x = −20·cot 120° = 11.547
+    const g = { sx: 1, sy: 1, angle: 120 };
+    const zero = axisTicks("x", { cx: 0, cy: 0, half: 20 }, 400, 400, g, 5).find((t) => t.value === 0)!;
+    expect(zero.px).toBeCloseTo(200 + (20 / Math.tan(Math.PI / 3)) * 10, 9);
+    // and the b tick 10 at Y = 10·sin 120° = 8.66 Å
+    const ten = axisTicks("y", { cx: 0, cy: 0, half: 20 }, 400, 400, g, 5).find((t) => t.value === 10)!;
+    expect(ten.px).toBeCloseTo(200 - 10 * Math.sin((2 * Math.PI) / 3) * 10, 9);
   });
 });
 

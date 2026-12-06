@@ -23,9 +23,10 @@
 //              pan, 0 resets; the view's + / − buttons zoom too.
 // The frame fills its view: the viewport's `half` spans the shorter side and a wide
 // or tall view shows more of the slice.  The overlay draws axis ticks in the
-// slice's units, the crosshair shared by linked views, the zoom box and a
-// field-of-view chip.  The view's pixel size reaches the canvas through
-// ViewSizeContext.
+// slice's units (on an oblique section, where each coordinate's line meets the
+// bottom or left edge, so a tick reads what the cursor reads there), the
+// crosshair shared by linked views, the zoom box and a field-of-view chip.  The
+// view's pixel size reaches the canvas through ViewSizeContext.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
@@ -34,13 +35,12 @@ import { Kbd } from "./Kbd";
 import { IS_MAC } from "./usePlatform";
 import { ViewSizeContext, type ViewSize } from "./viewSize";
 import {
+  axisTicks,
   boxViewport,
   clampToBounds,
   displayToPixel,
-  niceStep,
   panBy,
   pixelToDisplay,
-  viewExtent,
   viewportBounds,
   wheelZoomFactor,
   zoomAbout,
@@ -84,6 +84,8 @@ type GestureLike = Event & { scale?: number; clientX?: number; clientY?: number 
 export interface AxisSpec {
   sx: number; // tick unit → display unit along X (2π/a for r.l.u., 1 for Å)
   sy: number;
+  // Degrees between the displayed axes (a real-space section's axes_angle); 90 when left out.
+  angle?: number;
   xLabel: string;
   yLabel: string;
   unit: string; // tick unit, e.g. "r.l.u." or "Å"
@@ -476,23 +478,15 @@ function Overlay({
   box: [number, number, number, number] | null;
 }) {
   const small = Math.min(w, h) < 220;
-  const { hx, hy } = viewExtent(v, w, h);
+  const geom = { sx: axes.sx, sy: axes.sy, angle: axes.angle ?? 90 };
   const ticks: ReactNode[] = [];
   for (const axis of ["x", "y"] as const) {
-    const s = axis === "x" ? axes.sx : axes.sy;
-    const c = axis === "x" ? v.cx : v.cy;
-    const half = axis === "x" ? hx : hy;
     const len = axis === "x" ? w : h;
-    const lo = (c - half) / s;
-    const hi = (c + half) / s;
-    const step = niceStep(hi - lo, Math.max(3, Math.round(len / (small ? 70 : 90))));
-    for (let t = Math.ceil(lo / step) * step; t <= hi + step * 1e-6; t += step) {
-      // tick value t (axis units) → display t·s → fraction of the view
-      // f = (t·s − (c − half)) / (2·half);  pixel X = f·w, or Y = (1 − f)·h (pixel y points down)
-      const f = (t * s - (c - half)) / (2 * half);
+    // each tick where the line of its coordinate meets the edge (viewport.ts axisTicks)
+    for (const { value: t, step, px } of axisTicks(axis, v, w, h, geom, Math.max(3, Math.round(len / (small ? 70 : 90))))) {
       const label = tickText(t, step);
       if (axis === "x") {
-        const X = f * w;
+        const X = px;
         if (X < 14 || X > w - 14) continue;
         ticks.push(
           <g key={`x${t}`}>
@@ -501,7 +495,7 @@ function Overlay({
           </g>,
         );
       } else {
-        const Y = (1 - f) * h;
+        const Y = px;
         // clear of the x labels' row along the bottom and the axis name at the top
         if (Y < (small ? 12 : 26) || Y > h - 28) continue;
         ticks.push(
