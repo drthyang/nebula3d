@@ -272,6 +272,8 @@ def _q_and_hkl(vol: HKLVolume) -> tuple[NDArray[np.float64], tuple[NDArray[np.fl
 def planted_intensity(vol: HKLVolume, c: Crystal) -> NDArray[np.float64]:
     """The planted correlations' ΔI on *vol*'s grid (crystal frame)."""
     q, (h, k, l) = _q_and_hkl(vol)
+    # ΔI(hkl) = Σ_planted A · E(|Q|) · Σ_r cos(2π · (h·u + k·v + l·w)), r = (u, v, w) over the
+    # orbit, in fractions of the cell; E(|Q|) = exp(−½ · (|Q| / envelope_q)²), |Q| in Å⁻¹
     envelope = np.exp(-0.5 * (q / c.envelope_q) ** 2)
     out = np.zeros_like(q)
     for p in c.planted:
@@ -288,14 +290,17 @@ def shell_intensity(vol: HKLVolume, s: Mapping[str, Any]) -> NDArray[np.float64]
     of the directions (power 3), so it is not a powder ring."""
     q, (h, k, l) = _q_and_hkl(vol)
     ub = np.asarray(vol.ub_matrix, dtype=np.float64)
+    # Q = UB · (h, k, l)ᵀ: its Cartesian components in Å⁻¹ (the UB carries the 2π)
     qx = ub[0, 0] * h + ub[0, 1] * k + ub[0, 2] * l
     qy = ub[1, 0] * h + ub[1, 1] * k + ub[1, 2] * l
     qz = ub[2, 0] * h + ub[2, 1] * k + ub[2, 2] * l
     safe = np.where(q > 0, q, 1.0)
     quartic = (qx**4 + qy**4 + qz**4) / safe**4  # 1 along ⟨100⟩, 1/3 along ⟨111⟩
+    # g = (quartic − ⅓) / ⅔, clipped to [0, 1]: 1 along ⟨100⟩, 0 along ⟨111⟩
     g = np.clip((quartic - 1.0 / 3.0) / (2.0 / 3.0), 0.0, 1.0)
     if s["lobes"] == "111":
         g = 1.0 - g
+    # shell = amplitude · exp(−½ · ((|Q| − q) / width)²) · g^power; |Q|, q and width in Å⁻¹
     radial = np.exp(-0.5 * ((q - float(s["q"])) / float(s["width"])) ** 2)
     return float(s["amplitude"]) * radial * g ** int(s["power"])
 
@@ -337,6 +342,7 @@ def build(case: Case, n: int = 161) -> Built:
         expected = expected + rings
     if "q2" in f:
         q = crystal.q_magnitude().astype(np.float64)
+        # the flatten fault: a background q2 · |Q|², |Q| in Å⁻¹
         expected = expected + float(f["q2"]) * q * q
 
     if expected.min() <= 0:
@@ -344,6 +350,8 @@ def build(case: Case, n: int = 161) -> Built:
     # Counting noise as the demo makes it: Poisson counts plus a Gaussian residual.
     rng = np.random.default_rng(c.seed)
     tau = model.counts_per_unit
+    # I = Poisson(λ·τ)/τ + σ_res · N(0, 1) and σ = √(λ/τ + σ_res²); λ = the expected intensity,
+    # τ = counts per unit intensity
     data = rng.poisson(expected * tau) / tau + model.residual_noise * rng.standard_normal(
         expected.shape
     )
@@ -381,6 +389,7 @@ def ring_qs(b: Built) -> list[float]:
     if f.get("aluminium"):
         from ..demo import _AL_A, _AL_LINES
 
+        # Q_hkl = 2π · √(h² + k² + l²) / a_Al = 2π / d(hkl) for cubic aluminium, in Å⁻¹
         return [2.0 * math.pi * math.sqrt(sum(i * i for i in hkl)) / _AL_A for hkl, _ in _AL_LINES]
     return []
 
@@ -403,6 +412,7 @@ def answer_truth(case: Case) -> dict[str, Any]:
         else:  # the Al lines: the two strongest, (111) and (200), must be named
             from ..demo import _AL_A
 
+            # Q = 2π · √m / a_Al, m = h² + k² + l²: 3 for (111), 4 for (200)
             out["ring_q"] = [round(2.0 * math.pi * math.sqrt(m) / _AL_A, 3) for m in (3, 4)]
     if case.family in ("shell", "rings-shell"):
         out["shell_q"] = float(f["shell"]["q"] if "shell" in f else f["q"])

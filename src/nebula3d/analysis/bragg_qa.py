@@ -48,6 +48,7 @@ def q_voxel_size(vol: HKLVolume) -> tuple[float, float, float]:
     """Å⁻¹ per voxel along each grid axis (exact for orthogonal cells)."""
     steps = [abs(float(a[1] - a[0])) if a.size > 1 else 1.0
              for a in (vol.h_axis, vol.k_axis, vol.l_axis)]
+    # Å⁻¹ per voxel = |a*|·Δh, |b*|·Δk, |c*|·Δl; |a*|, |b*|, |c*| = the column norms of UB
     norms = np.linalg.norm(vol.ub_matrix, axis=0)
     return (float(norms[0] * steps[0]), float(norms[1] * steps[1]),
             float(norms[2] * steps[2]))
@@ -182,6 +183,8 @@ def hole_rings(
             if filled is not None else None)
     ref = np.concatenate([[np.nan], median[:, -1]])
     sig = np.asarray(vol.sigma, dtype=np.float64)
+    # z = (I − reference) / σ for every punched voxel (its own σ); quiet = the share
+    # of a hole's voxels with |z| < 1
     zin = (data[punched].astype(np.float64) - ref[labels[punched]]) / np.where(
         sig[punched] > 0, sig[punched], np.inf)
     quiet = (bincount(labels[punched], weights=(np.abs(zin) < 1.0).astype(float),
@@ -208,6 +211,7 @@ def summarise_rings(
     ex = rings.excess()
     ok = np.isfinite(ex).all(axis=1)
     ref, noise = rings.reference, rings.noise
+    # in noise units: (value − reference) / noise, noise = 1.4826·MAD of the hole's outermost ring
     peak_z = (rings.peak - ref) / noise
     p90_z = (rings.p90[:, 0] - ref) / noise
     step_ring1 = step_ref = None
@@ -238,6 +242,8 @@ def summarise_rings(
         out["all"] = row(ok)
     strong = ok & (peak_z >= 100.0)
     if strong.any():
+        # inside = Σ I − reference·N over the hole (the excess punched out); near = for each
+        # of the first two rings (ring median − reference)·(voxels in the ring)
         inside = rings.inside_sum[strong] - ref[strong] * rings.size[strong]
         near = (rings.median[strong, :2] - ref[strong, None]) * rings.count[strong, :2]
         out["outside_over_inside"] = float(np.nansum(near) / np.nansum(inside))
@@ -360,6 +366,7 @@ def score_against_truth(
         pts = lattice_points(ref.data.shape, axes)
         origin = tuple(int(np.argmin(np.abs(a))) for a in axes)
         rms = lambda a: float(np.sqrt(np.mean(np.square(a))))  # noqa: E731
+        # relative RMS: √⟨(got − ref)²⟩ / √⟨ref²⟩ over the map, and over the lattice points only
         out["pdf_rel_rms"] = rms(d) / (rms(ref.data) or 1.0)
         out["pdf_lattice_rel_rms"] = rms(d[pts]) / (rms(ref.data[pts]) or 1.0)
         out["pdf_origin_rel"] = float(abs(d[origin]) / (abs(ref.data[origin]) or 1.0))
@@ -477,6 +484,7 @@ def refill_test(
     labels, n = ndimage.label(test, structure=np.ones((3, 3, 3), dtype=bool))
     lab = labels[test]
     cnt = bincount(lab, minlength=n + 1)[1:]
+    # per moved hole: mean error = Σ(fill − data) / n, and its standard error √(Σσ²) / n
     mean_err = bincount(lab, weights=err_vals, minlength=n + 1)[1:] / np.maximum(cnt, 1)
     sem = np.sqrt(bincount(lab, weights=sig * sig, minlength=n + 1)[1:]) / np.maximum(cnt, 1)
     ok = cnt >= 5
@@ -498,6 +506,9 @@ def refill_test(
         e_vol = dataclasses.replace(vol, data=err, sigma=np.zeros_like(err),
                                     mask=np.ones(vol.shape, dtype=bool))
         d = compute_delta_pdf(e_vol, **kw)
+        # lens = |a|, |b|, |c| (Å), the column norms of the direct lattice 2π·(UB⁻¹)ᵀ;
+        # x = u·|a|, y = v·|b|, z = w·|c| and r = √(x² + y² + z²), which is the distance |r|
+        # in Å when a, b and c are orthogonal
         lens = np.linalg.norm(2 * np.pi * np.linalg.inv(vol.ub_matrix).T, axis=0)
         x, y, z = (d.x_axis * lens[0], d.y_axis * lens[1], d.z_axis * lens[2])
         r = np.sqrt(x[:, None, None] ** 2 + y[None, :, None] ** 2 + z[None, None, :] ** 2)

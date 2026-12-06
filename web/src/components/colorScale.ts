@@ -30,13 +30,17 @@ export function makeScaler(
   if (diverging) {
     // Signed data: symmetric about 0 over ±hi, whatever the scale.
     const lim = hi > 0 ? hi : 1;
+    // t = ½ + ½·clamp(v / hi, −1, 1): linear, v = 0 at the colormap's centre
     return (v) => (Number.isFinite(v) ? 0.5 + 0.5 * Math.max(-1, Math.min(1, v / lim)) : NaN);
   }
+  // asinh softening s: `soft` when given, else |hi − lo| / 20
+  // (asinh(v/s) ≈ v/s for |v| ≪ s, and ≈ ln(2v/s) for v ≫ s)
   const s = soft > 0 ? soft : Math.max(Math.abs(hi - lo), 1e-12) / 20;
   const f =
     scale === "asinh" ? (v: number) => Math.asinh(v / s)
       : scale === "log" ? Math.log10
         : (v: number) => v;
+  // log₁₀ needs a positive lower limit: a `lo` ≤ 0 becomes hi/1000 (three decades below vmax)
   const loSafe = scale === "log" ? (lo > 0 ? lo : hi / 1000) : lo;
   const f0 = f(loSafe);
   const span = f(hi) - f0 || 1;
@@ -62,6 +66,7 @@ function positives(data: ArrayLike<number>, signed: boolean, maxSamples = 60000)
   return out.sort((a, b) => a - b);
 }
 
+// quantile q of a sorted sample of n values: sorted[⌊q·n⌋] (index kept in range), not interpolated
 const quantile = (sorted: number[], q: number) =>
   sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(q * sorted.length)))];
 
@@ -82,6 +87,7 @@ export function autoLevels(
 /** Brightness in stops for a given vmax: +1 is twice as bright (vmax halved). */
 export function brightnessOf(autoHi: number, hi: number): number {
   if (!(autoHi > 0) || !(hi > 0)) return 0;
+  // stops = log₂(autoHi / hi)  ⇔  hi = autoHi · 2^(−stops)
   return Math.log2(autoHi / hi);
 }
 
@@ -107,11 +113,13 @@ export function histogram(
   for (let i = 0; i < data.length; i += stride) {
     const v = data[i];
     if (!Number.isFinite(v)) continue;
+    // bin k = ⌊(v − a)/(b − a) · bins⌋ over the domain [a, b)
     const k = Math.floor(((v - a) / (b - a)) * bins);
     if (k >= 0 && k < bins) out[k]++;
   }
   let peak = 0;
   for (let i = 0; i < bins; i++) {
+    // bar height = ln(1 + count), then divided by the tallest bar's
     out[i] = Math.log1p(out[i]);
     peak = Math.max(peak, out[i]);
   }

@@ -158,6 +158,8 @@ def _locate(
             for j in (i - 1, i, i + 1):
                 sl[d] = j
                 vals.append(sign * float(data[tuple(sl)]))
+            # Parabola through y₋, y₀, y₊ (one voxel apart): its vertex is δ voxels from the centre,
+            # δ = ½ · (y₋ − y₊) / (y₋ − 2y₀ + y₊); the denominator is negative at a maximum
             den = vals[0] - 2.0 * vals[1] + vals[2]
             if den < 0:
                 pos[d] = ax[i] + 0.5 * (vals[0] - vals[2]) / den * float(ax[1] - ax[0])
@@ -193,6 +195,8 @@ def _features(
             t_val, t_pos = _locate(truth.data, axes_t, r0, sign, 0.75 * voxel)
             r_val, r_pos = _locate(run.data, axes_r, t_pos, sign, 0.75 * voxel)
             p_val = _value_at(planted.data, axes_t, t_pos)
+            # ratio = 1 + (run − truth) / planted: run and truth at their own extrema (the run's
+            # sought around the truth's), planted = the planted part's ΔPDF at the truth's extremum
             ratios.append(1.0 + (r_val - t_val) / p_val if p_val else float("nan"))
             shifts.append(float(np.linalg.norm(r_pos - t_pos)))
             analytic.append(float(np.linalg.norm(t_pos - r0)))
@@ -204,6 +208,7 @@ def _features(
             {
                 "vector": list(p.vector),
                 "sign": "+" if sign > 0 else "−",
+                # |r| = a · √(u² + v² + w²) in Å (cubic cell; the vector in fractions of the cell)
                 "distance_A": round(a * float(np.linalg.norm(p.vector)), 3),
                 "vectors": len(ratios),
                 "amplitude_ratio": round(ratio, 4),
@@ -310,6 +315,7 @@ def score_outputs(
 
     # Fidelity over 3–12 Å, against the truth's own spread there: reported, not judged.
     xr = np.asarray(run.x_axis)
+    # |r| = √(x² + y² + z²) in Å, the axes taken as orthogonal (the cases' crystals are cubic)
     rr = np.sqrt(
         xr[:, None, None] ** 2
         + np.asarray(run.y_axis)[None, :, None] ** 2
@@ -318,6 +324,7 @@ def score_outputs(
     band = (rr >= 3.0) & (rr <= 12.0)
     if run.data is not None and truth.data.shape == run.data.shape:
         t = np.asarray(truth.data)[band]
+        # relative RMS error = √⟨(run − truth)²⟩ / √⟨truth²⟩ over the voxels with 3 Å ≤ |r| ≤ 12 Å
         result["dpdf_rms_error"] = round(
             float(np.sqrt(np.mean((np.asarray(run.data)[band] - t) ** 2)) / np.sqrt(np.mean(t**2))),
             4,
@@ -336,6 +343,8 @@ def score_outputs(
         for q0, injected in contrasts:
             if not np.isfinite(injected) or injected < 0.2 * strongest:
                 continue  # outside the coverage, or too weak to judge
+            # left = contrast(output − truth) / contrast(the rings put in); a contrast is the
+            # shell's mean minus its flanks' (_shell_contrast)
             left = _shell_contrast(diff, q, q0, width, ok) / injected
             rings.append({"q": round(q0, 3), "left": round(left, 4)})
         result["rings"] = rings
@@ -345,6 +354,7 @@ def score_outputs(
     if built.shell is not None:
         s = built.case.fault.get("shell", built.case.fault)
         injected = _shell_contrast(built.shell, q, float(s["q"]), float(s["width"]), ok)
+        # kept = 1 + contrast(output − truth) / contrast(the shell put in): 1 with none of it lost
         kept = 1.0 + _shell_contrast(diff, q, float(s["q"]), float(s["width"]), ok) / injected
         result["shell_kept"] = round(kept, 4)
         criteria["diffuse_kept"] = kept >= TOLERANCES["shell_kept"].value
@@ -352,6 +362,7 @@ def score_outputs(
     # The pedestal: per |Q| shell the median of output − truth, over the outer shells.
     measured_q = q[ok]
     q_hi = float(np.quantile(measured_q, 0.98)) if measured_q.size else 0.0
+    # the smallest |Q| (Å⁻¹) on the box's faces at the first H, K and L index
     box_face = float(min(abs(q[0, :, :]).min(), abs(q[:, 0, :]).min(), abs(q[:, :, 0]).min()))
     q_hi = min(q_hi, box_face) - 0.2
     edges = np.arange(PEDESTAL_Q_MIN, q_hi + 1e-9, SHELL_STEP)
@@ -362,6 +373,8 @@ def score_outputs(
             meds.append(float(np.median(diff[sel])))
             levels.append(float(np.median(built.truth.data[sel])))
     if len(meds) >= 5:
+        # span = (max − min over the shells of median(output − truth)) / median over the shells
+        # of median(truth)
         span = (max(meds) - min(meds)) / float(np.median(levels))
         result["pedestal_span"] = round(span, 4)
         result["pedestal_q"] = [PEDESTAL_Q_MIN, round(q_hi, 2)]

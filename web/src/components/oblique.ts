@@ -27,6 +27,7 @@ export function toDisplay(h: number, v: number, angleDeg: number): [number, numb
 /** Display (X, Y) → oblique in-plane coordinates (h, v). */
 export function fromDisplay(X: number, Y: number, angleDeg: number): [number, number] {
   const { cos, sin } = axesTrig(angleDeg);
+  // inverse of X = h + v·cos θ, Y = v·sin θ:  v = Y / sin θ,  h = X − v·cos θ
   const v = Y / sin;
   return [X - v * cos, v];
 }
@@ -34,6 +35,7 @@ export function fromDisplay(X: number, Y: number, angleDeg: number): [number, nu
 /** True in-plane distance from the section origin of oblique (h, v). */
 export function inPlaneRadius(h: number, v: number, angleDeg: number): number {
   const { cos } = axesTrig(angleDeg);
+  // r² = h² + v² + 2·h·v·cos θ (Å²): the length of h·ê₁ + v·ê₂ for unit axes at angle θ
   return Math.sqrt(Math.max(0, h * h + v * v + 2 * h * v * cos));
 }
 

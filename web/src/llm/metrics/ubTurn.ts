@@ -46,6 +46,7 @@ export function ubTurnFacts(m: Misorientation | null | undefined, sweep: TailSwe
   if (!m?.significant) return null;
   const r = m.rules ?? {};
   const rule = `acts at p < ${r.p_significant ?? "?"}, R² ≥ ${r.r2_explains ?? "?"}, shift ≥ ${r.resolved_voxels ?? "?"} voxel`;
+  // shift_voxels (below) = max_shift (Å⁻¹, at the farthest punched node) / voxel_q (Å⁻¹).
   const s = sweep;
   return {
     verdict: `${OUTCOME[m.status] ?? m.status}: ${n(m.angle_deg)}° ± ${n(m.sigma_deg, 2)}°, R² ${n(m.r2, 2)}, p ${m.p_value ?? "?"} (${rule})${m.explains ? REMEDY : ""}`,

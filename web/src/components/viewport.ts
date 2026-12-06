@@ -28,6 +28,7 @@ export interface AxisExtent {
 
 export function displayToSlice(X: number, Y: number, g: SliceGeom): [number, number] {
   const { cos, sin } = axesTrig(g.angle);
+  // v = Y / sin θ, h = X − v·cos θ (display units), then slice units x = h/sx, y = v/sy
   const v = Y / sin;
   const h = X - v * cos;
   return [h / g.sx, v / g.sy];
@@ -124,11 +125,14 @@ export function viewExtent(v: Viewport, w: number, h: number): { hx: number; hy:
 /** Display point under a pixel of a `w`×`h`-px view (square when `h` is omitted). */
 export function pixelToDisplay(v: Viewport, px: number, py: number, w: number, h = w): [number, number] {
   const s = (2 * v.half) / (Math.min(w, h) || 1);
+  // s = 2·half / min(w, h) display units per px;
+  // X = cx + (px − w/2)·s,  Y = cy − (py − h/2)·s  (pixel y points down, display Y up)
   return [v.cx + (px - w / 2) * s, v.cy - (py - h / 2) * s];
 }
 
 export function displayToPixel(v: Viewport, X: number, Y: number, w: number, h = w): [number, number] {
   const s = (Math.min(w, h) || 1) / (2 * v.half);
+  // s = min(w, h) / (2·half) px per display unit;  px = w/2 + (X − cx)·s,  py = h/2 − (Y − cy)·s
   return [w / 2 + (X - v.cx) * s, h / 2 - (Y - v.cy) * s];
 }
 
@@ -148,6 +152,7 @@ export function wheelZoomFactor(deltaY: number, deltaMode: number, viewHeight: n
 /** Zoom by `k` (< 1 zooms in) keeping the display point (X, Y) fixed. */
 export function zoomAbout(v: Viewport, X: number, Y: number, k: number, limit: (h: number) => number): Viewport {
   const half = limit(v.half * k);
+  // centre′ = P − (P − centre)·r with r = half′/half: the point P = (X, Y) keeps its pixel
   const r = half / v.half;
   return { cx: X - (X - v.cx) * r, cy: Y - (Y - v.cy) * r, half };
 }
@@ -171,6 +176,7 @@ export function boxViewport(
 /** Pan by a pixel drag of (dx, dy) in a `w`×`h`-px view. */
 export function panBy(v: Viewport, dx: number, dy: number, w: number, h = w): Viewport {
   const s = (2 * v.half) / (Math.min(w, h) || 1);
+  // a drag of (dx, dy) px moves the centre by (−dx·s, +dy·s), s = 2·half / min(w, h) per px
   return { ...v, cx: v.cx - dx * s, cy: v.cy + dy * s };
 }
 
@@ -195,6 +201,7 @@ function nearest(axis: number[], v: number): number {
 export function niceStep(span: number, target = 5): number {
   if (!(span > 0)) return 1;
   const raw = span / target;
+  // raw = m·p with p = 10^⌊log₁₀ raw⌋ and 1 ≤ m < 10; m is rounded to 1, 2, 5 or 10
   const p = Math.pow(10, Math.floor(Math.log10(raw)));
   const m = raw / p;
   return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p;

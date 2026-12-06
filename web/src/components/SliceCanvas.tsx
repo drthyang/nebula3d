@@ -122,11 +122,14 @@ export function SliceCanvas({
 
   const dx = nx > 1 ? (xs[nx - 1] - xs[0]) / (nx - 1) : 1;
   const dy = ny > 1 ? (ys[ny - 1] - ys[0]) / (ny - 1) : 1;
+  // r.l.u. → Å⁻¹ on the display: 2π/a per r.l.u. along an axis whose cell length is a (Å);
+  // dx_Q, dy_Q are then the voxel's sides in Å⁻¹.
   const qScaleX = reciprocalAxes && latX ? 2 * Math.PI / latX : 1;
   const qScaleY = reciprocalAxes && latY ? 2 * Math.PI / latY : 1;
   const dx_Q = dx * qScaleX;
   const dy_Q = dy * qScaleY;
   const qScaleCut = reciprocalAxes && latCut ? 2 * Math.PI / latCut : 1;
+  // rows resampled to ch = rows·|dy_Q/dx_Q|, so one raster pixel is dx_Q on both axes
   const ch = Math.max(1, Math.round(ch_raw * Math.abs(dy_Q / dx_Q)));
 
   // Square real-space window: an N×N raster over [-windowA, windowA]² (true Å),
@@ -179,6 +182,10 @@ export function SliceCanvas({
     if (vpN) {
       // Display pixel (X, Y) → slice (x, y) → nearest native sample; pixels
       // outside the data stay transparent so the view background shows.
+      // px = 2·half / min(W, H) display units per raster pixel.  Pixel centre (cc + ½, rr + ½):
+      // X = cx + (cc + ½ − W/2)·px,  Y = cy + (H/2 − (rr + ½))·px.
+      // Undoing X = h + v·cos θ, Y = v·sin θ:  v = Y / sin θ,  h = X − v·cos θ.
+      // Nearest sample: iy = round((v/qScaleY − y₀)/dy),  ix = round((h/qScaleX − x₀)/dx).
       const px = (2 * vpHalf) / Math.min(vpW, vpH);
       const { cos, sin } = axesTrig(axesAngle);
       for (let rr = 0; rr < vpH; rr++) {
@@ -197,6 +204,8 @@ export function SliceCanvas({
     } else if (oblique) {
       // Display pixel (X, Y) → oblique (h, v) → nearest native grid point.
       const half = windowA;
+      // px = 2·half / N Å per pixel;  Y = half − (rr + ½)·px,  X = −half + (cc + ½)·px;
+      // v = Y / sin θ,  h = X − v·cos θ;  sample ix = round((h − x₀)/dx),  iy = round((v − y₀)/dy).
       const px = (2 * half) / obliqueN;
       const { cos, sin } = axesTrig(axesAngle);
       for (let rr = 0; rr < obliqueN; rr++) {
@@ -286,6 +295,8 @@ export function SliceCanvas({
     }
   } else if (bands && cutDistance != null) {
     const [bMin, bMax] = bands;
+    // d = the header's r_perp where the view is `angled` and gives one, else cutDistance·qScaleCut
+    // (qScaleCut = 2π/L per r.l.u. along the cut axis on a reciprocal slice, else 1).
     const cutPhys = angled && slice.header.r_perp != null
       ? slice.header.r_perp
       : cutDistance * qScaleCut;

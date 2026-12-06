@@ -221,6 +221,7 @@ export function holeReach(hole: readonly number[], nx: number): number {
     sx += x;
     sy += y;
   }
+  // Centre c = the mean voxel position; reach = max(x₁ − c_x, c_x − x₀, y₁ − c_y, c_y − y₀).
   const [cx, cy] = [sx / hole.length, sy / hole.length];
   return Math.max(x1 - cx, cx - x0, y1 - cy, cy - y0);
 }
@@ -288,6 +289,7 @@ function holeBias(
   for (let y = Math.max(0, y0 - 1); y <= Math.min(ny - 1, y1 + 1); y++) {
     for (let x = Math.max(0, x0 - 1); x <= Math.min(nx - 1, x1 + 1); x++) if (!inHole.has(y * nx + x)) outside.push(y * nx + x);
   }
+  // Chessboard (Chebyshev) distance between voxels i and j: max(|Δx|, |Δy|).
   const cheb = (i: number, j: number) => Math.max(Math.abs((i % nx) - (j % nx)), Math.abs(Math.floor(i / nx) - Math.floor(j / nx)));
   const rimS: number[] = [];
   const rimV: number[] = [];
@@ -307,6 +309,8 @@ function holeBias(
   }
   if (rimV.length < 8 || new Set(rimS).size < 2) return null;
   // The rim's trend: I = a + b·s by least squares.
+  // b = Σ (s − s̄)(I − Ī) / Σ (s − s̄)², a = Ī − b·s̄, with s = 1…RIM the rim voxel's chessboard
+  // distance from the hole and I its measured intensity.
   const n = rimS.length;
   const ms = rimS.reduce((t, v) => t + v, 0) / n;
   const mv = rimV.reduce((t, v) => t + v, 0) / n;
@@ -314,9 +318,13 @@ function holeBias(
   for (let k = 0; k < n; k++) [sxy, sxx] = [sxy + (rimS[k] - ms) * (rimV[k] - mv), sxx + (rimS[k] - ms) ** 2];
   const b = sxx > 0 ? sxy / sxx : 0;
   const a = mv - b * ms;
+  // level = the rim's median intensity; σ = 1.4826 · median |I − (a + b·s)|, the rim's robust
+  // scatter about its trend.
   const level = median(rimV);
   const sigma = 1.4826 * median(rimV.map((v, k) => Math.abs(v - (a + b * rimS[k]))));
   if (!(sigma > 0)) return null;
+  // fill = the mean filled value over the hole's voxels; s̄ = the mean over them of s = 1 − depth,
+  // depth the chessboard distance to the nearest voxel outside the hole (s ≤ 0 inside).
   let sum = 0;
   let sMean = 0;
   for (const i of hole) {
@@ -329,6 +337,8 @@ function holeBias(
   sMean /= hole.length;
   // Flat: the diffuse at the hole's edge, carried in. Node-peaked: the rim's
   // rise continued linearly to the hole's voxels.
+  // flat = a + b·1, the trend at s = 1 (the first ring outside the hole); peaked = a + b·s̄.
+  // bias = fill − max(flat, peaked) above the range, fill − min(flat, peaked) below it, else 0.
   const flat = a + b;
   const peaked = a + b * sMean;
   const [lo, hi] = flat <= peaked ? [flat, peaked] : [peaked, flat];
@@ -352,6 +362,9 @@ function azimuthalVariation(grid: GridSlice, radius: RadiusFn, keep: (i: number)
       const i = iy * nx + ix;
       const v = grid.data[i];
       if (!Number.isFinite(v) || !keep(i)) continue;
+      // shell = ⌊radius / rMax · SHELLS⌋; sector = ⌊(φ + π) / 2π · SECTORS⌋, φ = atan2(y, x) of
+      // the cut's own axis values (r.l.u.): the true azimuth only on an orthogonal plane whose
+      // two axes have the same scale.
       const shell = Math.min(SHELLS - 1, Math.floor((radius(x_axis[ix], y_axis[iy]) / rMax) * SHELLS));
       const angle = Math.atan2(y_axis[iy], x_axis[ix]) + Math.PI;
       const sector = Math.min(SECTORS - 1, Math.floor((angle / (2 * Math.PI)) * SECTORS));
@@ -367,6 +380,8 @@ function azimuthalVariation(grid: GridSlice, radius: RadiusFn, keep: (i: number)
       if (n >= 4) means.push(sums[s * SECTORS + k] / n);
     }
     if (means.length < SECTORS / 2) continue; // a shell the cut barely covers
+    // Coefficient of variation of the shell's sector means m_k (sectors of 4 voxels or more):
+    // CV = √(Σ (m_k − m̄)² / N) / |m̄|, divided by N.
     const m = means.reduce((a, b) => a + b, 0) / means.length;
     if (!(Math.abs(m) > 0)) continue;
     const sd = Math.sqrt(means.reduce((a, b) => a + (b - m) ** 2, 0) / means.length);
@@ -385,6 +400,7 @@ export const textureMetrics = (
   const { holes, mask } = findHoles(punched, filled);
   const coarse = roomForRims(punched, holes.map((h) => holeReach(h, punched.header.nx)));
   const judged = coarse ? [] : holes.map((h) => holeBias(h, mask, punched, filled)).filter((b) => b !== null);
+  // Per hole: bias / σ (its rim's) and bias / |level|; reported as medians over the judged holes.
   const inSigma = judged.map((h) => h.bias / h.sigma);
   const inLevel = judged.filter((h) => Math.abs(h.level) > 0).map((h) => h.bias / Math.abs(h.level));
   const bias = inSigma.length ? median(inSigma) : null;

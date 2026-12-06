@@ -137,6 +137,8 @@ def _ellipsoid_inside(
     else:
         a = shape_matrix
         assert a is not None  # narrowed by the xor check above
+        # δᵀAδ written out for a symmetric A: Σᵢ Aᵢᵢ·δᵢ² + 2·Σᵢ<ⱼ Aᵢⱼ·δᵢ·δⱼ,
+        # δ = (dh, dk, dl) in r.l.u.
         quad = (
             a[0, 0] * dh * dh + a[1, 1] * dk * dk + a[2, 2] * dl * dl
             + 2.0 * a[0, 1] * dh * dk
@@ -160,6 +162,8 @@ def _core_variance_fraction(frac: float) -> float:
         return 1.0
     from scipy.special import gammainc
 
+    # κ = P(5/2, c/2) / P(3/2, c/2) with c/2 = ln(1/frac); P(n/2, c/2) = P(χ²ₙ ≤ c) is the
+    # regularised lower incomplete gamma function (scipy's gammainc)
     x = -float(np.log(frac))  # c / 2
     return float(gammainc(2.5, x) / gammainc(1.5, x))
 
@@ -180,10 +184,14 @@ def _clip_ellipsoid(
     """
     w, v = np.linalg.eigh(ref)
     w = np.clip(w, np.finfo(np.float64).tiny, None)
+    # ref = V·diag(w)·Vᵀ gives ref^½ = V·diag(√w)·Vᵀ and ref^−½ = V·diag(1/√w)·Vᵀ
     half = (v * np.sqrt(w)) @ v.T
     ihalf = (v / np.sqrt(w)) @ v.T
+    # m in the frame where ref is the unit sphere: ref^−½·m·ref^−½ = U·diag(λ)·Uᵀ, λ = its squared
+    # principal radii there (clipped at 1 from above or below)
     lam, u = np.linalg.eigh(ihalf @ m @ ihalf)
     lam = np.minimum(lam, 1.0) if upper else np.maximum(lam, 1.0)
+    # back to the original frame: ref^½·U·diag(λ)·Uᵀ·ref^½, then symmetrised
     out = half @ ((u * lam) @ u.T) @ half
     return np.asarray(0.5 * (out + out.T), dtype=np.float64)
 
@@ -207,7 +215,9 @@ def _profile_reach(
     p0, p1 = float(profile[j - 1]), float(profile[j])
     d0, d1 = float(distances[j - 1]), float(distances[j])
     if p1 <= 0:  # fell to zero: interpolate linearly
+        # linear between the two points when p₁ = 0: d = d₀ + (d₁ − d₀)·(p₀ − level) / p₀
         return d0 + (d1 - d0) * (p0 - level) / max(p0, 1e-300)
+    # log-linear: t = (ln p₀ − ln level) / (ln p₀ − ln p₁), clipped to [0, 1]; d = d₀ + t·(d₁ − d₀)
     t = (np.log(p0) - np.log(level)) / max(np.log(p0) - np.log(p1), 1e-12)
     return d0 + (d1 - d0) * float(np.clip(t, 0.0, 1.0))
 
@@ -229,6 +239,8 @@ def _monotone_profile(
     p[:last + 1] = np.interp(distances[:last + 1], distances[valid], p[valid])
     if last < p.size - 1:
         tail = [i for i in idx if p[i] > 0][-5:]
+        # exponential tail p(d) = p_last·exp(slope·(d − d_last)); slope = the straight-line fit
+        # of ln p against d over the last (up to 5) positive samples, used only when negative
         slope = (float(np.polyfit(distances[tail], np.log(p[tail]), 1)[0])
                  if len(tail) >= 2 and p[last] > 0 else 0.0)
         p[last + 1:] = (p[last] * np.exp(slope * (distances[last + 1:] - distances[last]))
@@ -246,10 +258,13 @@ def _gaussian_core_width(distances: NDArray[np.float64], p: NDArray[np.float64])
     """
     core = (distances > 0) & (p >= 0.1)
     if int(core.sum()) >= 2:
+        # least squares through the origin of y = ln p on x = d²: slope = Σxy / Σx² = −1/(2σ²),
+        # so σ = √(−1 / (2·slope))
         x, y = distances[core] ** 2, np.log(p[core])
         slope = float((x @ y) / (x @ x))
         if slope < 0:
             return float(np.sqrt(-0.5 / slope))
+    # fallback: σ = HWHM / √(2 ln 2), HWHM = where p first falls to 0.5 (at least one grid step)
     return max(_profile_reach(distances, p, 0.5), float(distances[1])) / np.sqrt(2 * np.log(2))
 
 
@@ -271,6 +286,7 @@ def _bragg_template(
     out = np.empty_like(raw)
     for k in range(3):
         sig = _gaussian_core_width(distances, raw[k])
+        # Gaussian core: exp(−½·(d/σ)²), d = distance from the peak centre along this axis
         core = np.exp(-0.5 * (distances / sig) ** 2)
         t = np.clip(np.maximum(core, raw[k]), 0.0, 1.0)
         t[0] = 1.0
@@ -801,6 +817,8 @@ class BraggRemover:
             raise ValueError("Q-space radii must be positive")
         ub = vol.ub_matrix
         unit = ub / np.linalg.norm(ub, axis=0)  # columns = unit recip-axis dirs
+        # P·δhkl = (â*·δQ, b̂*·δQ, ĉ*·δQ): the projections of δQ = UB·δhkl (Å⁻¹) on the unit
+        # reciprocal axes
         p = unit.T @ ub
         d = np.diag([1.0 / ra**2, 1.0 / rb**2, 1.0 / rc**2])
         return p.T @ d @ p
@@ -1041,11 +1059,15 @@ class BraggRemover:
         # Half the voxel along each principal axis (columns = one grid step
         # along H, K, L in Q) — the same pad the profile's resolution flag uses.
         voxel_q = ub * np.abs(np.asarray(self._steps(vol)))
+        # padᵢ = ½·√Σⱼ (ûᵢ·vⱼ)², vⱼ = column j of voxel_q (Å⁻¹), ûᵢ = principal axis i of Σ_Q
         pad = 0.5 * np.sqrt(((u.T @ voxel_q) ** 2).sum(axis=1))
+        # rᵢ = n_σ·√λᵢ + padᵢ (Å⁻¹), λᵢ = the eigenvalues of Σ_Q = UB·C·UBᵀ (Å⁻²)
         r = n_sigma * np.sqrt(np.clip(lam, 0.0, None)) + pad
         r = np.maximum(r, np.finfo(np.float64).eps)
+        # radius matrix in Q: M_Q = U·diag(r²)·Uᵀ, the ellipsoid δQᵀ·M_Q⁻¹·δQ ≤ 1
         m_q = (u * r**2) @ u.T
         if constrain:
+            # the ceiling and floor radius matrices taken from HKL to Q: UB·M_hkl·UBᵀ
             m_q = _clip_ellipsoid(m_q, ub @ ceiling_hkl @ ub.T, upper=True)
             m_q = _clip_ellipsoid(m_q, ub @ floor_hkl @ ub.T, upper=False)
         a = ub.T @ np.linalg.inv(m_q) @ ub
@@ -1055,6 +1077,7 @@ class BraggRemover:
         """Radius matrix the covariance fit may not exceed (HKL)."""
         if self.integer_fit_max_radius_hkl is not None:
             return np.diag([float(r) ** 2 for r in self.integer_fit_max_radius_hkl])
+        # radius matrix (squared radii) × max_radius_scale²: every radius × max_radius_scale
         return floor_hkl * float(self.max_radius_scale) ** 2
 
     def _window_around(
@@ -1071,6 +1094,7 @@ class BraggRemover:
         the short reciprocal axis.
         """
         steps = np.abs(np.asarray(self._steps(vol)))
+        # half-extent of the ellipsoid along HKL axis i: √(Mᵢᵢ), M = A⁻¹ the radius matrix (r.l.u.²)
         half = np.sqrt(np.clip(np.diag(radius_hkl), 0.0, None))
         out = []
         for i, n, h, s in zip(idx, vol.shape, half, steps):
@@ -1132,6 +1156,9 @@ class BraggRemover:
             return None
         coords = np.meshgrid(vol.h_axis[sh], vol.k_axis[sk], vol.l_axis[sl],
                              indexing="ij")
+        # centroid = Σw·x / Σw and Cᵢⱼ = Σw·dᵢ·dⱼ / Σw over the core, w = the excess over the
+        # background, x = (h, k, l), d = x − origin (r.l.u.); C is then divided by κ, the core cut's
+        # share of a Gaussian's variance
         mean = np.array([float((weights * c).sum() / wsum) for c in coords])
         origin = mean if about is None else np.asarray(about, dtype=float)
         d = [c - o for c, o in zip(coords, origin)]
@@ -1176,6 +1203,8 @@ class BraggRemover:
         margin_q = max(0.0, float(margin_q))
         if margin_q <= 0:
             return 0.0, 0.0, 0.0
+        # |a*|, |b*|, |c*| (Å⁻¹ per r.l.u.) = the column norms of UB;
+        # margin (r.l.u.) = margin_q / |axis*|
         q_per_hkl = np.linalg.norm(vol.ub_matrix, axis=0)
         return tuple(
             float(margin_q / q) if q > 0 and np.isfinite(q) else 0.0
@@ -1194,6 +1223,8 @@ class BraggRemover:
             return shape_matrix
         ub = vol.ub_matrix
         ub_inv = np.linalg.inv(ub)
+        # A_Q = UB⁻ᵀ·A·UB⁻¹ = V·diag(λ)·Vᵀ (δQᵀ·A_Q·δQ ≤ 1); each principal radius 1/√λᵢ (Å⁻¹) grows
+        # by margin_q, and A' = UBᵀ·V·diag(1/r²)·Vᵀ·UB takes it back to HKL
         lam, vecs = np.linalg.eigh(ub_inv.T @ shape_matrix @ ub_inv)  # A in Q
         radii = 1.0 / np.sqrt(np.clip(lam, 1e-300, None)) + margin_q
         a = ub.T @ ((vecs / radii**2) @ vecs.T) @ ub
@@ -1235,6 +1266,7 @@ class BraggRemover:
             return tuple(max(1, int(round(float(x)))) for x in w)  # type: ignore[return-value]
         rho = max(0.0, float(self.detect_window_q))
         ub = vol.ub_matrix
+        # HKL half-extent of the Q-sphere |δQ| ≤ ρ along axis i: ρ·√((g⁻¹)ᵢᵢ), g = UBᵀ·UB (r.l.u.)
         ext = rho * np.sqrt(np.clip(np.diag(np.linalg.inv(ub.T @ ub)), 0.0, None))
         cap = np.maximum(1, np.floor(0.3 / steps + 1e-9)).astype(int)
         w = np.maximum(1, np.round(ext / steps).astype(int))
@@ -1350,6 +1382,7 @@ class BraggRemover:
 
         min_per_bin = 20
         ub = vol.ub_matrix
+        # Q length of one voxel step along H, K, L: |a*|·ΔH, |b*|·ΔK, |c*|·ΔL (Å⁻¹)
         qvox = np.linalg.norm(ub, axis=0) * np.abs(np.asarray(self._steps(vol)))
         rmax = max(float(self.profile_max_radius_q), float(qvox.max()))
         half = tuple(int(h) for h in np.ceil(rmax / qvox))
@@ -1388,12 +1421,15 @@ class BraggRemover:
                 continue
             grids = np.meshgrid(*(a[s_] - v for a, s_, v in zip(axes, sl, c)),
                                 indexing="ij")
+            # δQ = UB·δhkl for every voxel of the window (Å⁻¹), r = |δQ|
             dq = np.tensordot(ub, np.array(grids), axes=1).reshape(3, -1).T
             r = np.linalg.norm(dq, axis=1)
             own = ok.ravel().copy()
             for j in tree.query_ball_point(q0, 2 * rmax):
                 d = centres_q[j] - q0
                 if float(d @ d) > 1e-12:
+                    # keep the voxels no nearer to neighbour j than to this peak:
+                    # |δQ − d| ≥ |δQ|, d = Q_j − Q₀
                     own &= np.linalg.norm(dq - d, axis=1) >= r
             far = own & (r > 0.8 * rmax)
             if int(far.sum()) < 30:
@@ -1403,10 +1439,14 @@ class BraggRemover:
             amp = float(p.intensity) - bg
             if not amp > 0:
                 continue
+            # loc = the components of δQ along (ρ̂, θ̂, φ̂); e = (I − bg) / (I_peak − bg),
+            # the excess as a fraction of the centre's
             loc = dq @ np.column_stack(frame)
             e = (vals - bg) / amp
             keys, values = [], []
             for k in range(3):
+                # perp = distance from axis k (Å⁻¹): the profile along k is read
+                # in the cylinder perp < rc
                 perp = np.sqrt(np.sum(np.delete(loc, k, axis=1) ** 2, axis=1))
                 sel = own & (perp < rc) & (np.abs(loc[:, k]) < rmax)
                 b = np.searchsorted(edges, np.abs(loc[sel, k]), side="right") - 1
@@ -1466,6 +1506,8 @@ class BraggRemover:
             bg = stats[0] if stats is not None else float("nan")
         amp = float(rec.intensity) - float(bg)
         noise = self._window_noise(vol, idx)
+        # the profile value at which the predicted tail amp·profile(d) meets the noise:
+        # level = n_σ·noise / amp
         level = (float(self.profile_n_sigma) * noise / amp
                  if amp > 0 and np.isfinite(noise) and noise > 0 else np.inf)
         q_abs = float(np.linalg.norm(vol.ub_matrix @ np.asarray(rec.center_hkl)))
@@ -1475,6 +1517,7 @@ class BraggRemover:
                            max(float(self.profile_max_radius_q), float(floor.max())))
         radii = radii + max(0.0, float(self.margin))
         r_mat = np.column_stack(frame)
+        # A_Q = R·diag(1/r²)·Rᵀ, R = [ρ̂ θ̂ φ̂], radii r in Å⁻¹; A = UBᵀ·A_Q·UB in HKL
         a_q = (r_mat / radii**2) @ r_mat.T
         ub = vol.ub_matrix
         shape = np.asarray(ub.T @ a_q @ ub, dtype=np.float64)
@@ -1507,9 +1550,13 @@ class BraggRemover:
         noise = self._window_noise(vol, idx)
         level = (float(self.profile_n_sigma) * noise
                  if np.isfinite(noise) and noise > 0 else np.nan)
+        # Gaussian σ = FWHM / (2·√(2 ln 2)); amp·exp(−r²/2σ²) = level at r = σ·√(2·ln(amp/level)),
+        # per H, K, L axis in r.l.u.
         sigma = width / (2.0 * np.sqrt(2.0 * np.log(2.0)))
         reach = (sigma * np.sqrt(2.0 * np.log(amp / level))
                  if np.isfinite(level) and amp > level else 0.5 * width)
+        # |a*|, |b*|, |c*| in Å⁻¹ per r.l.u.: the cap and the margin (Å⁻¹) divided by them
+        # are in r.l.u.
         q_per_rlu = np.linalg.norm(np.asarray(vol.ub_matrix, dtype=np.float64), axis=0)
         cap = float(self.profile_max_radius_q) / q_per_rlu
         radii = np.minimum(np.maximum(reach, 0.5 * width), np.maximum(cap, 0.5 * width))
@@ -1708,10 +1755,13 @@ class BraggRemover:
                 out.append(p)
                 continue
             node = np.asarray(p.source_node_hkl, dtype=np.float64)
+            # ω × q at the node, q = UB·hkl (Å⁻¹): the shift the fitted rotation ω predicts there
             shift = turn.shift(ub @ node)
             if float(np.linalg.norm(shift)) < floor:
                 out.append(p)
                 continue
+            # the shift in HKL: UB⁻¹·(ω × q); the punch is swept ±ROUND1_STRETCH × it
+            # about the centre
             move = ub_inv @ shift
             seg = ROUND1_STRETCH * move
             stretch = (float(seg[0]), float(seg[1]), float(seg[2]))
@@ -1809,6 +1859,8 @@ class BraggRemover:
         nodes = set(left)
         best: dict[tuple[int, int, int], int] = {}
         for i, p in enumerate(search):
+            # nearest node of the parent lattice: n·round(hkl / n) per axis,
+            # n = the supercell factors
             r = np.round(np.asarray(p.center_hkl, dtype=np.float64) / cell) * cell
             node = (int(r[0]), int(r[1]), int(r[2]))
             if node not in nodes:
@@ -1907,6 +1959,11 @@ class BraggRemover:
             if not interpolate:
                 out[axis] = (hi - lo + 1) * step
                 continue
+            # half-maximum crossings by linear interpolation between voxels (in voxel indices):
+            # left = (lo − 1) + (half − I[lo−1]) / (I[lo] − I[lo−1]),
+            # right = hi + (I[hi] − half) / (I[hi] − I[hi+1]);
+            # half a voxel past lo or hi where a crossing cannot be interpolated;
+            # FWHM = (right − left)·step (r.l.u.)
             left = (lo - 1 + (half - line[lo - 1]) / (line[lo] - line[lo - 1])
                     if lo > 0 and ok[lo - 1] and line[lo] > line[lo - 1] else lo - 0.5)
             right = (hi + (line[hi] - half) / (line[hi] - line[hi + 1])
@@ -2068,6 +2125,7 @@ class BraggRemover:
                 # A window whose maximum is its median holds no excess at all.
                 if not prom > 0:
                     continue
+                # robust σ of the window: 1.4826·MAD, MAD = median |I − median| (= σ for a Gaussian)
                 noise = float(np.nanmedian(np.abs(wv - local_bg))) * 1.4826
                 shell = self._background_shell(vol, (ph, pk, pl))
                 shell_bg = None
@@ -2150,6 +2208,8 @@ class BraggRemover:
         if a is None:
             return None
         steps = np.abs(np.asarray(self._steps(vol)))
+        # A/4 is the ellipsoid with every radius doubled: δᵀ(A/4)δ ≤ 1 ⇔ δᵀAδ ≤ 4,
+        # the shell's outer edge
         ext = self._ellipsoid_bounding_radii(a / 4.0)
         half = tuple(int(np.floor(e / s + 1e-9)) for e, s in zip(ext, steps))
         sl = self._box(vol, idx, half)  # type: ignore[arg-type]
@@ -2160,6 +2220,7 @@ class BraggRemover:
                 + 2.0 * a[0, 1] * hh * kk + 2.0 * a[0, 2] * hh * ll
                 + 2.0 * a[1, 2] * kk * ll)
         win = vol.data[sl]
+        # the shell: 1 < δᵀAδ ≤ 4, between 1× and 2× the resolution ellipsoid
         shell = (quad > 1.0) & (quad <= 4.0) & vol.mask[sl] & np.isfinite(win)
         return np.asarray(win[shell], dtype=np.float64)
 
@@ -2217,6 +2278,7 @@ class BraggRemover:
         if a is None:
             return False
         steps = np.abs(np.asarray(self._steps(vol)))
+        # A/16: every radius × 4 (δᵀAδ ≤ 16), the far shell's outer edge
         ext = self._ellipsoid_bounding_radii(a / 16.0)
         half = tuple(int(np.floor(e / s + 1e-9)) for e, s in zip(ext, steps))
         sl = self._box(vol, idx, half)  # type: ignore[arg-type]
@@ -2232,6 +2294,7 @@ class BraggRemover:
         usable = np.isfinite(sig) & (sig > 0)
         sig = np.where(usable, sig, noise if np.isfinite(noise) else 0.0)
         aperture = max(float(self.significance_aperture), 1e-6)
+        # core: δᵀAδ ≤ aperture² (the ellipsoid scaled by the aperture); a shell: lo² < δᵀAδ ≤ hi²
         core = ok & (quad <= aperture * aperture)
         loc = (idx[0] - sl[0].start, idx[1] - sl[1].start, idx[2] - sl[2].start)
         core[loc] = ok[loc]
@@ -2249,12 +2312,17 @@ class BraggRemover:
         n_core = int(core.sum())
         if near is None or far is None or n_core == 0:
             return False
+        # c = the core's mean, with standard error √(Σσ²) / n
         c = float(win[core].mean())
         c_err = float(np.sqrt(np.sum(sig[core] ** 2))) / n_core
         excess = c - far[0]
         if not excess > 0:
             return False
+        # frac = (near − far) / (c − far): the share of the core's excess that the 1×–2×
+        # shell still holds
         frac = (near[0] - far[0]) / excess
+        # its standard error, by propagation of the three errors:
+        # σ_frac² = [σ_near² + ((1 − frac)·σ_far)² + (frac·σ_c)²] / (c − far)²
         err = float(np.sqrt(near[1] ** 2 + (far[1] * (1.0 - frac)) ** 2
                             + (frac * c_err) ** 2)) / excess
         return bool(frac - float(self.integer_max_shell_fraction) > 2.0 * err)  # type: ignore[arg-type]
@@ -2268,6 +2336,7 @@ class BraggRemover:
         from scipy.special import ndtr, ndtri
 
         z0 = float(self.min_significance)  # type: ignore[arg-type]
+        # z = −Φ⁻¹(Φ(−z₀) / n): Φ = the standard normal CDF, z₀ = min_significance, n = n_voxels
         return float(-ndtri(ndtr(-z0) / max(int(n_voxels), 1)))
 
     def _integer_record(
@@ -2354,6 +2423,7 @@ class BraggRemover:
         """Robust per-|Q|-shell high-tail threshold arrays ``(bin_idx, thr)``."""
         bin_idx, med, scale, _ = BraggRemover._q_shell_stats(
             vol, q_step, min_shell_size)
+        # per-shell threshold: median + n_mad·scale (scale = 1.4826·MAD), never below min_intensity
         thr = np.where(np.isfinite(med), med + n_mad * scale, np.inf)
         return bin_idx, np.maximum(thr, min_intensity)
 
@@ -2365,6 +2435,8 @@ class BraggRemover:
         if not ok.any():
             return float("nan")
         s, w = scale[ok], count[ok].astype(np.float64)
+        # weighted median: the smallest scatter at which the cumulative voxel count
+        # reaches half the total
         order = np.argsort(s, kind="stable")
         cum = np.cumsum(w[order])
         return float(s[order][int(np.searchsorted(cum, 0.5 * cum[-1]))])
@@ -2591,6 +2663,7 @@ class BraggRemover:
     def _scale_factor(self, peak: float, ref: float) -> float:
         if not self.intensity_scale or not np.isfinite(peak) or ref <= 0:
             return 1.0
+        # radius multiplier: (I / I_ref)^⅓ clipped to [1, max_radius_scale]
         return float(np.clip((peak / ref) ** (1.0 / 3.0), 1.0, self.max_radius_scale))
 
     def build_mask(self, vol: HKLVolume) -> NDArray[np.bool_]:
@@ -2660,6 +2733,8 @@ class BraggRemover:
         #     covariance fit (either frame): tilted ellipsoid with the
         #     φ-tail and margin folded into the matrix.
         if peak_rec.shape_hkl is not None:
+            # the covariance fit's A / s²: every radius × s (the intensity scaling), and its
+            # φ-tail (r.l.u.) × s too; a profile footprint is punched as recorded
             a = peak_rec.shape_hkl if peak_rec.profile_shape else self._inflate_for_frame(
                 vol,
                 self._fold_phi_tail(
@@ -2737,6 +2812,7 @@ class BraggRemover:
         if base is None:
             return None
         floor = np.linalg.inv(base)
+        # radius matrix × max_radius_scale²: every radius × max_radius_scale
         ceiling = floor * float(self.max_radius_scale) ** 2
         window = self._window_around(vol, center, ceiling)
         sh, sk, sl = window
@@ -2915,6 +2991,11 @@ class BraggRemover:
             punch = _ellipsoid_inside(dH, dK, dL, radii=(rh, rk, rl))
         if shape_matrix is None and phi_tail > 0 and radial_tangent is not None:
             krad, lrad, ktan, ltan = radial_tangent
+            # legacy φ-tail (axis-aligned punch only): a second ellipsoid in the K-L
+            # radial/tangent frame,
+            # (δH/rh)² + (d_rad/R)² + (d_tan/T)² ≤ 1 with d_rad = δK·krad + δL·lrad,
+            # d_tan = δK·ktan + δL·ltan (r.l.u.), R = √((krad·rk)² + (lrad·rl)²),
+            # T = √((ktan·rk)² + (ltan·rl)²) + phi_tail
             d_rad = dK * krad + dL * lrad
             d_tan = dK * ktan + dL * ltan
             radial_half = max(float(np.hypot(krad * rk, lrad * rl)), 1e-12)
@@ -2929,6 +3010,8 @@ class BraggRemover:
             node, half_width = h_guard
             for form in self._h_forms(vol):
                 offset: NDArray[np.float64] | float = 0.0
+                # offset = f·(hkl − node), f = the H form (an integer row: H, or its image
+                # under the symmetry); the punch keeps to |offset| ≤ half_width (r.l.u.)
                 for c, grid, n0 in zip(form, (HH, KK, LL), node):
                     if c:
                         d = grid - n0
@@ -2955,6 +3038,8 @@ class BraggRemover:
         """
         metric = vol.ub_matrix.T @ vol.ub_matrix
         x = np.asarray(hkl, dtype=float)
+        # ∂|Q|²/∂(h, k, l) = 2·g·hkl, g = UBᵀ·UB; its (K, L) part, normalised, is the in-plane
+        # normal of the constant-|Q| contour, and (−lrad, krad) its tangent
         grad = 2.0 * (metric @ x)
         krad, lrad = float(grad[1]), float(grad[2])
         radial_norm = float(np.hypot(krad, lrad))

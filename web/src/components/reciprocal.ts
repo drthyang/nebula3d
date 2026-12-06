@@ -36,6 +36,7 @@ function inv3(m: Matrix): Matrix | null {
     const s = [0, 1, 2].filter((k) => k !== j);
     return m[r[0]][s[0]] * m[r[1]][s[1]] - m[r[0]][s[1]] * m[r[1]][s[0]];
   };
+  // (m⁻¹)ᵢⱼ = (−1)^(i+j) · c(j, i) / det m, c(j, i) the minor without row j and column i (adjugate)
   return [0, 1, 2].map((i) => [0, 1, 2].map((j) => (((i + j) % 2 ? -1 : 1) * c(j, i)) / d));
 }
 
@@ -45,12 +46,14 @@ export function reciprocalMetric(lat: Partial<Lattice> | null | undefined): Matr
   const { a, b, c } = lat;
   const cos = (x: number | null | undefined) => (x == null || x === 90 ? 0 : Math.cos(x * DEG));
   const ca = cos(lat.alpha), cb = cos(lat.beta), cg = cos(lat.gamma);
+  // Direct metric gᵢⱼ = aᵢ·aⱼ (Å²): g₁₁ = a², g₁₂ = a·b·cos γ, g₁₃ = a·c·cos β, g₂₃ = b·c·cos α.
   const g: Matrix = [
     [a * a, a * b * cg, a * c * cb],
     [a * b * cg, b * b, b * c * ca],
     [a * c * cb, b * c * ca, c * c],
   ];
   const gi = inv3(g);
+  // G* = 4π²·g⁻¹ (Å⁻²): the reciprocal metric with the 2π included.
   return gi && gi.map((row) => row.map((v) => 4 * Math.PI * Math.PI * v));
 }
 
@@ -64,6 +67,7 @@ export function metricFromUb(ub: number[][] | null | undefined): Matrix | null {
 /** |Q| (Å⁻¹) of (h, k, l). */
 export function qNorm(G: Matrix, hkl: [number, number, number]): number {
   let s = 0;
+  // |Q|² = Σᵢⱼ hᵢ·G*ᵢⱼ·hⱼ (Å⁻²), (h₁, h₂, h₃) = (h, k, l) in r.l.u.; clamped at 0 before the root
   for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) s += hkl[i] * G[i][j] * hkl[j];
   return Math.sqrt(Math.max(0, s));
 }
@@ -90,6 +94,8 @@ export interface QSection {
  */
 export function qSection(G: Matrix, ix: number, iy: number, cut: number, sx: number, sy: number): QSection | null {
   const ic = 3 - ix - iy;
+  // G₂ = [[gxx, gxy], [gxy, gyy]] is G* on the plane's two axes, det = |G₂|, and g = (gx, gy) its
+  // coupling to the cut axis: |Q|² = pᵀ·G₂·p + 2·cut·gᵀ·p + cut²·G*cc for p = (x, y) in r.l.u.
   const [gxx, gxy, gyy] = [G[ix][ix], G[ix][iy], G[iy][iy]];
   const det = gxx * gyy - gxy * gxy;
   if (!(det > 0) || !(sx > 0) || !(sy > 0)) return null;
@@ -98,6 +104,7 @@ export function qSection(G: Matrix, ix: number, iy: number, cut: number, sx: num
   const px = (-cut * (gyy * gx - gxy * gy)) / det;
   const py = (-cut * (gxx * gy - gxy * gx)) / det;
   const d2 = cut * cut * (G[ic][ic] - (gyy * gx * gx - 2 * gxy * gx * gy + gxx * gy * gy) / det);
+  // G₂ in display units (X = x·sx, Y = y·sy): A = gxx/sx², B = gxy/(sx·sy), C = gyy/sy²
   return {
     center: [px * sx, py * sy],
     perp: Math.sqrt(Math.max(0, d2)),
@@ -115,9 +122,11 @@ export interface Ellipse {
 
 /** |Q| = R on the section, or null where the plane does not reach R. */
 export function qContour(sec: QSection, R: number): Ellipse | null {
+  // In-plane radius²: r² = R² − d² (d = sec.perp), so the contour is A·X′² + 2B·X′Y′ + C·Y′² = r².
   const r2 = R * R - sec.perp * sec.perp;
   if (!(r2 > 0)) return null;
   const [A, B, C] = sec.form;
+  // Eigenvalues of [[A, B], [B, C]]: λ₁,₂ = ½·(A + C ∓ √((A − C)² + 4B²)); semi-axes √(r²/λ₁,₂).
   const tr = A + C;
   const root = Math.hypot(A - C, 2 * B);
   const l1 = (tr - root) / 2; // smaller eigenvalue → the longer axis

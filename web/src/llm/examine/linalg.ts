@@ -9,6 +9,7 @@ export const mm = (a: M3, b: M3): M3 => [0, 1, 2].map((i) => [0, 1, 2].map((j) =
 /** The inverse, or null for a singular matrix. */
 export function inv3(m: M3): M3 | null {
   const [a, b, c] = m;
+  // With m's rows a, b, c: r0 = b × c, r1 = c × a, r2 = a × b, and det m = a · (b × c).
   const r0 = [b[1] * c[2] - b[2] * c[1], b[2] * c[0] - b[0] * c[2], b[0] * c[1] - b[1] * c[0]];
   const det = a[0] * r0[0] + a[1] * r0[1] + a[2] * r0[2];
   if (!Number.isFinite(det) || Math.abs(det) < 1e-12) return null;

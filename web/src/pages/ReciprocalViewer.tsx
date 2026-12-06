@@ -165,6 +165,7 @@ export function ReciprocalViewer() {
   const latX = lat[xAxis];
   const latY = lat[yAxis];
   const latCut = lat[fixedAxis];
+  // r.l.u. → display Å⁻¹: X = x·2π/latX, Y = y·2π/latY, the two axes drawn at a right angle
   const geom: SliceGeom = useMemo(
     () => ({ sx: (2 * Math.PI) / latX, sy: (2 * Math.PI) / latY, angle: 90 }),
     [latX, latY],

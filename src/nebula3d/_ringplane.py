@@ -241,6 +241,7 @@ def _process_ring_plane(
 
     I_ring2d = _take_plane(I_ring, cfg, 0)
     sl_data2d = _take_plane(sl.data, cfg, 0)
+    # Corrected plane: I − I_ring, with I_ring the fitted powder-ring intensity (float64 here).
     return (ip, (sl_data2d - I_ring2d).astype(out_dtype, copy=False),
             out_mask_2d, False, None)
 

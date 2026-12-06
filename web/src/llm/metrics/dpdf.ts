@@ -58,6 +58,8 @@ const collectFinite = (
     for (let ix = 0; ix < nx; ix++) {
       const v = data[iy * nx + ix];
       if (!Number.isFinite(v)) continue;
+      // Section axes meeting at θ = axes_angle → Cartesian Å: X = x + y·cos θ, Y = y·sin θ;
+      // r = √(X² + Y²) is the true in-plane distance from the origin (Å).
       const [x, y] = toDisplay(x_axis[ix] ?? 0, y_axis[iy] ?? 0, angle);
       if (Math.sqrt(x * x + y * y) < excludeR) continue;
       values.push(v);
@@ -117,6 +119,9 @@ export const dpdfMetrics = (
 ): DpdfMetrics | null => {
   if (!grid) return consistency ? consistencyOnly(consistency) : null;
   const { nx, ny, x_axis, y_axis } = grid.header;
+  // Half-width of the section along its own axes (Å, not mapped through θ):
+  // rMax = max(|x_first|, |x_last|, |y_first|, |y_last|); the origin's disk is
+  // r < ORIGIN_EXCLUDED · rMax.
   const rMax = Math.max(
     Math.abs(x_axis[0] ?? 0),
     Math.abs(x_axis[nx - 1] ?? 0),
@@ -141,6 +146,8 @@ export const dpdfMetrics = (
   if (values.length < 16) return base;
 
   // Robust σ from the MAD of the (origin-excluded) signed values.
+  // σ = 1.4826 · median |v − med|; both medians are the upper middle element s[⌊N/2⌋], not
+  // interpolated.
   const sorted = [...values].sort((a, b) => a - b);
   const med = sorted[Math.floor(sorted.length / 2)];
   const madArr = values.map((v) => Math.abs(v - med)).sort((a, b) => a - b);
@@ -153,8 +160,10 @@ export const dpdfMetrics = (
   // full-resolution slices (hundreds of thousands of voxels).
   let maxAbs = 0;
   for (let i = 0; i < abs.length; i++) if (abs[i] > maxAbs) maxAbs = abs[i];
+  // feature_snr = max |ΔPDF| / σ outside the origin's disk.
   base.feature_snr = roundSig(maxAbs / sigma);
 
+  // A strong feature: |ΔPDF| ≥ sigmaThreshold · σ (5σ by default).
   const floor = sigmaThreshold * sigma;
   const strong: StrongPoint[] = [];
   let positive = 0;
@@ -169,6 +178,8 @@ export const dpdfMetrics = (
 
   // |v|-weighted covariance of strong-feature positions → principal spread.
   if (strong.length >= 8) {
+    // Weights w = |ΔPDF|. Centroid (x̄, ȳ) = Σ w·(X, Y) / Σ w; covariance
+    // C_ab = Σ w·Δa·Δb / Σ w (Å²), with Δ taken from that centroid (not from the origin).
     let sw = 0;
     let mx = 0;
     let my = 0;
@@ -192,14 +203,17 @@ export const dpdfMetrics = (
     cxx /= sw;
     cyy /= sw;
     cxy /= sw;
+    // Eigenvalues of the 2 × 2 covariance: λ₁,₂ = tr/2 ± √(tr²/4 − det), λ₁ ≥ λ₂.
     const tr = cxx + cyy;
     const det = cxx * cyy - cxy * cxy;
     const disc = Math.sqrt(Math.max(0, (tr * tr) / 4 - det));
     const l1 = tr / 2 + disc;
     const l2 = tr / 2 - disc;
     if (l2 > 0) {
+      // anisotropy_ratio = √(λ₁ / λ₂): the RMS spread along the major axis over the minor one's.
       base.anisotropy_ratio = roundSig(Math.sqrt(l1 / l2));
       // Major-axis orientation from the covariance eigenvector.
+      // θ = ½ · atan2(2·C_xy, C_xx − C_yy), in degrees from +X (Cartesian), within (−90°, 90°].
       const angle = 0.5 * Math.atan2(2 * cxy, cxx - cyy) * (180 / Math.PI);
       base.anisotropy_angle_deg = roundSig(angle, 3);
     }
@@ -208,6 +222,8 @@ export const dpdfMetrics = (
   // Radial trend of mean |ΔPDF| in three shells between excludeR and rMax.
   const zones: number[][] = [[], [], []];
   const inner = excludeR;
+  // zone = ⌊(r − excludeR) / span⌋ with span = (rMax − excludeR) / 3, clamped to 0…2: r is the
+  // Cartesian radius, and r > rMax (the section's corners) counts in the outer shell.
   const span = (rMax - inner) / 3;
   for (let i = 0; i < values.length; i++) {
     const [x, y] = coords[i];

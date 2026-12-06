@@ -152,6 +152,7 @@ export function clipRegion(region: MarkRegion, grid: VolumeGrid): Clipped {
 
   // An ellipsoid meets the volume (a box) when the box's point nearest its
   // centre, in the ellipsoid's own scaled coordinates, is inside it.
+  // near = Σₐ ((pₐ − cₐ)/hₐ)², p the centre clamped to the volume's extent; it meets when near < 1.
   const near = [0, 1, 2].reduce((s, a) => {
     const p = Math.min(ext[a][1], Math.max(ext[a][0], c[a]));
     return s + ((p - c[a]) / h[a]) ** 2;
@@ -193,6 +194,8 @@ export function sectionOf(region: MarkRegion, plane: PlaneAxes, cut: number, sla
   // The slab's point nearest the centre along the cut axis.
   const d = Math.max(0, off - slab);
   if (d >= h[w]) return null;
+  // On the ellipsoid (u′/h_u)² + (v′/h_v)² + (w′/h_w)² = 1 (′: from its centre), the plane w′ = d
+  // is an ellipse whose semi-axes are h_u·s and h_v·s, s = √(1 − (d/h_w)²).
   const s = Math.sqrt(1 - (d / h[w]) ** 2);
   return { kind: "ellipse", cu: c[u], cv: c[v], au: h[u] * s, av: h[v] * s };
 }
@@ -214,6 +217,7 @@ export function sectionDisplay(s: Section, g: SliceGeom, n = ELLIPSE_SEGMENTS): 
   }
   const out: [number, number][] = [];
   for (let i = 0; i < n; i++) {
+    // outline point i: (u, v) = (cu + au·cos t, cv + av·sin t), t = 2π·i/n
     const t = (2 * Math.PI * i) / n;
     out.push(sliceToDisplay(s.cu + s.au * Math.cos(t), s.cv + s.av * Math.sin(t), g));
   }

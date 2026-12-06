@@ -78,6 +78,9 @@ export function reciprocalGeom(
 ): SliceGeom {
   const G = metricFromUb(ub) ?? reciprocalMetric(lattice);
   if (!G) return { sx: 1, sy: 1, angle: 90 };
+  // G = G*, G*ᵢⱼ = a*ᵢ·a*ⱼ (Å⁻², 2π included, as reciprocal.ts). With h, v the plane's axes:
+  // sx = √G*(h,h) and sy = √G*(v,v), the lengths of its two reciprocal axes (Å⁻¹ per r.l.u.);
+  // cos(angle) = G*(h,v) / (sx·sy), the angle between them (deg)
   const sx = Math.sqrt(G[plane.h][plane.h]);
   const sy = Math.sqrt(G[plane.v][plane.v]);
   const cos = Math.max(-1, Math.min(1, G[plane.h][plane.v] / (sx * sy)));
@@ -216,6 +219,7 @@ function edgeOf(edge: "bottom" | "top" | "left" | "right", r: Region, g: SliceGe
  */
 export function xTicksOn(edge: "bottom" | "top", values: readonly number[], r: Region, g: SliceGeom, frame: FrameKind): EdgeTick[] {
   const [p, q] = edgeOf(edge, r, g, frame);
+  // y = the edge's native y; the line x = value meets it at X = value·sx + y·sy·cos θ
   const y = displayToSlice(p[0], p[1], g)[1];
   const eps = (q[0] - p[0]) * 1e-9;
   return values
@@ -227,6 +231,8 @@ export function xTicksOn(edge: "bottom" | "top", values: readonly number[], r: R
 export function yTicksOn(edge: "left" | "right", values: readonly number[], r: Region, g: SliceGeom, frame: FrameKind): EdgeTick[] {
   const [p, q] = edgeOf(edge, r, g, frame);
   return values.flatMap((value) => {
+    // Y = value·sy·sin θ; f = (Y − p.Y)/(q.Y − p.Y) is how far along the edge p → q that height is,
+    // and the tick stands at p + f·(q − p)
     const Y = sliceToDisplay(0, value, g)[1];
     const f = (Y - p[1]) / (q[1] - p[1]);
     if (f < -1e-9 || f > 1 + 1e-9) return [];

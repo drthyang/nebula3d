@@ -45,6 +45,8 @@ from nebula3d.core import HKLVolume
 if TYPE_CHECKING:
     from scipy.interpolate import RegularGridInterpolator
 
+# Gaussian: FWHM = 2·√(2·ln 2)·σ ≈ 2.3548·σ.  Squared Lorentzian [γ²/(x² + γ²)]² = ½ at
+# x = γ·√(√2 − 1) ≈ 0.6436·γ (its HWHM).
 _GAUSS_FWHM = 2.0 * np.sqrt(2.0 * np.log(2.0))           # σ → FWHM
 _SQLOR_HWHM = np.sqrt(np.sqrt(2.0) - 1.0)                 # γ → HWHM (squared Lor.)
 AXIS_NAMES = ("H", "K", "L")
@@ -57,30 +59,35 @@ AXIS_NAMES = ("H", "K", "L")
 def gaussian(x: NDArray, x0: float, sigma: float) -> NDArray:
     """Unit-height Gaussian; FWHM = 2.3548·σ."""
     sigma = max(abs(sigma), 1e-12)
+    # G(x) = exp(−(x − x₀)² / (2σ²))
     return np.exp(-0.5 * ((x - x0) / sigma) ** 2)
 
 
 def lorentzian(x: NDArray, x0: float, gamma: float) -> NDArray:
     """Unit-height Lorentzian; γ = HWHM, FWHM = 2·γ."""
     gamma = max(abs(gamma), 1e-12)
+    # L(x) = γ² / ((x − x₀)² + γ²)
     return gamma**2 / ((x - x0) ** 2 + gamma**2)
 
 
 def squared_lorentzian(x: NDArray, x0: float, gamma: float) -> NDArray:
     """Unit-height squared Lorentzian; HWHM = γ·√(√2−1)."""
     gamma = max(abs(gamma), 1e-12)
+    # L²(x) = [γ² / ((x − x₀)² + γ²)]²
     return (gamma**2 / ((x - x0) ** 2 + gamma**2)) ** 2
 
 
 def pseudo_voigt(x: NDArray, x0: float, sigma: float, eta: float) -> NDArray:
     """Unit-height pseudo-Voigt: η·Lorentzian + (1−η)·Gaussian (matched FWHM)."""
     eta = float(np.clip(eta, 0.0, 1.0))
+    # pV(x) = η·L(x; γ = FWHM/2) + (1 − η)·G(x; σ), FWHM = 2·√(2·ln 2)·σ for both parts.
     fwhm = _GAUSS_FWHM * abs(sigma)
     return eta * lorentzian(x, x0, 0.5 * fwhm) + (1.0 - eta) * gaussian(x, x0, sigma)
 
 
 # Broad-component shapes selectable by name, with their unit-height integral and
 # HWHM expressed as multiples of the width parameter γ.
+# Areas of the unit-height shapes: ∫L dx = π·γ, ∫L² dx = (π/2)·γ.
 _BROAD_SHAPES = {
     "lorentzian": (lorentzian, np.pi, 1.0),            # ∫ = π·γ, HWHM = γ
     "squared_lorentzian": (squared_lorentzian, 0.5 * np.pi, _SQLOR_HWHM),
@@ -171,6 +178,7 @@ def evaluate_components(
     dec: PeakDecomposition, x: NDArray
 ) -> tuple[NDArray, NDArray, NDArray, NDArray]:
     """Reconstruct ``(sharp, broad, baseline, total)`` curves of a fit on grid x."""
+    # total(x) = b₀ + b₁·(x − x_ref) + A_s·G(x; x₀, σ_s) + A_b·B(x; x₀, γ)
     base = dec.baseline + dec.slope * (x - dec.x_ref)
     sharp = dec.sharp_amp * gaussian(x, dec.center, dec.sharp_sigma)
     fn = {"lorentzian": lorentzian, "squared_lorentzian": squared_lorentzian}.get(
@@ -196,10 +204,12 @@ def _axis_step(vol: HKLVolume, axis: int) -> float:
 
 def _axis_q_scale(vol: HKLVolume, axis: int) -> float:
     """Å⁻¹ per unit rlu along a pure ``axis`` step: |UB column|."""
+    # |a*|, |b*| or |c*| (Å⁻¹, 2π included): the length of that column of UB.
     return float(np.linalg.norm(vol.ub_matrix[:, axis]))
 
 
 def _q_at(vol: HKLVolume, hkl: tuple[float, float, float]) -> float:
+    # |Q| = ‖UB·hkl‖ (Å⁻¹)
     return float(np.linalg.norm(np.asarray(hkl, float) @ vol.ub_matrix.T))
 
 
@@ -294,6 +304,7 @@ def _aic(residual: NDArray, n_params: int) -> float:
     rss = float(np.sum(residual**2))
     if rss <= 0:
         return -np.inf
+    # AIC = n·ln(RSS / n) + 2·k for least squares (n points, k parameters, RSS = Σ residual²).
     return n * np.log(rss / n) + 2 * n_params
 
 
@@ -427,10 +438,14 @@ def fit_two_component(
 
     resid = y - model(x, *popt)
     n_params = len(popt)
+    # Line-cut areas (intensity × r.l.u.): ∫A_s·G dx = A_s·σ·√(2π);  ∫A_b·B dx = A_b·k·γ with
+    # k = π (Lorentzian) or π/2 (squared Lorentzian).  diffuse fraction = broad / (sharp + broad).
     sharp_int = a_s * sig * np.sqrt(2.0 * np.pi)
     broad_int = a_b * broad_area_k * gam
     total = sharp_int + broad_int
     diffuse_frac = float(broad_int / total) if total > 0 else 0.0
+    # Broad HWHM in r.l.u. (γ, or 0.6436·γ for the squared Lorentzian), then in Å⁻¹:
+    # κ = HWHM·q_scale, q_scale = Å⁻¹ per r.l.u. along the cut;  ξ = 1 / κ (Å).
     broad_hwhm_rlu = broad_hwhm_k * gam
     kappa_q = broad_hwhm_rlu * q_scale                        # Å⁻¹
     xi = float(1.0 / kappa_q) if kappa_q > 0 else float("inf")
@@ -516,6 +531,7 @@ def calibrate_resolution(
             valid = vol.mask & np.isfinite(vol.data)
             med = float(np.median(vol.data[valid])) if valid.any() else 0.0
             mad = float(np.median(np.abs(vol.data[valid] - med))) if valid.any() else 1.0
+            # Threshold = median + 20·σ_robust, σ_robust = 1.4826·MAD.
             thr = med + 20.0 * 1.4826 * max(mad, 1e-9)
         remover = BraggRemover(mode="integer", min_intensity=thr, min_prominence=thr * 0.1)
         peaks = remover.detect_peaks(vol)
@@ -557,6 +573,7 @@ def calibrate_resolution(
         sigma_ref.append(sa)
         n_ref[axis] = int(qa.size)
         if qa.size >= 4 and float(qa.max() - qa.min()) > 1e-3:
+            # Straight-line fit σ(|Q|) = a + b·|Q| (σ in r.l.u., |Q| in Å⁻¹).
             b, a = np.polyfit(qa, sa, 1)
             slope[axis], intercept[axis] = float(b), float(a)
         elif qa.size >= 1:
@@ -584,6 +601,7 @@ def _fraction_h_mask(h_axis: NDArray, fractions: tuple[float, ...], half_width: 
     sel = np.zeros(h_axis.shape, dtype=bool)
     for f in fractions:
         f0 = float(f) % 1.0
+        # Distance from the fraction on the circle H mod 1: d = min(|x − f|, 1 − |x − f|).
         d = np.abs(frac - f0)
         d = np.minimum(d, 1.0 - d)
         sel |= d <= half_width

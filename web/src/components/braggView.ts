@@ -129,6 +129,9 @@ export function fittedEllipse(peak: BraggPeakWidth, ix: number, iy: number): Ell
       const vx = dirs[i][ix], vy = dirs[i][iy];
       a += inv * vx * vx; b += inv * vx * vy; c += inv * vy * vy;
     }
+    // [[a, b], [b, c]] is M's block on (ix, iy), with eigenvalues
+    // λ₁,₂ = (a + c)/2 ± √(((a − c)/2)² + b²).  The semi-axes are 1/√λ: rx (from λ₁, the larger)
+    // is the shorter one and lies along λ₁'s eigenvector (b, λ₁ − a).
     const half = (a + c) / 2;
     const d = Math.sqrt(((a - c) / 2) ** 2 + b * b);
     const l1 = half + d, l2 = half - d;
@@ -179,6 +182,7 @@ export function fitWindowSamples(
 ): Float32Array {
   const { nx, x_axis: xs, y_axis: ys } = slice.header;
   const ixs: number[] = [];
+  // sample i is the centre of its cell of the window: x = cx − half + (i + ½)·(2·half / n)
   for (let i = 0; i < n; i++) ixs.push(nearestIndex(xs, cx - half + ((i + 0.5) / n) * 2 * half));
   const out: number[] = [];
   for (let j = 0; j < n; j++) {

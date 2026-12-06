@@ -156,6 +156,7 @@ def _load_hdf5(
         # dtype=None preserves the stored precision (h5py returns it as-is).
         data = np.array(grp["data"], dtype=dtype)
         estimated = "sigma" not in grp
+        # No σ in the file: σ = √|I|, the standard error of a count (an estimate, flagged below).
         sigma = np.sqrt(np.abs(data)) if estimated else np.array(grp["sigma"], dtype=dtype)
         mask = (np.array(grp["mask"], dtype=bool) if "mask" in grp
                 else np.ones(data.shape, dtype=bool))
@@ -189,6 +190,7 @@ def _load_ascii(path: Path) -> HKLVolume:
         raise ValueError("ASCII file must have at least 4 columns: h k l I [sigma]")
 
     h, k, l, intensity = cols[:, 0], cols[:, 1], cols[:, 2], cols[:, 3]
+    # Without a fifth column: σ = √|I|, the standard error of a count (an estimate).
     sigma = cols[:, 4] if cols.shape[1] >= 5 else np.sqrt(np.abs(intensity))
 
     h_vals = np.unique(h)

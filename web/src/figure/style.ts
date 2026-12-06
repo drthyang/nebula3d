@@ -168,6 +168,7 @@ export function shapeRatio(shape: ShapeId, portrait: boolean): number | null {
   return r === null ? null : portrait ? 1 / r : r;
 }
 
+// Points per unit: 1 in = 72 pt = 2.54 cm = 25.4 mm; a CSS pixel is 1/96 in = 0.75 pt
 export const PT_PER: Record<SizeUnit, number> = { cm: 72 / 2.54, in: 72 };
 export const PT_PER_MM = 72 / 25.4;
 /** Points per CSS pixel, for a figure that takes the frame's own size. */

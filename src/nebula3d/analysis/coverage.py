@@ -80,6 +80,7 @@ def box_extent_q(vol: HKLVolume) -> tuple[float, float]:
     corners = np.array([[hv, kv, lv] for hv in (axes[0][0], axes[0][-1])
                         for kv in (axes[1][0], axes[1][-1])
                         for lv in (axes[2][0], axes[2][-1])], dtype=np.float64)
+    # Farthest corner: max ‖UB·(h, k, l)‖ over the box's 8 corners (Å⁻¹).
     corner_q = float(np.max(np.linalg.norm(corners @ ub.T, axis=1)))
     return (float(min(faces)) if faces else 0.0), corner_q
 
@@ -101,6 +102,8 @@ def _crossing(q: NDArray[np.float64], s: NDArray[np.float64], level: float,
         if k == len(s) - 1:
             return None
         j = k + 1
+    # Linear interpolation between the shells j and k either side of the crossing:
+    # |Q| = q_j + (level − s_j) / (s_k − s_j)·(q_k − q_j).
     t = (level - s[j]) / (s[k] - s[j])
     return float(q[j] + t * (q[k] - q[j]))
 
@@ -123,6 +126,7 @@ def q_coverage(vol: HKLVolume, q_step: float = 0.1, min_voxels: int = 50) -> QCo
     ub = np.asarray(vol.ub_matrix, dtype=np.float64)
     hh, kk = np.meshgrid(np.asarray(vol.h_axis, float), np.asarray(vol.k_axis, float),
                          indexing="ij")
+    # Q = h·a* + k·b* + l·c* (columns of UB, Å⁻¹): the h and k terms once, l added per plane.
     hk = ub[:, 0, None, None] * hh + ub[:, 1, None, None] * kk  # (3, nh, nk)
     _box_q, corner_q = box_extent_q(vol)
     nbins = int(np.ceil(corner_q / q_step)) + 1
@@ -132,6 +136,7 @@ def q_coverage(vol: HKLVolume, q_step: float = 0.1, min_voxels: int = 50) -> QCo
     data, mask = vol.data, vol.mask
     for il, lv in enumerate(np.asarray(vol.l_axis, float)):
         qv = hk + ub[:, 2, None, None] * lv
+        # Shell index = ⌊|Q| / q_step⌋ (the last shell takes anything beyond).
         bins = np.minimum((np.sqrt((qv * qv).sum(axis=0)) / q_step).astype(np.int64),
                           nbins - 1).ravel()
         d = np.asarray(data[:, :, il])
@@ -141,6 +146,8 @@ def q_coverage(vol: HKLVolume, q_step: float = 0.1, min_voxels: int = 50) -> QCo
         counted += bincount(bins, weights=held, minlength=nbins).astype(np.int64)
         measured += bincount(bins, weights=seen.ravel(), minlength=nbins).astype(np.int64)
     keep = total >= min_voxels
+    # Shell centres (b + ½)·q_step; shares = voxels holding counts (or measured) / voxels in
+    # the shell inside the box.
     q = ((np.arange(nbins)[keep] + 0.5) * q_step).astype(np.float64)
     share = (counted[keep] / total[keep]).astype(np.float64)
     seen_share = (measured[keep] / total[keep]).astype(np.float64)

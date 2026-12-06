@@ -108,6 +108,8 @@ def ion_key(ion: str | None) -> str | None:
 
 def _jl(coef: tuple[float, ...], s2: NDArray[np.float64]) -> NDArray[np.float64]:
     a_, a, b_, b, c_, c, d = coef
+    # A·e^(−a·s²) + B·e^(−b·s²) + C·e^(−c·s²) + D, with s² = (|Q| / 4π)² in Å⁻²: this is ⟨j0⟩
+    # itself for the j0 coefficients; for the j2 coefficients the caller multiplies it by s².
     return a_ * np.exp(-a * s2) + b_ * np.exp(-b * s2) + c_ * np.exp(-c * s2) + d
 
 
@@ -120,5 +122,7 @@ def magnetic_form_factor(q: ArrayLike, ion: str) -> NDArray[np.float64]:
     if key is None:
         raise ValueError("magnetic_form_factor needs an ion, not 'none'.")
     p = IONS[key]
+    # s² = (|Q| / 4π)² = (sin θ / λ)², |Q| in Å⁻¹
     s2 = (np.asarray(q, dtype=np.float64) / (4.0 * np.pi)) ** 2
+    # F(Q) = ⟨j0⟩ + (2/g − 1)·⟨j2⟩,  ⟨j2⟩ = (j2 sum)·s²,  g = Landé g (g = 2 drops the ⟨j2⟩ term)
     return _jl(p.j0, s2) + (2.0 / p.g - 1.0) * _jl(p.j2, s2) * s2

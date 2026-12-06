@@ -631,6 +631,8 @@ def _check_projection(
                 "u=[1,0,0], v=[0,1,0], w=[0,0,1].")
 
     proj = np.column_stack([vectors[d] for d in _DIM_TO_FILE_AXIS])
+    # P's columns are the dims' (h, k, l) directions, each a unit axis by the test above:
+    # |det P| = 1 exactly when they are H, K and L once each (a permutation of the axes).
     if not np.allclose(np.abs(np.linalg.det(proj)), 1.0):
         raise ValueError(
             f"{filename}: dims {list(labels.values())} do not span H, K and L.")
@@ -778,6 +780,8 @@ def _bin_edges(centers: NDArray[np.float64]) -> NDArray[np.float64]:
     c = np.asarray(centers, dtype=np.float64)
     if c.size == 1:
         return np.array([c[0] - 0.5, c[0] + 0.5])
+    # Inner edges: the midpoints mᵢ = ½·(cᵢ + cᵢ₊₁).  Outer edges mirror the nearest midpoint
+    # about the end centre: 2·c₀ − m₀ below, 2·c_last − m_last above.
     mid = 0.5 * (c[:-1] + c[1:])
     return np.concatenate(([c[0] - (mid[0] - c[0])], mid, [c[-1] + (c[-1] - mid[-1])]))
 

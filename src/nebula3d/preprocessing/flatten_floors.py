@@ -360,6 +360,8 @@ def _percentile_value(values: dict[tuple[int, int], float], group: int, n: int,
     rank at the same fraction between them is the same expression it
     evaluates on the whole array, so the result matches it bit for bit.
     """
+    # percentile = x[lo] + (vi − lo)·(x[lo + 1] − x[lo]),  vi = (n − 1)·p / 100, lo = ⌊vi⌋, x the
+    # group's sorted values (linear interpolation between the two neighbouring ranks)
     vi = _virtual_index(n, percentile)
     if vi >= n - 1:
         return values[(group, n - 1)]
@@ -477,6 +479,8 @@ def _select(
     one value).  At most ``budget.collect`` values are held per pass, unless
     one bin of a single key alone holds more.
     """
+    # bits of the first digit: ⌊log₂(first_bins // n_groups)⌋ kept within 4 … 12; the first
+    # histogram then has n_groups·2^first bins
     first = max(4, min(12, int(math.log2(max(1, budget.first_bins // max(1, n_groups))))))
     shift = np.uint32(_KEY_BITS - first)
     counts = np.zeros(n_groups, dtype=np.int64)

@@ -119,6 +119,7 @@ class EmptySubtractor:
         if self._scale is None:
             self._scale = self.estimate_scale(sample)
 
+        # I = I_sample − s·I_empty,  σ = √(σ_sample² + (s·σ_empty)²)   (s = the empty's scale)
         data_sub = sample.data - self._scale * self.empty.data
         sigma_sub = np.sqrt(sample.sigma ** 2 + (self._scale * self.empty.sigma) ** 2)
         combined_mask = sample.mask & self.empty.mask

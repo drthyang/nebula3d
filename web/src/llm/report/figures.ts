@@ -37,6 +37,9 @@ export function rasterize(slice: Slice, o: RasterOptions): Uint8ClampedArray {
     out[k + 2] = b;
     out[k + 3] = 255;
   };
+  // Pixel centre → display (X, Y), y up: X = −half + (cc + ½)·px, Y = half − (rr + ½)·px,
+  // px = 2·half/n; then onto the slice's axes, which meet at θ = axes_angle:
+  // v = Y / sin θ, h = X − v·cos θ (the inverse of X = h + v·cos θ, Y = v·sin θ); nearest sample.
   for (let rr = 0; rr < o.n; rr++) {
     const v = (o.half - (rr + 0.5) * px) / sin; // along the y axis
     const iy = Math.round((v - y0) / dy);

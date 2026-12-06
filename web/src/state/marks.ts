@@ -137,6 +137,7 @@ function cleanupAxis(region: MarkRegion, grid: VolumeGrid, cell: Cell, current: 
   const score = (a: FixedAxis): number => {
     const i = AXIS_IDX[a];
     // Points: more on the plane is better; a region: thinner along the cut axis is better.
+    // a region's score: its half-width along the axis in Å⁻¹, half·2π/a (r.l.u. → Å⁻¹)
     return region.shape === "points" ? -cutIndexFor(region, grid, i).count : (region.half[i] * 2 * Math.PI) / lat[i];
   };
   const best = Math.min(...HKL_AXES.map(score));
@@ -170,6 +171,7 @@ export function planMark(spec: MarkSpec, volume: MarkVolume, now: ViewsNow): Mar
     if (!section) return { ok: false, reason: `the region meets no ${plane} plane of the grid` };
     const lat = [cell.a, cell.b, cell.c];
     // The cleanup page's geometry and zoom limits (ReciprocalViewer).
+    // r.l.u. → display Å⁻¹: X = x·2π/lat[u], Y = y·2π/lat[v], the two axes drawn at a right angle
     const geom: SliceGeom = { sx: (2 * Math.PI) / lat[u], sy: (2 * Math.PI) / lat[v], angle: 90 };
     const axes = { x_axis: grid.ranges[u], y_axis: grid.ranges[v] };
     const fit = fitViewport(axes, geom);

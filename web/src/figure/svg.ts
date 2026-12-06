@@ -101,6 +101,7 @@ export function renderSvg({ layout, style, lut, gridColour, overSlice, image, de
   return out.join("");
 }
 
+// pixels = pt / 72 × dpi (72 pt = 1 in)
 /** The PNG's pixels at `dpi`. */
 export const pngSize = (layout: Pick<FigureLayout, "width" | "height">, dpi: number): [number, number] => [
   Math.round((layout.width / 72) * dpi),

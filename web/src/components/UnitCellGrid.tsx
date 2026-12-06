@@ -35,6 +35,8 @@ export function UnitCellGrid({ half, viewport, latX, latY, angle = 90, lut, dash
   const size = useViewSize();
   // A viewport in a wide or tall view spans more along its longer side.
   const b = viewport ? visibleBounds(viewport, size.w, size.h) : { x0: -half, x1: half, y0: -half, y1: half };
+  // display → the 1000-unit viewBox:
+  // x′ = 1000·(X − x₀)/(x₁ − x₀),  y′ = 1000·(1 − (Y − y₀)/(y₁ − y₀))
   const toX = (x: number) => ((x - b.x0) / (b.x1 - b.x0)) * VB;
   // canvas y is flipped (smallest y at the bottom), so mirror here too.
   const toY = (y: number) => VB - ((y - b.y0) / (b.y1 - b.y0)) * VB;

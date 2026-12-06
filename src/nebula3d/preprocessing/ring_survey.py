@@ -118,6 +118,8 @@ def survey_rings(vol: HKLVolume, config: PooledRingConfig | None = None, *,
     t0 = time.perf_counter()
     axis = _PLANES[cfg.plane][0]
     n_planes = int(vol.data.shape[axis])
+    # shell width Δq = max(configured q_step, ½ · (voxel volume)^(1/3)) in Å⁻¹, the voxel volume
+    # in Å⁻³; q_grid holds the shells' centres, the midpoints of the edges.
     q_step = max(cfg.q_step, 0.5 * _voxel_q_spacing(vol))
     edges = np.arange(cfg.q_min, cfg.q_max + q_step, q_step)
     q_grid = 0.5 * (edges[:-1] + edges[1:])

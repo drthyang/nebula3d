@@ -77,6 +77,7 @@ export function buildLinePlan(n: number, sign: -1 | 1): LinePlan {
 /** ifftshift gather map: ifftshift(x)[i] === x[map[i]] (pinned to numpy). */
 export function ifftshiftGather(n: number): Int32Array {
   const map = new Int32Array(n);
+  // map[i] = (i + ⌊n/2⌋) mod n
   const half = Math.floor(n / 2); // numpy ifftshift = roll left by n//2
   for (let i = 0; i < n; i += 1) map[i] = (i + half) % n;
   return map;
@@ -85,6 +86,7 @@ export function ifftshiftGather(n: number): Int32Array {
 /** fftshift gather map: fftshift(x)[i] === x[map[i]] (pinned to numpy). */
 export function fftshiftGather(n: number): Int32Array {
   const map = new Int32Array(n);
+  // map[i] = (i + ⌈n/2⌉) mod n  (= (i − ⌊n/2⌋) mod n)
   const half = Math.ceil(n / 2); // numpy fftshift = roll right by n//2
   for (let i = 0; i < n; i += 1) map[i] = (i + half) % n;
   return map;
@@ -123,6 +125,7 @@ export function stockhamLineReference(
           const ang = (sign * 2 * Math.PI * j * s) / (ns * r);
           const wr = Math.cos(ang);
           const wi = Math.sin(ang);
+          // complex product (re + i·im)·(wr + i·wi) = (re·wr − im·wi) + i·(re·wi + im·wr)
           const nr = re * wr - im * wi;
           im = re * wi + im * wr;
           re = nr;
@@ -142,6 +145,7 @@ export function stockhamLineReference(
           are += vr[s] * wr - vi[s] * wi;
           aim += vr[s] * wi + vi[s] * wr;
         }
+        // output index of y_k: group·ns·r + j + k·ns (output stride ns)
         dst[2 * (base + k * ns)] = are;
         dst[2 * (base + k * ns) + 1] = aim;
       }
@@ -174,6 +178,7 @@ export function centredLineReference(
 
 /** Symmetric pad offsets (origin lands on the padded centre, as np.pad use). */
 export function padLo(n: number, padded: number): number {
+  // lo = ⌊padded/2⌋ − ⌊n/2⌋: sample ⌊n/2⌋ (the centred origin) lands on index ⌊padded/2⌋
   return Math.floor(padded / 2) - Math.floor(n / 2);
 }
 

@@ -167,6 +167,8 @@ def demo_volume(
     axis = np.linspace(-extent, extent, n)
     step = float(axis[1] - axis[0])
     rs = 2.0 * math.pi / m.a            # Å⁻¹ per r.l.u.
+    # σ²_box = Δ² / 12, Δ = step · 2π/a (one voxel edge in Å⁻¹): the variance of a uniform
+    # average over the voxel, added to every Gaussian σ² below
     box2 = (step * rs) ** 2 / 12.0      # voxel-averaging variance (Å⁻²)
 
     data = np.empty((n, n, n), dtype=dtype)
@@ -182,6 +184,8 @@ def demo_volume(
     rng = np.random.default_rng(seed)
     for i in range(n):
         lam = np.clip(data[i], 0.0, None).astype(np.float64)
+        # I = Poisson(λ·τ)/τ + σ_res · N(0, 1); λ = the expected intensity, τ = counts per unit
+        # intensity.  σ = √(λ/τ + σ_res²): the Poisson variance λ/τ plus the residual's σ_res².
         sigma[i] = np.sqrt(lam / tau + m.residual_noise ** 2)
         if noise:
             data[i] = (rng.poisson(lam * tau) / tau
@@ -201,12 +205,16 @@ def _smooth_slab(
     H = h[:, None, None]
     K = k[None, :, None]
     L = k[None, None, :]
+    # |Q|² = (2π/a)² · (h² + k² + l²), Q in Å⁻¹ (cubic cell, identity UB)
     q2 = (rs * rs) * (H * H + K * K + L * L)
     q = np.sqrt(q2)
+    # Debye–Waller factor of the intensity: e^(−2W) = exp(−B · |Q|² / (8π²)), B in Å²
     dw = np.exp(-m.b_iso * q2 / (8.0 * math.pi ** 2))
     out = np.zeros(q.shape, dtype=np.float64)
 
     if "background" in parts:
+        # background = c + A_low · exp(−|Q| / q_low) + A_hump · exp(−(|Q| − q_hump)² / (2·w²)),
+        # with |Q|, q_low, q_hump and w in Å⁻¹
         out += (m.bg_const + m.bg_lowq * np.exp(-q / m.bg_lowq_q)
                 + m.bg_hump * np.exp(-((q - m.bg_hump_q) ** 2) / (2.0 * m.bg_hump_w ** 2)))
 
@@ -214,16 +222,24 @@ def _smooth_slab(
         ch, ck, cl = np.cos(np.pi * H), np.cos(np.pi * K), np.cos(np.pi * L)
     if "sro" in parts:
         # V(k) = V1 Σ_⟨½½0⟩ cos 2πk·r + V2 Σ_⟨100⟩ cos 2πk·r, with V1 = 1.
+        # With c_h = cos πh (k, l alike; h, k, l in r.l.u.): the 12 ⟨½½0⟩ neighbours sum to
+        # 4·(c_h·c_k + c_k·c_l + c_h·c_l), the 6 ⟨100⟩ ones to 2·(cos 2πh + cos 2πk + cos 2πl),
+        # where cos 2πh = 2·c_h² − 1.
         v = 4.0 * (ch * ck + ck * cl + ch * cl) + m.sro_v2 * 2.0 * (
             (2.0 * ch * ch - 1.0) + (2.0 * ck * ck - 1.0) + (2.0 * cl * cl - 1.0))
+        # V_min = −4 + 2·V2 (c_h = −1, c_k = 0, c_l = 1); ε gives 1 + ε·V_min = sro_spinodal
         v_min = -4.0 + 2.0 * m.sro_v2                    # at (1 ½ 0)
         eps = (1.0 - m.sro_spinodal) / -v_min
+        # I_SRO = sro_amp · e^(−2W) / (1 + ε·V(k))  (Krivoglaz–Clapp–Moss)
         out += m.sro_amp * dw / (1.0 + eps * v)
         del v
     if "tds" in parts:
+        # I_TDS = tds_amp · e^(−2W) · |F|² · Q·D(Q)⁻¹·Q, Q = (h, k, l) in r.l.u.
         out += m.tds_amp * dw * _tds_quadratic_form(H, K, L, ch, ck, cl, m)
 
     if "rods" in parts:
+        # I_rod = rod_amp · g(h) · g(k) · e^(−2W), g(x) = Σ_c exp(−(x − c)² / (2σ²)) over the
+        # half-integers c; σ² = rod_sigma² + step²/12 (the voxel average), in r.l.u.; s2 = 2σ²
         s2 = 2.0 * (m.rod_sigma ** 2 + step * step / 12.0)
         cols = np.arange(math.floor(k[0]) - 0.5, math.ceil(k[-1]) + 1.0, 1.0)
         gh = np.exp(-((h[:, None] - cols[None, :]) ** 2) / s2).sum(axis=1)
@@ -231,12 +247,19 @@ def _smooth_slab(
         out += m.rod_amp * gh[:, None, None] * gk[None, :, None] * dw
 
     if "beam" in parts:
+        # I_beam = beam_height · exp(−|Q|² / (2 · (beam_sigma² + σ²_box))): a Gaussian at Q = 0
         out += m.beam_height * np.exp(-q2 / (2.0 * (m.beam_sigma ** 2 + box2)))
 
     if "rings" in parts:
+        # cos²θ = (Q_z / |Q|)², θ = the angle of Q from c*.  Texture T = 1 + p2·P₂(cos θ)
+        # + p4·P₄(cos θ), with the Legendre polynomials P₂(x) = (3x² − 1)/2 and
+        # P₄(x) = (35x⁴ − 30x² + 3)/8.
         c2 = np.divide(rs * L, q, out=np.zeros_like(q), where=q > 0) ** 2
         texture = (1.0 + m.ring_p2 * (1.5 * c2 - 0.5)
                    + m.ring_p4 * (35.0 * c2 * c2 - 30.0 * c2 + 3.0) / 8.0)
+        # I_rings = ring_amp · T · e^(−2W) · Σ_lines rel · exp(−(|Q| − Q_hkl)² / (2σ²)), with
+        # σ² = ring_sigma² + σ²_box (s2 = 2σ²), Q_hkl = 2π · √(h² + k² + l²) / a_Al = 2π / d(hkl)
+        # in Å⁻¹, and e^(−2W) the factor above (the crystal's B).
         s2 = 2.0 * (m.ring_sigma ** 2 + box2)
         rings = np.zeros_like(q)
         for hkl, rel in _AL_LINES:
@@ -259,6 +282,9 @@ def _tds_quadratic_form(
     """
     sh, sk, sl = np.sin(np.pi * H), np.sin(np.pi * K), np.sin(np.pi * L)
     g = m.tds_gap
+    # The docstring's sum over the 12 neighbours, done:
+    # D_xx = 4 − 2·cos πh·(cos πk + cos πl) + gap,  D_xy = 2·sin πh·sin πk,
+    # and the others by exchanging h, k, l.
     dxx = 4.0 - 2.0 * ch * (ck + cl) + g
     dyy = 4.0 - 2.0 * ck * (ch + cl) + g
     dzz = 4.0 - 2.0 * cl * (ch + ck) + g
@@ -272,12 +298,15 @@ def _tds_quadratic_form(
     axy = dxz * dyz - dxy * dzz
     axz = dxy * dyz - dyy * dxz
     ayz = dxy * dxz - dxx * dyz
+    # det D along the first row; Q·D⁻¹·Q = Σ_αβ Q_α · adj(D)_αβ · Q_β / det D, Q = (h, k, l)
     det = dxx * axx + dxy * axy + dxz * axz
     quad = (axx * H * H + ayy * K * K + azz * L * L
             + 2.0 * (axy * H * K + axz * H * L + ayz * K * L)) / det
     # In-phase acoustic motion scatters with the node's |F|²: interpolate it
     # smoothly (cos πh cos πk cos πl is +1 at all-even, −1 at all-odd nodes).
     r = m.anion_ratio
+    # |F|² / |F_even|² = (1 + r² + 2r·cos πh·cos πk·cos πl) / (1 + r)², r = f_anion / f_cation:
+    # 1 at the all-even nodes, ((1 − r)/(1 + r))² at the all-odd ones
     return quad * (1.0 + r * r + 2.0 * r * ch * ck * cl) / (1.0 + r) ** 2
 
 
@@ -288,8 +317,10 @@ def _add_bragg(
     """Add the FCC Bragg peaks in place, each on a small window around its node."""
     n = axis.size
     lo = axis[0]
+    # s_ref = s0² + σ²_box: the peak's variance (Å⁻²) at |Q| → 0
     s_ref = m.bragg_s0 ** 2 + box2
     r = m.anion_ratio
+    # |F_odd / F_even|² = ((1 − r)/(1 + r))², r = f_anion / f_cation (rock salt: F = f_c ± f_a)
     odd_fsq = ((1.0 - r) / (1.0 + r)) ** 2
     nodes = range(math.ceil(axis[0]), math.floor(axis[-1]) + 1)
     for ih in nodes:
@@ -298,14 +329,18 @@ def _add_bragg(
                 parity = {ih % 2, ik % 2, il % 2}
                 if len(parity) != 1 or ih == ik == il == 0:
                     continue  # FCC absence (mixed parity) / the origin (beam)
+                # G = (2π/a) · (h, k, l) in Å⁻¹.  Variances (Å⁻²) along G and across it:
+                # σ_rad² = s0² + (Δd/d · |G|)² + σ²_box,  σ_tan² = s0² + (mosaic · |G|)² + σ²_box
                 g = rs * np.array([ih, ik, il], dtype=np.float64)
                 qg = float(np.linalg.norm(g))
                 s_rad = m.bragg_s0 ** 2 + (m.bragg_radial * qg) ** 2 + box2
                 s_tan = m.bragg_s0 ** 2 + (m.bragg_mosaic * qg) ** 2 + box2
                 fsq = odd_fsq if 1 in parity else 1.0
                 # Integrated intensity ∝ |F|² e^{-2W}; the height follows the width.
+                # height = bragg_height · |F|² · exp(−B·|G|²/(8π²)) · σ_ref³ / (σ_rad · σ_tan²)
                 height = (m.bragg_height * fsq * math.exp(-m.b_iso * qg * qg / (8.0 * math.pi ** 2))
                           * s_ref ** 1.5 / math.sqrt(s_rad * s_tan * s_tan))
+                # window half-width in voxels: 4.5 · max(σ_rad, σ_tan) / (the voxel edge in Å⁻¹)
                 half = math.ceil(4.5 * math.sqrt(max(s_rad, s_tan)) / (step * rs))
                 win = []
                 for c in (ih, ik, il):
@@ -314,6 +349,8 @@ def _add_bragg(
                 dh = rs * (axis[win[0]][:, None, None] - ih)
                 dk = rs * (axis[win[1]][None, :, None] - ik)
                 dl = rs * (axis[win[2]][None, None, :] - il)
+                # δQ = Q − G (Å⁻¹): along = δQ·Ĝ (radial), across² = |δQ|² − along² (tangential);
+                # peak = height · exp(−½ · (along²/σ_rad² + across²/σ_tan²))
                 uh, uk, ul = g / qg
                 along = dh * uh + dk * uk + dl * ul
                 across2 = dh * dh + dk * dk + dl * dl - along * along

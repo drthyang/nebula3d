@@ -204,6 +204,9 @@ class GridSymmetry:
         step = np.array([(float(a[-1]) - float(a[0])) / (a.size - 1) if a.size > 1 else 1.0
                          for a in axes])
         index_ops = []
+        # Grid point: hkl = a₀ + S·i, with a₀ = start, S = diag(step), i the voxel index (r.l.u.).
+        # M·hkl = a₀ + S·i′ gives the index map i′ = R·i + t with R = S⁻¹·M·S, t = S⁻¹·(M − I)·a₀;
+        # M maps the hkl grid onto itself only when R and t are whole numbers.
         for m in group:
             r = m * step[None, :] / step[:, None]  # S⁻¹ M S
             t = ((m - np.eye(3)) @ start) / step  # S⁻¹ (M − I) a₀
@@ -278,6 +281,7 @@ class GridSymmetry:
 
         def images(idx: NDArray[np.int64], r: NDArray[np.int64],
                    t: NDArray[np.int64]) -> tuple[NDArray[np.intp], NDArray[np.int64]]:
+            # i′ = R·i + t for each voxel index i (the rows of idx, so idx · Rᵀ).
             img = idx @ r.T + t
             on = np.all((img >= 0) & (img < shape), axis=1)
             pos = np.nonzero(on)[0]
@@ -328,6 +332,8 @@ class GridSymmetry:
             count = np.zeros(sel.shape, dtype=np.int32)
             maps = []
             for r, t in self.index_ops:
+                # i′ = R·i + t with L separate: i′ = R₀₀·i + R₀₁·j + t₀, j′ = R₁₀·i + R₁₁·j + t₁,
+                # l′ = R₂₂·l + t₂.
                 si = r[0, 0] * i + r[0, 1] * j + t[0]
                 sj = r[1, 0] * i + r[1, 1] * j + t[1]
                 sl = r[2, 2] * lidx + t[2]
@@ -884,7 +890,9 @@ def orbit_terms(
             t.noise = np.zeros(n, dtype=np.float64)
         if chi2:
             t.chi2 = np.zeros(n, dtype=np.float64)
+    # n = count / stab: the orbit's distinct measured members (count holds each stab times).
     members = {id(t): (t.count / np.maximum(stab, 1)) for t in terms} if noise else {}
+    # Inverse-variance mean ⟨I⟩_w = Σ(I/σ²) / Σ(1/σ²); the factor stab cancels.
     wmean = {id(t): np.divide(t.wtotal, t.wsum, out=np.zeros(n), where=t.wsum > 0)
              for t in terms if t.wtotal is not None and t.wsum is not None}
     for pos, si, sj, sl in _orbit_images(sym, ri, rj, rl, want):
@@ -897,9 +905,14 @@ def orbit_terms(
                 var = np.where(np.isfinite(var), var, np.abs(v))
         for t, mask in zip(terms, masks):
             ok = mask[si, sj, sl] & finite & t.twice[pos]
+            # R_int = Σ|I − ⟨I⟩| / Σ|I|: its two sums, ⟨I⟩ the orbit's equal-weight mean.  Each
+            # member enters once per image (stab times); r_int_sums divides that out.
             t.dev[pos] += np.where(ok, np.abs(v - t.mean[pos]), 0.0)  # type: ignore[index]
             t.mag[pos] += np.where(ok, np.abs(v), 0.0)  # type: ignore[index]
             if var is not None and t.noise is not None and t.var2 is not None:
+                # Var(Iᵢ − ⟨I⟩) = σᵢ²·(1 − 2/n) + Σσ²/n² for independent errors, with ⟨I⟩ = ΣI/n
+                # over the n distinct measured members; a normal deviate of that variance has
+                # E|X| = √(2/π)·sd.
                 nn = members[id(t)][pos]
                 spread = t.var2[pos] / np.maximum(stab[pos], 1)  # Σσ² over distinct members
                 with np.errstate(divide="ignore", invalid="ignore"):
@@ -908,6 +921,7 @@ def orbit_terms(
                 t.noise[pos] += np.where(use, _MEAN_ABS_NORMAL * np.sqrt(np.maximum(
                     np.where(use, sd2, 0.0), 0.0)), 0.0)
             if var is not None and t.chi2 is not None and id(t) in wmean:
+                # χ² term (Iᵢ − ⟨I⟩_w)² / σᵢ², over the members with a finite σᵢ² > 0.
                 kw = ok & np.isfinite(var) & (var > 0)
                 r = np.where(kw, v - wmean[id(t)][pos], 0.0)
                 t.chi2[pos] += r * r / np.where(kw, var, 1.0)
@@ -978,6 +992,8 @@ def symmetry_average(
             var2, known = terms.var2, terms.known
             err = np.sqrt(np.abs(mean))
             some = has & (known > 0)
+            # σ of the mean = √(Σσ²) / n over the n distinct members with a known σ.  var2 and known
+            # hold each member stab times, so √(var2·stab) / known = √(Σσ²) / n.
             err[some] = np.sqrt(var2[some] * stab[some]) / known[some]
             short = has & (known == 0)
         else:

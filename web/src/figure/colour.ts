@@ -9,16 +9,20 @@
 
 import { GRID_BLACK, GRID_WHITE, lightnessAt } from "../components/gridColor";
 
+// sRGB byte → linear light: v = c/255; v/12.92 for v ≤ 0.04045, else ((v + 0.055)/1.055)^2.4
 const toLinear = (c: number) => {
   const v = c / 255;
   return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
 };
+// linear light → sRGB byte: 255·(12.92·v for v ≤ 0.0031308, else 1.055·v^(1/2.4) − 0.055)
 const toByte = (v: number) => 255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
 
 type Triple = [number, number, number];
 
 export function rgbToOklab([r, g, b]: Triple): Triple {
   const R = toLinear(r), G = toLinear(g), B = toLinear(b);
+  // OKLab: (l, m, s) = ∛(M₁·(R, G, B)) on linear R, G, B (each component's cube root),
+  // then (L, a, b) = M₂·(l, m, s); M₁ and M₂ are OKLab's two matrices
   const l = Math.cbrt(0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B);
   const m = Math.cbrt(0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B);
   const s = Math.cbrt(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B);
@@ -31,6 +35,7 @@ export function rgbToOklab([r, g, b]: Triple): Triple {
 
 /** OKLab → linear sRGB, not clipped. */
 function oklabToLinear([L, a, b]: Triple): Triple {
+  // The inverse: (l, m, s) = (M₂⁻¹·(L, a, b))³, then (R, G, B) = M₁⁻¹·(l, m, s)
   const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
   const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
   const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
@@ -46,8 +51,10 @@ const inGamut = (v: Triple) => v.every((c) => c >= -1e-4 && c <= 1 + 1e-4);
 /** One colour with its chroma times `k`, brought back along its hue to what sRGB can show. */
 export function saturate(rgb: Triple, k: number): Triple {
   const [L, a, b] = rgbToOklab(rgb);
+  // (a, b) → (k·a, k·b): chroma C = √(a² + b²) times k; hue atan2(b, a) and lightness L kept
   let linear = oklabToLinear([L, a * k, b * k]);
   if (!inGamut(linear) && k > 1) {
+    // Bisection on the factor in [1, k], 14 halvings: the largest sRGB can show, to (k − 1)/2¹⁴
     let lo = 1, hi = k; // the colour itself (k = 1) can be shown
     for (let i = 0; i < 14; i++) {
       const mid = (lo + hi) / 2;

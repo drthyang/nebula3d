@@ -160,6 +160,9 @@ const rankTrend = (y: number[]): number | null => {
   const order = y.map((v, i) => [v, i] as const).sort((a, b) => a[0] - b[0]);
   const rank = new Array<number>(n);
   order.forEach(([, i], r) => (rank[i] = r));
+  // ρ = Σ (i − m)·(rankᵢ − m) / Σ (i − m)², m = (n − 1)/2; rankᵢ = 0…n − 1 by ascending y (ties
+  // keep their index order, no averaged ranks). The ranks are a permutation of the indices, so
+  // both have the same variance and this is Pearson's r of rank against index.
   const m = (n - 1) / 2;
   let sxy = 0;
   let sxx = 0;
@@ -249,6 +252,8 @@ export const flattenMetrics = (
   // shells' floors are measured once, for the floors in range too (floorsIn's).
   const shells = radialFloorShells(after, NBINS, radius, percentile / 100);
   const floorsAfter = qRange ? shells.floors.filter((_f, i) => shells.centres[i] >= qRange[0] && shells.centres[i] <= qRange[1]) : shells.floors;
+  // σ = 1.4826 · MAD of the flattened slice. after_floor_max_sigma (below) is
+  // max |shell floor| / σ over the shells in qRange (all of them without one).
   const sigma = afterStats && afterStats.sigma > 0 ? afterStats.sigma : null;
   const finiteAfter = floorsAfter.filter(Number.isFinite);
   const paired = before !== null && before.data.length === after.data.length;
@@ -264,6 +269,8 @@ export const flattenMetrics = (
       removed.push(b - a);
       level.push(b);
     }
+    // Over the voxels finite in both: level = median(before), the diffuse level the floors' span
+    // is a share of; removed_fraction = median(before − after) / median(before).
     base = level.length ? median(level) : 0;
     if (removed.length && base > 0) removedFraction = roundSig(median(removed) / base);
   }

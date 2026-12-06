@@ -255,6 +255,8 @@ def voxel_q_step(vol: HKLVolume) -> float:
     ub = np.asarray(vol.ub_matrix, dtype=np.float64)
     axes = (vol.h_axis, vol.k_axis, vol.l_axis)
     steps = [abs(float(a[1] - a[0])) if np.size(a) > 1 else np.inf for a in axes]
+    # min over the three axes of |column i of UB| · Δhᵢ: the length in Å⁻¹ of one grid step along
+    # each reciprocal axis (Δhᵢ in r.l.u.)
     return float(min(np.linalg.norm(ub[:, i]) * steps[i] for i in range(3)))
 
 
@@ -278,6 +280,7 @@ def inscribed_q(vol: HKLVolume) -> float:
         if not lo <= 0.0 <= hi:
             return 0.0
         # The face h_i = c is the plane r_i · Q = c, r_i the i-th row of UB⁻¹.
+        # its distance from the origin is |c| / |rᵢ|; the nearer of the two faces c = lo, c = hi
         out = min(out, min(-lo, hi) / float(np.linalg.norm(ub_inv[i])))
     return float(out)
 
@@ -334,6 +337,9 @@ class _Layout:
 
 def _reach(fwhm: float, cfg: IsotropyConfig, q_step: float) -> tuple[float, float, float, float]:
     """The capped FWHM, and the core's half-width, the gap and a flank's width it gives."""
+    # FWHM = max(min(FWHM, fwhm_cap), SAMPLES_PER_FWHM·q_step); core half-width =
+    # max(core_scale·FWHM, q_step), gap = gap_scale·FWHM, flank width =
+    # max(flank_scale·FWHM, 2·q_step)   (all in Å⁻¹)
     fwhm = max(min(float(fwhm), cfg.fwhm_cap), SAMPLES_PER_FWHM * q_step)
     return (fwhm, max(cfg.core_scale * fwhm, q_step), cfg.gap_scale * fwhm,
             max(cfg.flank_scale * fwhm, 2.0 * q_step))
@@ -355,12 +361,16 @@ def _layout(lines: Sequence[float], fwhm_in: float, cfg: IsotropyConfig, q_step:
     lines = tuple(float(x) for x in lines)
     fwhm, core, gap, flank = _reach(fwhm_in, cfg, q_step)
     lo_edge, hi_edge = min(lines), max(lines)
+    # window in |Q|: from min(lines) − R to max(lines) + R, R = core + gap + flank_reach·flank,
+    # in ⌈span / q_step⌉ bins with centres lo + (i + ½)·q_step
     lo = lo_edge - core - gap - cfg.flank_reach * flank
     span = 2.0 * (core + gap + cfg.flank_reach * flank)
     if hi_edge > lo_edge:
         span = span + (hi_edge - lo_edge)
     n_bins = int(np.ceil(span / q_step))
     centres = (lo + (np.arange(n_bins) + 0.5) * q_step).astype(np.float64)
+    # d = each bin centre's distance to the nearest line; core bins: d ≤ core; bins a flank may
+    # take: d > core + gap
     d = (np.abs(centres - lo_edge) if len(lines) == 1
          else np.min(np.abs(centres[None, :] - np.asarray(lines)[:, None]), axis=0))
     clean = d > core + gap
@@ -463,6 +473,8 @@ def _cell_medians(vol: HKLVolume, windows: Sequence[tuple[float, int, bool]],
     # window that would keep fewer than sample_per_bin per cell and bin.
     axes_steps = [abs(float(a[1] - a[0])) if np.size(a) > 1 else 1.0
                   for a in (vol.h_axis, vol.k_axis, vol.l_axis)]
+    # voxel volume V = |det UB|·Δh·Δk·Δl (Å⁻³); a window [q_in, q_out) holds about
+    # (4π/3)·(q_out³ − q_in³) / V voxels (the spherical shell's volume over V)
     ub_det = abs(float(np.linalg.det(np.asarray(vol.ub_matrix, dtype=np.float64))))
     voxel_volume = max(ub_det * float(np.prod(axes_steps)), 1e-30)
     expected = [4.0 / 3.0 * np.pi * (max(w[0] + w[1] * q_step, 0.0) ** 3
@@ -486,6 +498,7 @@ def _cell_medians(vol: HKLVolume, windows: Sequence[tuple[float, int, bool]],
         out_keys: list[NDArray[np.int32]] = []
         out_vals: list[NDArray[np.float32]] = []
         hh = h[i0:i0 + slab][:, None, None]
+        # Q = UB·(h, k, l)ᵀ (Cartesian, Å⁻¹),  |Q| = √(Qx² + Qy² + Qz²)
         qx = ub[0, 0] * hh + ub[0, 1] * k + ub[0, 2] * l_
         qy = ub[1, 0] * hh + ub[1, 1] * k + ub[1, 2] * l_
         qz = ub[2, 0] * hh + ub[2, 1] * k + ub[2, 2] * l_
@@ -496,6 +509,9 @@ def _cell_medians(vol: HKLVolume, windows: Sequence[tuple[float, int, bool]],
         data = vol.data[i0:i0 + slab]
         ok = vol.mask[i0:i0 + slab] & np.isfinite(data) & window
         q_w, qz_w = q[window], qz[window]
+        # Direction cell: cos θ = Qz / |Q| in n_cos equal bands, band = ⌊(cos θ + 1)/2 · n_cos⌋
+        # (equal steps in cos θ are equal solid angles); φ = atan2(Qy, Qx) in n_phi sectors,
+        # sector = ⌊(φ + π)/2π · n_phi⌋;  cell = band·n_phi + sector
         cos = np.clip(np.divide(qz_w, q_w, out=np.zeros_like(q_w), where=q_w > 0), -1.0, 1.0)
         band = np.minimum(((cos + 1.0) * 0.5 * cfg.n_cos).astype(np.int64), cfg.n_cos - 1)
         phi = np.arctan2(qy[window], qx[window])
@@ -511,6 +527,8 @@ def _cell_medians(vol: HKLVolume, windows: Sequence[tuple[float, int, bool]],
         v = data[ok].astype(np.float32)
         grid_keys = []
         for s, (lo, n_bins, aligned) in enumerate(windows):
+            # |Q| bin in the window: b = ⌊(|Q| − lo) / q_step⌋, with |Q| in the cell's Al frame
+            # for an aligned window
             b = np.floor(((q_al if aligned else q_w) - lo) / q_step).astype(np.int32)
             inside = (b >= 0) & (b < n_bins)
             grid_keys.append(cell_w[inside] * np.int32(total_bins) + np.int32(offsets[s])
@@ -560,6 +578,7 @@ def _cell_medians(vol: HKLVolume, windows: Sequence[tuple[float, int, bool]],
     np.cumsum(count[:-1], out=starts[1:])
     median_flat = np.full(count.size, np.nan)
     nz = np.nonzero(count >= cfg.min_voxels)[0]
+    # median of the n sorted values x of a cell and bin: ½·(x[(n − 1)//2] + x[n//2])
     median_flat[nz] = 0.5 * (sorted_vals[starts[nz] + (count[nz] - 1) // 2]
                              + sorted_vals[starts[nz] + count[nz] // 2])
     return _CellMedians(median_flat.reshape(n_cells, total_bins),
@@ -659,6 +678,9 @@ def _judge_layouts(vol: HKLVolume, layouts: Sequence[_Layout], cfg: IsotropyConf
         heights, levels, snrs, beyond_curve, excess = [], [], [], [], []
         for c in np.nonzero(good)[0]:
             y_flank = prof[c, flank]
+            # Per cell: least-squares line y = a·x + b through the flank bins, x = |Q| − q₀ (Å⁻¹);
+            # height = mean over the core bins of (profile − line);  level = b, the line at q₀;
+            # scatter = √(Σ_flank resid² / (n_flank − 2));  snr = height / (scatter / √n_core)
             line = np.polyfit(x_flank, y_flank, 1)
             above_line = prof[c, role == 1] - np.polyval(line, x_core)
             height = float(np.mean(above_line))
@@ -669,6 +691,7 @@ def _judge_layouts(vol: HKLVolume, layouts: Sequence[_Layout], cfg: IsotropyConf
             snrs.append(height / (scatter / np.sqrt(x_core.size)) if scatter > 0 else np.inf)
             excess.append(above_line)
             if curved:
+                # the same mean over the core, above a least-squares quadratic through the flanks
                 quad = np.polyfit(x_flank, y_flank, 2)
                 beyond_curve.append(float(np.mean(prof[c, role == 1] - np.polyval(quad, x_core))))
         amplitudes = None
@@ -676,6 +699,9 @@ def _judge_layouts(vol: HKLVolume, layouts: Sequence[_Layout], cfg: IsotropyConf
             # A cluster's lines, each its own amplitude in every cell: the
             # excess over the core fitted as one peak of the cluster's width
             # at each line (least squares, all cells at once).
+            # σ = FWHM / (2·√(2·ln 2));  over the core bins, in every cell,
+            # excess(q) ≈ Σ_lines A_line·exp(−½·((q − q_line) / σ)²), q = x_core + q₀,
+            # solved for the amplitudes A_line by least squares
             sigma = fwhm / (2.0 * np.sqrt(2.0 * np.log(2.0)))
             peaks = np.exp(-0.5 * ((x_core[:, None] + q0 - np.asarray(lay.lines)[None, :])
                                    / sigma) ** 2)
@@ -780,6 +806,7 @@ def al_cell_scales(
     q_step = profile_step(vol, cfg)
     windows = []
     for q, f in rings:
+        # ring q's window: |Q| within q ± (max_scale·q + 2·w), w = its FWHM (capped; ≥ 2 bins)
         w = max(min(float(f), cfg.fwhm_cap), SAMPLES_PER_FWHM * q_step)
         half = max_scale * float(q) + 2.0 * w
         windows.append((float(q) - half, int(np.ceil(2.0 * half / q_step)), False))
@@ -792,6 +819,7 @@ def al_cell_scales(
         q = float(q)
         w = max(min(float(f), cfg.fwhm_cap), SAMPLES_PER_FWHM * q_step)
         reach = max_scale * q
+        # x = bin centre − q (Å⁻¹); outer bins: |x| > max_scale·q + w
         x = lo + (np.arange(n_bins) + 0.5) * q_step - q
         outer = np.abs(x) > reach + w
         if (x[outer] < 0).sum() < 2 or (x[outer] > 0).sum() < 2:
@@ -801,10 +829,14 @@ def al_cell_scales(
         if good.size == 0:
             continue
         y = prof[good]
+        # Per cell, a least-squares line y ≈ a·x + b through the outer bins; excess = y − (a·x + b);
+        # scatter = √(Σ_outer excess² / (n_outer − 2))
         design = np.vstack([x[outer], np.ones(int(outer.sum()))]).T
         line = np.linalg.lstsq(design, y[:, outer].T, rcond=None)[0]
         excess = y - (np.outer(line[0], x) + line[1][:, None])
         scatter = np.sqrt(np.sum(excess[:, outer] ** 2, axis=1) / max(int(outer.sum()) - 2, 1))
+        # Matched peak: G_s(x) = exp(−½·((x − s) / σ)²), σ = w / (2·√(2·ln 2)), for shifts s every
+        # ¼ bin within ±max_scale·q, each scaled to Σ_x G_s² = 1;  score(cell, s) = Σ_x excess·G_s
         step = 0.25 * q_step
         shifts = np.arange(-reach, reach + 0.5 * step, step)
         sigma = w / (2.0 * np.sqrt(2.0 * np.log(2.0)))
@@ -816,9 +848,13 @@ def al_cell_scales(
         rows = np.arange(good.size)
         b = np.clip(best, 1, shifts.size - 2)
         s0, s1, s2 = score[rows, b - 1], score[rows, b], score[rows, b + 1]
+        # Parabola through the best score and its two neighbours (s₋, s₀, s₊): its vertex lies
+        # δ = ½·(s₋ − s₊) / (s₋ − 2·s₀ + s₊) steps from the best shift (taken where that curvature
+        # is negative, |δ| ≤ ½);  place = (best shift + δ·step) / q, the line's relative shift
         curv = s0 - 2.0 * s1 + s2
         frac = np.where(curv < 0, 0.5 * (s0 - s2) / np.where(curv < 0, curv, -1.0), 0.0)
         place = (shifts[b] + np.clip(frac, -0.5, 0.5) * step) / q
+        # snr = best score / scatter;  weight = (q·min(snr, 30) / w)²
         snr = np.divide(score[rows, best], scatter, out=np.zeros(good.size), where=scatter > 0)
         keep = inner & (snr >= _SCALE_MIN_SNR)
         places[good[keep], j] = place[keep]
@@ -833,6 +869,9 @@ def al_cell_scales(
         ok = np.isfinite(places[c])
         p, wt = places[c, ok], weights[c, ok]
         scale[c] = _weighted_median(p, wt)
+        # n_eff = (Σw)² / Σw² (the effective number of rings);
+        # scatter² = [Σ w·(p − scale)² / Σw] / max(n_eff − 1, 1);
+        # error² = max(0.36 / Σw, scatter²); for one ring 0.36 / weight = (0.6·FWHM / (q·SNR))²
         n_eff = wt.sum() ** 2 / np.sum(wt ** 2)
         scatter2 = float(np.sum(wt * (p - scale[c]) ** 2) / wt.sum()) / max(n_eff - 1.0, 1.0)
         error2[c] = max(0.36 / float(wt.sum()), scatter2)
@@ -841,6 +880,9 @@ def al_cell_scales(
     # How much of the scales' spread over the cells is the cells' own, not
     # their error (robust variances), and each cell's scale shrunk towards 0
     # by its error accordingly: a frame read from noise aligns nothing.
+    # spread = (1.4826·MAD of the measured cells' scales)², a robust variance;
+    # signal = max(spread − median(error²), 0);  shrunk scale = scale·signal / (signal + error²);
+    # reliability = signal / spread
     spread = float((1.4826 * np.median(np.abs(scale[measured] - np.median(scale[measured])))) ** 2)
     signal = max(spread - float(np.median(error2[measured])), 0.0)
     shrunk = np.where(measured, scale * signal / (signal + np.where(measured, error2, 1.0)), 0.0)
@@ -852,6 +894,7 @@ def al_cell_scales(
 
 
 def _weighted_median(values: NDArray[np.float64], weights: NDArray[np.float64]) -> float:
+    # the smallest value at which the cumulative weight (values sorted) reaches ½·Σw
     order = np.argsort(values)
     cw = np.cumsum(weights[order])
     return float(values[order][int(np.searchsorted(cw, 0.5 * cw[-1]))])
@@ -909,6 +952,8 @@ def _verdict(q0: float, fwhm: float, heights: NDArray[np.float64], levels: NDArr
     if n < cfg.min_cells:
         return ShellIsotropy(q0, fwhm, n, np.nan, np.nan, np.nan, False,
                              f"measured in {n} direction cells, under {cfg.min_cells}", rule=rule)
+    # h_med = median of the cells' heights; h_low = their (1 − direction_share) quantile;
+    # relative height = h_med / median level;  isotropy = h_low / h_med
     med = float(np.median(heights))
     low = float(np.quantile(heights, 1.0 - share))
     level = float(np.median(levels))
@@ -918,6 +963,7 @@ def _verdict(q0: float, fwhm: float, heights: NDArray[np.float64], levels: NDArr
     # its flanks' scatter (over the core's mean) above them. And the curvature:
     # a curve_share of that height stays above a quadratic through the flanks.
     snr = float(np.median(snrs))
+    # beyond_curve = (median over cells of the height above the quadratic) / h_med
     curve = float(np.median(beyond_curve)) / med if beyond_curve is not None and med > 0 else np.nan
     fails = [code for code, failed in (
         ("height", not med > 0), ("isotropy", med > 0 and not low >= cfg.height_share * med),

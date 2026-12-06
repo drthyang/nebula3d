@@ -76,6 +76,7 @@ export function axisRadiusQ(axis: HklAxis, geom: PunchGeom, lattice?: LatticeLik
   const r = idx === 0 ? geom.r0 : idx === 1 ? geom.r1 : geom.r2;
   if (geom.isQ) return r;
   const lat = axisLattice(axis, lattice);
+  // r.l.u. → Å⁻¹ along one axis as the display scales it (X = h·2π/a): r_Q = r·2π/a
   return lat ? r * (2 * Math.PI / lat) : r;
 }
 
@@ -90,6 +91,9 @@ export function qShapeMatrix(geom: PunchGeom, ubRaw?: number[][]): Matrix3 | nul
   if (!ub) return null;
   const radii = [geom.r0, geom.r1, geom.r2];
   if (radii.some((r) => r <= 0 || !Number.isFinite(r))) return null;
+  // A = Pᵀ·diag(1/r₀², 1/r₁², 1/r₂²)·P with P = Ûᵀ·UB, where Û is UB with each column (a*, b*, c*)
+  // scaled to unit length (û₀, û₁, û₂).  With δQ = UB·δhkl (Å⁻¹), (P·δhkl)ᵢ = ûᵢ·δQ, so the punch
+  // δhklᵀ·A·δhkl ≤ 1 is Σᵢ (ûᵢ·δQ)² / rᵢ² ≤ 1.
   const unit: Matrix3 = [
     [0, 0, 0],
     [0, 0, 0],
@@ -108,6 +112,7 @@ export function qShapeMatrix(geom: PunchGeom, ubRaw?: number[][]): Matrix3 | nul
   ];
   for (let i = 0; i < 3; i++) {
     for (let j = 0; j < 3; j++) {
+      // Pᵢⱼ = Σₖ Ûₖᵢ·UBₖⱼ = ûᵢ · (column j of UB)
       p[i][j] = unit[0][i] * ub[0][j] + unit[1][i] * ub[1][j] + unit[2][i] * ub[2][j];
     }
   }
@@ -120,6 +125,7 @@ export function qShapeMatrix(geom: PunchGeom, ubRaw?: number[][]): Matrix3 | nul
   for (let j = 0; j < 3; j++) {
     for (let k = 0; k < 3; k++) {
       let value = 0;
+      // Aⱼₖ = Σᵢ Pᵢⱼ·Pᵢₖ / rᵢ²
       for (let i = 0; i < 3; i++) value += p[i][j] * (1 / (radii[i] * radii[i])) * p[i][k];
       a[j][k] = value;
     }
@@ -134,6 +140,8 @@ export function ellipseFromQuadratic(
   fallback: { rx: number; ry: number; angle: number },
 ): { rx: number; ry: number; angle: number } {
   if (![a00, a01, a11].every(Number.isFinite)) return fallback;
+  // The ellipse a00·X² + 2·a01·X·Y + a11·Y² = 1.  Eigenvalues of [[a00, a01], [a01, a11]]:
+  // λ = ½·(a00 + a11 ∓ √((a00 − a11)² + 4·a01²)); semi-axes rx = 1/√λmin (longer), ry = 1/√λmax.
   const trace = a00 + a11;
   const root = Math.hypot(a00 - a11, 2 * a01);
   const lambdaMin = (trace - root) / 2;
@@ -153,6 +161,7 @@ export function ellipseFromQuadratic(
     vy = 1;
   }
   const norm = Math.hypot(vx, vy) || 1;
+  // tilt of the rx axis: the λmin eigenvector (a01, λmin − a00), degrees counter-clockwise from +X
   const angle = Math.atan2(vy / norm, vx / norm) * 180 / Math.PI;
   return { rx: 1 / Math.sqrt(lambdaMin), ry: 1 / Math.sqrt(lambdaMax), angle };
 }
@@ -166,6 +175,7 @@ export function qEllipseForPlane(
   const [axisX, axisY] = planeHklAxes(plane);
   const latX = axisLattice(axisX, lattice) ?? 1;
   const latY = axisLattice(axisY, lattice) ?? 1;
+  // Å⁻¹ per r.l.u. on the display, along each in-plane axis: 2π/a (a = that axis's cell length, Å)
   const qScaleX = 2 * Math.PI / latX;
   const qScaleY = 2 * Math.PI / latY;
   const fallback = {
@@ -177,6 +187,8 @@ export function qEllipseForPlane(
   if (!shape) return fallback;
   const ix = axisIndex(axisX);
   const iy = axisIndex(axisY);
+  // The ellipsoid's section by the slice plane through the node (no offset along the cut axis):
+  // the 2×2 block of A on (ix, iy), in display units X = δx·qScaleX, Y = δy·qScaleY (Å⁻¹).
   return ellipseFromQuadratic(
     shape[ix][ix] / (qScaleX * qScaleX),
     shape[ix][iy] / (qScaleX * qScaleY),
@@ -211,6 +223,7 @@ export function sphShapeMatrixHkl(
 ): Matrix3 | null {
   if (radii.some((r) => !(r > 0))) return null;
   const col = (j: number) => [ub[0][j], ub[1][j], ub[2][j]];
+  // Q = UB·hkl (Å⁻¹) at the node, and ρ̂ = Q/|Q|.
   const q = [
     ub[0][0] * hkl[0] + ub[0][1] * hkl[1] + ub[0][2] * hkl[2],
     ub[1][0] * hkl[0] + ub[1][1] * hkl[1] + ub[1][2] * hkl[2],
@@ -219,6 +232,8 @@ export function sphShapeMatrixHkl(
   const nq = norm3(q);
   if (!(nq > 0)) return null;
   const rho = q.map((v) => v / nq);
+  // Polar axis ẑ = c*/|c*| (UB's third column): φ̂ = ẑ × ρ̂ / |ẑ × ρ̂| (with â* for ẑ when Q ∥ c*),
+  // then θ̂ = φ̂ × ρ̂.
   const zc = col(2);
   const zn = norm3(zc);
   const zhat = zn > 0 ? zc.map((v) => v / zn) : [0, 0, 1];
@@ -278,6 +293,7 @@ export function ellipseForNode(
   const iy = axisIndex(axisY);
   const qScaleX = (2 * Math.PI) / (axisLattice(axisX, lattice) ?? 1);
   const qScaleY = (2 * Math.PI) / (axisLattice(axisY, lattice) ?? 1);
+  // the node's own A cut by the slice plane, in display units (as qEllipseForPlane)
   return ellipseFromQuadratic(
     a[ix][ix] / (qScaleX * qScaleX),
     a[ix][iy] / (qScaleX * qScaleY),
@@ -345,6 +361,7 @@ export interface DisplayEllipse {
  */
 export function ellipseToPixels(e: DisplayEllipse, v: Viewport, w: number, h: number): DisplayEllipse {
   const [cx, cy] = displayToPixel(v, e.cx, e.cy, w, h);
+  // s = min(w, h) / (2·half): px per display unit, one scale on both axes
   const s = (Math.min(w, h) || 1) / (2 * v.half);
   const angle = e.angle ? -e.angle : 0;
   return { cx, cy, rx: e.rx * s, ry: e.ry * s, angle };
@@ -380,6 +397,7 @@ export function visibleNodes({
   max?: number;
 }): { x: number; y: number }[] | null {
   const b = visibleBounds(viewport, w, h);
+  // the view's bounds in r.l.u. (x = X / qScaleX), `pad` wider, cut to the slice's extent
   const x0 = Math.max(Math.min(...extentX), b.x0 / qScaleX - pad);
   const x1 = Math.min(Math.max(...extentX), b.x1 / qScaleX + pad);
   const y0 = Math.max(Math.min(...extentY), b.y0 / qScaleY - pad);

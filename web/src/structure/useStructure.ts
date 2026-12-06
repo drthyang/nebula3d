@@ -93,6 +93,7 @@ export function vectorsKey(vectors: Float64Array): string {
 /** A cell's volume (Å³). */
 export function cellVolume(c: Cell): number {
   const [ca, cb, cg] = [c.alpha, c.beta, c.gamma].map((x) => Math.cos((x * Math.PI) / 180));
+  // V = a·b·c·√(1 − cos²α − cos²β − cos²γ + 2·cos α·cos β·cos γ)
   return c.a * c.b * c.c * Math.sqrt(Math.max(0, 1 - ca * ca - cb * cb - cg * cg + 2 * ca * cb * cg));
 }
 

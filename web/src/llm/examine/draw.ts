@@ -221,6 +221,8 @@ export function voxelsOnCut(hkl: readonly number[], plane: string, cut: number, 
 
 /** Whether an ellipse crosses a display rectangle (sampled around it). */
 function crosses(e: DisplayEllipse, b: { x0: number; x1: number; y0: number; y1: number }): boolean {
+  // 64 points round the ellipse: (X, Y) = (cx, cy) + R(t)·(rx·cos a, ry·sin a), a = 2π·k/64;
+  // t = e.angle in rad, R(t) = [[cos t, −sin t], [sin t, cos t]]
   const t = (e.angle * Math.PI) / 180;
   const [c, s] = [Math.cos(t), Math.sin(t)];
   for (let k = 0; k < 64; k++) {
@@ -255,6 +257,7 @@ const mv = (m: number[][], v: readonly number[]): V3 => [0, 1, 2].map((i) => m[i
 
 /** The ellipse a 2×2 linear map (columns: the slice's x and y in display units) makes of one in slice units (`angle` y-down, as fittedEllipse gives it). */
 export function mapEllipse(cx: number, cy: number, rx: number, ry: number, angleDown: number, g: SliceGeom): DisplayEllipse {
+  // φ = −angleDown·π/180 (rad): the same tilt on y-up axes, counter-clockwise from +x
   const phi = (-angleDown * Math.PI) / 180;
   // E: the ellipse's half-axes as columns, in slice units; then through the slice's geometry.
   const e1 = [rx * Math.cos(phi), rx * Math.sin(phi)];
@@ -263,6 +266,8 @@ export function mapEllipse(cx: number, cy: number, rx: number, ry: number, angle
   const [a, c] = L(e1[0], e1[1]);
   const [b, d] = L(e2[0], e2[1]);
   // M = [[a, b], [c, d]]: its singular values and left vectors are the image's half-axes.
+  // M·Mᵀ = [[p, r], [r, q]], eigenvalues λ± = (p + q)/2 ± √(((p − q)/2)² + r²);
+  // half-axes √λ₊ ≥ √λ₋, the long one at θ = ½·atan2(2r, p − q) from +X (display units)
   const p = a * a + b * b, q = c * c + d * d, r = a * c + b * d;
   const root = Math.sqrt(((p - q) / 2) ** 2 + r * r);
   const l1 = (p + q) / 2 + root, l2 = Math.max(0, (p + q) / 2 - root);
@@ -356,6 +361,7 @@ function computeDraw(set: OverlaySet, v: ViewContext): ViewDraw {
             h[ic] = m * cc;
             if (!h[0] && !h[1] && !h[2]) continue;
             // ω × Q, back to H K L through the volume's UB.
+            // δh = UB⁻¹·(ω × (UB·h)): Q = UB·h in Å⁻¹, ω in rad, δh in r.l.u. (first order in ω)
             const dh = mv(inv, cross(item.omega, mv(item.ub, h)));
             const [X, Y] = sliceToDisplay(h[ix], h[iy], g);
             const [dX, dY] = sliceToDisplay(dh[ix], dh[iy], { ...g });
@@ -368,6 +374,7 @@ function computeDraw(set: OverlaySet, v: ViewContext): ViewDraw {
         if (!(longest > 0)) break;
         // Scaled so the longest is about a third of the node spacing, by a round factor.
         const spacing = Math.min(Math.hypot(...sliceToDisplay(cx, 0, g)), Math.hypot(...sliceToDisplay(0, cy, g)));
+        // k = the largest 1-2-5 number with k·longest ≤ 0.35·spacing (both in display units)
         const k = niceFloor((0.35 * spacing) / longest);
         raw.sort((a, b) => len(b) - len(a));
         for (const a of raw) {
@@ -381,6 +388,8 @@ function computeDraw(set: OverlaySet, v: ViewContext): ViewDraw {
         if (!lim) break;
         // The nodes n whose H K L (map · n) lie within a voxel of the cut, on the slice.
         const span = Math.max(Math.abs(lim.x0), Math.abs(lim.x1), Math.abs(lim.y0), Math.abs(lim.y1), Math.abs(v.cut)) + 1;
+        // |column j of map| = r.l.u. per step of node index j; the search runs over
+        // |a|, |b|, |c| ≤ n = ⌈span / minⱼ |column j|⌉, span in r.l.u.
         const cols = [0, 1, 2].map((j) => Math.hypot(item.map[0][j], item.map[1][j], item.map[2][j]));
         const n = Math.ceil(span / Math.max(1e-6, Math.min(...cols)));
         if ((2 * n + 1) ** 3 > 50 * MAX_NODES) break;
