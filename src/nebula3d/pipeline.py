@@ -2954,9 +2954,10 @@ def consistency_reconstruction(
         q_data_max = _q_max_from_axes(
             vol_c.h_axis, vol_c.k_axis, vol_c.l_axis, vol_c.ub_matrix)
     # The pipeline's own transform (delta_pdf).  The band goes to it and is not
-    # put into the volume's mask: masked voxels leave the support, which takes
-    # the mean over the band only, fits the window to it, and blurs the smooth
-    # background from the cut volume.  The run does none of these.
+    # put into the volume's mask: masked voxels leave the support, which fits
+    # the window to the band and blurs the smooth background from the cut
+    # volume.  The run does neither; it takes the mean over the band, and so
+    # does this, the transform's band being the run's.
     dpdf = delta_pdf(vol_c, dataclasses.replace(p, crop_hkl=None, q_band=q_band))
 
     # max R for the UI scale — farthest real-space corner (Å).  |r| is convex
@@ -2978,7 +2979,9 @@ def consistency_reconstruction(
 
     recon = invert_delta_pdf(dpdf, deapodize=True)
     if q_band is not None:
-        recon.mask &= in_band  # nothing was transformed outside it: left blank
+        # Nothing was transformed outside it: left blank.  The inverse's mask
+        # already is (the ΔPDF's support holds the band); this states it here.
+        recon.mask &= in_band
     # isfinite(masked_data()) without the full NaN-filled copy (see
     # pdf_consistency_check): masked_data is NaN where ~mask.
     data = np.where(vol_c.mask & in_band & np.isfinite(vol_c.data), vol_c.data, 0.0)

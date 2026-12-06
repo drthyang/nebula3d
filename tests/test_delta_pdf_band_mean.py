@@ -12,15 +12,28 @@ at all, transformed into the band's own shape.
 
 from __future__ import annotations
 
+import asyncio
+import dataclasses
+import sys
+import types
+
 import numpy as np
 import pytest
 
 from nebula3d.analysis.delta_pdf import (
+    _finish_forward,
     _prepare_forward,
     compute_delta_pdf,
     invert_delta_pdf,
 )
 from nebula3d.core import HKLVolume
+from nebula3d.pipeline import (
+    DeltaPdfParams,
+    consistency_reconstruction,
+    delta_pdf,
+    delta_pdf_transform_config,
+    pdf_consistency_check,
+)
 from nebula3d.utils import ub_from_lattice
 
 N = 31
@@ -148,3 +161,108 @@ def test_a_band_that_cuts_nothing_is_no_band():
     got = compute_delta_pdf(vol, q_band=(0.0, 6.0))
     assert np.array_equal(ref.data, got.data) and got.support is None
     assert got.subtracted_mean == ref.subtracted_mean
+
+
+# ---------------------------------------------------------------------------
+# What reads the band: the run, the Q–R round trip, the browser's engine
+# ---------------------------------------------------------------------------
+def _page(vol, p, band):
+    """The Q–R page's round trip: the run's settings, the band given apart."""
+    return consistency_reconstruction(vol, dataclasses.replace(p, q_band=None), q_band=band)
+
+
+@pytest.mark.parametrize("band", [BAND, LOW_PASS])
+def test_the_run_and_the_qr_page_make_nothing_of_a_flat_volume_in_a_band(band):
+    vol = _volume(np.full((N, N, N), 7.0))
+    inside = _in_band(vol, band)
+    p = DeltaPdfParams(q_band=band)
+    run, page = delta_pdf(vol, p), _page(vol, p, band)
+    assert np.abs(run.data).max() < 1e-9 * 7.0 * N**3
+    assert np.array_equal(page["dpdf"].data, run.data)
+    # the round trip gives the band its 7.0 back and leaves the rest blank
+    recon = page["recon"]
+    assert recon.mask.any() and not recon.mask[~inside].any()
+    np.testing.assert_allclose(recon.data[recon.mask], 7.0, rtol=1e-9)
+    assert not recon.data[~recon.mask].any()
+
+
+@pytest.mark.parametrize("settings", [{}, {"window_shape": "ellipsoid"}, {"apodization": "hann"}])
+def test_the_round_trip_check_restores_the_band_with_the_bands_mean(settings):
+    vol = _volume(_smooth())
+    inside = _in_band(vol, BAND)
+    p = DeltaPdfParams(q_band=BAND, **settings)
+    dp = delta_pdf(vol, p)
+    check = pdf_consistency_check(vol, dp, p)
+    assert check["normalized_rms_even"] < 1e-9 and check["pearson_r_even"] == pytest.approx(1.0)
+    assert check["normalized_rms"] < 1e-9     # the data are even: nothing is lost
+    assert 0 < check["n_voxels"] <= int(inside.sum())
+    page = _page(vol, p, BAND)
+    assert page["metrics"].items() >= check.items()
+    # the page's own inverse and the check's see the same reliable region
+    assert np.array_equal(page["recon"].mask, invert_delta_pdf(dp).mask)
+
+
+def test_the_band_is_recorded_as_before():
+    """The fix changes what a band computes, not how a run records it."""
+    assert delta_pdf_transform_config(DeltaPdfParams(q_band=BAND)) == (
+        "apodize=gaussian;gaussian_sigma=0.4;zero_pad=1;subtract_mean=1;crop_hkl=;"
+        "q_band=0.83,2.43;subtract_bg=;window_shape=auto;window_support=1")
+
+
+class _Proxy:
+    def __init__(self, arr):
+        self.arr = arr
+
+    def destroy(self):
+        pass
+
+
+class _FakeGpu:
+    """numpy stand-in for web/src/gpu/deltaPdf.ts (as in test_delta_pdf_window):
+    the GPU swaps the FFT core only, so the band and the mean are Python's."""
+
+    async def forwardDpdf(self, dp, op, shape, padded, lo):  # noqa: N802 - JS API
+        pad = [(lo_i, p - s - lo_i) for s, p, lo_i in zip(shape, padded, lo)]
+        x = np.pad(dp.arr.astype(np.float64), pad)
+        op.arr[...] = np.fft.fftshift(np.fft.fftn(np.fft.ifftshift(x)).real)
+        return True
+
+    async def inverseDpdf(self, dp, op, padded, crop_lo, out_shape):  # noqa: N802
+        x = np.fft.fftshift(np.fft.ifftn(np.fft.ifftshift(dp.arr.astype(np.float64))).real)
+        sl = tuple(slice(c, c + n) for c, n in zip(crop_lo, out_shape))
+        op.arr[...] = x[sl]
+        return True
+
+
+@pytest.mark.parametrize("band", [BAND, LOW_PASS])
+def test_the_browser_engine_takes_the_same_band_mean(monkeypatch, band):
+    from nebula3d import webbridge
+
+    ffi = types.ModuleType("pyodide.ffi")
+    ffi.create_proxy = _Proxy
+    ffi.to_js = lambda x: x
+    monkeypatch.setitem(sys.modules, "pyodide", types.ModuleType("pyodide"))
+    monkeypatch.setitem(sys.modules, "pyodide.ffi", ffi)
+    gpu = _FakeGpu()
+
+    def forward(vol):
+        plan = _prepare_forward(vol, apodization="gaussian", q_band=band,
+                                fast_len=webbridge._five_smooth)
+        return _finish_forward(plan, asyncio.run(webbridge._gpu_forward(gpu, plan)))
+
+    flat = forward(_volume(np.full((N, N, N), 7.0, dtype=np.float32)))
+    assert np.abs(flat.data).max() < 1e-5 * 7.0 * N**3      # float32 core
+
+    data = _smooth().astype(np.float32)
+    vol = _volume(data)
+    inside = _in_band(vol, band)
+    cpu = compute_delta_pdf(vol, apodization="gaussian", q_band=band)
+    dp = forward(vol)
+    assert dp.subtracted_mean == cpu.subtracted_mean
+    assert dp.data.shape == cpu.data.shape == (32, 32, 32)
+    np.testing.assert_allclose(dp.data, cpu.data, atol=1e-4 * np.abs(cpu.data).max())
+
+    rec = asyncio.run(webbridge._gpu_inverse(gpu, dp))
+    assert rec.mask.any() and not (rec.mask & ~inside).any()
+    assert np.abs(rec.data[rec.mask] - data[rec.mask]).max() < 1e-4 * float(np.abs(data).max())
+    assert not rec.data[~rec.mask].any()
