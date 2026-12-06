@@ -81,6 +81,28 @@ def direct_cell(
     return a, b, c, angle(1, 2), angle(0, 2), angle(0, 1)
 
 
+def reciprocal_axes_orthogonal(
+    ub_matrix: NDArray[np.float64], tol_deg: float = 1e-9,
+) -> bool:
+    """Whether a*, b* and c* meet at right angles, each to within *tol_deg*.
+
+    True for a cubic, tetragonal or orthorhombic cell in any orientation
+    (reciprocal axes are orthogonal exactly when the direct ones are).  A
+    quantity that has an orthogonal form uses it for these cells, so their
+    results do not change by a rounding error when the general, metric form is
+    added for the others; the tolerance is the one the ΔPDF's direct angles
+    snap to 90° with.
+    """
+    ub = np.asarray(ub_matrix, dtype=np.float64)
+    # G* = UBᵀ·UB;  cos of the angle between axes i and j = G*ᵢⱼ / √(G*ᵢᵢ·G*ⱼⱼ);
+    # |cos θ| ≤ sin(tol) is |θ − 90°| ≤ tol.
+    g = ub.T @ ub
+    norm = np.sqrt(np.diag(g))
+    limit = float(np.sin(np.radians(tol_deg)))
+    return all(abs(float(g[i, j])) <= limit * float(norm[i] * norm[j])
+               for i, j in ((0, 1), (0, 2), (1, 2)))
+
+
 def d_spacing(h: int, k: int, l: int, a: float, b: float, c: float) -> float:
     """Return d-spacing (Å) for (hkl) in an orthorhombic lattice."""
     # 1/d² = (h/a)² + (k/b)² + (l/c)²  (orthogonal axes only; no 2π: Q = 2π/d).

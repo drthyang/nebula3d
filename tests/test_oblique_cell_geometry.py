@@ -17,8 +17,9 @@ import numpy as np
 import pytest
 
 from nebula3d.analysis.bragg_qa import refill_test
+from nebula3d.analysis.tail_sweep import NodeHole, sweep_tails, voxel_q
 from nebula3d.core import HKLVolume
-from nebula3d.utils import ub_from_lattice
+from nebula3d.utils import reciprocal_axes_orthogonal, ub_from_lattice
 
 # a = b ≠ c, γ = 120°; and the same lengths with β = 120° (b unique).
 HEXAGONAL = (4.5, 4.5, 4.0, 90.0, 90.0, 120.0)
@@ -50,6 +51,27 @@ def _holes() -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
+# which cells keep the orthogonal form
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("cell", [ORTHORHOMBIC, (4.5, 4.5, 4.0, 90.0, 90.0, 90.0),
+                                  (4.0, 4.0, 4.0, 90.0, 90.0, 90.0)],
+                         ids=["orthorhombic", "tetragonal", "cubic"])
+def test_right_angled_cells_are_orthogonal_in_any_orientation(cell):
+    ub = ub_from_lattice(*cell)
+    assert reciprocal_axes_orthogonal(ub)
+    for seed in range(5):
+        rot, _ = np.linalg.qr(np.random.default_rng(seed).standard_normal((3, 3)))
+        assert reciprocal_axes_orthogonal(rot @ ub)
+
+
+@pytest.mark.parametrize("cell", [HEXAGONAL, MONOCLINIC, (4.5, 4.2, 4.0, 90.0, 90.001, 90.0),
+                                  (4.0, 4.0, 4.0, 60.0, 60.0, 60.0)],
+                         ids=["hexagonal", "monoclinic", "beta 90.001", "rhombohedral"])
+def test_oblique_cells_are_not_orthogonal(cell):
+    assert not reciprocal_axes_orthogonal(ub_from_lattice(*cell))
+
+
+# ---------------------------------------------------------------------------
 # refill_test: the ΔPDF error's |r| bands
 # ---------------------------------------------------------------------------
 @pytest.mark.parametrize("cell", [HEXAGONAL, MONOCLINIC], ids=["hexagonal", "monoclinic"])
@@ -68,3 +90,59 @@ def test_refill_bands_on_an_orthogonal_cell_end_where_they_did():
     out = refill_test(_noise_volume(ORTHORHOMBIC), _holes(), shift=(0, 12, 0), method="laplace")
     assert np.isnan(out["pdf_error"]["40-80"]["rms"])
     assert np.isfinite(out["pdf_error"]["20-40"]["rms"])
+
+
+# ---------------------------------------------------------------------------
+# tail sweep: the level at each distance from a node's hole
+# ---------------------------------------------------------------------------
+def _shell_sweep(cell: tuple[float, ...], node: tuple[int, int, int],
+                 omega_dir: tuple[float, float, float]):
+    """Round 2 at one node whose hole (a Q-sphere of 0.10 Å⁻¹) sits inside a
+    shell of diffuse, 20σ high, at one distance in Å⁻¹ from the node (8 voxels
+    past the hole, 2.5 voxels thick): the same at every direction, so no tail.
+    The turn moves the node by 8 voxels, so the search reaches the shell."""
+    ub = ub_from_lattice(*cell)
+    step, rho = 0.02, 0.10
+    axes = [np.round(np.arange(n - hw, n + hw + step / 2, step), 10)
+            for n, hw in zip(node, (0.9, 0.9, 0.5))]
+    grid = np.meshgrid(*axes, indexing="ij")
+    d = np.linalg.norm(np.stack([g - n for g, n in zip(grid, node)], axis=-1) @ ub.T, axis=-1)
+    vol = HKLVolume(data=np.ones(d.shape), sigma=np.full(d.shape, 0.5),
+                    mask=np.ones(d.shape, dtype=bool),
+                    h_axis=axes[0], k_axis=axes[1], l_axis=axes[2], ub_matrix=ub)
+    v, _ = voxel_q(vol)
+    vol.data = 1.0 + 10.0 * np.exp(-((d - rho - 8.0 * v) ** 2) / (2.0 * (2.5 * v) ** 2))
+    q = ub @ np.asarray(node, dtype=float)
+    axis = np.asarray(omega_dir, dtype=float)
+    omega = axis * (8.0 * v / np.linalg.norm(np.cross(axis, q)))
+    hole = NodeHole(node=node, centre_hkl=tuple(float(n) for n in node),
+                    index=tuple(int(np.argmin(np.abs(a - n))) for a, n in zip(axes, node)),
+                    shape=ub.T @ ub / rho**2, stretch=None)
+    return sweep_tails(vol, d > rho, [hole], omega, z_gate=5.0, setting="on")
+
+
+@pytest.mark.parametrize(("cell", "node", "omega_dir"), [
+    (HEXAGONAL, (1, 1, 0), (0.0, 0.0, 1.0)),    # searched along a* − b*
+    (HEXAGONAL, (1, -1, 0), (0.0, 0.0, 1.0)),   # searched along a* + b*
+    (HEXAGONAL, (1, 0, 0), (0.0, 0.0, 1.0)),
+    (MONOCLINIC, (1, 0, 1), (0.0, 1.0, 0.0)),   # searched along a* − c*
+    (MONOCLINIC, (1, 0, -1), (0.0, 1.0, 0.0)),
+], ids=["hex 110", "hex 1-10", "hex 100", "mono 101", "mono 10-1"])
+def test_sweep_level_follows_diffuse_at_one_distance_on_an_oblique_cell(cell, node, omega_dir):
+    """Diffuse centred on the node is the same at one |ΔQ| from its hole, so
+    the level of that distance's ring is its own and no voxel stands above it.
+    Rings taken on the grid's axes as if orthogonal mix distances from 0.71 to
+    1.22 times the true one (γ* = 60°), and the shell reads as 42 to 206 tail
+    voxels at 5σ."""
+    out = _shell_sweep(cell, node, omega_dir)
+    assert out.nodes[0].hole > 100  # the node was searched, with its hole
+    assert out.tail_voxels == (0, 0)
+    assert out.added.size == 0
+
+
+@pytest.mark.parametrize("cell", [ORTHORHOMBIC, (4.5, 4.5, 4.0, 90.0, 90.0, 90.0)],
+                         ids=["orthorhombic", "tetragonal"])
+def test_sweep_level_follows_diffuse_at_one_distance_on_an_orthogonal_cell(cell):
+    out = _shell_sweep(cell, (1, 1, 0), (0.0, 0.0, 1.0))
+    assert out.nodes[0].hole > 100
+    assert out.tail_voxels == (0, 0)

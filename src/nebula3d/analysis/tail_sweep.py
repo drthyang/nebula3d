@@ -16,7 +16,8 @@ At each Bragg node whose predicted shift |ω × q| reaches half a voxel:
    voxel more (``R``, :func:`~nebula3d.analysis.misorientation.capsule_inside`
    on the node's own punch ellipsoid).  Nothing else is searched: not the
    other directions, not between nodes.
-2. **The level:** the diffuse at each distance from the hole, the median of
+2. **The level:** the diffuse at each distance from the hole (|ΔQ| in Å⁻¹,
+   by the reciprocal metric where the axes are oblique), the median of
    the measured, unpunched voxels at that distance (rings one voxel wide)
    outside the search region and its band, so in the directions across the
    tail; the window's median where a ring holds too few.  A level taken at
@@ -70,6 +71,7 @@ from scipy import ndimage
 from nebula3d.analysis.misorientation import capsule_inside
 from nebula3d.core import HKLVolume, q_magnitude_from_axes
 from nebula3d.utils.counting import bincount
+from nebula3d.utils.reciprocal_space import reciprocal_axes_orthogonal
 
 #: The search reaches this many voxels past the predicted shift.
 EXTRA_VOXELS = 1.0
@@ -265,6 +267,28 @@ def _guard(grids: Sequence[NDArray[np.float64]],
     return out
 
 
+def _hole_distance(own: NDArray[np.bool_], offsets: Sequence[NDArray[np.float64]],
+                   ub: NDArray[np.float64], qvox: NDArray[np.float64],
+                   orthogonal: bool) -> NDArray[np.float64]:
+    """|ΔQ| (Å⁻¹) from each voxel of a window to the nearest voxel of *own*.
+
+    *offsets* are the window's (δh, δk, δl) grids, *qvox* the voxel's edges
+    along a*, b*, c*.  With orthogonal axes the distance between two voxels
+    is √(Σᵢ (nᵢ·qvoxᵢ)²) over their index offsets n, which the Euclidean
+    distance transform gives.  With oblique ones it is |UB·δ|, δ their offset
+    in r.l.u. (|ΔQ|² = δᵀ·G*·δ, G* = UBᵀ·UB): the nearest hole voxel is found
+    in Cartesian Q.
+    """
+    if orthogonal:
+        return np.asarray(ndimage.distance_transform_edt(~own, sampling=qvox), dtype=np.float64)
+    from scipy.spatial import cKDTree
+
+    # Cartesian position of every voxel: ΔQ = UB·(δh, δk, δl)ᵀ (row vectors: δ @ UBᵀ).
+    pos = np.stack(offsets, axis=-1) @ ub.T
+    dist, _ = cKDTree(pos[own]).query(pos.reshape(-1, 3))
+    return np.asarray(dist, dtype=np.float64).reshape(own.shape)
+
+
 def _local_fill(vol: HKLVolume, box: tuple[slice, slice, slice], measured: NDArray[np.bool_],
                 holes: NDArray[np.bool_], gap: int) -> NDArray[np.float64]:
     """A Laplace fill of *holes* on the window *box* (the backfill's default)."""
@@ -309,6 +333,7 @@ def sweep_tails(
     ub = np.asarray(vol.ub_matrix, dtype=np.float64)
     ub_inv = np.linalg.inv(ub)
     v, qvox = voxel_q(vol)
+    orthogonal = reciprocal_axes_orthogonal(ub)
     steps = np.array([abs(float(a[1] - a[0])) if a.size > 1 else 1.0
                       for a in (vol.h_axis, vol.k_axis, vol.l_axis)])
     axes = (vol.h_axis, vol.k_axis, vol.l_axis)
@@ -361,9 +386,9 @@ def sweep_tails(
         guard = _guard(grids, hole.h_guard, h_forms)
         if guard is not None:
             allowed &= guard
-        # Distance (Å⁻¹) from the node's hole, the grid's axes taken as orthogonal with voxel
-        # edges qvox; ring index = ⌊distance / v⌋ (rings one voxel size wide).
-        dist = ndimage.distance_transform_edt(~own, sampling=qvox)
+        # Distance (Å⁻¹) from the node's hole; ring index = ⌊distance / v⌋ (rings one voxel
+        # size wide).
+        dist = _hole_distance(own, (dh, dk, dl), ub, qvox, orthogonal)
         ring = np.floor(dist / v).astype(np.int64)
         ref = allowed & ~dilated
         n_ring = int(ring.max()) + 1
