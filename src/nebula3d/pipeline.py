@@ -116,6 +116,7 @@ from nebula3d.symmetry import (
     read_symmetry_ops,
     symmetry_average,
 )
+from nebula3d.utils.reciprocal_space import reciprocal_axes_cubic
 
 if TYPE_CHECKING:
     from nebula3d.analysis.bragg import _BraggProfile
@@ -193,7 +194,15 @@ def _principal_widths_from_shape(
     vol: HKLVolume,
     shape_hkl: np.ndarray,
 ) -> tuple[list[float], list[float], list[list[float]]]:
-    """Return ellipsoid semi-widths in HKL and Q units, sorted largest first."""
+    """Return the ellipsoid's semi-widths in HKL and in Q, each sorted largest first.
+
+    The HKL widths and their directions are the principal axes of the shape
+    matrix in (h, k, l) components: the footprint as it is drawn on r.l.u.
+    views, which rebuild A from them.  The Q widths are the ellipsoid's
+    principal semi-axes in Q (Å⁻¹), those of ``A_Q = UB⁻ᵀ·A·UB⁻¹``.  The two
+    sets of axes are the same only on a cubic cell, so the Q widths are not
+    the lengths of the HKL directions, and the lists do not pair row by row.
+    """
     # Shape matrix A (r.l.u.⁻²): the ellipsoid is δᵀ·A·δ = 1, δ = hkl − centre.  With
     # A = Σᵢ λᵢ · v̂ᵢ·v̂ᵢᵀ the semi-axis along v̂ᵢ is rᵢ = 1/√λᵢ (r.l.u.).  The v̂ᵢ are A's
     # eigenvectors in (h, k, l) components, orthonormal as plain 3-vectors.
@@ -202,11 +211,22 @@ def _principal_widths_from_shape(
     order = np.argsort(radii)[::-1]
     widths_hkl = [float(radii[i]) for i in order]
     directions = [np.asarray(vecs[:, i], dtype=float) for i in order]
-    # the same semi-axis in Å⁻¹: ‖UB · (rᵢ·v̂ᵢ)‖ = rᵢ · ‖UB·v̂ᵢ‖
-    widths_q = [
-        float(widths_hkl[i] * np.linalg.norm(vol.ub_matrix @ directions[i]))
-        for i in range(3)
-    ]
+    ub = np.asarray(vol.ub_matrix, dtype=np.float64)
+    if reciprocal_axes_cubic(ub):
+        # a* = b* = c* at right angles: Q = UB·δ is δ turned and scaled, the v̂ᵢ are the
+        # principal axes in Q too, and each semi-axis is ‖UB · (rᵢ·v̂ᵢ)‖ = rᵢ · ‖UB·v̂ᵢ‖ (Å⁻¹).
+        widths_q = [
+            float(widths_hkl[i] * np.linalg.norm(ub @ directions[i]))
+            for i in range(3)
+        ]
+    else:
+        # δQ = UB·δ, so δᵀ·A·δ = δQᵀ·A_Q·δQ with A_Q = UB⁻ᵀ·A·UB⁻¹ (Å²): the semi-axes in Q
+        # are 1/√μᵢ for its eigenvalues μᵢ.
+        ub_inv = np.linalg.inv(ub)
+        shape_q = ub_inv.T @ np.asarray(shape_hkl, dtype=np.float64) @ ub_inv
+        mu = np.linalg.eigvalsh(0.5 * (shape_q + shape_q.T))
+        widths_q = sorted((float(r) for r in 1.0 / np.sqrt(np.clip(mu, 1e-300, None))),
+                          reverse=True)
     direction_rows = [directions[i].tolist() for i in range(3)]
     return widths_hkl, widths_q, direction_rows
 

@@ -106,6 +106,23 @@ def reciprocal_axes_orthogonal(
     return all(abs(float(g[i, j])) <= limit * float(norm[i] * norm[j]) for i, j in pairs)
 
 
+def reciprocal_axes_cubic(
+    ub_matrix: NDArray[np.float64], tol_deg: float = 1e-9, tol_len: float = 1e-9,
+) -> bool:
+    """Whether a*, b* and c* are at right angles and of one length: a cubic metric.
+
+    Then Q = UB·h is a rotation of h times that length, and a quantity taken in
+    H K L components (an angle, a ratio of lengths, an ellipsoid's principal
+    axes) is the one in Q.  Code that has such a form keeps it for these cells,
+    so their results do not change by a rounding error when the form in Q is
+    used for the others.  Lengths agree to the relative *tol_len*.
+    """
+    if not reciprocal_axes_orthogonal(ub_matrix, tol_deg):
+        return False
+    lengths = np.linalg.norm(np.asarray(ub_matrix, dtype=np.float64), axis=0)
+    return bool(float(lengths.max() - lengths.min()) <= tol_len * float(lengths.max()))
+
+
 def d_spacing(h: int, k: int, l: int, a: float, b: float, c: float) -> float:
     """Return d-spacing (Å) for (hkl) in an orthorhombic lattice."""
     # 1/d² = (h/a)² + (k/b)² + (l/c)²  (orthogonal axes only; no 2π: Q = 2π/d).

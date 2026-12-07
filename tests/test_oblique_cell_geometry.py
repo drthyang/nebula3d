@@ -13,15 +13,18 @@ cell the result stays bit for bit what it was.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
+from nebula3d.analysis.bragg import BraggRemover
 from nebula3d.analysis.bragg_qa import refill_test
 from nebula3d.analysis.bragg_sense import sense_bragg
 from nebula3d.analysis.tail_sweep import NodeHole, sweep_tails, voxel_q
 from nebula3d.core import HKLVolume
-from nebula3d.pipeline import PunchParams
-from nebula3d.utils import reciprocal_axes_orthogonal, ub_from_lattice
+from nebula3d.pipeline import PunchParams, bragg_profile_from_records
+from nebula3d.utils import reciprocal_axes_cubic, reciprocal_axes_orthogonal, ub_from_lattice
 
 # a = b ≠ c, γ = 120°; and the same lengths with β = 120° (b unique).
 HEXAGONAL = (4.5, 4.5, 4.0, 90.0, 90.0, 120.0)
@@ -71,6 +74,15 @@ def test_right_angled_cells_are_orthogonal_in_any_orientation(cell):
                          ids=["hexagonal", "monoclinic", "beta 90.001", "rhombohedral"])
 def test_oblique_cells_are_not_orthogonal(cell):
     assert not reciprocal_axes_orthogonal(ub_from_lattice(*cell))
+
+
+def test_only_a_cubic_cell_has_a_cubic_metric():
+    for seed in range(3):
+        rot, _ = np.linalg.qr(np.random.default_rng(seed).standard_normal((3, 3)))
+        assert reciprocal_axes_cubic(rot @ ub_from_lattice(4.0, 4.0, 4.0))
+    for cell in (ORTHORHOMBIC, (4.5, 4.5, 4.0, 90.0, 90.0, 90.0), HEXAGONAL, MONOCLINIC,
+                 (4.0, 4.0, 4.0, 60.0, 60.0, 60.0), (4.0, 4.0, 4.00001, 90.0, 90.0, 90.0)):
+        assert not reciprocal_axes_cubic(ub_from_lattice(*cell))
 
 
 def test_one_section_of_a_monoclinic_cell_is_right_angled_and_one_is_not():
@@ -236,3 +248,50 @@ def test_a_peak_30_degrees_off_both_axes_of_an_oblique_section_is_tilted(section
 def test_tilt_on_a_right_angled_section():
     assert _tilted_share(_HK0_RIGHT, (0.0, 1.0)) == 0.0
     assert _tilted_share(_HK0_RIGHT, (1.0, 1.0)) == 1.0
+
+
+# ---------------------------------------------------------------------------
+# fitted Bragg peaks: the principal widths in Q
+# ---------------------------------------------------------------------------
+ORTHORHOMBIC_LONG_B = (4.5, 6.5, 4.0, 90.0, 90.0, 90.0)
+CUBIC = (4.0, 4.0, 4.0, 90.0, 90.0, 90.0)
+
+
+def _q_ellipsoid_record(ub: np.ndarray, semi_axes: tuple[float, float, float],
+                        frame: np.ndarray, centre=(1.0, 0.0, 0.0)) -> SimpleNamespace:
+    """A punched peak whose footprint is the Q ellipsoid with *semi_axes* (Å⁻¹)
+    along the orthonormal columns of *frame*: A_Q = F·diag(1/r²)·Fᵀ, and in
+    H K L, A = UBᵀ·A_Q·UB."""
+    a_q = (frame / np.asarray(semi_axes) ** 2) @ frame.T
+    return SimpleNamespace(shape_hkl=ub.T @ a_q @ ub, center_hkl=centre, intensity=100.0,
+                           local_background=1.0, significance=50.0, source_node_hkl=(1, 0, 0),
+                           footprint_kind="ellipsoid")
+
+
+def _principal_q(cell: tuple[float, ...], semi_axes, frame) -> list[float]:
+    vol = _noise_volume(cell)
+    record = bragg_profile_from_records(
+        vol, BraggRemover(), [_q_ellipsoid_record(vol.ub_matrix, semi_axes, frame)])
+    return record["peaks"][0]["principal_width_q"]
+
+
+def _turned_frame(seed: int) -> np.ndarray:
+    return np.linalg.qr(np.random.default_rng(seed).standard_normal((3, 3)))[0]
+
+
+@pytest.mark.parametrize("cell", [HEXAGONAL, MONOCLINIC, ORTHORHOMBIC_LONG_B],
+                         ids=["hexagonal", "monoclinic", "orthorhombic a != b"])
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_principal_widths_in_q_are_the_q_ellipsoids_semi_axes(cell, seed):
+    """A footprint that is an ellipsoid in Q with semi-axes 0.115, 0.097 and
+    0.072 Å⁻¹ has those as its principal widths in Q, however it is turned and
+    whatever the cell.  The lengths in Q of its principal axes taken in H K L
+    components are those only when a* = b* = c* at right angles: they gave
+    0.105 to 0.113, not 0.115, and an anisotropy of 1.39 to 1.56, not 1.60."""
+    got = _principal_q(cell, (0.097, 0.072, 0.115), _turned_frame(seed))
+    assert got == pytest.approx([0.115, 0.097, 0.072], rel=1e-9)
+
+
+def test_principal_widths_in_q_on_a_cubic_cell():
+    got = _principal_q(CUBIC, (0.097, 0.072, 0.115), _turned_frame(0))
+    assert got == pytest.approx([0.115, 0.097, 0.072], rel=1e-12)
