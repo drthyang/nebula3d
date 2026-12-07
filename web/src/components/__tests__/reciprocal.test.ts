@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { boxQMax, metricFromUb, qContour, qNorm, qSection, reciprocalMetric, type Ellipse } from "../reciprocal";
+import { boxQMax, metricFromUb, qContour, qNorm, qSection, reciprocalAxesOrthogonal, reciprocalMetric, type Ellipse } from "../reciprocal";
 
 // Ground truth built independently of reciprocal.ts: Cartesian direct vectors
 // from the cell, a* = 2π (b × c) / V, …, and |Q| = |h a* + k b* + l c*|.
@@ -61,6 +61,35 @@ describe("reciprocalMetric", () => {
     const G1 = metricFromUb(ub)!;
     const G2 = reciprocalMetric({ a: 4, b: 4, c: 6, alpha: 90, beta: 90, gamma: 120 })!;
     for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) expect(G1[i][j]).toBeCloseTo(G2[i][j], 10);
+  });
+});
+
+describe("reciprocalAxesOrthogonal", () => {
+  // The UB with a*, b*, c* as columns, turned by a rotation about (1, 2, 3).
+  const ubOf = (cell: [number, number, number, number, number, number], turn = 0): number[][] => {
+    const rv = recipVectors(...cell);
+    const [x, y, z] = [1, 2, 3].map((v) => v / Math.sqrt(14));
+    const c = Math.cos(rad(turn)), s = Math.sin(rad(turn)), t = 1 - c;
+    const R = [
+      [t * x * x + c, t * x * y - s * z, t * x * z + s * y],
+      [t * x * y + s * z, t * y * y + c, t * y * z - s * x],
+      [t * x * z - s * y, t * y * z + s * x, t * z * z + c],
+    ];
+    return [0, 1, 2].map((i) => [0, 1, 2].map((j) => R[i][0] * rv[j][0] + R[i][1] * rv[j][1] + R[i][2] * rv[j][2]));
+  };
+  it("holds for right-angled cells in any orientation", () => {
+    for (const cell of [[4.5, 4.2, 4, 90, 90, 90], [4.5, 4.5, 4, 90, 90, 90], [4, 4, 4, 90, 90, 90]] as [number, number, number, number, number, number][])
+      for (const turn of [0, 17, 133]) expect(reciprocalAxesOrthogonal(ubOf(cell, turn))).toBe(true);
+  });
+  it("fails for oblique cells, a thousandth of a degree included", () => {
+    for (const cell of [[4.5, 4.5, 4, 90, 90, 120], [4.5, 4, 4.5, 90, 120, 90], [4.5, 4.2, 4, 90, 90.001, 90]] as [number, number, number, number, number, number][])
+      expect(reciprocalAxesOrthogonal(ubOf(cell))).toBe(false);
+  });
+  it("takes one section's two axes: a monoclinic a*–b* plane is right-angled, its a*–c* plane is not", () => {
+    const mono = ubOf([4.5, 4, 4.5, 90, 120, 90]);
+    expect(reciprocalAxesOrthogonal(mono, [0, 1])).toBe(true);
+    expect(reciprocalAxesOrthogonal(mono, [1, 2])).toBe(true);
+    expect(reciprocalAxesOrthogonal(mono, [0, 2])).toBe(false);
   });
 });
 

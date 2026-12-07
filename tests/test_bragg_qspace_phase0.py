@@ -79,17 +79,22 @@ def _synthetic_vol() -> HKLVolume:
 # single-voxel peaks are too sharp to measure, so they get the spherical
 # resolution ellipsoid instead of a fit spread into the noise).  The 5σ
 # significance gate (2026-10-05) keeps all four planted peaks and the punch
-# sizes, so these are unchanged by it.  If a future change is *intended* to
-# alter the default punch geometry, regenerate these deliberately.
+# sizes, so these are unchanged by it.  Regenerated 2026-12-06 when radii along
+# a*, b*, c* became the punch's reach along each axis on a cell whose axes are
+# not at right angles: this UB's reciprocal axes meet at 89.28°, 89.67° and
+# 89.46°, and 12 voxels at the rim of the direct beam's punch (its radii are
+# along a*, b*, c*) changed, 8 now kept and 4 now punched (489 → 485 and
+# 411 → 407).  If a future change is *intended* to alter the default punch
+# geometry, regenerate these deliberately.
 # The profile-matched footprint (the default until the own-width one).
-_GOLDEN_PROFILE_PUNCHED = 489
+_GOLDEN_PROFILE_PUNCHED = 485
 _GOLDEN_PROFILE_KEEP_SHA256 = (
-    "78ba8b560b2c866db59d753737db7e29d6fa9aece5a6a87dbc856e9a0ef41cfd"
+    "aa81f8f36218ed6d797cf1b4a24b868463bd9a0954478a0a5f8ac3bf0d67d7e8"
 )
 # The default: each peak to its own width.
-_GOLDEN_DEFAULT_PUNCHED = 411
+_GOLDEN_DEFAULT_PUNCHED = 407
 _GOLDEN_DEFAULT_KEEP_SHA256 = (
-    "1cb77bcfa213e508a77325a3b1df6e38e4d0139e09d8a776a4792aa793df3338"
+    "80f0425db0001c7c56ad661bf356d21b04f0ae05996354983d8cf79aa2d786ae"
 )
 _GOLDEN_INTEGER_ONLY_PUNCHED = 57
 _GOLDEN_SEARCH_ONLY_PUNCHED = 76

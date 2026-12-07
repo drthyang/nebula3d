@@ -64,6 +64,27 @@ export function metricFromUb(ub: number[][] | null | undefined): Matrix | null {
   return Math.abs(det3(g)) > 1e-300 ? g : null;
 }
 
+// sin(1e-9°): |cos θ| at or under it is θ within 1e-9° of a right angle.
+const RIGHT_ANGLE_COS = Math.sin(1e-9 * DEG);
+
+/**
+ * Whether the reciprocal axes (the UB's columns a*, b*, c*; `axes` picks two for one section)
+ * meet at right angles, each to within 1e-9°: a cubic, tetragonal or orthorhombic cell in any
+ * orientation. A quantity that has an orthogonal form keeps it for these cells, so their results
+ * do not change by a rounding error when the metric form is used for the others. Mirrors
+ * nebula3d.utils.reciprocal_axes_orthogonal.
+ */
+export function reciprocalAxesOrthogonal(ub: number[][], axes: readonly number[] = [0, 1, 2]): boolean {
+  // G* = UBᵀ·UB; cos of the angle between axes i and j = G*ᵢⱼ / √(G*ᵢᵢ·G*ⱼⱼ)
+  const g = (i: number, j: number) => ub[0][i] * ub[0][j] + ub[1][i] * ub[1][j] + ub[2][i] * ub[2][j];
+  for (let a = 0; a < axes.length; a++)
+    for (let b = a + 1; b < axes.length; b++) {
+      const [i, j] = [axes[a], axes[b]];
+      if (Math.abs(g(i, j)) > RIGHT_ANGLE_COS * Math.sqrt(g(i, i) * g(j, j))) return false;
+    }
+  return true;
+}
+
 /** |Q| (Å⁻¹) of (h, k, l). */
 export function qNorm(G: Matrix, hkl: [number, number, number]): number {
   let s = 0;

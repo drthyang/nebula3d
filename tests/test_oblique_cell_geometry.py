@@ -295,3 +295,55 @@ def test_principal_widths_in_q_are_the_q_ellipsoids_semi_axes(cell, seed):
 def test_principal_widths_in_q_on_a_cubic_cell():
     got = _principal_q(CUBIC, (0.097, 0.072, 0.115), _turned_frame(0))
     assert got == pytest.approx([0.115, 0.097, 0.072], rel=1e-12)
+
+
+# ---------------------------------------------------------------------------
+# the q-frame punch: radii along a*, b*, c*
+# ---------------------------------------------------------------------------
+def _axis_reaches(cell: tuple[float, ...], radii: tuple[float, float, float],
+                  *, beam: bool = False) -> tuple[np.ndarray, float]:
+    """The punch's reach (Å⁻¹) along a*, b* and c* from its centre, on a grid of
+    0.01 r.l.u.: of the q-frame punch at the node (1, 0, 0), or of the direct
+    beam's at the origin.  Also the largest voxel edge (Å⁻¹)."""
+    ub = ub_from_lattice(*cell)
+    centre = (0.0, 0.0, 0.0) if beam else (1.0, 0.0, 0.0)
+    n = 101
+    data = np.full((n, n, n), 0.5)
+    ranges = [(c - 0.5, c + 0.5) for c in centre]
+    vol = HKLVolume.from_arrays(data, *ranges, ub_matrix=ub)
+    mid = n // 2
+    kw = dict(mode="integer", min_intensity=10.0, min_prominence=0.5, intensity_scale=False,
+              margin=0.0, phi_tail_hkl=0.0, integer_optimize_position=False,
+              integer_optimize_shape=False, punch_frame="q")
+    if beam:
+        remover = BraggRemover(punch_q_radius=0.01, punch_incident_beam=True,
+                               incident_beam_fit_covariance=False,
+                               incident_beam_q_radii=radii, incident_beam_q_margin=0.0, **kw)
+    else:
+        vol.data[mid, mid, mid] = 100.0
+        remover = BraggRemover(punch_q_radii=radii, punch_incident_beam=False, **kw)
+    punched = ~remover.build_mask(vol)
+    assert punched[mid, mid, mid]
+    edges = np.linalg.norm(ub, axis=0) * 0.01
+    lines = (punched[:, mid, mid], punched[mid, :, mid], punched[mid, mid, :])
+    # the hole along each axis line through the centre: (voxels − 1) / 2 steps each way
+    reach = np.array([(int(line.sum()) - 1) / 2 * e for line, e in zip(lines, edges)])
+    return reach, float(edges.max())
+
+
+@pytest.mark.parametrize("cell", [HEXAGONAL, MONOCLINIC], ids=["hexagonal", "monoclinic"])
+@pytest.mark.parametrize("beam", [False, True], ids=["bragg node", "direct beam"])
+def test_q_frame_radii_are_the_punch_reach_along_each_reciprocal_axis(cell, beam):
+    """Radii of 0.20, 0.12 and 0.16 Å⁻¹ along a*, b*, c* punch that far along
+    each axis.  As projections on the unit axes, summed as if those were
+    orthogonal, the hexagonal punch reached 0.154 Å⁻¹ along a* and 0.115 along
+    b* (0.77 and 0.96 of the radius)."""
+    radii = (0.20, 0.12, 0.16)
+    reach, voxel = _axis_reaches(cell, radii, beam=beam)
+    assert np.abs(reach - radii).max() <= voxel
+
+
+def test_q_frame_radii_on_an_orthogonal_cell():
+    radii = (0.20, 0.12, 0.16)
+    reach, voxel = _axis_reaches(ORTHORHOMBIC, radii)
+    assert np.abs(reach - radii).max() <= voxel

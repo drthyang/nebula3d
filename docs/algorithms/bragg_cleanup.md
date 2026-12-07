@@ -520,13 +520,16 @@ covers every shape:
 |------------|-----|
 | spherical frame `(rρ, rθ, rφ)` (Å⁻¹) | `UBᵀ R diag(1/r²) Rᵀ UB`, `R = [ρ̂ θ̂ φ̂]` at the peak |
 | Q isotropic radius `ρ` (Å⁻¹) | `g / ρ²`, `g = UBᵀUB` |
-| Q per-axis radii `(ra,rb,rc)` (Å⁻¹) | `Pᵀ diag(1/r²) P`, `P = ê·UB` |
+| Q per-axis radii `(ra,rb,rc)` (Å⁻¹) | `diag(\|a*ᵢ\|² / rᵢ²)`: the reach along each of a*, b*, c* |
 | fitted resolution ellipsoid (Phase 3) | per-peak 3×3 `A` from the covariance (φ-tail = rank-1 mod) |
 
 **The spherical frame is the default** (`punch_frame="spherical"`,
 `punch_spherical_radii=(0.097, 0.072, 0.115)` Å⁻¹ along each peak's radial,
 polar and azimuthal axes). `punch_frame="q"` takes one Q-sphere
-(`punch_q_radius`) or fixed a*/b*/c* radii (`punch_q_radii`). The radii are the
+(`punch_q_radius`) or fixed a*/b*/c* radii (`punch_q_radii`): each is how far
+the punch reaches along its axis, on a hexagonal or monoclinic cell too, where
+the three axes are the ellipsoid's conjugate diameters and not its principal
+axes. The direct beam's a*/b*/c* radii follow the same rule. The radii are the
 **resolution floor**: the per-peak covariance fit always contains this
 ellipsoid and grows it along the peak's own principal axes where the peak is
 wider; peaks without a fit (off-integer search peaks, peaks too weak to
