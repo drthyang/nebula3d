@@ -18,6 +18,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from nebula3d.analysis import bragg_sense
 from nebula3d.analysis.bragg import BraggRemover
 from nebula3d.analysis.bragg_qa import refill_test
 from nebula3d.analysis.bragg_sense import sense_bragg
@@ -347,3 +348,40 @@ def test_q_frame_radii_on_an_orthogonal_cell():
     radii = (0.20, 0.12, 0.16)
     reach, voxel = _axis_reaches(ORTHORHOMBIC, radii)
     assert np.abs(reach - radii).max() <= voxel
+
+
+# ---------------------------------------------------------------------------
+# Bragg sensing: the own footprint's fallback width (floor_w)
+# ---------------------------------------------------------------------------
+def _floor_extents(vol: HKLVolume, node: np.ndarray, ax: int, ay: int,
+                   radii: tuple[float, float, float]) -> tuple[float, float]:
+    """The resolution ellipsoid's section by the plane through *node*, and how
+    far it reaches in each of the section's r.l.u. coordinates.  In H K L the
+    ellipsoid is A = UBᵀ·A_Q·UB with A_Q = Σ v̂·v̂ᵀ/r² over (ρ̂, θ̂, φ̂); its
+    section is the 2×2 block S of A on the plane's axes, dᵀ·S·d = 1, and
+    coordinate i reaches √((S⁻¹)_ii)."""
+    frame = BraggRemover._spherical_frame(vol, tuple(float(c) for c in node))
+    a_q = sum(np.outer(v, v) / r**2 for v, r in zip(frame, radii))
+    a_hkl = vol.ub_matrix.T @ a_q @ vol.ub_matrix
+    reach = np.linalg.inv(a_hkl[np.ix_([ax, ay], [ax, ay])])
+    return float(np.sqrt(reach[0, 0])), float(np.sqrt(reach[1, 1]))
+
+
+@pytest.mark.parametrize("section", [_HK0, _H0L, _HK0_RIGHT,
+                                     ((4.5, 4.2, 4.0, 90.0, 90.0, 90.0), 2, "hk0")],
+                         ids=["hexagonal hk0", "monoclinic h0l", "cubic hk0", "orthorhombic hk0"])
+def test_fallback_width_is_the_floors_half_extent_in_each_rlu_coordinate(section):
+    """Where a peak's line width cannot be measured, its own footprint is the
+    ellipse (x/rx)² + (y/ry)² ≤ 1 on the section's r.l.u. axes with rx, ry the
+    resolution section's half-extents in x and y.  Taken as projections on an
+    orthonormal frame built on the first axis, they were up to 26 % short on
+    a section whose axes meet at 60°."""
+    cell, thin_axis, name = section
+    vol = _elongated_peaks(section, (1.0, 0.0))
+    ax, ay = (i for i in range(3) if i != thin_axis)
+    punch = PunchParams()
+    peaks, _ = bragg_sense._peaks(vol, punch, ((name, 0.0), (name, 1.0)))
+    assert len(peaks) >= 8
+    for p in peaks:
+        want = _floor_extents(vol, np.asarray(p["hkl"]), ax, ay, punch.punch_spherical_radii)
+        assert p["floor_w"] == pytest.approx(want, rel=1e-9)

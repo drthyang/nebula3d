@@ -283,13 +283,15 @@ def _peaks(
         m = basis.T @ pm  # r.l.u. offsets (dx, dy) -> plane Q
         # The second axis's unit direction in that basis, where it is not at a right angle
         # to the first (a hexagonal a*–b* section, a monoclinic a*–c* one): a peak's tilt is
-        # taken from the nearer of the two axes.  None on a right-angled section, where the
+        # taken from the nearer of the two axes, and the resolution section's reach in the
+        # section's own r.l.u. coordinates.  None on a right-angled section, where the
         # second axis is the basis's own and the tilt is min(ang, 90° − ang).
         y_dir = (
             None
             if reciprocal_axes_orthogonal(ub, axes=(ax, ay))
             else m[:, 1] / float(np.linalg.norm(m[:, 1]))
         )
+        m_inv = np.linalg.inv(m)  # plane Q -> r.l.u. offsets
         # a voxel's size along x and y in Å⁻¹: |axis*|·|step|
         qx, qy = (
             float(np.linalg.norm(ub[:, ax])) * abs(sx),
@@ -414,6 +416,18 @@ def _peaks(
                             abs(float(major @ y_dir)),
                         )
                     )
+                # How far the resolution section reaches in each r.l.u. coordinate of the
+                # section.  Its radius matrix in r.l.u. is m⁻¹·F·m⁻ᵀ (F = floor, in plane Q),
+                # and coordinate i reaches √((m⁻¹·F·m⁻ᵀ)_ii).  On a right-angled section m is
+                # diagonal and that is √(F_ii) / |axis*ᵢ|, the form kept there.
+                if y_dir is None:
+                    floor_w = (
+                        math.sqrt(floor[0, 0]) / float(np.linalg.norm(ub[:, ax])),
+                        math.sqrt(floor[1, 1]) / float(np.linalg.norm(ub[:, ay])),
+                    )
+                else:
+                    reach = m_inv @ floor @ m_inv.T
+                    floor_w = (math.sqrt(float(reach[0, 0])), math.sqrt(float(reach[1, 1])))
                 peaks.append(
                     {
                         "plane": plane,
@@ -444,12 +458,9 @@ def _peaks(
                         "centre": (cx, cy),
                         "m": m,
                         "step": (abs(sx), abs(sy)),
-                        # The resolution section's half extent along x and y (r.l.u.):
+                        # The resolution section's half extent in x and y (r.l.u.):
                         # the own footprint's width where none is measured.
-                        "floor_w": (
-                            math.sqrt(floor[0, 0]) / float(np.linalg.norm(ub[:, ax])),
-                            math.sqrt(floor[1, 1]) / float(np.linalg.norm(ub[:, ay])),
-                        ),
+                        "floor_w": floor_w,
                     }
                 )
     return peaks, read
