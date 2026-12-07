@@ -2,7 +2,10 @@
 
 ## Unreleased
 
-Nothing yet. Full entries go in `changes/unreleased/`.
+Since 0.5.0. The full entries are in `changes/unreleased/`.
+
+- Docs: the user manual (PDF and docx) brought up to 0.5.0 and rebuilt
+  ([manual-0.5.0](changes/unreleased/manual-0.5.0.md)).
 
 ## 0.5.0 — 2026-12-07
 
