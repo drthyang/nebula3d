@@ -55,6 +55,8 @@ export const RESET_ZOOM_TITLE = "Reset zoom (double-click the view, or 0)";
 
 export const STRUCTURE_TITLE = "Mark the structure's interatomic vectors on the ΔPDF";
 export const EDIT_STRUCTURE_TITLE = "Load a CIF, or enter sites and symmetry by hand";
+/** The 3D-ΔPDF page's correlation-length panel (components/CorrelationPanel.tsx). */
+export const CORRELATION_TITLE = "Fit how far the correlations reach, from how fast the ΔPDF's features fade with distance";
 
 /** The phone header's display-row toggle (its name; aria-expanded says open or closed). */
 export const DISPLAY_TOGGLE_TITLE = "Colour settings: colormap, range, scale, Auto, Brightness";

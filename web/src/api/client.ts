@@ -10,6 +10,8 @@ import type {
   DataRoot,
   Dataset,
   DeltaPdfMeta,
+  CorrelationLengths,
+  CorrelationRequest,
   DpdfFeatures,
   JobOut,
   LaueComparison,
@@ -331,6 +333,16 @@ export function fetchDpdfFeatures(volumeId: string, minSigma = 5, limit = 12): P
   if (PYODIDE_MODE) return engine.dpdfFeatures(volumeId, minSigma, limit);
   const params = new URLSearchParams({ min_sigma: String(minSigma), limit: String(limit) });
   return getJSON<DpdfFeatures>(`/api/deltapdf/${encodeURIComponent(volumeId)}/features?${params}`);
+}
+
+/**
+ * How far the ΔPDF's correlations reach: the decay of its features at lattice
+ * translations, fitted (nebula3d.analysis.correlation_length). Too few
+ * features to fit is an answer (`refused`); a malformed request rejects.
+ */
+export function fetchCorrelationLengths(volumeId: string, request: CorrelationRequest): Promise<CorrelationLengths> {
+  if (PYODIDE_MODE) return engine.dpdfCorrelationLengths(volumeId, JSON.stringify(request));
+  return postJSON<CorrelationLengths>(`/api/deltapdf/${encodeURIComponent(volumeId)}/correlation-lengths`, request);
 }
 
 export function fetchDpdfSlice(

@@ -28,6 +28,9 @@ const CENTERING_SHIFTS: Record<Centering, Vec3[]> = {
   R: [[2 / 3, 1 / 3, 1 / 3], [1 / 3, 2 / 3, 2 / 3]],
 };
 
+/** A centring's translations other than zero, as fractions of the cell. */
+export const centringShifts = (centering: Centering): readonly Vec3[] => CENTERING_SHIFTS[centering];
+
 /** The order of the largest space group (Fm-3m and friends). */
 const MAX_ORDER = 192;
 

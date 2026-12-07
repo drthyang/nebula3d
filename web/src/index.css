@@ -7312,6 +7312,199 @@ h6.md-h {
   padding: 4px 26px 4px 8px;
   font-size: 12px;
 }
+/* Correlation lengths: the panel's fields, the fitted lengths and the decay plot. */
+.corr-body {
+  display: grid;
+  grid-template-columns: minmax(240px, 320px) minmax(220px, 300px) minmax(280px, 1fr);
+  gap: 16px 24px;
+  align-items: start;
+}
+@media (max-width: 1099px) {
+  .corr-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.corr-inputs,
+.corr-result {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.corr-result.stale,
+.corr-result.stale + .corr-plot {
+  opacity: 0.55;
+}
+.corr-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px 10px;
+}
+.corr-panel input.corr-input {
+  padding: 4px 8px;
+  font: 12px var(--font-mono);
+}
+.corr-panel input.corr-input.invalid {
+  border-color: var(--red);
+  box-shadow: 0 0 0 1px var(--red-soft);
+}
+.corr-panel select {
+  padding: 4px 26px 4px 8px;
+  font-size: 12px;
+}
+.corr-wait {
+  font-size: 12px;
+  color: var(--text-3);
+}
+.corr-table {
+  align-self: flex-start;
+  width: auto;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.corr-table thead th {
+  padding: 0 14px 4px 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  text-align: left;
+  color: var(--text-3);
+}
+.corr-table tbody th {
+  padding: 3px 14px 3px 0;
+  font-weight: 500;
+  text-align: left;
+  color: var(--text-2);
+}
+.corr-table td {
+  padding: 3px 14px 3px 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.corr-table .num {
+  text-align: right;
+}
+.corr-table td.corr-xi {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+.corr-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 12px;
+  margin: 0;
+  font-size: 12px;
+}
+.corr-facts dt {
+  color: var(--text-3);
+  cursor: help;
+}
+.corr-facts dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.corr-panel .muted {
+  color: var(--text-3);
+}
+.corr-plot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  min-width: 0;
+  max-width: 560px;
+}
+.corr-plot svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: none;
+}
+.corr-legend,
+.corr-readout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+.corr-readout {
+  min-height: 2.8em;
+  align-items: flex-start;
+}
+.corr-readout > :not(.muted) {
+  font-family: var(--font-mono);
+}
+.corr-readout b {
+  font-weight: 600;
+  color: var(--text);
+}
+.corr-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.corr-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+.corr-dot.feature {
+  width: 8px;
+  height: 8px;
+  background: var(--accent-hi);
+}
+.corr-line {
+  width: 18px;
+  height: 2px;
+  background: var(--text);
+}
+.corr-grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+.corr-axis {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+.corr-tick,
+.corr-label {
+  font-size: 10px;
+  fill: var(--text-3);
+}
+.corr-tick {
+  font-family: var(--font-mono);
+}
+.corr-pt {
+  fill: var(--text-3);
+  opacity: 0.55;
+}
+.corr-pt.feature {
+  fill: var(--accent-hi);
+  stroke: var(--surface);
+  stroke-width: 1;
+  opacity: 1;
+}
+.corr-curve {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.corr-hover {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1.5;
+  pointer-events: none;
+}
 .struct-legend {
   display: flex;
   flex-wrap: wrap;
