@@ -10,12 +10,56 @@ from reportlab.platypus import (
     Image,
     KeepTogether,
     PageBreak,
-    Paragraph,
     SimpleDocTemplate,
     Spacer,
     Table,
     TableStyle,
 )
+from reportlab.platypus import Paragraph as _RLParagraph
+
+# ---------------------------------------------------------------------------
+# Glyphs the PDF core fonts lack
+# ---------------------------------------------------------------------------
+# Helvetica and Courier have no Δ, superscript minus, ᵀ, ⟨ ⟩, ⚠ or ⌘: they
+# print as blanks or boxes.  DejaVu Sans, which matplotlib ships (a nebula3d
+# dependency), has them, so those characters alone are set in it.  Without
+# matplotlib the manual still builds, with the gaps.
+import re as _re
+
+_FALLBACK = {}
+
+
+def _register_fallback_fonts():
+    try:
+        import os
+
+        import matplotlib
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.ttfonts import TTFont
+        ttf = os.path.join(matplotlib.get_data_path(), "fonts", "ttf")
+        for key, name in (("sans", "DejaVuSans"), ("bold", "DejaVuSans-Bold"),
+                          ("mono", "DejaVuSansMono")):
+            pdfmetrics.registerFont(TTFont(name, os.path.join(ttf, name + ".ttf")))
+            _FALLBACK[key] = name
+    except Exception:   # no matplotlib, or no font file: build without them
+        _FALLBACK.clear()
+
+
+_register_fallback_fonts()
+_MISSING = _re.compile("(?:\u207b[\u00b9\u00b2\u00b3]*|[\u0394\u1d40\u27e8\u27e9\u26a0\u2318])+")
+
+
+class Paragraph(_RLParagraph):
+    """A Paragraph whose characters missing from the core fonts are set in
+    DejaVu Sans (bold in a bold style, mono in a Courier one)."""
+
+    def __init__(self, text, style=None, **kw):
+        if _FALLBACK and style is not None and isinstance(text, str):
+            base = getattr(style, "fontName", "")
+            key = "mono" if "Courier" in base else ("bold" if "Bold" in base else "sans")
+            font = _FALLBACK[key]
+            text = _MISSING.sub(lambda mo: f'<font name="{font}">{mo.group(0)}</font>', text)
+        super().__init__(text, style, **kw)
 
 # ---------------------------------------------------------------------------
 # Colours
@@ -170,6 +214,14 @@ styles = {
         spaceAfter=4,
         leftIndent=12,
     ),
+    "th": _ps(
+        name="ManTH",
+        fontName="Helvetica-Bold",
+        fontSize=9,
+        leading=12,
+        textColor=colors.white,
+        alignment=TA_LEFT,
+    ),
     "toc_h1": _ps(
         name="TOCH1",
         fontName="Helvetica-Bold",
@@ -229,8 +281,13 @@ def HR():
 
 def code_block(text):
     """Return a table-wrapped code block."""
-    lines = [Paragraph(line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"),
-                        styles["code"]) for line in text.split("\n")]
+    def _esc(line):
+        # keep the indentation: a Paragraph drops leading spaces
+        body = line.lstrip(" ")
+        indent = "&nbsp;" * (len(line) - len(body))
+        return indent + body.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    lines = [Paragraph(_esc(line), styles["code"]) for line in text.split("\n")]
     tbl = Table([[lines]], colWidths=[PAGE_W - 5.5 * cm])
     tbl.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, -1), CODE_BG),
@@ -393,11 +450,10 @@ def _header_footer(canvas, doc):
                     w - doc.leftMargin - doc.rightMargin, 0.35 * cm, fill=1, stroke=0)
         canvas.setFont("Helvetica", 8)
         canvas.setFillColor(colors.white)
-        canvas.drawString(doc.leftMargin, h - 1.35 * cm,
+        canvas.drawString(doc.leftMargin + 3, h - 1.35 * cm,
                           "nebula3d  |  Manual  v0.5")
-        canvas.setFillColor(DARK_GREY)
         canvas.setFont("Helvetica", 8)
-        canvas.drawRightString(w - doc.rightMargin, h - 1.35 * cm,
+        canvas.drawRightString(w - doc.rightMargin - 3, h - 1.35 * cm,
                                f"Page {doc.page}")
 
     # Footer line
@@ -764,8 +820,8 @@ def build_manual(output_path: str) -> None:
     story.append(two_col_table(
         [[Paragraph(r, styles["body_left"]), Paragraph(d, styles["body_left"])]
          for r, d in arch_rows],
-        header=[Paragraph("<b>Module</b>", styles["body_left"]),
-                Paragraph("<b>Responsibility</b>", styles["body_left"])],
+        header=[Paragraph("Module", styles["th"]),
+                Paragraph("Responsibility", styles["th"])],
         col_widths=[5 * cm, 12 * cm],
     ))
 
@@ -797,8 +853,8 @@ def build_manual(output_path: str) -> None:
     story.append(two_col_table(
         [[Paragraph(m, styles["code"]), Paragraph(d, styles["body_left"])]
          for m, d in hkl_methods],
-        header=[Paragraph("<b>Method</b>", styles["body_left"]),
-                Paragraph("<b>Description</b>", styles["body_left"])],
+        header=[Paragraph("Method", styles["th"]),
+                Paragraph("Description", styles["th"])],
         col_widths=[5 * cm, 12 * cm],
     ))
 
@@ -1052,8 +1108,8 @@ def build_manual(output_path: str) -> None:
              Paragraph("Plot with plot_radial_profile() to visually verify ring isolation.",
                         styles["body_left"])],
         ],
-        header=[Paragraph("<b>Diagnostic</b>", styles["body_left"]),
-                Paragraph("<b>Interpretation</b>", styles["body_left"])],
+        header=[Paragraph("Diagnostic", styles["th"]),
+                Paragraph("Interpretation", styles["th"])],
         col_widths=[4.5 * cm, 12.5 * cm],
     ))
 
@@ -1319,7 +1375,6 @@ def build_manual(output_path: str) -> None:
     ))
 
     # 4.6 3D-DPDF
-    story.append(PageBreak())
     story.append(H2("4.6  Stage 5: 3D-ΔPDF Transform"))
 
     story.append(H3("4.6.1  Correct FFT Recipe"))
@@ -1613,8 +1668,8 @@ def build_manual(output_path: str) -> None:
          Paragraph("Skip the final back-FFT consistency check", styles["body_left"])],
     ]
     story.append(two_col_table(pipe_rows,
-                               header=[Paragraph("<b>Variable</b>", styles["body_left"]),
-                                       Paragraph("<b>Effect</b>", styles["body_left"])],
+                               header=[Paragraph("Variable", styles["th"]),
+                                       Paragraph("Effect", styles["th"])],
                                col_widths=[5.5 * cm, 11.5 * cm]))
     story.append(P(
         "The symmetry average (stage 0) runs from the Python API and the "
@@ -1938,9 +1993,9 @@ def build_manual(output_path: str) -> None:
         "displayed axes; the remaining axis is cut at <tt>value</tt>:"
     ))
     plane_rows = [
-        ["<tt>'kl'</tt> or <tt>'0kl'</tt>", "K", "L", "H"],
-        ["<tt>'hl'</tt> or <tt>'h0l'</tt>", "H", "L", "K"],
-        ["<tt>'hk'</tt> or <tt>'hk0'</tt>", "H", "K", "L"],
+        [Paragraph("'kl' or '0kl'", styles["code"]), "K", "L", "H"],
+        [Paragraph("'hl' or 'h0l'", styles["code"]), "H", "L", "K"],
+        [Paragraph("'hk' or 'hk0'", styles["code"]), "H", "K", "L"],
     ]
     tbl = Table(
         [["Plane", "x-axis", "y-axis", "Fixed (cut by value)"]] + plane_rows,
@@ -2000,6 +2055,10 @@ def build_manual(output_path: str) -> None:
     ))
 
     story.append(H2("8.5  Interactive Viewers"))
+    story.append(P(
+        "These Matplotlib viewers run from the command line. The browser console "
+        "(Section 9) shows the same stages in linked views."
+    ))
 
     story.append(H3("Cleanup QA Viewer"))
     story.append(P(
@@ -2043,12 +2102,384 @@ def build_manual(output_path: str) -> None:
     ))
 
     # -----------------------------------------------------------------------
+    # 9  THE BROWSER CONSOLE
+    # -----------------------------------------------------------------------
+    story.append(PageBreak())
+    story.append(H1("9.  The Browser Console"))
+
+    story.append(H2("9.1  Overview"))
+    story.append(P(
+        "The console is one browser application that drives the whole pipeline "
+        "and shows every stage. It runs in the browser with no install, or "
+        "locally behind <tt>nebula3d-web</tt> (Section 5.3); both modes run the "
+        "same reduction code and offer the same pages. The dataset is picked once, "
+        "at the top of the sidebar, and every page reads it from there. "
+        "<b>Use demo</b> on the Configure page loads a synthetic rock-salt-type "
+        "volume (<tt>synthetic_rocksalt</tt>), on which every stage has something "
+        "to act on; the screenshots in this manual show it."
+    ))
+    page_rows = [
+        ["Configure", "Pick a dataset, check the input in the preview, set each "
+                      "stage's parameters, and run the pipeline."],
+        ["Execution", "The run, live: a stepper over the stages and the log."],
+        ["Reciprocal cleanup", "One view per stage on one plane and cut, with a "
+                               "shared colour range, zoom and crosshair."],
+        ["Bragg profile", "Width diagnostics of the punch's fitted Bragg peaks: "
+                          "widths against |Q|, a peak table, and the selected "
+                          "peak in three slices."],
+        ["3D-ΔPDF", "Three real-space orthoslices with a unit-cell overlay and an "
+                    "optional structure overlay of interatomic vectors."],
+        ["Q–R Band Transform", "The consistency check, with |Q| and |R| bands."],
+        ["Figure production", "One slice of one volume as a figure for a paper."],
+        ["NEBULA Pilot", "The AI agent, docked beside every page (Section 10)."],
+    ]
+    story.append(two_col_table(
+        [[Paragraph(f"<b>{a}</b>", styles["body_left"]), Paragraph(b, styles["body_left"])]
+         for a, b in page_rows],
+        header=[Paragraph("Page", styles["th"]),
+                Paragraph("What it is for", styles["th"])],
+        col_widths=[4 * cm, 13 * cm],
+    ))
+
+    story.append(H2("9.2  Configure and Run"))
+    story.append(P(
+        "The Configure page has three cards: <i>Data</i> (the folder, the "
+        "dataset, the outputs on disk and <b>Run pipeline</b>), the <i>Preview</i> "
+        "of the raw volume on its three planes with the punch drawn over it, and "
+        "the <i>3D-ΔPDF Workflow</i>, one block per stage. Each cleanup stage has "
+        "an <i>Enable stage</i> switch; a stage switched off passes its input "
+        "through. A run skips the outputs that exist unless <i>Force</i> is on, "
+        "and the stage track marks an output stale as soon as a setting it "
+        "depends on changes. <b>Close volume</b> unloads the dataset."
+    ))
+    story.append(B(
+        "<b>Symmetry average.</b>  Off by default. Choose the <i>Laue class</i> "
+        "from the presets or type <i>Custom generators</i>; the line under it "
+        "says what the run will do (\"24 operations, pooled with equal weight. "
+        "Metric (UB) kept to 0.00%\") or why it will refuse. <b>Compare Laue "
+        "classes</b> runs the comparison of Section 4.1.3 and shows every "
+        "candidate with its suggestion. <i>Average again</i> and <i>Proceed "
+        "despite the metric change</i> are under <i>Advanced</i>. <i>Edge trim</i> "
+        "sets the voxel layers trimmed off the raw coverage edge (0 to 3)."
+    ))
+    story.append(B(
+        "<b>Ring removal.</b>  The <i>Model</i>: pooled 3D sectors by default."
+    ))
+    story.append(B(
+        "<b>Bragg punch.</b>  The <i>Footprint</i>: own width by default, "
+        "profile-matched, or an ellipsoid in the spherical ρ/θ/φ frame or the "
+        "reciprocal a*/b*/c* frame, whose radii are the punch's reach along each "
+        "axis (Section 4.3.4). The preview draws the same footprint."
+    ))
+    story.append(B(
+        "<b>Background correction.</b>  The console's name for the flatten stage "
+        "(Section 4.5); its output is labelled <i>background-corrected</i>."
+    ))
+    story.append(B(
+        "<b>3D-ΔPDF.</b>  The window, its shape and <i>Taper to the measured "
+        "coverage</i>, and the ΔPDF |Q| min and max (Section 4.6.6)."
+    ))
+
+    story.append(H2("9.3  Reciprocal Cleanup"))
+    story.append(P(
+        "One view per stage (raw, symmetrized when the symmetry average made one, "
+        "ring-removed, Bragg-punched, backfilled, background-corrected) on one "
+        "H, K or L plane and cut. All views share one colour range, set from a "
+        "reference stage, and one linked zoom and crosshair; hovering reads every "
+        "stage's value at the same point. The cut readout is an editable box: "
+        "type 0.3333 and it snaps to the nearest plane. <b>HKL grid</b> draws the "
+        "lines of integer h, k, l."
+    ))
+    story.append(figure(
+        "reciprocal-cleanup.jpg",
+        "Reciprocal cleanup on the demo volume: raw, ring-removed, Bragg-punched, "
+        "backfilled and background-corrected views of one H plane."))
+
+    story.append(H2("9.4  3D-ΔPDF"))
+    story.append(P(
+        "Three real-space orthoslices (x<sub>H</sub>–y<sub>K</sub>, "
+        "x<sub>H</sub>–z<sub>L</sub>, y<sub>K</sub>–z<sub>L</sub>), each with its "
+        "own cut slider, one shared ± colour range, and a dashed unit-cell "
+        "overlay. Views open at ±40 Å. On a non-orthogonal cell each section is "
+        "drawn at its real angle."
+    ))
+    story.append(P(
+        "With a structure added, the <b>structure overlay</b> marks the "
+        "interatomic vectors. Each marker reads the ΔPDF at its own vector, in "
+        "units of the robust σ of the map: at or above <i>Fill above</i> (2 to "
+        "6σ, default 3σ) it is filled, in the colour map's positive or negative "
+        "colour; below it the marker stays hollow. <i>ΔPDF type</i> says what the "
+        "signs mean: <i>Atomic</i> (the default) words them as pairs more common "
+        "or rarer than in the average structure, <i>Magnetic</i> as moments "
+        "parallel or antiparallel at that separation."
+    ))
+    story.append(figure(
+        "delta-pdf.jpg",
+        "The 3D-ΔPDF page on the demo volume: three orthogonal real-space sections."))
+
+    story.append(H2("9.5  Q–R Band Transform"))
+    story.append(P(
+        "The consistency check of Section 4.7 as a page: data, 3D-ΔPDF, back-FFT "
+        "and residual as four views, with the agreement metrics (Pearson r, "
+        "normalised RMS) in the header. A <b>|Q|</b> band and a real-space "
+        "<b>|R|</b> band, each with its own <i>Apply</i>, isolate which ranges "
+        "support a signal. The |Q| band is drawn as its true contour on the "
+        "r.l.u. axes: a circle for an orthogonal cell, a tilted ellipse for any "
+        "other. The page opens at the |Q| band the run's ΔPDF was made with."
+    ))
+    story.append(P(
+        "Applying a band here recomputes this page's round trip only. A row "
+        "under the header shows the |Q| band the pipeline's ΔPDF is made with; "
+        "<b>Use in pipeline</b> sets Configure's ΔPDF |Q| band to the band "
+        "applied on the page, and <b>Run from ΔPDF</b> then makes the one ΔPDF "
+        "that the 3D-ΔPDF page, this page and NEBULA Pilot all read. <i>Undo</i> "
+        "puts the earlier band back. The |R| band stays on this page: the "
+        "pipeline has no step that masks the ΔPDF after the transform."
+    ))
+    story.append(figure(
+        "qr-use-in-pipeline.jpg",
+        "Q–R Band Transform on the demo volume with a |Q| band of 0.50 to "
+        "5.00 Å⁻¹ applied, and the row offering Use in pipeline for it."))
+
+    story.append(H2("9.6  Figure Production"))
+    story.append(P(
+        "Figure production makes one slice of one volume, any stage on disk or "
+        "the 3D-ΔPDF, into a figure for a paper. The figure and its rulers are on "
+        "the left, the controls in four tabs on the right:"
+    ))
+    story.append(B(
+        "<b>Slice.</b>  The volume, the plane, the position (a slider, a typed "
+        "value, or the plane before, after and through the origin; a reciprocal "
+        "volume can also be cut between two planes, interpolated), <i>Swap "
+        "axes</i>, and the region shown."
+    ))
+    story.append(B(
+        "<b>Visual.</b>  The colormap, its saturation and <i>Reverse</i>; the "
+        "colour range, with the viewer pages' Auto, scales and Brightness; the "
+        "colour bar; the grid (the HKL grid or the unit cell's edges, or through "
+        "the ticks); the frame, the ticks and the axes' names; and the lettering: "
+        "font, and for each kind (axis names, tick numbers, colour bar, title, "
+        "panel letter) its size in pt, bold and italic. In a name, <tt>*H*</tt> is "
+        "italic, <tt>x_{H}</tt> a subscript and <tt>Å^{-1}</tt> a superscript."
+    ))
+    story.append(B(
+        "<b>Layout.</b>  Saved settings (by name in this browser, or as a file), "
+        "the canvas (a journal's template, or a size in cm or in), the panel's "
+        "letter, title and margins."
+    ))
+    story.append(B(
+        "<b>Info.</b>  What is drawn, in words."
+    ))
+    story.append(P(
+        "Drag on the figure moves the slice, Ctrl/⌘ + scroll or a pinch zooms, "
+        "<i>Box</i> and a drag zooms to a rectangle, a double-click fits, and "
+        "<tt>[</tt> and <tt>]</tt> step the cut. A section's axes are drawn at the "
+        "angle they really make and to one scale, so a shell of constant "
+        "|<b>Q</b>| is a circle in any cell; <i>Axes at their true angle</i> off "
+        "draws them at right angles, as the reciprocal viewer pages do."
+    ))
+    story.append(P(
+        "<b>Save</b> writes SVG, PDF or PNG. In the SVG and the PDF the frame, "
+        "ticks, grid and colour bar are vector and the lettering stays text; the "
+        "slice is one image whose samples are placed in the slice's own grid. The "
+        "PDF is set in the PDF core fonts (Helvetica, Times or Courier, whichever "
+        "is nearest the font chosen) and embeds none; a character they lack is "
+        "written \"?\", and the page says so. The PNG is drawn from the SVG at "
+        "the dpi asked for."
+    ))
+
+    # -----------------------------------------------------------------------
+    # 10  NEBULA PILOT
+    # -----------------------------------------------------------------------
+    story.append(PageBreak())
+    story.append(H1("10.  NEBULA Pilot"))
+
+    story.append(H2("10.1  What It Is"))
+    story.append(P(
+        "NEBULA Pilot is the console's AI agent: a panel docked beside every page "
+        "that reads, judges, runs and tunes the reduction with you. Connect a "
+        "local model (Ollama, LM Studio) or a cloud one (OpenAI, Gemini, "
+        "Anthropic), with one API key per provider, sent to that provider only; a "
+        "cloud provider shows a warning that your run data leaves your device. "
+        "<tt>docs/pilot-setup.md</tt> connects a model step by step."
+    ))
+    story.append(info_box(
+        "The model explains; the app measures",
+        "Every number the Pilot quotes comes from the app's deterministic, "
+        "unit-tested metrics and checks. The model reads and explains them; it "
+        "does not compute them. Each stage's verdict, and the verdict on the "
+        "whole run, are computed by the checks' rules, not graded by the model."
+    ))
+    story.append(P(
+        "The panel is one chat: free questions, one-click stage reviews, and two "
+        "one-click requests, <i>Assess the run</i> and <i>Tune for the best "
+        "result</i>. Four switches sit by the chat box: <i>Tools</i>, "
+        "<i>Follow</i> (the figure it works on stays in view), <i>Highlights</i> "
+        "and <i>Vision</i>."
+    ))
+
+    story.append(H2("10.2  Tools"))
+    story.append(P(
+        "With <i>Tools</i> on, a reply is an agent loop of up to twelve rounds in "
+        "which the model calls 30 tools (29 with the skills off), which run "
+        "against the same data the viewer pages use:"
+    ))
+    tool_rows = [
+        ["Skills", "<tt>read_skill</tt>: reads one of the written methods a stage "
+                   "is judged and tuned by."],
+        ["Reading", "<tt>describe_dataset</tt>, <tt>current_view</tt>, "
+                    "<tt>measure_reciprocal_cut</tt>, <tt>measure_dpdf_cut</tt>, "
+                    "<tt>line_profile</tt>, <tt>bragg_peaks</tt>, "
+                    "<tt>consistency_details</tt>, <tt>compare_datasets</tt>, "
+                    "<tt>configure_settings</tt>, <tt>run_log</tt>, <tt>run_verdict</tt>."],
+        ["Before a run", "<tt>ring_survey</tt>, <tt>bragg_sense</tt> (Section 10.3)."],
+        ["Assessing", "<tt>assess_stage</tt>, <tt>radial_profile</tt>, "
+                      "<tt>texture_check</tt>, <tt>qmax_coverage</tt>, "
+                      "<tt>symmetry_check</tt>, <tt>grain_check</tt>, "
+                      "<tt>ub_check</tt>, <tt>dpdf_peaks</tt>, "
+                      "<tt>compare_laue_classes</tt>."],
+        ["Display", "<tt>dpdf_contrast</tt>, and <tt>mark_region</tt>, which marks "
+                    "a region in the slice views for you to look at."],
+        ["Acting", "<tt>update_settings</tt>, <tt>run_pipeline</tt>, "
+                   "<tt>tune_pipeline</tt>, <tt>show_in_viewer</tt>, "
+                   "<tt>regrid_refined_ub</tt>."],
+    ]
+    story.append(two_col_table(
+        [[Paragraph(f"<b>{a}</b>", styles["body_left"]), Paragraph(b, styles["body_left"])]
+         for a, b in tool_rows],
+        header=[Paragraph("Group", styles["th"]),
+                Paragraph("Tools", styles["th"])],
+        col_widths=[3 * cm, 14 * cm],
+    ))
+
+    story.append(H2("10.3  Before a Run: Ring Survey and Bragg Sensing"))
+    story.append(P(
+        "Two tools are offered only on a dataset before its run, and auto mode's "
+        "preflight runs both:"
+    ))
+    story.append(B(
+        "<b><tt>ring_survey</tt></b> reads the raw volume's powder rings as the "
+        "ring stage would find them, with nothing removed: the stage's own "
+        "detection, 3D ring test, aluminium lattice fit and phase match, as a dry "
+        "run. It returns the Al lattice and its lines, the phase the match names "
+        "for the other rings (as a possibility, with its evidence), the rings no "
+        "line explains, the shells the 3D test could not judge, and what the "
+        "stage would remove and keep. The raw view draws them."
+    ))
+    story.append(B(
+        "<b><tt>bragg_sense</tt></b> reads the raw volume's Bragg peaks, with "
+        "nothing punched. On six raw sections it measures the strong peaks' "
+        "shapes as the punch's fit would (tilt, elongation, lobes) and the share "
+        "of each peak every footprint would leave with the run's punch settings. "
+        "Its rule names the punch settings the peaks ask for, which the model "
+        "sets citing the numbers. On a grid too coarse for a peak's shape it "
+        "judges nothing, and says why."
+    ))
+
+    story.append(H2("10.4  Apply Cards and the Changes List"))
+    story.append(P(
+        "A change a reply proposes shows as a card under the answer, with "
+        "<i>Apply</i>, <i>Edit</i> and <i>Dismiss</i>: a setting the answer names "
+        "with a value, a run its changes call for, each tuning trial. <i>Apply</i> "
+        "goes through the same checks as the Pilot's own calls. Every change, "
+        "yours, the Pilot's or auto mode's, is listed in <b>Changes</b> above the "
+        "chat with <i>Undo</i>, and in the report's Decisions."
+    ))
+    story.append(P(
+        "<b>Sample facts apply on your click only.</b> A card for a sample fact "
+        "(the punch's supercell, the modulation), the edge trim, the Laue class "
+        "and the symmetry average's switches, the |Q| band or the magnetic ion "
+        "shows the value and its evidence. Your click counts as you stating the "
+        "value; nothing the Pilot writes can apply such a fact."
+    ))
+    story.append(figure(
+        "pilot-apply-cards.jpg",
+        "Apply cards beside the Reciprocal cleanup page on the demo volume, with "
+        "the Bragg punch's highlights on the views."))
+
+    story.append(H2("10.5  Highlights"))
+    story.append(P(
+        "Each check draws what it measured where it measured it: leftover peaks "
+        "and punch holes, ring shells, unmeasured space, the background's judged "
+        "|<b>Q</b>| band, the Bragg peaks' footprints, the UB check's shift "
+        "arrows, the ΔPDF features (+ red, − blue). A \"Now examining\" bar above "
+        "the views names the step, links to it in the chat and holds the legend. "
+        "The <i>Highlights</i> switch hides them. They clear when a run "
+        "recomputes their stage, and cost no tokens."
+    ))
+
+    story.append(H2("10.6  Auto Mode"))
+    story.append(P(
+        "<b>Run auto analysis</b> follows a fixed plan: a preflight of the raw "
+        "volume, a run of what is missing or stale, each stage's checks, then a "
+        "report. The app runs the checks and moves on by their verdicts. The "
+        "model is asked only to fix a stage that needs attention (two tries at "
+        "most) and to write the report; a fix that made its check worse is put "
+        "back. Before the run, auto mode sets the punch settings the Bragg "
+        "sensing recommends, and puts them back if the punch's check is worse "
+        "with them than with the defaults. A sample fact pauses the run, before "
+        "the stage it affects, for your click or <i>Skip</i>."
+    ))
+    story.append(P(
+        "The Auto panel shows the <b>Now line</b> (what the run is doing), the "
+        "activity log (one row a step, details on a click), the plan, the time "
+        "worked and the tokens. Its limits are 30 minutes of working time (time "
+        "waiting for you not counted), 12 model replies, $2 on Claude, and "
+        "16,000 output tokens a reply where the server sets no cap. <i>Pause</i>, "
+        "<i>Resume</i> and <i>Stop</i> are always there; <i>Stop</i> ends the run "
+        "with a report the app writes from what was checked, at no model cost. "
+        "<i>Undo auto changes</i> puts the run's changes back."
+    ))
+    story.append(figure(
+        "pilot-auto-done.jpg",
+        "The Auto panel after a run on the demo volume: the plan with each "
+        "stage's state, and the activity log."))
+
+    story.append(H2("10.7  Context Meter"))
+    story.append(P(
+        "\"Context 62%\" by the chat box says how much of the model's window the "
+        "next question takes, with room for the reply: neutral below 70 %, amber "
+        "to 90 %, red above. From amber it offers <i>Summarize and continue</i> "
+        "(the app's own summary of the earlier turns, with no model call and no "
+        "measured numbers) or <i>Start fresh</i>. The chat says when earlier "
+        "turns are no longer sent. The meter is hidden during an auto run, whose "
+        "panel counts its tokens."
+    ))
+
+    story.append(H2("10.8  What the Pilot Will Not Do"))
+    for g in [
+        "<b>Decide facts about your sample.</b>  The modulation, the punch cell "
+        "and the edge trim change only when your latest message names them or "
+        "you click Apply on their card. The magnetic ion, the |Q| band and the "
+        "symmetry average's settings, the Laue class above all, the model cannot "
+        "change at all: it may suggest a class, with "
+        "<tt>compare_laue_classes</tt> as its evidence.",
+        "<b>Answer without evidence.</b>  Each verdict in an answer needs the "
+        "tool that measures it, run in the same reply, and every number must "
+        "come from a tool result. An answer that fails goes back to the model "
+        "once; what still fails is noted under the reply.",
+        "<b>Change the ring removal on one cut.</b>  A ring setting changes only "
+        "on the 3D ring verdict: a bump on a single cut can be the crystal's own "
+        "scattering.",
+        "<b>Touch your results while tuning.</b>  Each tuning trial runs in its "
+        "own folder, and the model proposes settings only from a checked catalog.",
+        "<b>Run two things at once.</b>  Neither a run nor a tuning run starts "
+        "while another is going, and <i>Stop</i> cancels the one the model started.",
+    ]:
+        story.append(B(g))
+    story.append(P(
+        "How the agent is tested, on scenarios with known answers and on "
+        "synthetic volumes with a planted truth, and its results per model, are "
+        "in <tt>docs/evals.md</tt>."
+    ))
+
+    # -----------------------------------------------------------------------
     # 9  EXAMPLES
     # -----------------------------------------------------------------------
     story.append(PageBreak())
-    story.append(H1("9.  Worked Examples"))
+    story.append(H1("11.  Worked Examples"))
 
-    story.append(H2("9.1  Quick Inspection of a New Dataset"))
+    story.append(H2("11.1  Quick Inspection of a New Dataset"))
     story.append(P(
         "Load a raw volume and display the 2×2 diagnostic overview:"
     ))
@@ -2061,7 +2492,7 @@ def build_manual(output_path: str) -> None:
         "fig.savefig(\"overview.png\", dpi=120)"
     ))
 
-    story.append(H2("9.2  Locating and Profiling a Powder Ring"))
+    story.append(H2("11.2  Locating and Profiling a Powder Ring"))
     story.append(code_block(
         "from nebula3d.visualization import plot_radial_profile, plot_azimuthal_map\n"
         "import matplotlib.pyplot as plt\n"
@@ -2076,7 +2507,7 @@ def build_manual(output_path: str) -> None:
         "plt.title(\"Al(111) ring texture\")"
     ))
 
-    story.append(H2("9.3  Checking Bragg Punch Quality"))
+    story.append(H2("11.3  Checking Bragg Punch Quality"))
     story.append(P(
         "Compare an integer-H plane (Bragg present) to a fractional-H diffuse plane:"
     ))
@@ -2101,31 +2532,28 @@ def build_manual(output_path: str) -> None:
         "fig.savefig(\"bragg_check.png\", dpi=110)"
     ))
 
-    story.append(H2("9.4  Computing and Displaying the 3D-ΔPDF"))
+    story.append(H2("11.4  Computing and Displaying the 3D-ΔPDF"))
     story.append(code_block(
         "import nebula3d\n"
         "from nebula3d.analysis import compute_delta_pdf\n"
+        "from nebula3d.io import save_delta_pdf\n"
         "import matplotlib.pyplot as plt\n"
         "\n"
-        "filled = nebula3d.load(\"data/processed/..._backfilled.h5\")\n"
+        "vol = nebula3d.load(\"data/processed/..._backfilled_flattened.h5\")\n"
         "\n"
-        "dpdf = compute_delta_pdf(\n"
-        "    filled,\n"
-        "    apodization=\"gaussian\",\n"
-        "    gaussian_sigma=0.4,\n"
-        "    crop_hkl=(4, 8, 15),\n"
-        "    subtract_smooth_bg=(0, 1.5, 1.5),\n"
-        ")\n"
-        "nebula3d.save(dpdf, \"output_delta_pdf.h5\")\n"
+        "dpdf = compute_delta_pdf(vol, apodization=\"gaussian\", gaussian_sigma=0.4)\n"
+        "save_delta_pdf(\"output_delta_pdf.h5\", dpdf.data,\n"
+        "               dpdf.x_axis, dpdf.y_axis, dpdf.z_axis,\n"
+        "               ub_matrix=vol.ub_matrix)\n"
         "\n"
-        "# Plot the central hk0 slice\n"
-        "hk0 = dpdf.slice_hk0()   # h-k plane at l=0\n"
-        "vmax = abs(hk0.data).max()\n"
+        "# Plot the central x-y section (z = 0); for an orthogonal cell\n"
+        "hk0 = dpdf.slice_hk0()\n"
+        "vmax = abs(hk0).max()\n"
         "\n"
         "fig, ax = plt.subplots(figsize=(7, 6))\n"
-        "im = ax.imshow(hk0.data.T, origin=\"lower\",\n"
-        "               extent=[hk0.x_axis[0], hk0.x_axis[-1],\n"
-        "                       hk0.y_axis[0], hk0.y_axis[-1]],\n"
+        "im = ax.imshow(hk0.T, origin=\"lower\",\n"
+        "               extent=[dpdf.x_axis[0], dpdf.x_axis[-1],\n"
+        "                       dpdf.y_axis[0], dpdf.y_axis[-1]],\n"
         "               cmap=\"RdBu_r\", vmin=-vmax, vmax=vmax)\n"
         "ax.set_xlabel(r\"$x_H$ (Å)\")\n"
         "ax.set_ylabel(r\"$y_K$ (Å)\")\n"
@@ -2133,35 +2561,67 @@ def build_manual(output_path: str) -> None:
         "fig.savefig(\"delta_pdf_hk0.png\", dpi=150)"
     ))
 
+    story.append(H2("11.5  Symmetrizing a Volume and Running the Pipeline"))
+    story.append(P(
+        "For an unsymmetrized volume: compare the Laue classes, declare the one "
+        "you decide on, and run the whole pipeline with the symmetry average on."
+    ))
+    story.append(code_block(
+        "from nebula3d.pipeline import (\n"
+        "    PipelineParams, SymmetryAverageParams, load_input, run_pipeline,\n"
+        ")\n"
+        "from nebula3d.analysis.laue_compare import compare_laue_classes\n"
+        "\n"
+        "raw = \"data/raw/your_volume.nxs\"\n"
+        "\n"
+        "# 1. The evidence: every class the cell allows, compared by R_int\n"
+        "result = compare_laue_classes(load_input(raw, PipelineParams()))\n"
+        "print(result.suggestion, \"-\", result.reason)\n"
+        "\n"
+        "# 2. Declare the class (yours to decide) and run\n"
+        "p = PipelineParams(\n"
+        "    symmetry_average_enabled=True,\n"
+        "    symmetry_average=SymmetryAverageParams(laue=\"mmm\"),\n"
+        ")\n"
+        "paths = run_pipeline(raw, p, proc_dir=\"data/processed\")\n"
+        "print(paths.symmetrized, paths.delta_pdf)"
+    ))
+
     # -----------------------------------------------------------------------
     # 10  TESTING
     # -----------------------------------------------------------------------
     story.append(PageBreak())
-    story.append(H1("10.  Testing"))
+    story.append(H1("12.  Testing"))
 
-    story.append(H2("10.1  Running the Test Suite"))
+    story.append(H2("12.1  Running the Test Suite"))
     story.append(code_block(
-        "# Full suite with coverage\n"
-        "PYTHONPATH=src python -m pytest -o addopts='' tests/\n"
+        "# Full suite\n"
+        "PYTHONPATH=src python3 -m pytest\n"
         "\n"
         "# Lint (ruff)\n"
-        "python -m ruff check src/ tests/\n"
+        "python3 -m ruff check src/ tests/\n"
         "\n"
         "# Type check (mypy)\n"
-        "python -m mypy src/nebula3d --ignore-missing-imports"
+        "python3 -m mypy src/nebula3d --ignore-missing-imports --python-version 3.12"
     ))
     story.append(P(
-        "Note: The <tt>-o addopts=''</tt> flag is required because the project "
-        "uses <tt>conda</tt> rather than a virtualenv; without it pytest may pick "
-        "up unexpected plugins."
+        "<tt>make check</tt> runs the three together; <tt>make check-web</tt> "
+        "runs the console's lint, unit tests and builds."
     ))
 
-    story.append(H2("10.2  Key Regression Tests"))
+    story.append(H2("12.2  Key Regression Tests"))
     test_rows = [
         [Paragraph("<tt>test_delta_pdf_centring_positive_peak</tt>", styles["code"]),
          Paragraph("Guards the FFT centring fix: verifies a positive cosine input "
                     "produces a positive real-space peak (not a sign-flipped lobe).",
                     styles["body_left"])],
+        [Paragraph("<tt>tests/test_symmetry_average.py</tt>", styles["code"]),
+         Paragraph("The symmetry average, bit for bit (values and mask) against "
+                    "the NeXus Viewer's own code on the same inputs; invariance "
+                    "under every operation; the refusals.", styles["body_left"])],
+        [Paragraph("<tt>tests/test_demo.py</tt>", styles["code"]),
+         Paragraph("The demo volume through the whole pipeline: the signs of the "
+                    "3D-ΔPDF at the neighbour vectors.", styles["body_left"])],
         [Paragraph("Ring subtraction (synthetic)", styles["body_left"]),
          Paragraph("Verifies that a known Gaussian ring on a flat background is "
                     "cleanly subtracted without affecting the flat region.", styles["body_left"])],
@@ -2171,8 +2631,8 @@ def build_manual(output_path: str) -> None:
     ]
     story.append(two_col_table(
         test_rows,
-        header=[Paragraph("<b>Test</b>", styles["body_left"]),
-                Paragraph("<b>What it verifies</b>", styles["body_left"])],
+        header=[Paragraph("Test", styles["th"]),
+                Paragraph("What it verifies", styles["th"])],
         col_widths=[5.5 * cm, 11.5 * cm],
     ))
 
@@ -2180,9 +2640,9 @@ def build_manual(output_path: str) -> None:
     # 11  TROUBLESHOOTING
     # -----------------------------------------------------------------------
     story.append(PageBreak())
-    story.append(H1("11.  Known Limitations and Troubleshooting"))
+    story.append(H1("13.  Known Limitations and Troubleshooting"))
 
-    story.append(H2("11.1  Near-Origin Spike"))
+    story.append(H2("13.1  Near-Origin Spike"))
     story.append(P(
         "<b>Symptom.</b>  A very strong feature at r &lt; ~3 Å in all "
         "ΔPDF maps that dominates the colour scale."
@@ -2193,12 +2653,10 @@ def build_manual(output_path: str) -> None:
     ))
     story.append(P(
         "<b>Mitigation.</b>  Set colour scales from the p99 of |Δρ| at "
-        "r &gt; 3 Å (this is the default in all viewer scripts). For "
-        "quantitative analysis of short-range correlations, tapered punch boundaries "
-        "and softer high-|Q| windows are planned for a future release."
+        "r &gt; 3 Å (this is the default in all viewer scripts)."
     ))
 
-    story.append(H2("11.2  Axis Cross in ΔPDF"))
+    story.append(H2("13.2  Axis Cross in ΔPDF"))
     story.append(P(
         "<b>Symptom.</b>  A bright cross along y<sub>K</sub>=0 and z<sub>L</sub>=0 "
         "axes in the real-space map."
@@ -2207,95 +2665,110 @@ def build_manual(output_path: str) -> None:
         "<b>Cause.</b>  Residual separable diffuse envelope (see Section 4.6.3)."
     ))
     story.append(P(
-        "<b>Fix.</b>  Use <tt>SUBTRACT_BG=\"0,1.5,1.5\"</tt> (or the Python API "
-        "parameter <tt>subtract_smooth_bg=(0, 1.5, 1.5)</tt>)."
+        "<b>Fix.</b>  Keep the background correction on (stage 4, the default). "
+        "If floors still rise with |Q|, add its Q² term (<tt>Q2=1</tt>, "
+        "<tt>flatten.q2_term</tt>) and set the sample's magnetic ion if it has one."
     ))
 
-    story.append(H2("11.3  Residual Ring After Subtraction"))
+    story.append(H2("13.3  Rings Left, or Not Removed"))
     story.append(P(
-        "<b>Symptom.</b>  Faint ring pattern still visible after ring removal."
+        "<b>Symptom.</b>  A ring pattern still visible after ring removal."
     ))
     story.append(P(
         "<b>Causes and mitigations.</b>"
     ))
-    story.append(B("Gaussian width <tt>σ_i</tt> too narrow: widen via Q_STEP and re-run detection."))
-    story.append(B("Texture mismatch (rank1_variance &lt; 0.90): check diagnostic and "
-                   "consider per-ring T_i(φ) fitting (planned feature)."))
-    story.append(B("Ring preset mismatch: try RING_PRESET=cc_off for noisier or "
-                   "more strongly ringed data."))
+    story.append(B("The stage subtracts only the shells its 3D test confirms. A "
+                   "weak ring under the detection's 6σ floor goes undetected."))
+    story.append(B("Grid too coarse: the log line ends on a ⚠ notice naming the "
+                   "candidates it could not confirm. The test needs one voxel or "
+                   "more across 0.16 Å⁻¹; use a finer grid."))
+    story.append(B("Known limit: a weak ring beside a strong one can be "
+                   "subtracted at more than its amplitude."))
 
-    story.append(H2("11.4  Search Mode Punching Diffuse Structure"))
+    story.append(H2("13.4  Search Mode Punching Diffuse Structure"))
     story.append(P(
-        "<b>Symptom.</b>  Structured diffuse on fractional-H planes is partially masked."
+        "<b>Symptom.</b>  Satellites or structured diffuse off the lattice are "
+        "partially masked."
     ))
     story.append(P(
-        "<b>Fix.</b>  Add the fractional H values to the periodic exclusion list: "
-        "<tt>SEARCH_EXCLUDE_H_FRACTIONS=0.3333,0.6667</tt>. "
-        "Use the periodic form rather than an explicit centre list to catch "
-        "higher-order satellites automatically."
+        "<b>Fix.</b>  Declare the sample's modulation "
+        "(<tt>PipelineParams.modulation</tt>, or the Configure page): the search "
+        "then leaves those positions alone. With the scripts, add the fractional "
+        "H values to the periodic exclusion list: "
+        "<tt>SEARCH_EXCLUDE_H_FRACTIONS=0.3333,0.6667</tt>."
     ))
 
-    story.append(H2("11.5  Rank-1 SVD Failure in Ring Model"))
+    story.append(H2("13.5  Grid Too Coarse for the Punch"))
     story.append(P(
-        "<b>Symptom.</b>  <tt>rank1_variance</tt> &lt; 0.90 after ring fitting."
+        "<b>Symptom.</b>  The punch's done line ends on a ⚠ notice: \"grid too "
+        "coarse for the Bragg punch's node test\"."
+    ))
+    story.append(P(
+        "<b>Meaning.</b>  The node test reads each node's background in a shell "
+        "that needs 8 measured voxels: a voxel of about 0.143 Å⁻¹ or less at the "
+        "default radii. Nodes it cannot judge are left to the search pass, and "
+        "Bragg peaks the search cannot see may remain. Use a finer grid."
+    ))
+
+    story.append(H2("13.6  The 3D-ΔPDF Stage Refuses the Volume"))
+    story.append(B(
+        "<b>Origin.</b>  The transform needs Q=0 on each axis's centre voxel. "
+        "Re-bin the volume with a bin centred at 0 on each axis (an odd number "
+        "of bins), or crop an axis that runs further on one side symmetric about "
+        "0 (<tt>crop_hkl</tt>)."
+    ))
+    story.append(B(
+        "<b>Coverage.</b>  Where a gap in the coverage runs through Q=0 and out "
+        "to the box edge, the window, shrunk to the measured coverage, has no "
+        "room left and the transform stops with a <tt>WindowSupportError</tt>. "
+        "The symmetry average (stage 0) fills most such gaps."
+    ))
+
+    story.append(H2("13.7  Rank-1 SVD Failure in the Legacy Ring Model"))
+    story.append(P(
+        "<b>Symptom.</b>  <tt>rank1_variance</tt> &lt; 0.90 after fitting the "
+        "legacy factored model (<tt>PatchedRingModel</tt>)."
     ))
     story.append(P(
         "<b>Meaning.</b>  Different rings have significantly different azimuthal "
-        "textures; the shared T(φ) model is insufficient."
-    ))
-    story.append(P(
-        "<b>Current workaround.</b>  Use the non-parametric production path "
-        "(<tt>PatchedRadialRingModel</tt>), which handles per-patch textures without "
-        "assuming a shared T(φ). Per-ring T_i(φ) fitting is a planned improvement "
-        "for the factored model."
+        "textures; the shared T(φ) model is insufficient. Use the default pooled "
+        "model, which assumes no shared texture."
     ))
 
-    story.append(H2("11.6  Performance Notes"))
-    perf_rows = [
-        ["Ring removal (per-slice)", "~2–5 min", "Sequential per-H-slice; embarrassingly parallel"],
-        ["Bragg punch (detection + mask)", "~1–2 min", "Scales with n_peaks"],
-        ["Backfill (q-shell)", "~30 sec", "Linear in n_voxels"],
-        ["3D-ΔPDF (FFT + windowing)", "~10 sec", "Dominated by FFT of zero-padded array"],
-    ]
-    tbl = Table(
-        [["Operation", "Typical time", "Notes"]] + perf_rows,
-        colWidths=[5 * cm, 3.5 * cm, 8.5 * cm],
-    )
-    tbl.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), NAVY),
-        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-        ("FONTSIZE", (0, 0), (-1, 0), 9),
-        ("FONTNAME", (0, 1), (-1, -1), "Helvetica"),
-        ("FONTSIZE", (0, 1), (-1, -1), 9),
-        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, LIGHT_GREY]),
-        ("GRID", (0, 0), (-1, -1), 0.4, MID_GREY),
-        ("TOPPADDING", (0, 0), (-1, -1), 3),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-        ("LEFTPADDING", (0, 0), (-1, -1), 5),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
-    ]))
+    story.append(H2("13.8  Data Size"))
     story.append(P(
-        "Benchmarks are for a 401×401×301 volume (~48 M voxels) on a "
-        "typical laptop. Ring removal is the bottleneck; it is embarrassingly "
-        "parallel per H-slice and a future release will add optional "
-        "<tt>concurrent.futures.ProcessPoolExecutor</tt> parallelisation."
+        "The in-browser console stores volumes in float32 and holds up to about "
+        "80 M voxels in a desktop browser and about 5 M on a phone or tablet; "
+        "when a volume or a run is too large it says so and gives the commands "
+        "for the native mode, which has no size limit. The demo volume (161³, "
+        "4.2 M voxels) runs the full chain in about 5 s in the browser on an "
+        "Apple-silicon Mac."
     ))
-    story.append(tbl)
+
+    story.append(H2("13.9  Known Gaps"))
+    story.append(B(
+        "The reciprocal-space viewer pages draw a*, b*, c* at 90° on "
+        "non-orthogonal cells; Figure production and the real-space views draw "
+        "sections at their true angle."
+    ))
+    story.append(B(
+        "The Laue comparison's rule constants are provisional (Section 4.1.3), "
+        "and twinning can make a lower symmetry look higher."
+    ))
 
     # -----------------------------------------------------------------------
     # 12  GLOSSARY
     # -----------------------------------------------------------------------
     story.append(PageBreak())
-    story.append(H1("12.  Glossary"))
+    story.append(H1("14.  Glossary"))
 
     glossary = [
         ("Apodization", "A window function applied to I(Q) before FFT to suppress "
          "termination ripples from the finite Q range. Common choices: Hann, Gaussian."),
         ("Backfill", "Replacement of masked (punched) voxels with estimated background "
          "intensities derived from surrounding valid voxels."),
-        ("Biharmonic", "A fill based on iterative solution of ∇⁴u=0; produces "
-         "very smooth interpolations."),
+        ("Background correction", "The flatten stage: the isotropic radial "
+         "background subtracted."),
         ("Bragg peaks", "Sharp peaks at integer (and satellite) reciprocal-lattice nodes; "
          "encode the average periodic structure."),
         ("Centrosymmetric", "Having inversion symmetry I(Q)=I(−Q); ensures the "
@@ -2306,10 +2779,14 @@ def build_manual(output_path: str) -> None:
          "a*, b*, c*; integers are Bragg positions."),
         ("Hann window", "A cosine-squared taper w(x)=cos²(πx/2x_max); "
          "smoothly suppresses the signal to zero at the Q boundary."),
+        ("HKL grid", "The lines of integer h, k, l drawn on a reciprocal-space view."),
         ("HKLVolume", "The central data structure: a 3D array plus axes, mask, σ, "
          "UB matrix, and instrument label."),
-        ("Laue class", "Crystal point-group symmetry class (e.g. mmm, m3m, 4/mmm) "
+        ("Laue class", "Crystal point-group symmetry class (e.g. mmm, m−3m, 4/mmm) "
          "determining equivalent Q positions."),
+        ("Modulation", "A sample's declared satellites, which the punch's "
+         "search leaves alone."),
+        ("NEBULA Pilot", "The console's AI agent."),
         ("MAD", "Median Absolute Deviation; a robust measure of spread: "
          "MAD = median(|x − median(x)|)."),
         ("Powder ring", "Azimuthally smooth band of intensity at fixed |Q| from "
@@ -2317,8 +2794,12 @@ def build_manual(output_path: str) -> None:
         ("Punch", "Mask and remove a Bragg peak by setting a region of voxels invalid."),
         ("Q", "Cartesian momentum transfer vector in Å⁻¹; "
          "Q = UB·[h,k,l]ᵀ; |Q| = 2π/d (physics convention)."),
+        ("R_int", "Agreement factor of symmetry-equivalent voxels, "
+         "Σ|I − ⟨I⟩| / Σ|I|."),
         ("SNIP", "Sensitive Nonlinear Iterative Peak clipping; a morphological method "
          "for baseline estimation in 1D profiles."),
+        ("Symmetry average", "Stage 0: each voxel takes the mean of its "
+         "measured symmetry equivalents."),
         ("UB matrix", "Orientation (U) × metric (B) matrix; Q = UB·[h,k,l]ᵀ."),
         ("3D-ΔPDF", "Three-dimensional difference pair distribution function; "
          "the Fourier transform of diffuse scattering, mapping to real-space pair correlations."),
@@ -2332,7 +2813,7 @@ def build_manual(output_path: str) -> None:
     # 13  REFERENCES
     # -----------------------------------------------------------------------
     story.append(PageBreak())
-    story.append(H1("13.  References"))
+    story.append(H1("15.  References"))
     story.append(SP(4))
 
     refs = [
@@ -2424,11 +2905,18 @@ def build_manual(output_path: str) -> None:
     col_doc = _CollectorDoc(**_DOC_KW)
     col_doc.build(story, onFirstPage=_header_footer, onLaterPages=_header_footer)
 
-    # ---- Estimate how many extra pages the actual TOC will add ----
-    # Spacer(1,0) in pass 1 takes 0 extra pages.  Compute actual TOC height:
-    toc_height_pt = sum(20 if lvl == 0 else 18 for lvl, _, _ in col_doc.toc_entries) + 8
-    usable_h = PAGE_H - _DOC_KW["topMargin"] - _DOC_KW["bottomMargin"] - 14
-    n_toc_pages = max(0, int(toc_height_pt / usable_h))  # extra pages TOC adds
+    # ---- Find how many pages the TOC itself adds ----
+    # Pass 1 gave the TOC no height.  Try each offset: build with the TOC
+    # table numbered for it, and keep the one the headings really land on.
+    first_page = col_doc.toc_entries[0][2]
+    for n_toc_pages in range(0, 8):
+        toc_table = _build_static_toc(col_doc.toc_entries, page_offset=n_toc_pages)
+        trial = copy.deepcopy(story_pass2)
+        trial[_toc_story_idx] = toc_table
+        trial_doc = _CollectorDoc(**_DOC_KW)
+        trial_doc.build(trial, onFirstPage=_header_footer, onLaterPages=_header_footer)
+        if trial_doc.toc_entries[0][2] == first_page + n_toc_pages:
+            break
 
     # ---- Build static TOC table with adjusted page numbers ----
     toc_table = _build_static_toc(col_doc.toc_entries, page_offset=n_toc_pages)
