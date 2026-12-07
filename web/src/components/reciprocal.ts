@@ -93,6 +93,29 @@ export function qNorm(G: Matrix, hkl: [number, number, number]): number {
   return Math.sqrt(Math.max(0, s));
 }
 
+type Hkl = [number, number, number];
+
+/**
+ * The distance from an HKL point that bragg_peaks sorts by, as a function of a peak's offset
+ * Δ = hkl − point (r.l.u.): |ΔQ| = √(Δᵀ·G*·Δ) in Å⁻¹, with the reciprocal metric G*.
+ *
+ * Where the axes along which the peaks differ from the point are at right angles and of one
+ * length (any axes of a cubic cell; a* and b* of a tetragonal one, for peaks on the point's
+ * own l), |ΔQ| is that length times √(Δh² + Δk² + Δl²): the same order, and the offset's
+ * length in r.l.u. is used itself, so the list comes out as it did, ties included. Without a
+ * cell (`G` null) it is the length in r.l.u. too.
+ */
+export function hklDistance(G: Matrix | null, offsets: readonly Hkl[]): (d: Hkl) => number {
+  const rlu = (d: Hkl) => Math.hypot(...d);
+  if (!G) return rlu;
+  const varies = [0, 1, 2].filter((i) => offsets.some((d) => d[i] !== 0));
+  const right = (i: number, j: number) => Math.abs(G[i][j]) <= RIGHT_ANGLE_COS * Math.sqrt(G[i][i] * G[j][j]);
+  // lengths within 10⁻⁹ of each other: their squares within 2·10⁻⁹
+  const same = (i: number, j: number) => Math.abs(G[i][i] - G[j][j]) <= 2e-9 * Math.max(G[i][i], G[j][j]);
+  const isotropic = varies.every((i) => varies.every((j) => j <= i || (right(i, j) && same(i, j))));
+  return isotropic ? rlu : (d) => qNorm(G, d);
+}
+
 /** The largest |Q| in the box |h| ≤ H, |k| ≤ K, |l| ≤ L (a convex form peaks at a corner). */
 export function boxQMax(G: Matrix, [H, K, L]: [number, number, number]): number {
   let m = 0;

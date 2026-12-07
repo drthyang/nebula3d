@@ -210,6 +210,49 @@ describe("bragg_peaks", () => {
   });
 });
 
+describe("bragg_peaks near an HKL point", () => {
+  const peak = (hkl: [number, number, number]) => ({ index: 0, source_node_hkl: null, center_hkl: hkl, q_abs: 1, intensity: 10, local_background: 1, significance: 8, width_hkl: [0.1, 0.1, 0.1], width_q: [0.1, 0.1, 0.1], measured_width_q: [0.05, 0.05, 0.1], principal_directions_hkl: [], fit_kind: "covariance" });
+  const nearest = async (lattice: VolumeMeta["lattice"], near: [number, number, number], hkls: [number, number, number][]) => {
+    api.fetchMeta.mockResolvedValue({ ...META, lattice });
+    api.fetchBraggProfile.mockResolvedValue({ has_profile: true, n_peaks: hkls.length, punch_frame: "spherical", peaks: hkls.map(peak) } as unknown as BraggProfile);
+    const r = JSON.parse((await run("bragg_peaks", { near_hkl: near, limit: hkls.length })).text);
+    return tableRows(r.peaks).map((p) => p.hkl);
+  };
+
+  it("on a hexagonal cell: by |ΔQ|, where a* − b* is as short as a* and a* + b* is √3 times it", async () => {
+    // From (1, 1, 0): (2, 0, 0) is |a* − b*| = |a*| away, (2, 2, 0) is |a* + b*| = √3·|a*|; in
+    // r.l.u. both are √2 away, and listed as they came.
+    const hexagonal = { a: 4.5, b: 4.5, c: 4, alpha: 90, beta: 90, gamma: 120 };
+    expect(await nearest(hexagonal, [1, 1, 0], [[2, 2, 0], [2, 0, 0]])).toEqual([[2, 0, 0], [2, 2, 0]]);
+    // c* = 2π/4 = 1.571 Å⁻¹ is shorter than |a*| = 4π/(√3·4.5) = 1.612 Å⁻¹.
+    expect(await nearest(hexagonal, [1, 1, 0], [[2, 2, 0], [2, 1, 0], [1, 1, 1]])).toEqual([[1, 1, 1], [2, 1, 0], [2, 2, 0]]);
+  });
+
+  it("on an orthorhombic cell with a ≠ b: one step along the longer axis is the nearer", async () => {
+    // |b*| = 2π/6.5 = 0.967 Å⁻¹, |a*| = 2π/4.5 = 1.396 Å⁻¹: one r.l.u. each.
+    const orthorhombic = { a: 4.5, b: 6.5, c: 4, alpha: 90, beta: 90, gamma: 90 };
+    expect(await nearest(orthorhombic, [0, 0, 0], [[1, 0, 0], [0, 1, 0], [0, 0, 1]])).toEqual([[0, 1, 0], [1, 0, 0], [0, 0, 1]]);
+  });
+
+  it("on a cubic cell, and within a tetragonal a*–b* plane: the order in r.l.u., ties as they came", async () => {
+    const cubic = { a: 4, b: 4, c: 4, alpha: 90, beta: 90, gamma: 90 };
+    const given: [number, number, number][] = [[0, 1, 0], [0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0], [1, 1, 0], [0, -1, 0]];
+    expect(await nearest(cubic, [0, 0, 0], given)).toEqual([[0, 1, 0], [0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0], [0, -1, 0], [1, 1, 0]]);
+    const tetragonal = { a: 4, b: 4, c: 6, alpha: 90, beta: 90, gamma: 90 };
+    const inPlane: [number, number, number][] = [[0, 1, 1], [1, 2, 1], [1, 0, 1], [-1, 0, 1], [0, -1, 1]];
+    expect(await nearest(tetragonal, [0, 0, 1], inPlane)).toEqual([[0, 1, 1], [1, 0, 1], [-1, 0, 1], [0, -1, 1], [1, 2, 1]]);
+    // across planes c* = 2π/6 is shorter than a* = 2π/4
+    expect(await nearest(tetragonal, [0, 0, 0], [[1, 0, 0], [0, 0, 1]])).toEqual([[0, 0, 1], [1, 0, 0]]);
+  });
+
+  it("without a cell: in r.l.u., as before", async () => {
+    api.fetchMeta.mockRejectedValue(new Error("no volume"));
+    api.fetchBraggProfile.mockResolvedValue({ has_profile: true, n_peaks: 2, punch_frame: "spherical", peaks: [peak([2, 2, 0]), peak([2, 0, 1])] } as unknown as BraggProfile);
+    const r = JSON.parse((await run("bragg_peaks", { near_hkl: [1, 1, 0], limit: 2 })).text);
+    expect(tableRows(r.peaks).map((p) => p.hkl)).toEqual([[2, 2, 0], [2, 0, 1]]);
+  });
+});
+
 describe("show_in_viewer", () => {
   it("opens the cleanup page at the cut on the right axis", async () => {
     const r = await run("show_in_viewer", { view: "cleanup", plane: "h0l", value: 0.5 });
