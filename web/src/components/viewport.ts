@@ -197,6 +197,45 @@ function nearest(axis: number[], v: number): number {
   return Math.max(0, Math.min(n - 1, Math.round(t)));
 }
 
+/** A tick on a view's edge: its value (slice units), its series' step, and its pixel along the edge. */
+export interface FrameTick {
+  value: number;
+  step: number;
+  px: number;
+}
+
+/**
+ * The ticks along the bottom edge of a `w`×`h`-px view of `v` for the slice's x
+ * coordinate (`px` the pixel column), or along its left edge for y (`px` the
+ * pixel row, counted down): every multiple of a 1-2-5 step near `target` ticks
+ * over the edge. A tick stands where the line of its coordinate meets the edge,
+ * so it reads what the cursor reads there. On an oblique section (θ ≠ 90°) the
+ * lines of constant x are slanted: with X = x·sx + y·sy·cos θ and Y = y·sy·sin θ,
+ * the line x = t meets the bottom edge Y = cy − hy at X = t·sx + (cy − hy)·cot θ,
+ * and the line y = t is the height Y = t·sy·sin θ.
+ */
+export function axisTicks(axis: "x" | "y", v: Viewport, w: number, h: number, g: SliceGeom, target: number): FrameTick[] {
+  const { hx, hy } = viewExtent(v, w, h);
+  const { cos, sin } = axesTrig(g.angle);
+  // s: display units per tick unit along the edge; shift: where the line of coordinate 0
+  // meets it. At a right angle (cos θ = 0, sin θ = 1) these are the axis's own scale and 0.
+  const s = axis === "x" ? g.sx : g.sy * sin;
+  const shift = axis === "x" ? ((v.cy - hy) / sin) * cos : 0;
+  const c = axis === "x" ? v.cx : v.cy;
+  const half = axis === "x" ? hx : hy;
+  const lo = (c - half - shift) / s;
+  const hi = (c + half - shift) / s;
+  const step = niceStep(hi - lo, target);
+  const out: FrameTick[] = [];
+  for (let t = Math.ceil(lo / step) * step; t <= hi + step * 1e-6; t += step) {
+    // tick value t (axis units) → display t·s + shift → fraction of the view
+    // f = (t·s + shift − (c − half)) / (2·half);  pixel X = f·w, or Y = (1 − f)·h (pixel y points down)
+    const f = (t * s + shift - (c - half)) / (2 * half);
+    out.push({ value: t, step, px: axis === "x" ? f * w : (1 - f) * h });
+  }
+  return out;
+}
+
 /** A tick step near `span / target` from the 1-2-5 series. */
 export function niceStep(span: number, target = 5): number {
   if (!(span > 0)) return 1;

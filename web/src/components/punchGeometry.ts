@@ -5,13 +5,14 @@
 // The punch has a single method today (the anisotropic ellipsoid), in one of
 // two frames: "spherical" (rρ, rθ, rφ about each node's Q̂, rebuilt per node,
 // mirroring `BraggRemover._spherical_shape_matrix`) or "q" (fixed a*, b*, c*
-// axes through the UB). The direct beam is an origin-centred ellipsoid along
-// a*, b*, c*; the |Q| band is drawn as its true contour on the plane
-// (components/reciprocal.ts).
+// axes through the UB: each radius is the punch's reach along its axis, and
+// equal radii a sphere in Q, on an oblique cell too). The direct beam is an
+// origin-centred ellipsoid along a*, b*, c*, by the same rule; the |Q| band is
+// drawn as its true contour on the plane (components/reciprocal.ts).
 
 import type { Lattice } from "../api/types";
 import type { PunchPlane } from "../state/pipelineStore";
-import { metricFromUb, qContour, qSection, reciprocalMetric, type Ellipse } from "./reciprocal";
+import { metricFromUb, qContour, qSection, reciprocalAxesOrthogonal, reciprocalMetric, type Ellipse } from "./reciprocal";
 import { displayToPixel, visibleBounds, type Viewport } from "./viewport";
 
 export type HklAxis = "H" | "K" | "L";
@@ -30,7 +31,7 @@ export const PUNCH_PLANES: {
 ];
 
 export interface PunchGeom {
-  // r0/r1/r2 are the Q-space footprint half-radii along a*, b*, c* in Å⁻¹.
+  // r0/r1/r2 are the Q-space footprint's radii along a*, b*, c* in Å⁻¹: its reach along each axis.
   r0: number;
   r1: number;
   r2: number;
@@ -91,9 +92,15 @@ export function qShapeMatrix(geom: PunchGeom, ubRaw?: number[][]): Matrix3 | nul
   if (!ub) return null;
   const radii = [geom.r0, geom.r1, geom.r2];
   if (radii.some((r) => r <= 0 || !Number.isFinite(r))) return null;
+  // The radii are the punch's reach along a*, b*, c* (as BraggRemover._shape_matrix_from_q_radii):
+  // A_ij = G*_ij / (rᵢ·rⱼ) with the reciprocal metric G* = UBᵀ·UB, the ellipsoid |UB·D·δhkl| ≤ 1,
+  // D = diag(1/rᵢ).  It reaches rᵢ along each axis (A_ii = |a*ᵢ|² / rᵢ²), and equal radii give
+  // G*/r², the sphere |δQ| ≤ r, on any cell.  Where the axes are at right angles G* is diagonal
+  // and that is the ellipsoid with principal radii rᵢ along them, built as
   // A = Pᵀ·diag(1/r₀², 1/r₁², 1/r₂²)·P with P = Ûᵀ·UB, where Û is UB with each column (a*, b*, c*)
   // scaled to unit length (û₀, û₁, û₂).  With δQ = UB·δhkl (Å⁻¹), (P·δhkl)ᵢ = ûᵢ·δQ, so the punch
-  // δhklᵀ·A·δhkl ≤ 1 is Σᵢ (ûᵢ·δQ)² / rᵢ² ≤ 1.
+  // δhklᵀ·A·δhkl ≤ 1 is Σᵢ (ûᵢ·δQ)² / rᵢ² ≤ 1.  On oblique axes P would add the projections as if
+  // they were orthogonal, and the punch would stop short of the radii.
   const unit: Matrix3 = [
     [0, 0, 0],
     [0, 0, 0],
@@ -103,6 +110,15 @@ export function qShapeMatrix(geom: PunchGeom, ubRaw?: number[][]): Matrix3 | nul
     const norm = Math.hypot(ub[0][col], ub[1][col], ub[2][col]);
     if (norm <= 0 || !Number.isFinite(norm)) return null;
     for (let row = 0; row < 3; row++) unit[row][col] = ub[row][col] / norm;
+  }
+  if (!reciprocalAxesOrthogonal(ub)) {
+    // G*ᵢⱼ = (column i of UB)·(column j of UB) (Å⁻²), over rᵢ·rⱼ
+    const g = (i: number, j: number) => (ub[0][i] * ub[0][j] + ub[1][i] * ub[1][j] + ub[2][i] * ub[2][j]) / (radii[i] * radii[j]);
+    return [
+      [g(0, 0), g(0, 1), g(0, 2)],
+      [g(1, 0), g(1, 1), g(1, 2)],
+      [g(2, 0), g(2, 1), g(2, 2)],
+    ];
   }
 
   const p: Matrix3 = [

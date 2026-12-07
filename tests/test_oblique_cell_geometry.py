@@ -1,0 +1,444 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Tsung-han Yang
+
+"""Distances on cells whose axes are not orthogonal.
+
+The lattice's axes meet at right angles in a cubic, tetragonal or orthorhombic
+cell only.  On a hexagonal (γ = 120°) or monoclinic (β ≠ 90°) one a length is
+``|Q|² = hᵀ·G*·h`` with the reciprocal metric ``G* = UBᵀ·UB``, and
+``|r|² = uᵀ·G·u`` with the direct metric.  Each test here takes a quantity
+that used the orthogonal form and pins it on such a cell; on an orthogonal
+cell the result stays bit for bit what it was.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from nebula3d.analysis import bragg_sense
+from nebula3d.analysis.bragg import BraggRemover
+from nebula3d.analysis.bragg_qa import refill_test
+from nebula3d.analysis.bragg_sense import sense_bragg
+from nebula3d.analysis.tail_sweep import NodeHole, sweep_tails, voxel_q
+from nebula3d.core import HKLVolume
+from nebula3d.pipeline import PunchParams, bragg_profile_from_records
+from nebula3d.utils import reciprocal_axes_cubic, reciprocal_axes_orthogonal, ub_from_lattice
+
+# a = b ≠ c, γ = 120°; and the same lengths with β = 120° (b unique).
+HEXAGONAL = (4.5, 4.5, 4.0, 90.0, 90.0, 120.0)
+MONOCLINIC = (4.5, 4.0, 4.5, 90.0, 120.0, 90.0)
+ORTHORHOMBIC = (4.5, 4.2, 4.0, 90.0, 90.0, 90.0)
+
+N = 41
+
+
+def _noise_volume(cell: tuple[float, ...], seed: int = 3) -> HKLVolume:
+    """A flat level with noise on −2…2 r.l.u. (0.1 r.l.u. voxels) of *cell*."""
+    rng = np.random.default_rng(seed)
+    data = 1.0 + 0.05 * rng.standard_normal((N, N, N))
+    return HKLVolume.from_arrays(data, (-2, 2), (-2, 2), (-2, 2),
+                                 sigma=np.full((N, N, N), 0.05),
+                                 ub_matrix=ub_from_lattice(*cell))
+
+
+def _ball(centre: tuple[int, int, int], r: float) -> np.ndarray:
+    i, j, k = np.ogrid[:N, :N, :N]
+    return ((i - centre[0]) ** 2 + (j - centre[1]) ** 2 + (k - centre[2]) ** 2) <= r * r
+
+
+def _holes() -> np.ndarray:
+    punched = np.zeros((N, N, N), dtype=bool)
+    for c in ((10, 8, 10), (10, 8, 30), (30, 8, 10), (30, 8, 30), (20, 8, 20)):
+        punched |= _ball(c, 3)
+    return punched
+
+
+# ---------------------------------------------------------------------------
+# which cells keep the orthogonal form
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("cell", [ORTHORHOMBIC, (4.5, 4.5, 4.0, 90.0, 90.0, 90.0),
+                                  (4.0, 4.0, 4.0, 90.0, 90.0, 90.0)],
+                         ids=["orthorhombic", "tetragonal", "cubic"])
+def test_right_angled_cells_are_orthogonal_in_any_orientation(cell):
+    ub = ub_from_lattice(*cell)
+    assert reciprocal_axes_orthogonal(ub)
+    for seed in range(5):
+        rot, _ = np.linalg.qr(np.random.default_rng(seed).standard_normal((3, 3)))
+        assert reciprocal_axes_orthogonal(rot @ ub)
+
+
+@pytest.mark.parametrize("cell", [HEXAGONAL, MONOCLINIC, (4.5, 4.2, 4.0, 90.0, 90.001, 90.0),
+                                  (4.0, 4.0, 4.0, 60.0, 60.0, 60.0)],
+                         ids=["hexagonal", "monoclinic", "beta 90.001", "rhombohedral"])
+def test_oblique_cells_are_not_orthogonal(cell):
+    assert not reciprocal_axes_orthogonal(ub_from_lattice(*cell))
+
+
+def test_only_a_cubic_cell_has_a_cubic_metric():
+    for seed in range(3):
+        rot, _ = np.linalg.qr(np.random.default_rng(seed).standard_normal((3, 3)))
+        assert reciprocal_axes_cubic(rot @ ub_from_lattice(4.0, 4.0, 4.0))
+    for cell in (ORTHORHOMBIC, (4.5, 4.5, 4.0, 90.0, 90.0, 90.0), HEXAGONAL, MONOCLINIC,
+                 (4.0, 4.0, 4.0, 60.0, 60.0, 60.0), (4.0, 4.0, 4.00001, 90.0, 90.0, 90.0)):
+        assert not reciprocal_axes_cubic(ub_from_lattice(*cell))
+
+
+def test_one_section_of_a_monoclinic_cell_is_right_angled_and_one_is_not():
+    ub = ub_from_lattice(*MONOCLINIC)  # b unique: a* ⟂ b*, b* ⟂ c*, a* and c* at 60°
+    assert reciprocal_axes_orthogonal(ub, axes=(0, 1))
+    assert reciprocal_axes_orthogonal(ub, axes=(1, 2))
+    assert not reciprocal_axes_orthogonal(ub, axes=(0, 2))
+
+
+# ---------------------------------------------------------------------------
+# refill_test: the ΔPDF error's |r| bands
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("cell", [HEXAGONAL, MONOCLINIC], ids=["hexagonal", "monoclinic"])
+def test_refill_bands_reach_the_longest_vector_of_an_oblique_cell(cell):
+    """The ΔPDF grid spans ±5 cells along each axis.  With a = 4.5 Å at 120°
+    to the other 4.5 Å axis its longest vector lies along their difference:
+    |5a − 5b| = 5·√3·4.5 = 39.0 Å in the plane, 43.0 Å with the third axis's
+    20 Å, so the 40–80 Å band holds voxels.  Taking the axes as orthogonal
+    gives 37.6 Å at most and leaves the band empty."""
+    out = refill_test(_noise_volume(cell), _holes(), shift=(0, 12, 0), method="laplace")
+    assert np.isfinite(out["pdf_error"]["40-80"]["rms"])
+
+
+def test_refill_bands_on_an_orthogonal_cell_end_where_they_did():
+    # 5·√(4.5² + 4.2² + 4.0²) = 36.7 Å: nothing past 40 Å
+    out = refill_test(_noise_volume(ORTHORHOMBIC), _holes(), shift=(0, 12, 0), method="laplace")
+    assert np.isnan(out["pdf_error"]["40-80"]["rms"])
+    assert np.isfinite(out["pdf_error"]["20-40"]["rms"])
+
+
+# ---------------------------------------------------------------------------
+# tail sweep: the level at each distance from a node's hole
+# ---------------------------------------------------------------------------
+def _shell_sweep(cell: tuple[float, ...], node: tuple[int, int, int],
+                 omega_dir: tuple[float, float, float]):
+    """Round 2 at one node whose hole (a Q-sphere of 0.10 Å⁻¹) sits inside a
+    shell of diffuse, 20σ high, at one distance in Å⁻¹ from the node (8 voxels
+    past the hole, 2.5 voxels thick): the same at every direction, so no tail.
+    The turn moves the node by 8 voxels, so the search reaches the shell."""
+    ub = ub_from_lattice(*cell)
+    step, rho = 0.02, 0.10
+    axes = [np.round(np.arange(n - hw, n + hw + step / 2, step), 10)
+            for n, hw in zip(node, (0.9, 0.9, 0.5))]
+    grid = np.meshgrid(*axes, indexing="ij")
+    d = np.linalg.norm(np.stack([g - n for g, n in zip(grid, node)], axis=-1) @ ub.T, axis=-1)
+    vol = HKLVolume(data=np.ones(d.shape), sigma=np.full(d.shape, 0.5),
+                    mask=np.ones(d.shape, dtype=bool),
+                    h_axis=axes[0], k_axis=axes[1], l_axis=axes[2], ub_matrix=ub)
+    v, _ = voxel_q(vol)
+    vol.data = 1.0 + 10.0 * np.exp(-((d - rho - 8.0 * v) ** 2) / (2.0 * (2.5 * v) ** 2))
+    q = ub @ np.asarray(node, dtype=float)
+    axis = np.asarray(omega_dir, dtype=float)
+    omega = axis * (8.0 * v / np.linalg.norm(np.cross(axis, q)))
+    hole = NodeHole(node=node, centre_hkl=tuple(float(n) for n in node),
+                    index=tuple(int(np.argmin(np.abs(a - n))) for a, n in zip(axes, node)),
+                    shape=ub.T @ ub / rho**2, stretch=None)
+    return sweep_tails(vol, d > rho, [hole], omega, z_gate=5.0, setting="on")
+
+
+@pytest.mark.parametrize(("cell", "node", "omega_dir"), [
+    (HEXAGONAL, (1, 1, 0), (0.0, 0.0, 1.0)),    # searched along a* − b*
+    (HEXAGONAL, (1, -1, 0), (0.0, 0.0, 1.0)),   # searched along a* + b*
+    (HEXAGONAL, (1, 0, 0), (0.0, 0.0, 1.0)),
+    (MONOCLINIC, (1, 0, 1), (0.0, 1.0, 0.0)),   # searched along a* − c*
+    (MONOCLINIC, (1, 0, -1), (0.0, 1.0, 0.0)),
+], ids=["hex 110", "hex 1-10", "hex 100", "mono 101", "mono 10-1"])
+def test_sweep_level_follows_diffuse_at_one_distance_on_an_oblique_cell(cell, node, omega_dir):
+    """Diffuse centred on the node is the same at one |ΔQ| from its hole, so
+    the level of that distance's ring is its own and no voxel stands above it.
+    Rings taken on the grid's axes as if orthogonal mix distances from 0.71 to
+    1.22 times the true one (γ* = 60°), and the shell reads as 42 to 206 tail
+    voxels at 5σ."""
+    out = _shell_sweep(cell, node, omega_dir)
+    assert out.nodes[0].hole > 100  # the node was searched, with its hole
+    assert out.tail_voxels == (0, 0)
+    assert out.added.size == 0
+
+
+@pytest.mark.parametrize("cell", [ORTHORHOMBIC, (4.5, 4.5, 4.0, 90.0, 90.0, 90.0)],
+                         ids=["orthorhombic", "tetragonal"])
+def test_sweep_level_follows_diffuse_at_one_distance_on_an_orthogonal_cell(cell):
+    out = _shell_sweep(cell, (1, 1, 0), (0.0, 0.0, 1.0))
+    assert out.nodes[0].hole > 100
+    assert out.tail_voxels == (0, 0)
+
+
+# ---------------------------------------------------------------------------
+# Bragg sensing: a peak's tilt off the section's axes
+# ---------------------------------------------------------------------------
+# One section per cell whose two reciprocal axes are oblique, or right-angled:
+# (the cell, the thin axis, the section's name).
+_HK0 = ((5.2, 5.2, 4.5, 90.0, 90.0, 120.0), 2, "hk0")      # a* and b* at 60°
+_H0L = ((5.2, 4.5, 5.2, 90.0, 120.0, 90.0), 1, "h0l")      # a* and c* at 60°
+_HK0_RIGHT = ((4.5, 4.5, 4.5, 90.0, 90.0, 90.0), 2, "hk0")
+
+
+def _elongated_peaks(section: tuple, along: tuple[float, float]) -> HKLVolume:
+    """A volume thin along the section's third axis (±1.05 r.l.u.), with a peak
+    at every node of its planes 0 and ±1 past |Q| = 1 Å⁻¹: a Gaussian in Q,
+    3 voxels long along the in-plane direction *along* (its components on the
+    section's two reciprocal axes, r.l.u.) and 1 voxel across it."""
+    cell, thin_axis, _ = section
+    ub = ub_from_lattice(*cell)
+    ax, ay = (i for i in range(3) if i != thin_axis)
+    step, span = 0.05, 4.0
+    wide = np.arange(-span, span + step / 2, step)
+    thin = np.arange(-21, 22) * step
+    xs, ys = np.meshgrid(wide, wide, indexing="ij")
+    voxel = float(np.linalg.norm(ub[:, ax])) * step
+    long_dir = ub[:, ax] * along[0] + ub[:, ay] * along[1]
+    long_dir = long_dir / np.linalg.norm(long_dir)
+    normal = np.cross(ub[:, ax], ub[:, ay])
+    short_dir = np.cross(normal / np.linalg.norm(normal), long_dir)
+    planes = np.zeros((thin.size, wide.size, wide.size))
+    for it, tv in enumerate(thin):
+        tn = round(float(tv))
+        if abs(tv - tn) > 0.2:
+            continue
+        for nx in range(-3, 4):
+            for ny in range(-3, 4):
+                node = np.zeros(3)
+                node[ax], node[ay], node[thin_axis] = nx, ny, tn
+                if np.linalg.norm(ub @ node) < 1.0:
+                    continue
+                dq = (xs - nx)[..., None] * ub[:, ax] + (ys - ny)[..., None] * ub[:, ay]
+                u, w = dq @ long_dir / voxel, dq @ short_dir / voxel
+                planes[it] += 5.0 * np.exp(-0.5 * ((u / 3.0) ** 2 + w**2 + ((tv - tn) / step) ** 2))
+    planes += 1.0 + 0.01 * np.random.default_rng(0).standard_normal(planes.shape)
+    data = np.moveaxis(planes, 0, thin_axis)  # (thin, x, y) -> H, K, L order
+    ranges = [(wide[0], wide[-1])] * 3
+    ranges[thin_axis] = (thin[0], thin[-1])
+    return HKLVolume.from_arrays(data, *ranges, ub_matrix=ub)
+
+
+def _tilted_share(section: tuple, along: tuple[float, float]) -> float:
+    name = section[2]
+    record = sense_bragg(_elongated_peaks(section, along), PunchParams(), declared=False,
+                         cuts=((name, 0.0), (name, 1.0)))
+    assert record["not_judged"] is None
+    assert record["evidence"]["median_elongation"] > 2.0
+    return record["evidence"]["tilted_elongated_share"]
+
+
+@pytest.mark.parametrize("section", [_HK0, _H0L], ids=["hexagonal hk0", "monoclinic h0l"])
+@pytest.mark.parametrize("along", [(1.0, 0.0), (0.0, 1.0)], ids=["first axis", "second axis"])
+def test_a_peak_along_a_reciprocal_axis_of_an_oblique_section_is_not_tilted(section, along):
+    """Peaks elongated along a* or b* lie along an axis of the section, which
+    the default footprint (an ellipse on the section's r.l.u. axes) follows.
+    Measured in an orthonormal frame on the first axis, the second one, 60°
+    away, read as 30° off the axes."""
+    assert _tilted_share(section, along) == 0.0
+
+
+@pytest.mark.parametrize("section", [_HK0, _H0L], ids=["hexagonal hk0", "monoclinic h0l"])
+@pytest.mark.parametrize("along", [(1.0, 1.0), (-1.0, 2.0)],
+                         ids=["between the axes", "at 90° to the first"])
+def test_a_peak_30_degrees_off_both_axes_of_an_oblique_section_is_tilted(section, along):
+    """a* + b* lies 30° from each axis; 2b* − a* lies at 90° to a* and 30° from
+    b*, which the orthonormal frame read as on its second axis (0°)."""
+    assert _tilted_share(section, along) == 1.0
+
+
+def test_tilt_on_a_right_angled_section():
+    assert _tilted_share(_HK0_RIGHT, (0.0, 1.0)) == 0.0
+    assert _tilted_share(_HK0_RIGHT, (1.0, 1.0)) == 1.0
+
+
+# ---------------------------------------------------------------------------
+# fitted Bragg peaks: the principal widths in Q
+# ---------------------------------------------------------------------------
+ORTHORHOMBIC_LONG_B = (4.5, 6.5, 4.0, 90.0, 90.0, 90.0)
+CUBIC = (4.0, 4.0, 4.0, 90.0, 90.0, 90.0)
+
+
+def _q_ellipsoid_record(ub: np.ndarray, semi_axes: tuple[float, float, float],
+                        frame: np.ndarray, centre=(1.0, 0.0, 0.0)) -> SimpleNamespace:
+    """A punched peak whose footprint is the Q ellipsoid with *semi_axes* (Å⁻¹)
+    along the orthonormal columns of *frame*: A_Q = F·diag(1/r²)·Fᵀ, and in
+    H K L, A = UBᵀ·A_Q·UB."""
+    a_q = (frame / np.asarray(semi_axes) ** 2) @ frame.T
+    return SimpleNamespace(shape_hkl=ub.T @ a_q @ ub, center_hkl=centre, intensity=100.0,
+                           local_background=1.0, significance=50.0, source_node_hkl=(1, 0, 0),
+                           footprint_kind="ellipsoid")
+
+
+def _principal_q(cell: tuple[float, ...], semi_axes, frame) -> list[float]:
+    vol = _noise_volume(cell)
+    record = bragg_profile_from_records(
+        vol, BraggRemover(), [_q_ellipsoid_record(vol.ub_matrix, semi_axes, frame)])
+    return record["peaks"][0]["principal_width_q"]
+
+
+def _turned_frame(seed: int) -> np.ndarray:
+    return np.linalg.qr(np.random.default_rng(seed).standard_normal((3, 3)))[0]
+
+
+@pytest.mark.parametrize("cell", [HEXAGONAL, MONOCLINIC, ORTHORHOMBIC_LONG_B],
+                         ids=["hexagonal", "monoclinic", "orthorhombic a != b"])
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_principal_widths_in_q_are_the_q_ellipsoids_semi_axes(cell, seed):
+    """A footprint that is an ellipsoid in Q with semi-axes 0.115, 0.097 and
+    0.072 Å⁻¹ has those as its principal widths in Q, however it is turned and
+    whatever the cell.  The lengths in Q of its principal axes taken in H K L
+    components are those only when a* = b* = c* at right angles: they gave
+    0.105 to 0.113, not 0.115, and an anisotropy of 1.39 to 1.56, not 1.60."""
+    got = _principal_q(cell, (0.097, 0.072, 0.115), _turned_frame(seed))
+    assert got == pytest.approx([0.115, 0.097, 0.072], rel=1e-9)
+
+
+def test_principal_widths_in_q_on_a_cubic_cell():
+    got = _principal_q(CUBIC, (0.097, 0.072, 0.115), _turned_frame(0))
+    assert got == pytest.approx([0.115, 0.097, 0.072], rel=1e-12)
+
+
+# ---------------------------------------------------------------------------
+# the q-frame punch: radii along a*, b*, c*
+# ---------------------------------------------------------------------------
+def _q_punch(cell: tuple[float, ...], *, radii: tuple[float, float, float] | None = None,
+             radius: float | None = None, beam: bool = False,
+             margin: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
+    """The voxels a q-frame punch takes on a grid of 0.01 r.l.u. (101³, its
+    centre the middle voxel), and the UB: the punch at the node (1, 0, 0) with
+    radii along a*, b*, c* (*radii*) or one radius (*radius*, a Q-sphere), or
+    the direct beam's at the origin with *radii*."""
+    ub = ub_from_lattice(*cell)
+    centre = (0.0, 0.0, 0.0) if beam else (1.0, 0.0, 0.0)
+    n = 101
+    vol = HKLVolume.from_arrays(np.full((n, n, n), 0.5), *[(c - 0.5, c + 0.5) for c in centre],
+                                ub_matrix=ub)
+    mid = n // 2
+    kw = dict(mode="integer", min_intensity=10.0, min_prominence=0.5, intensity_scale=False,
+              phi_tail_hkl=0.0, integer_optimize_position=False,
+              integer_optimize_shape=False, punch_frame="q")
+    if beam:
+        remover = BraggRemover(punch_q_radius=0.01, margin=0.0, punch_incident_beam=True,
+                               incident_beam_fit_covariance=False,
+                               incident_beam_q_radii=radii, incident_beam_q_margin=margin, **kw)
+    else:
+        vol.data[mid, mid, mid] = 100.0
+        size = {"punch_q_radii": radii} if radii is not None else {"punch_q_radius": radius}
+        remover = BraggRemover(margin=margin, punch_incident_beam=False, **size, **kw)
+    punched = ~remover.build_mask(vol)
+    assert punched[mid, mid, mid]
+    return punched, ub
+
+
+def _reach(punched: np.ndarray, ub: np.ndarray,
+           direction: tuple[int, int, int]) -> tuple[float, float]:
+    """How far (Å⁻¹) the hole reaches from its centre along the line of voxels
+    in *direction* (index steps), and one step's length: the mean of the two
+    ways."""
+    mid = punched.shape[0] // 2
+    d = np.asarray(direction)
+    step = float(np.linalg.norm(ub @ (0.01 * d)))
+    count = 0
+    for sign in (1, -1):
+        t = 1
+        while punched[tuple(mid + sign * t * d)]:
+            t += 1
+        count += t - 1
+    return count / 2 * step, step
+
+
+_AXES_HKL = ((1, 0, 0), (0, 1, 0), (0, 0, 1))
+
+
+@pytest.mark.parametrize("cell", [HEXAGONAL, MONOCLINIC, ORTHORHOMBIC],
+                         ids=["hexagonal", "monoclinic", "orthorhombic"])
+@pytest.mark.parametrize("beam", [False, True], ids=["bragg node", "direct beam"])
+def test_q_frame_radii_are_the_punch_reach_along_each_reciprocal_axis(cell, beam):
+    """Radii of 0.20, 0.12 and 0.16 Å⁻¹ along a*, b*, c* punch that far along
+    each axis.  As projections on the unit axes, summed as if those were
+    orthogonal, the hexagonal punch reached 0.154 Å⁻¹ along a* and 0.115 along
+    b* (0.77 and 0.96 of the radius)."""
+    radii = (0.20, 0.12, 0.16)
+    punched, ub = _q_punch(cell, radii=radii, beam=beam)
+    for axis, r in zip(_AXES_HKL, radii):
+        reach, step = _reach(punched, ub, axis)
+        assert abs(reach - r) <= step
+
+
+@pytest.mark.parametrize("beam", [False, True], ids=["bragg node", "direct beam"])
+def test_a_margin_adds_to_the_reach_along_each_reciprocal_axis(beam):
+    radii, margin = (0.20, 0.12, 0.16), 0.03
+    punched, ub = _q_punch(HEXAGONAL, radii=radii, beam=beam, margin=margin)
+    for axis, r in zip(_AXES_HKL, radii):
+        reach, step = _reach(punched, ub, axis)
+        assert abs(reach - (r + margin)) <= step
+
+
+@pytest.mark.parametrize(("cell", "between"), [
+    (HEXAGONAL, ((1, -1, 0), (1, 1, 0))),    # a* − b* (as long as a*) and a* + b* (√3 times)
+    (MONOCLINIC, ((1, 0, -1), (1, 0, 1))),
+], ids=["hexagonal", "monoclinic"])
+@pytest.mark.parametrize("beam", [False, True], ids=["bragg node", "direct beam"])
+def test_equal_q_frame_radii_reach_as_far_between_the_axes(cell, between, beam):
+    """With one radius r along a*, b* and c* the punch is the sphere |δQ| ≤ r:
+    it reaches r along a* − b* and along a* + b* too.  As the ellipsoid with
+    the three axes for conjugate diameters and nothing between them,
+    diag(|a*ᵢ|²/r²), it reached 0.71 r along a* − b*, a direction the lattice
+    cannot tell from a*, and 1.22 r along a* + b*."""
+    r = 0.16
+    punched, ub = _q_punch(cell, radii=(r, r, r), beam=beam)
+    for direction in (*_AXES_HKL, *between):
+        reach, step = _reach(punched, ub, direction)
+        assert abs(reach - r) <= step
+
+
+@pytest.mark.parametrize("cell", [HEXAGONAL, MONOCLINIC, ORTHORHOMBIC],
+                         ids=["hexagonal", "monoclinic", "orthorhombic"])
+@pytest.mark.parametrize("margin", [0.0, 0.03])
+def test_equal_q_frame_radii_punch_what_the_q_sphere_of_that_radius_does(cell, margin):
+    r = 0.16
+    by_axes, _ = _q_punch(cell, radii=(r, r, r), margin=margin)
+    sphere, _ = _q_punch(cell, radius=r, margin=margin)
+    if cell is ORTHORHOMBIC:
+        # at right angles the per-axis form is kept, bit for bit as it was: equal to the
+        # sphere but for voxels on the rim to the last bits
+        assert int((by_axes ^ sphere).sum()) <= 0.001 * int(sphere.sum())
+    else:
+        assert np.array_equal(by_axes, sphere)
+
+
+# ---------------------------------------------------------------------------
+# Bragg sensing: the own footprint's fallback width (floor_w)
+# ---------------------------------------------------------------------------
+def _floor_extents(vol: HKLVolume, node: np.ndarray, ax: int, ay: int,
+                   radii: tuple[float, float, float]) -> tuple[float, float]:
+    """The resolution ellipsoid's section by the plane through *node*, and how
+    far it reaches in each of the section's r.l.u. coordinates.  In H K L the
+    ellipsoid is A = UBᵀ·A_Q·UB with A_Q = Σ v̂·v̂ᵀ/r² over (ρ̂, θ̂, φ̂); its
+    section is the 2×2 block S of A on the plane's axes, dᵀ·S·d = 1, and
+    coordinate i reaches √((S⁻¹)_ii)."""
+    frame = BraggRemover._spherical_frame(vol, tuple(float(c) for c in node))
+    a_q = sum(np.outer(v, v) / r**2 for v, r in zip(frame, radii))
+    a_hkl = vol.ub_matrix.T @ a_q @ vol.ub_matrix
+    reach = np.linalg.inv(a_hkl[np.ix_([ax, ay], [ax, ay])])
+    return float(np.sqrt(reach[0, 0])), float(np.sqrt(reach[1, 1]))
+
+
+@pytest.mark.parametrize("section", [_HK0, _H0L, _HK0_RIGHT,
+                                     ((4.5, 4.2, 4.0, 90.0, 90.0, 90.0), 2, "hk0")],
+                         ids=["hexagonal hk0", "monoclinic h0l", "cubic hk0", "orthorhombic hk0"])
+def test_fallback_width_is_the_floors_half_extent_in_each_rlu_coordinate(section):
+    """Where a peak's line width cannot be measured, its own footprint is the
+    ellipse (x/rx)² + (y/ry)² ≤ 1 on the section's r.l.u. axes with rx, ry the
+    resolution section's half-extents in x and y.  Taken as projections on an
+    orthonormal frame built on the first axis, they were up to 26 % short on
+    a section whose axes meet at 60°."""
+    cell, thin_axis, name = section
+    vol = _elongated_peaks(section, (1.0, 0.0))
+    ax, ay = (i for i in range(3) if i != thin_axis)
+    punch = PunchParams()
+    peaks, _ = bragg_sense._peaks(vol, punch, ((name, 0.0), (name, 1.0)))
+    assert len(peaks) >= 8
+    for p in peaks:
+        want = _floor_extents(vol, np.asarray(p["hkl"]), ax, ay, punch.punch_spherical_radii)
+        assert p["floor_w"] == pytest.approx(want, rel=1e-9)

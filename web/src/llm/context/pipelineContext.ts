@@ -20,7 +20,7 @@ import type {
   StageStatus,
   VolumeMeta,
 } from "../../api/types";
-import { metricFromUb, qNorm, reciprocalMetric } from "../../components/reciprocal";
+import { metricFromUb, qNorm, reciprocalMetric, RIGHT_ANGLE_COS } from "../../components/reciprocal";
 import { withoutInference } from "../inference";
 import { backfillMetrics } from "../metrics/backfill";
 import { dpdfMetrics } from "../metrics/dpdf";
@@ -28,7 +28,7 @@ import { FLATTEN_UNRECORDED_NOTE, flattenJudging, flattenMetrics } from "../metr
 import { measuredOnce } from "../metrics/measuredOnce";
 import { ringMetrics } from "../metrics/rings";
 import { scanLeftoverPeaks, summarizePeakProfile } from "../metrics/punch";
-import { roundSig, type RadiusFn } from "../metrics/sliceStats";
+import { planarAzimuth, roundSig, type AzimuthFn, type RadiusFn } from "../metrics/sliceStats";
 
 // The slices, keyed by pipeline stage, taken at one shared reciprocal cut (plus
 // one real-space ΔPDF orthoslice).  Any of them may be absent.
@@ -142,6 +142,41 @@ export const qRadius = (
     hkl[ix] = x;
     hkl[iy] = y;
     return qNorm(G, hkl);
+  };
+};
+
+// The azimuth (radians) of the point (x, y) r.l.u. on the reciprocal cut `plane` at `cut`: the
+// angle, in the plane of the cut's two reciprocal axes, of Q's part in that plane, counted from
+// the first axis toward the second.  A |Q| shell on the cut is a circle about the plane's point
+// nearest the origin, and this is the angle around it, so sectors equal in it are equal arcs of
+// the shell on any cell.  From the metric G* alone: with ê₁ = x̂* and ê₂ ⟂ ê₁ in the plane,
+//   Q·ê₁ = (x·G*xx + y·G*xy + cut·G*xc) / √G*xx,
+//   Q·ê₂ = (Q·y* − (Q·ê₁)·G*xy/√G*xx) / √(G*yy − G*xy²/G*xx),   Q·y* = x·G*xy + y·G*yy + cut·G*yc.
+// Where the two axes are at right angles and of one length, and the cut's own axis does not
+// lean into the plane (or the cut is at 0), that is atan2(y, x), which is returned itself: a
+// cubic cell's cuts and a tetragonal a*–b* cut read bit for bit as they did.  Undefined
+// without a cell.
+export const qAzimuth = (
+  plane: string,
+  cut: number,
+  meta: Pick<VolumeMeta, "lattice" | "ub_matrix"> | null | undefined,
+): AzimuthFn | undefined => {
+  const G = metricFromUb(meta?.ub_matrix) ?? reciprocalMetric(meta?.lattice);
+  const axes = PLANE_HKL_AXES[plane];
+  if (!G || !axes) return undefined;
+  const [ix, iy] = axes;
+  const ic = 3 - ix - iy;
+  const [gxx, gyy, gcc, gxy, gxc, gyc] = [G[ix][ix], G[iy][iy], G[ic][ic], G[ix][iy], G[ix][ic], G[iy][ic]];
+  const right = (g: number, a: number, b: number) => Math.abs(g) <= RIGHT_ANGLE_COS * Math.sqrt(a * b);
+  const leans = cut !== 0 && !(right(gxc, gxx, gcc) && right(gyc, gyy, gcc));
+  // lengths within 10⁻⁹ of each other: their squares within 2·10⁻⁹
+  if (right(gxy, gxx, gyy) && Math.abs(gxx - gyy) <= 2e-9 * Math.max(gxx, gyy) && !leans) return planarAzimuth;
+  const n1 = Math.sqrt(gxx);
+  const n2 = Math.sqrt(gyy - (gxy * gxy) / gxx);
+  return (x, y) => {
+    const q1 = (x * gxx + y * gxy + cut * gxc) / n1;
+    const q2 = (x * gxy + y * gyy + cut * gyc - (q1 * gxy) / n1) / n2;
+    return Math.atan2(q2, q1);
   };
 };
 

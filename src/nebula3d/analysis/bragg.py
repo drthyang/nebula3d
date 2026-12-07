@@ -52,6 +52,7 @@ from nebula3d.analysis.tail_sweep import (
 from nebula3d.core import HKLVolume, q_bin_indices, q_magnitude_from_axes
 from nebula3d.modulation import Modulation, h_planes, protected_mask
 from nebula3d.symmetry import GridSymmetry
+from nebula3d.utils.reciprocal_space import reciprocal_axes_orthogonal
 
 
 @dataclass(frozen=True)
@@ -805,17 +806,32 @@ class BraggRemover:
         vol: HKLVolume,
         radii_q: tuple[float, float, float],
     ) -> NDArray[np.float64]:
-        """HKL shape matrix for Q half-radii along a*, b*, c*.
+        """HKL shape matrix for Q radii along a*, b*, c*.
 
         The punch is ``δhklᵀ A δhkl ≤ 1`` (see :func:`_ellipsoid_inside`).  With
-        ``punch_q_radii`` (ra, rb, rc) (Å^-1, along the reciprocal axes
-        a*, b*, c*), ``A = Pᵀ diag(1/r²) P`` with ``P = ê·UB``
-        (``ê`` = unit reciprocal-axis directions).
+        radii (ra, rb, rc) (Å^-1) and the reciprocal metric ``G* = UBᵀ·UB``,
+        ``A_ij = G*_ij / (rᵢ·rⱼ)``: ``A = D·G*·D`` with ``D = diag(1/rᵢ)``, the
+        ellipsoid ``|UB·D·δhkl| ≤ 1``.  It reaches rᵢ along each reciprocal
+        axis (``A_ii = |a*ᵢ|²/rᵢ²``), and with equal radii it is ``G*/r²``, the
+        sphere ``|δQ| ≤ r`` that ``punch_q_radius`` punches, on any cell.
+
+        Where the axes are at right angles ``G*`` is diagonal and that is the
+        ellipsoid with principal radii (ra, rb, rc) along them, built as
+        ``Pᵀ diag(1/r²) P`` with ``P = ê·UB`` (``ê`` = unit reciprocal-axis
+        directions), the form kept there.  On an oblique cell (hexagonal,
+        monoclinic) ``P`` would add the projections on the unit axes as if
+        those were orthogonal, and the punch would stop short of the radii:
+        at 0.89 of them along a* and b* at 60°, for equal radii.
         """
         ra, rb, rc = (float(r) for r in radii_q)
         if min(ra, rb, rc) <= 0:
             raise ValueError("Q-space radii must be positive")
         ub = vol.ub_matrix
+        if not reciprocal_axes_orthogonal(ub):
+            # A_ij = G*_ij / (rᵢ·rⱼ) (r.l.u.⁻²): δ = t·eᵢ meets the surface at t·|a*ᵢ| = rᵢ, and
+            # equal radii give (UBᵀ·UB) / r², as the Q-sphere of _q_shape_matrix.
+            r = np.array([ra, rb, rc], dtype=np.float64)
+            return np.asarray((ub.T @ ub) / np.outer(r, r), dtype=np.float64)
         unit = ub / np.linalg.norm(ub, axis=0)  # columns = unit recip-axis dirs
         # P·δhkl = (â*·δQ, b̂*·δQ, ĉ*·δQ): the projections of δQ = UB·δhkl (Å⁻¹) on the unit
         # reciprocal axes
@@ -837,9 +853,10 @@ class BraggRemover:
 
         - ``punch_q_radius`` ρ (Å^-1, isotropic) → ``A = g / ρ²`` — a true Q-sphere
           ``|δQ| ≤ ρ`` for any crystal system.
-        - ``punch_q_radii`` (ra, rb, rc) (Å^-1, along the reciprocal axes
-          a*, b*, c*) → ``A = Pᵀ diag(1/r²) P`` with ``P = ê·UB`` (``ê`` = unit
-          reciprocal-axis directions), the anisotropic generalisation.
+        - ``punch_q_radii`` (ra, rb, rc) (Å^-1, the punch's reach along the
+          reciprocal axes a*, b*, c*) → ``A_ij = g_ij / (rᵢ·rⱼ)``
+          (:meth:`_shape_matrix_from_q_radii`), the anisotropic generalisation:
+          equal radii give the Q-sphere above.
 
         ``scale`` applies intensity scaling; ``margin_q`` is an additive Q-space
         guard band (Å^-1) applied after scaling, matching the web Bragg controls.

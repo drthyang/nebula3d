@@ -2,9 +2,11 @@
 // distance to an HKL point.
 
 import { fetchBraggProfile } from "../../../api/client";
+import { hklDistance, metricFromUb, reciprocalMetric } from "../../../components/reciprocal";
 import { safe } from "../../context/loadContext";
 import { roundSig } from "../../metrics/sliceStats";
 import { num, oneOf } from "../shared/args";
+import { recipMeta } from "../shared/cuts";
 import { r4 } from "../shared/figures";
 import { columnTable } from "../shared/table";
 import { ToolArgError, type ChatTool } from "../types";
@@ -34,6 +36,9 @@ export const bragg_peaks: ChatTool = {
     if (!profile?.has_profile) {
       return { result: { has_profile: false }, summary: "no fitted Bragg profile (run the punch stage)" };
     }
+    // The reciprocal metric G* (from the UB, else the cell), for the distance to near_hkl.
+    const meta = near ? await safe(recipMeta(dataset)) : null;
+    const metric = metricFromUb(meta?.ub_matrix) ?? reciprocalMetric(meta?.lattice);
     // Each row with its peak as the profile gives it (its fit, for the Highlights).
     const fitOf = new Map<object, (typeof profile.peaks)[number]>();
     const peaks = profile.peaks.map((p) => {
@@ -55,9 +60,11 @@ export const bragg_peaks: ChatTool = {
     });
     // Larger key first; a missing value sorts last.
     const LAST = -Number.MAX_VALUE;
+    // Nearest first by |ΔQ| (Å⁻¹) under the volume's reciprocal metric (hklDistance).
+    const offset = (p: (typeof peaks)[number]): V3 => p.hkl.map((v, i) => v - near![i]) as V3;
+    const distance = near ? hklDistance(metric, peaks.map(offset)) : null;
     const key = (p: (typeof peaks)[number]): number => {
-      // −√(Δh² + Δk² + Δl²): the distance in r.l.u. (index space, not |ΔQ| in Å⁻¹), negated
-      if (near) return -Math.hypot(...p.hkl.map((v, i) => v - near[i]));
+      if (distance) return -distance(offset(p));
       if (sortBy === "width") return p.measured_width_q?.length ? Math.max(...p.measured_width_q) : LAST;
       if (sortBy === "q") return p.q != null ? -p.q : LAST;
       return p[sortBy] ?? LAST;

@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { ellipseForNode, ellipseToPixels, originCut, qEllipseForPlane, visibleNodes, type PunchGeom } from "../punchGeometry";
+import { ellipseForNode, ellipseToPixels, originCut, qEllipseForPlane, qShapeMatrix, visibleNodes, type PunchGeom } from "../punchGeometry";
 import { displayToPixel, type Viewport } from "../viewport";
 
 const close = (a: number, b: number, eps = 1e-9) => expect(Math.abs(a - b)).toBeLessThan(eps);
@@ -129,5 +129,83 @@ describe("the footprint (moved unchanged from the page)", () => {
     const mod180 = (x: number) => ((x % 180) + 180) % 180;
     close(mod180(shortAxisAngle(along)), 0, 1e-6);
     close(mod180(shortAxisAngle(diag)), 45, 1e-6);
+  });
+});
+
+// Radii "along a*, b*, c*" on a cell whose reciprocal axes are oblique: the punch's reach along
+// each axis, as nebula3d.analysis.bragg.BraggRemover._shape_matrix_from_q_radii builds it
+// (tests/test_oblique_cell_geometry.py pins the same on the punch's mask).
+describe("the reciprocal-frame footprint on an oblique cell", () => {
+  const geom = { r0: 0.2, r1: 0.12, r2: 0.16, frame: "q", sphRadii: [0.1, 0.1, 0.1], margin: 0, mode: "both", supercell: [1, 1, 1], isQ: true, unit: "Å⁻¹", ax: ["a*", "b*", "c*"], directBeamRadiiQ: [0.16, 0.3, 0.25], directBeamMargin: 0 } as PunchGeom;
+  // Hexagonal, a = b = 4.5 Å, c = 4 Å, γ = 120°: |a*| = |b*| = 4π/(√3·a) at 60°, c* = 2π/c along z.
+  const as = (4 * Math.PI) / (Math.sqrt(3) * 4.5);
+  const cs = (2 * Math.PI) / 4;
+  const hex = [
+    [as, as * 0.5, 0],
+    [0, as * Math.sin(Math.PI / 3), 0],
+    [0, 0, cs],
+  ];
+  // Monoclinic, a = c = 4.5 Å, b = 4 Å, β = 120°: a* and c* at 60°.
+  const mono = [
+    [as, 0, as * 0.5],
+    [0, cs, 0],
+    [0, 0, as * Math.sin(Math.PI / 3)],
+  ];
+
+  // G* = UBᵀ·UB
+  const metric = (ub: number[][]) => [0, 1, 2].map((i) => [0, 1, 2].map((j) => ub[0][i] * ub[0][j] + ub[1][i] * ub[1][j] + ub[2][i] * ub[2][j]));
+  // How far (Å⁻¹) the punch δᵀ·A·δ ≤ 1 reaches from the node along the H K L direction d: |UB·d| / √(dᵀ·A·d).
+  const reach = (a: number[][], ub: number[][], d: number[]) => {
+    const quad = (m: number[][]) => d.reduce((t, di, i) => t + di * d.reduce((u, dj, j) => u + m[i][j] * dj, 0), 0);
+    return Math.sqrt(quad(metric(ub)) / quad(a));
+  };
+
+  it("reaches each radius along its own axis: A_ij = G*_ij / (rᵢ·rⱼ)", () => {
+    for (const ub of [hex, mono]) {
+      const a = qShapeMatrix(geom, ub)!;
+      const g = metric(ub);
+      const radii = [geom.r0, geom.r1, geom.r2];
+      for (let i = 0; i < 3; i++) {
+        close(reach(a, ub, [0, 1, 2].map((j) => (j === i ? 1 : 0))), radii[i], 1e-12);
+        for (let j = 0; j < 3; j++) close(a[i][j], g[i][j] / (radii[i] * radii[j]), 1e-9);
+      }
+    }
+  });
+
+  it("with equal radii is the sphere |δQ| ≤ r: as far between the axes as along them", () => {
+    // a* − b* is as long as a* on the hexagonal cell, and a* + b* √3 times it. With the three
+    // axes for conjugate diameters and nothing between them, diag(|a*ᵢ|²/r²), the punch reached
+    // 0.71 r along the first and 1.22 r along the second.
+    const round = { ...geom, r0: 0.16, r1: 0.16, r2: 0.16 };
+    for (const [ub, between] of [[hex, [[1, -1, 0], [1, 1, 0]]], [mono, [[1, 0, -1], [1, 0, 1]]]] as [number[][], number[][]][]) {
+      const a = qShapeMatrix(round, ub)!;
+      const g = metric(ub);
+      for (const d of [[1, 0, 0], [0, 1, 0], [0, 0, 1], ...between, [2, -1, 3]]) close(reach(a, ub, d), 0.16, 1e-12);
+      // A = G* / r², what the Q-sphere of that radius is (BraggRemover._q_shape_matrix)
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) expect(a[i][j]).toBe(g[i][j] / (0.16 * 0.16));
+    }
+  });
+
+  it("draws the a*–b* section of equal radii as the circle |δQ| = r in Q", () => {
+    // In the preview's units (X = h·2π/a, Y = k·2π/b) a circle in Q on axes at 60° is an ellipse
+    // at 45°: with s = 2π/a over |a*| = sin 60°, its half-axes are r·s/√(1 ∓ cos 60°).
+    const lattice = { a: 4.5, b: 4.5, c: 4, alpha: 90, beta: 90, gamma: 120 };
+    const e = qEllipseForPlane("hk", { ...geom, r0: 0.16, r1: 0.16, r2: 0.16 }, lattice, hex);
+    const s = Math.sin(Math.PI / 3);
+    close(e.rx, (0.16 * s) / Math.sqrt(0.5), 1e-12);
+    close(e.ry, (0.16 * s) / Math.sqrt(1.5), 1e-12);
+    close(Math.abs(e.angle), 45, 1e-9);
+  });
+
+  it("keeps the principal radii on a cell whose axes are at right angles", () => {
+    const ortho = [
+      [(2 * Math.PI) / 4.5, 0, 0],
+      [0, (2 * Math.PI) / 4.2, 0],
+      [0, 0, (2 * Math.PI) / 4],
+    ];
+    const a = qShapeMatrix(geom, ortho)!;
+    close(a[0][0], ((2 * Math.PI) / 4.5) ** 2 / 0.04, 1e-9);
+    close(a[1][1], ((2 * Math.PI) / 4.2) ** 2 / 0.0144, 1e-9);
+    close(a[2][2], ((2 * Math.PI) / 4) ** 2 / 0.0256, 1e-9);
   });
 });
