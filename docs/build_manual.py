@@ -1525,37 +1525,57 @@ def build_manual(output_path: str) -> None:
     story.append(tbl)
 
     story.append(H2("5.2  Install from Source"))
-    story.append(code_block(
-        "git clone https://github.com/user/nebula3d\n"
-        "cd nebula3d\n"
-        "pip install -e \".[dev]\""
-    ))
     story.append(P(
-        "The <tt>[dev]</tt> extra installs pytest, ruff, and mypy for the test "
-        "suite and linters."
+        "nebula3d is not on PyPI; install it from a clone:"
+    ))
+    story.append(code_block(
+        "git clone https://github.com/drthyang/nebula3d\n"
+        "cd nebula3d\n"
+        "pip install -e \".[web]\"      # the package and the console's backend\n"
+        "pip install -e \".[dev]\"      # adds pytest, ruff and mypy"
     ))
 
-    story.append(H2("5.3  Recommended Runtime Environment"))
+    story.append(H2("5.3  Running the Console"))
     story.append(P(
-        "The recommended environment uses the <tt>sci-general</tt> conda "
-        "environment with all dependencies pre-installed. Set the following "
-        "shell variables before running any script:"
+        "The browser console has two run modes that share one UI and the same "
+        "reduction code. <b>In the browser</b>, with no install: open "
+        "<link href=\"https://drthyang.github.io/nebula3d/\">drthyang.github.io/nebula3d</link>. "
+        "The complete pipeline runs in your browser; you load your own file, or "
+        "the built-in demo volume, and nothing is uploaded. It holds up to about "
+        "80 M voxels in a desktop browser and about 5 M on a phone or tablet. "
+        "<b>Natively</b>, with no size limit:"
     ))
     story.append(code_block(
-        "export PY=/opt/homebrew/Caskroom/miniforge/base/envs/sci-general/bin/python\n"
+        "nebula3d-web                              # serves http://127.0.0.1:8000\n"
+        "nebula3d-web --data-root /path/to/data    # raw/ and processed/ live elsewhere\n"
+        "nebula3d-web --no-browser                 # headless or remote"
+    ))
+    story.append(P(
+        "By default it reads <tt>./data</tt> (the <tt>raw/</tt> and "
+        "<tt>processed/</tt> layout). From a source checkout, build the UI once "
+        "first with <tt>make web-install</tt> and <tt>make ui</tt>; otherwise "
+        "only the API is served."
+    ))
+
+    story.append(H2("5.4  Running the Scripts"))
+    story.append(P(
+        "Run the scripts in <tt>examples/</tt> from the repository root, with "
+        "the package on the path:"
+    ))
+    story.append(code_block(
         "export PYTHONPATH=src\n"
-        "export MPLCONFIGDIR=/private/tmp/nebula3d-mpl"
+        "export MPLCONFIGDIR=/tmp/mpl"
     ))
     story.append(P(
         "<tt>MPLCONFIGDIR</tt> keeps Matplotlib cache files outside the repository. "
-        "If your Python 3.10+ environment already has the dependencies active, "
-        "replace <tt>$PY</tt> with <tt>python3</tt>."
+        "Place the input volume in <tt>data/raw/</tt>; outputs go to "
+        "<tt>data/processed/</tt>."
     ))
 
-    story.append(H2("5.4  Verifying the Installation"))
+    story.append(H2("5.5  Verifying the Installation"))
     story.append(code_block(
-        "PYTHONPATH=src python -c \"import nebula3d; print(nebula3d.__version__)\"\n"
-        "PYTHONPATH=src python -m pytest -o addopts='' tests/"
+        "PYTHONPATH=src python3 -c \"import nebula3d; print(nebula3d.__version__)\"\n"
+        "PYTHONPATH=src python3 -m pytest"
     ))
 
     # -----------------------------------------------------------------------
@@ -1566,41 +1586,51 @@ def build_manual(output_path: str) -> None:
 
     story.append(H2("6.1  One-Command Pipeline"))
     story.append(P(
-        "The script <tt>examples/run_pipeline.py</tt> orchestrates all four stages "
-        "automatically. It detects which output files already exist and skips those "
-        "stages, enabling fast incremental reprocessing:"
+        "The script <tt>examples/run_pipeline.py</tt> runs the compute stages in "
+        "order: ring removal, Bragg punch, backfill, background correction, the "
+        "3D-ΔPDF transform and the consistency check. It skips the stages whose "
+        "outputs already exist, then opens the cleanup and ΔPDF viewers:"
     ))
     story.append(code_block(
+        "DATA_FILE=data/raw/your_volume_cc_sub_bkg.nxs \\\n"
         "PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl \\\n"
-        "  python examples/run_pipeline.py"
+        "  python3 examples/run_pipeline.py"
     ))
     story.append(P("Key environment overrides:"))
     pipe_rows = [
         [Paragraph("<tt>DATA_FILE</tt>", styles["code"]),
-         Paragraph("Path to input .nxs file", styles["body_left"])],
+         Paragraph("Path to the input file", styles["body_left"])],
         [Paragraph("<tt>NO_VIEWER=1</tt>", styles["code"]),
-         Paragraph("Skip GUI stages; stop after writing _delta_pdf.h5", styles["body_left"])],
+         Paragraph("Stop after the outputs and the consistency check; open no GUI viewer",
+                   styles["body_left"])],
         [Paragraph("<tt>FORCE=1</tt>", styles["code"]),
-         Paragraph("Recompute every stage even if output exists", styles["body_left"])],
-        [Paragraph("<tt>FORCE_FROM=rings|punch|backfill|pdf</tt>", styles["code"]),
+         Paragraph("Recompute every stage even if its output exists", styles["body_left"])],
+        [Paragraph("<tt>FORCE_FROM=rings|punch|backfill|flatten|pdf|check</tt>", styles["code"]),
          Paragraph("Recompute from the named stage onward", styles["body_left"])],
-        [Paragraph("<tt>SLICE_AXIS=H|K|L</tt>", styles["code"]),
-         Paragraph("Direction along which ring removal iterates planes (default H)", styles["body_left"])],
+        [Paragraph("<tt>FLATTEN=0</tt>", styles["code"]),
+         Paragraph("Skip the background correction (stage 4)", styles["body_left"])],
+        [Paragraph("<tt>CONSISTENCY=0</tt>", styles["code"]),
+         Paragraph("Skip the final back-FFT consistency check", styles["body_left"])],
     ]
     story.append(two_col_table(pipe_rows,
                                header=[Paragraph("<b>Variable</b>", styles["body_left"]),
                                        Paragraph("<b>Effect</b>", styles["body_left"])],
                                col_widths=[5.5 * cm, 11.5 * cm]))
+    story.append(P(
+        "The symmetry average (stage 0) runs from the Python API and the "
+        "console (Sections 6.4 and 9.2). For a 3D-PDF that keeps the Bragg peaks "
+        "(total scattering, a Patterson-like map), "
+        "<tt>examples/run_pipeline_pdf.py</tt> skips the punch and the backfill."
+    ))
 
     story.append(H2("6.2  Stage-by-Stage Commands"))
 
     story.append(H3("Stage 1: Ring Removal"))
     story.append(code_block(
         "PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl RING_PRESET=cc_on \\\n"
-        "  python examples/remove_rings_3d.py"
+        "  python3 examples/remove_rings_3d.py"
     ))
     story.append(PL("Output: <tt>data/processed/*_ringremoved.h5</tt>"))
-    story.append(PL("Use <tt>RING_PRESET=cc_off</tt> for more aggressive subtraction on noisy data."))
 
     story.append(H3("Stage 2: Bragg Punch"))
     story.append(code_block(
@@ -1609,26 +1639,54 @@ def build_manual(output_path: str) -> None:
         "  INTEGER_FIT_POSITION=1 INTEGER_FIT_SHAPE=1 \\\n"
         "  INTEGER_H_GUARD=0.12 \\\n"
         "  SEARCH_EXCLUDE_H_FRACTIONS=0.3333,0.6667 \\\n"
-        "  SEARCH_EXCLUDE_H_WIDTH=0.08 \\\n"
-        "  python examples/punch_bragg_3d.py"
+        "  SEARCH_EXCLUDE_H_WIDTH=0.08 PREVIEW=0 \\\n"
+        "  python3 examples/punch_bragg_3d.py"
     ))
     story.append(PL("Output: <tt>data/processed/*_braggpunched.h5</tt>"))
+    story.append(PL(
+        "The <tt>SEARCH_EXCLUDE_H_*</tt> settings protect the planes H = n ± 1/3; "
+        "leave them out for a sample without that modulation."
+    ))
 
     story.append(H3("Stage 3: Backfill"))
     story.append(code_block(
-        "PYTHONPATH=src METHOD=local \\\n"
-        "  python examples/backfill_bragg_3d.py"
+        "PYTHONPATH=src METHOD=laplace \\\n"
+        "  python3 examples/backfill_bragg_3d.py"
     ))
     story.append(PL("Output: <tt>data/processed/*_braggpunched_backfilled.h5</tt>"))
 
-    story.append(H3("Stage 4: 3D-ΔPDF"))
+    story.append(H3("Stage 4: Background Correction"))
     story.append(code_block(
         "PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl \\\n"
-        "  SUBTRACT_BG=\"0,1.5,1.5\" CROP_H=4 CROP_K=8 CROP_L=15 \\\n"
+        "  python3 examples/flatten_background_3d.py"
+    ))
+    story.append(PL("Output: <tt>data/processed/*_backfilled_flattened.h5</tt>"))
+    story.append(PL(
+        "Set <tt>ION</tt> to the sample's magnetic ion and <tt>Q2=1</tt> for a "
+        "background that rises with |Q|. <tt>examples/validate_flatten.py</tt> "
+        "checks isotropy, feature retention and over-subtraction on your own volume."
+    ))
+
+    story.append(H3("Stage 5: 3D-ΔPDF"))
+    story.append(code_block(
+        "PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl \\\n"
         "  APODIZE=gaussian GAUSSIAN_SIGMA=0.4 \\\n"
-        "  python examples/delta_pdf.py"
+        "  python3 examples/delta_pdf.py"
     ))
     story.append(PL("Outputs: <tt>examples/_delta_pdf.h5</tt> and PNG central-cut images."))
+    story.append(PL(
+        "The transform uses the full |Q| range by default. "
+        "<tt>CROP_H=4 CROP_K=8 CROP_L=15</tt> is an optional band-limit: a smaller "
+        "transform that trims the noisier outer shells, at the cost of a coarser "
+        "real-space grid."
+    ))
+
+    story.append(H3("Stage 6: Consistency Check"))
+    story.append(code_block(
+        "PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl \\\n"
+        "  DATA_FILE=data/processed/your_volume_ringremoved_braggpunched_backfilled_flattened.h5 \\\n"
+        "  python3 examples/delta_pdf_consistency.py"
+    ))
 
     story.append(H2("6.3  Multi-Volume Workflow"))
     story.append(P(
@@ -1638,33 +1696,69 @@ def build_manual(output_path: str) -> None:
         "# condition A\n"
         "NO_VIEWER=1 \\\n"
         "DATA_FILE=\"data/raw/condition_a_cc_sub_bkg.nxs\" \\\n"
-        "python examples/run_pipeline.py\n"
+        "python3 examples/run_pipeline.py\n"
         "\n"
         "# condition B\n"
         "NO_VIEWER=1 \\\n"
         "DATA_FILE=\"data/raw/condition_b_cc_sub_bkg.nxs\" \\\n"
-        "python examples/run_pipeline.py\n"
+        "python3 examples/run_pipeline.py\n"
         "\n"
         "# condition C\n"
         "NO_VIEWER=1 \\\n"
         "DATA_FILE=\"data/raw/condition_c_cc_sub_bkg.nxs\" \\\n"
-        "python examples/run_pipeline.py"
+        "python3 examples/run_pipeline.py"
     ))
     story.append(P(
-        "To generate persistent per-condition ΔPDF files in "
-        "<tt>data/processed/</tt> use <tt>OUT_FILE</tt> and <tt>PROC_FILE</tt>:"
+        "To write a ΔPDF file under a name of your choice, use "
+        "<tt>PROC_FILE</tt> and <tt>OUT_FILE</tt>:"
     ))
     story.append(code_block(
-        "PROC_FILE=\"data/processed/condition_a_backfilled.h5\" \\\n"
+        "PROC_FILE=\"data/processed/condition_a_flattened.h5\" \\\n"
         "OUT_FILE=\"data/processed/condition_a_delta_pdf.h5\" \\\n"
-        "SUBTRACT_BG=\"0,1.5,1.5\" CROP_H=4 CROP_K=8 CROP_L=15 \\\n"
         "APODIZE=gaussian GAUSSIAN_SIGMA=0.4 \\\n"
-        "python examples/delta_pdf.py"
+        "python3 examples/delta_pdf.py"
     ))
 
     story.append(H2("6.4  Python API"))
     story.append(P(
-        "All pipeline stages can be called programmatically:"
+        "<tt>run_pipeline</tt> runs the whole pipeline, the one the console runs. "
+        "Each cleanup stage has a switch (<tt>rings_enabled</tt>, "
+        "<tt>punch_enabled</tt>, <tt>backfill_enabled</tt>, "
+        "<tt>flatten_enabled</tt>); a stage switched off passes its input through. "
+        "A run keeps the outputs that exist and still match its settings; "
+        "<tt>force=True</tt> or <tt>force_from</tt> recomputes."
+    ))
+    story.append(code_block(
+        "from nebula3d.pipeline import (\n"
+        "    PipelineParams, SymmetryAverageParams, run_pipeline,\n"
+        ")\n"
+        "\n"
+        "p = PipelineParams(\n"
+        "    symmetry_average_enabled=True,          # stage 0, off by default\n"
+        "    symmetry_average=SymmetryAverageParams(laue=\"6/mmm\"),\n"
+        "    modulation={\"k\": \"1/3, 0, 0\", \"form\": \"planes\"},  # if the sample has one\n"
+        ")\n"
+        "p.flatten.ion = None             # or the sample's magnetic ion\n"
+        "p.delta_pdf.q_band = (0.5, 5.0)  # optional |Q| band, in 1/Angstrom\n"
+        "\n"
+        "paths = run_pipeline(\"data/raw/your_volume.nxs\", p,\n"
+        "                     proc_dir=\"data/processed\")\n"
+        "print(paths.delta_pdf)"
+    ))
+    story.append(P(
+        "Which Laue class to declare for stage 0: compare the candidates on the "
+        "raw volume, its coverage edge trimmed as the run trims it."
+    ))
+    story.append(code_block(
+        "from nebula3d.pipeline import PipelineParams, load_input\n"
+        "from nebula3d.analysis.laue_compare import compare_laue_classes\n"
+        "\n"
+        "vol = load_input(\"data/raw/your_volume.nxs\", PipelineParams())\n"
+        "result = compare_laue_classes(vol)\n"
+        "print(result.suggestion, \"-\", result.reason)"
+    ))
+    story.append(P(
+        "The stages can also be called one at a time:"
     ))
     story.append(code_block(
         "import nebula3d\n"
@@ -1676,7 +1770,7 @@ def build_manual(output_path: str) -> None:
         "# Bragg punch\n"
         "remover = BraggRemover(\n"
         "    mode=\"both\",\n"
-        "    punch_spherical_radii=(0.097, 0.072, 0.115),  # Å⁻¹\n"
+        "    punch_spherical_radii=(0.097, 0.072, 0.115),  # 1/Angstrom\n"
         "    integer_detect=\"significance\",  # no intensity floor at the nodes\n"
         "    min_significance=5.0,\n"
         "    integer_max_shell_fraction=0.15,  # no broader than a Bragg peak\n"
@@ -1684,7 +1778,7 @@ def build_manual(output_path: str) -> None:
         "    integer_optimize_shape=True,\n"
         "    integer_h_guard_hkl=0.12,\n"
         "    search_n_mad=4.0,\n"
-        "    search_floor_unit=\"scatter\",  # floors × the diffuse scatter\n"
+        "    search_floor_unit=\"scatter\",  # floors x the diffuse scatter\n"
         "    search_min_intensity=27.0,\n"
         "    search_min_prominence=27.0,\n"
         "    search_exclude_h_fractions=(1/3, 2/3),\n"
@@ -1694,15 +1788,13 @@ def build_manual(output_path: str) -> None:
         "punched = remover.apply(vol)\n"
         "\n"
         "# Backfill\n"
-        "filled = backfill_bragg(punched)  # method=\"local\"\n"
+        "filled = backfill_bragg(punched)  # method=\"laplace\"\n"
         "\n"
         "# 3D-DeltaPDF\n"
         "dpdf = compute_delta_pdf(\n"
         "    filled,\n"
         "    apodization=\"gaussian\",\n"
         "    gaussian_sigma=0.4,\n"
-        "    crop_hkl=(4, 8, 15),\n"
-        "    subtract_smooth_bg=(0, 1.5, 1.5),\n"
         ")\n"
         "print(f\"DeltaPDF shape: {dpdf.data.shape}\")\n"
         "print(f\"Real-space range: x +/-{dpdf.x_axis.max():.1f} A\")"
@@ -1714,75 +1806,108 @@ def build_manual(output_path: str) -> None:
     story.append(PageBreak())
     story.append(H1("7.  Configuration Reference"))
 
-    story.append(H2("7.1  Ring Removal Parameters"))
-    ring_params = [
-        ["RING_PRESET", "str", "cc_on", "Preset: cc_on (conservative) or cc_off (aggressive)"],
-        ["Q_STEP", "float", "0.02", "Radial bin width for profile computation (Å⁻¹)"],
-        ["N_FOURIER", "int", "8", "Number of Fourier terms for T(φ) fit"],
-        ["PROFILE_METHOD", "str", "trimmed_mean", "Bin statistic: trimmed_mean or median"],
-        ["TEXTURE_Q_SMOOTH", "float", "0.1", "Smoothing σ for texture along |Q| (Å⁻¹)"],
-        ["SLICE_AXIS", "str", "H", "Axis along which to iterate slices: H, K, or L"],
-    ]
-    story.append(param_table(
-        [[Paragraph(p, styles["code"]),
-          Paragraph(t, styles["body_left"]),
-          Paragraph(d, styles["code"]),
-          Paragraph(desc, styles["body_left"])]
-         for p, t, d, desc in ring_params]
+    def _ptable(rows):
+        return param_table(
+            [[Paragraph(p_, styles["code"]),
+              Paragraph(t, styles["body_left"]),
+              Paragraph(d, styles["code"]),
+              Paragraph(desc, styles["body_left"])]
+             for p_, t, d, desc in rows]
+        )
+
+    story.append(P(
+        "Sections 7.1 to 7.5 list the environment variables of the scripts in "
+        "<tt>examples/</tt>, with the defaults <tt>examples/run_pipeline.py</tt> "
+        "runs them with. Section 7.6 lists the settings of the Python pipeline, "
+        "which the console's Configure page sets too."
     ))
 
+    story.append(H2("7.1  Ring Removal Parameters"))
+    story.append(_ptable([
+        ["RING_PRESET", "str", "cc_on", "Preset: cc_on (conservative) or cc_off (more freedom in the ring texture)"],
+        ["RING_MODEL", "str", "pooled", "Ring model: pooled, patched or parametric"],
+        ["Q_STEP", "float", "0.02", "Radial bin width for profile computation (Å⁻¹)"],
+        ["N_SECTORS", "int", "72", "Azimuthal sectors of the pooled model"],
+        ["POOL_DEG", "float", "5.0", "Half-width of the pooled model's window over the planes (degrees)"],
+        ["MIN_SNR", "float", "6.0", "Signal-to-noise a ring candidate needs (pooled model)"],
+        ["CONFIRM_RINGS", "0/1", "1", "Subtract only the shells the 3D ring test confirms"],
+        ["PROFILE_METHOD", "str", "median", "Bin statistic of the per-plane models: median or trimmed_mean"],
+        ["N_FOURIER", "int", "6", "Fourier terms for the texture fit (per-plane models)"],
+        ["SLICE_AXIS", "str", "H", "Axis along which the per-plane models iterate slices: H, K, or L"],
+    ]))
+
     story.append(H2("7.2  Bragg Punch Parameters"))
-    punch_params = [
+    story.append(_ptable([
         ["MODE", "str", "both", "Detection: integer, search (auto), or both"],
-        ["PUNCH_PRESET", "str", "cc_on", "Preset for punch radii and thresholds"],
-        ["MIN_I", "float", "0.8", "Minimum intensity threshold for Bragg detection"],
-        ["MIN_PROM", "float", "0.8", "Minimum local-median prominence"],
+        ["PUNCH_PRESET", "str", "cc_on", "Preset for punch radii and thresholds: cc_on or cc_off"],
+        ["SPHERICAL_R", "str", "0.097,0.072,0.115", "Base punch radii along each peak's radial, polar and azimuthal axes (Å⁻¹)"],
+        ["PUNCH_FOOTPRINT", "str", "profile", "Footprint of the cc_on preset; the Python pipeline's default is own (Section 4.3.4)"],
+        ["MIN_SIGNIFICANCE", "float", "5", "Standard errors a detection's integrated excess must clear"],
+        ["MIN_I", "float", "0.8", "Integer-mode intensity threshold (floors test)"],
+        ["MIN_PROM", "float", "0.8", "Minimum local-median prominence (floors test)"],
         ["INTEGER_FIT_POSITION", "0/1", "1", "Optimize punch centre to measured maximum"],
         ["INTEGER_FIT_SHAPE", "0/1", "1", "Fit anisotropic punch radii from data"],
         ["INTEGER_H_GUARD", "float", "0.12", "H-slab half-width for integer-node punches"],
+        ["INTEGER_LOCAL_NMAD", "float", "8", "Keep a small but sharp node peak at this many local MADs"],
         ["SEARCH_EXCLUDE_H_FRACTIONS", "str", "0.3333,0.6667", "Periodic H exclusions (fractional parts mod 1)"],
         ["SEARCH_EXCLUDE_H_WIDTH", "float", "0.08", "Half-width of search-exclusion slabs"],
         ["INCIDENT_ELLIPSOID_R_HKL", "str", "0.15,0.50,1.00", "Direct-beam punch ellipsoid semi-axes (HKL)"],
-    ]
-    story.append(param_table(
-        [[Paragraph(p, styles["code"]),
-          Paragraph(t, styles["body_left"]),
-          Paragraph(d, styles["code"]),
-          Paragraph(desc, styles["body_left"])]
-         for p, t, d, desc in punch_params]
-    ))
+    ]))
 
     story.append(H2("7.3  Backfill Parameters"))
-    fill_params = [
-        ["METHOD", "str", "local", "Fill method: local, laplace, q_shell (comparison)"],
+    story.append(_ptable([
+        ["METHOD", "str", "laplace", "Fill method: laplace, local, q_shell (comparison)"],
         ["LAPLACE_GAP", "int", "1", "Voxels outside the punch where the laplace fill takes its boundary"],
+        ["LOCAL_RADIUS", "int", "2", "Shell dilation of the local fill (voxels)"],
         ["Q_SHELL_STEP", "float", "0.05", "Bin width for q-shell fill (Å⁻¹)"],
-        ["Q_SHELL_MIN_COUNT", "int", "10", "Min valid voxels per bin; fall back to local if fewer"],
-    ]
-    story.append(param_table(
-        [[Paragraph(p, styles["code"]),
-          Paragraph(t, styles["body_left"]),
-          Paragraph(d, styles["code"]),
-          Paragraph(desc, styles["body_left"])]
-         for p, t, d, desc in fill_params]
-    ))
+        ["Q_SHELL_MIN_COUNT", "int", "20", "Min valid voxels per bin; fall back to local if fewer"],
+    ]))
 
-    story.append(H2("7.4  3D-ΔPDF Transform Parameters"))
-    dpdf_params = [
+    story.append(H2("7.4  Background Correction Parameters"))
+    story.append(_ptable([
+        ["FLATTEN", "0/1", "1", "Run the background correction in run_pipeline.py"],
+        ["ION", "str", "none", "The sample's magnetic ion, for the form-factor term; none fits a constant only"],
+        ["FIT_Q_MIN / FIT_Q_MAX", "float", "0.8 / 10", "Fit range of the model (Å⁻¹)"],
+        ["Q2", "0/1", "0", "Also fit b·Q², for a background that rises with |Q|"],
+        ["FLOOR_PCT", "float", "25", "Percentile of a shell taken as its floor"],
+        ["Q_STEP", "float", "0.05", "Width of the |Q| shells (Å⁻¹)"],
+        ["MIN_COUNT", "int", "20", "Measured voxels a shell needs to have a floor"],
+    ]))
+
+    story.append(H2("7.5  3D-ΔPDF Transform Parameters"))
+    story.append(_ptable([
         ["APODIZE", "str", "gaussian", "Window function: hann, gaussian, or none"],
         ["GAUSSIAN_SIGMA", "float", "0.4", "Gaussian window width as fraction of Q_max"],
-        ["CROP_H / CROP_K / CROP_L", "float", "4 / 8 / 15", "Symmetric Q-crop limits in HKL"],
-        ["SUBTRACT_BG", "str", "0,1.5,1.5", "Per-axis Gaussian blur σ for background subtraction (H,K,L r.l.u.)"],
-        ["REAL_SPACE_ANGSTROM", "0/1", "1", "Output real-space axes in Å (1) or HKL units (0)"],
-        ["OUT_FILE", "str", "examples/_delta_pdf.h5", "Output HDF5 path for the ΔPDF volume"],
-    ]
-    story.append(param_table(
-        [[Paragraph(p, styles["code"]),
-          Paragraph(t, styles["body_left"]),
-          Paragraph(d, styles["code"]),
-          Paragraph(desc, styles["body_left"])]
-         for p, t, d, desc in dpdf_params]
+        ["CROP_H / CROP_K / CROP_L", "float", "none", "Optional symmetric Q-crop limits in HKL; the default keeps the full range"],
+        ["SUBTRACT_BG", "str", "0", "Legacy per-axis Gaussian blur σ (H,K,L r.l.u.); off. Never with the background correction"],
+        ["OUT_FILE", "str", "examples/_delta_pdf.h5", "Output path of examples/delta_pdf.py"],
+    ]))
+
+    story.append(H2("7.6  Python Pipeline Settings"))
+    story.append(P(
+        "Fields of <tt>nebula3d.pipeline.PipelineParams</tt> and of its per-stage "
+        "parameter classes:"
     ))
+    story.append(_ptable([
+        ["symmetry_average_enabled", "bool", "False", "Run the symmetry average (stage 0)"],
+        ["symmetry_average.laue", "str", "None", "The Laue class: a preset or generators"],
+        ["symmetry_average.reaverage", "bool", "False", "Average an input that declares a symmetry already"],
+        ["edge_trim", "int", "1", "Voxel layers trimmed off the raw coverage edge (0 to 3)"],
+        ["symmetry", "str", "auto", "Honour the symmetry the input declares"],
+        ["modulation", "dict/str", "none", "The sample's modulation: k, order, form (points or planes)"],
+        ["rings_enabled, punch_enabled, backfill_enabled, flatten_enabled", "bool", "True", "Stage switches; a stage switched off passes its input through"],
+        ["rings.ring_model", "str", "pooled", "pooled, patched or parametric"],
+        ["punch.punch_frame", "str", "spherical", "spherical, or q for radii along a*, b*, c*"],
+        ["punch.punch_footprint", "str", "own", "own, profile or ellipsoid"],
+        ["punch.supercell", "tuple", "(1, 1, 1)", "The punch's indexing cell, for a supercell"],
+        ["backfill.method", "str", "laplace", "laplace, local or q_shell"],
+        ["flatten.ion", "str", "None", "The sample's magnetic ion"],
+        ["flatten.q2_term", "bool", "False", "Add the b·Q² term"],
+        ["delta_pdf.apodization", "str", "gaussian", "gaussian, hann or none"],
+        ["delta_pdf.q_band", "tuple", "None", "(q_min, q_max) in Å⁻¹: transform this |Q| band only"],
+        ["delta_pdf.window_support", "bool", "True", "Taper the window to the measured coverage"],
+        ["pdf_check_enabled", "bool", "True", "Run the back-FFT consistency check"],
+    ]))
 
     # -----------------------------------------------------------------------
     # 8  VISUALIZATION
