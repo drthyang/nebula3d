@@ -4,6 +4,8 @@
 
 Since 0.5.0. The full entries are in `changes/unreleased/`.
 
+- Docs: the user manual (PDF and docx) brought up to 0.5.0 and rebuilt
+  ([manual-0.5.0](changes/unreleased/manual-0.5.0.md)).
 - 3D-ΔPDF: **correlation lengths** from the decay of the features with
   distance, along three principal directions, with the part that does not
   decay and the longest length the data can show; fitted from a panel on the
