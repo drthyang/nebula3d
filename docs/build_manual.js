@@ -681,11 +681,13 @@ function sec4() {
     li([{ text: "Recentre.  ", bold: true }, { text: "The punch centre moves to the measured local maximum." }]),
     li([{ text: "Fit shape (optional).  ", bold: true }, { text: "With integer_optimize_shape, the covariance of the peak core gives a tilted ellipsoid along the peak's own principal axes. It always contains the resolution ellipsoid and is capped at max_radius_scale times it." }]),
     li([{ text: "H-slab guard.  ", bold: true }, { text: "integer_h_guard_hkl clips each punch to a slab around the integer-H plane, keeping holes out of diffuse planes at H = ±1/3, ±2/3." }]),
-    h3("4.3.2  Search Path (hkl-agnostic)"),
+    h3("4.3.2  Weak Bragg at Integer Nodes"),
+    p("With the floors test (integer_detect=\"floors\"), weak peaks at integer nodes can fall below the absolute floors but still be sharp local outliers. integer_local_prominence_n_mad catches them by requiring the prominence to exceed a multiple of the local Median Absolute Deviation within the detection window. The criterion is locked to integer lattice nodes, never applied at fractional positions."),
+    h3("4.3.3  Search Path (hkl-agnostic)"),
     p("The search path detects off-integer satellites. At each |Q| shell the background threshold is:"),
     ...math(["bg_threshold = median(I_shell) + n_mad · MAD(I_shell)"]),
     p("Local maxima above this threshold and the search floors become punch centres. A sample's satellites are a fact about it, declared like its symmetry: in the pipeline that is its modulation (PipelineParams.modulation: the wave vector k, the order, and the form, points or planes), and the search leaves those positions alone at every symmetry-equivalent position. Nothing is protected by default. BraggRemover itself takes H-plane exclusions: search_exclude_h_fractions (periodic, preferred) or search_exclude_h_centers (explicit). For example, fractions [0.3333, 0.6667] protect every H = n ± 1/3 and n ± 2/3 plane across the full H range."),
-    h3("4.3.3  Punch Shape"),
+    h3("4.3.4  Punch Shape"),
     p("The punch is sized in Q (Å⁻¹): the physical peak profile is a function of Q and does not depend on the lattice constants. Each peak is punched as an ellipsoid about its fitted centre:"),
     ...math(["δhklᵀ · A · δhkl  ≤  1"]),
     li([{ text: "Spherical frame (default).  ", bold: true }, { text: "punch_frame=\"spherical\" with punch_spherical_radii=(0.097, 0.072, 0.115) Å⁻¹ along each peak's radial, polar and azimuthal axes." }]),
@@ -694,7 +696,7 @@ function sec4() {
     li([{ text: "Own width (pipeline default).  ", bold: true }, { text: "punch_footprint=\"own\" punches each peak to its own measured width, so a sharp spike on a broad diffuse maximum takes a narrow punch and leaves the maximum." }]),
     li([{ text: "Profile-matched.  ", bold: true }, { text: "punch_footprint=\"profile\" gives every peak the shape of the dataset's shared Bragg profile, scaled to its height." }]),
     li([{ text: "Ellipsoid.  ", bold: true }, { text: "punch_footprint=\"ellipsoid\" punches the frame's ellipsoid itself." }]),
-    h3("4.3.4  Direct Beam"),
+    h3("4.3.5  Direct Beam"),
     p("The direct beam at Q = 0 is much broader than ordinary Bragg peaks and is punched after all other peaks, with radii of its own (incident_beam_ellipsoid_radii_hkl; its radii along a*, b*, c*, incident_beam_q_radii, are the punch's reach along each axis)."),
 
     // 4.4
@@ -743,9 +745,11 @@ function sec4() {
     ...callout("note", "Legacy alternative",
       [[{ text: "SUBTRACT_BG=\"0,1.5,1.5\"", font: MONO, size: 19 },
         { text: " applies a per-axis Gaussian blur with σH = 0 (slice-wise) and σK = σL = 1.5 r.l.u. It is off by default. Use it only with the background correction off (FLATTEN=0), never together with it." }]]),
-    h3("4.6.4  Centring Bug (fixed)"),
+    h3("4.6.4  Near-Origin Spike"),
+    p("A strong feature at r < ~3 Å remains in all 3D-ΔPDF maps. It originates from residual high-|Q| Bragg leakage, discontinuities at the punch-hole boundaries, and the direct-beam punch. Colour scales are therefore set from the p99 of |Δρ| at r > 3 Å."),
+    h3("4.6.5  Centring Bug (fixed)"),
     p("Earlier code computed fftshift(fftn(data)) without ifftshift and used one-sided zero-padding. The missing ifftshift introduces a linear phase ramp e^(−iπk) = (−1)ᵏ, flipping the sign of real-space features by pixel parity. Fixed throughout; regression test: test_delta_pdf_centring_positive_peak."),
-    h3("4.6.5  |Q| Band and Measured Coverage"),
+    h3("4.6.6  |Q| Band and Measured Coverage"),
     p("q_band=(q_min, q_max) transforms only the voxels inside a band of |Q| (the console's ΔPDF |Q| min and max). The band is a hard cut. The mean is taken over the data inside the band, and the voxels outside it enter as ΔI = 0, zeroed after the mean is subtracted, as unmeasured space does. The band's edge therefore adds no step to the input and no ripple to the map. The band does not move the window."),
     p("With window_support on (the default), the transform takes the input volume's mask as its support: the mean is weighted over the support only, and where unmeasured space reaches the box faces the window is shrunk to the coverage, until at most 10⁻³ of its weight lies on unmeasured space."),
 
@@ -773,20 +777,25 @@ function sec5() {
       ],
     }),
     h2("5.2", "Install from Source"),
-    ...code(`git clone https://github.com/user/nebula3d
+    p("nebula3d is not on PyPI; install it from a clone:"),
+    ...code(`git clone https://github.com/drthyang/nebula3d
 cd nebula3d
-pip install -e ".[dev]"`, "bash"),
-    h2("5.3", "Recommended Runtime Environment"),
-    ...code(`export PY=/opt/homebrew/Caskroom/miniforge/base/envs/sci-general/bin/python
-export PYTHONPATH=src
-export MPLCONFIGDIR=/private/tmp/nebula3d-mpl`, "bash"),
-    p("MPLCONFIGDIR keeps the Matplotlib cache outside the repository. If your Python 3.10+ environment already has the dependencies active, replace $PY with python3."),
-    h2("5.4", "Verifying the Installation"),
-    ...code(`PYTHONPATH=src python -c "import nebula3d; print(nebula3d.__version__)"
-PYTHONPATH=src python -m pytest -o addopts='' tests/`, "bash"),
-    ...callout("note", null,
-      [[{ text: "The ", }, { text: "-o addopts=''", font: MONO, size: 19 },
-        { text: " flag is required because the project runs under conda rather than a virtualenv." }]]),
+pip install -e ".[web]"      # the package and the console's backend
+pip install -e ".[dev]"      # adds pytest, ruff and mypy`, "bash"),
+    h2("5.3", "Running the Console"),
+    p("The browser console has two run modes that share one UI and the same reduction code. In the browser, with no install: open drthyang.github.io/nebula3d. The complete pipeline runs in your browser; you load your own file, or the built-in demo volume, and nothing is uploaded. It holds up to about 80 M voxels in a desktop browser and about 5 M on a phone or tablet. Natively, with no size limit:"),
+    ...code(`nebula3d-web                              # serves http://127.0.0.1:8000
+nebula3d-web --data-root /path/to/data    # raw/ and processed/ live elsewhere
+nebula3d-web --no-browser                 # headless or remote`, "bash"),
+    p("By default it reads ./data (the raw/ and processed/ layout). From a source checkout, build the UI once first with make web-install and make ui; otherwise only the API is served."),
+    h2("5.4", "Running the Scripts"),
+    p("Run the scripts in examples/ from the repository root, with the package on the path:"),
+    ...code(`export PYTHONPATH=src
+export MPLCONFIGDIR=/tmp/mpl`, "bash"),
+    p("MPLCONFIGDIR keeps the Matplotlib cache outside the repository. Place the input volume in data/raw/; outputs go to data/processed/."),
+    h2("5.5", "Verifying the Installation"),
+    ...code(`PYTHONPATH=src python3 -c "import nebula3d; print(nebula3d.__version__)"
+PYTHONPATH=src python3 -m pytest`, "bash"),
   ];
 }
 
@@ -795,77 +804,120 @@ PYTHONPATH=src python -m pytest -o addopts='' tests/`, "bash"),
 function sec6() {
   return [
     h1(6, "End-to-End Workflow"),
-    lead("One command for the whole pipeline, or run each stage on its own — outputs are cached and skipped when present."),
+    lead("One command for the whole pipeline, or run each stage on its own — outputs are kept and skipped when present."),
 
     h2("6.1", "One-Command Pipeline"),
-    p("examples/run_pipeline.py orchestrates all four stages, skipping any whose output already exists for fast incremental reprocessing:"),
-    ...code(`PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl \\
-  python examples/run_pipeline.py`, "bash"),
+    p("examples/run_pipeline.py runs the compute stages in order: ring removal, Bragg punch, backfill, background correction, the 3D-ΔPDF transform and the consistency check. It skips the stages whose outputs already exist, then opens the cleanup and ΔPDF viewers:"),
+    ...code(`DATA_FILE=data/raw/your_volume_cc_sub_bkg.nxs \\
+PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl \\
+  python3 examples/run_pipeline.py`, "bash"),
     ...dataTable({
       head: ["Environment variable", "Effect"],
       widths: [3700, CONTENT_W - 3700], mono: [0],
       rows: [
-        ["DATA_FILE=/path/to/file.nxs", "Override the auto-detected input"],
-        ["NO_VIEWER=1", "Skip the GUI; stop after writing _delta_pdf.h5"],
-        ["FORCE=1", "Recompute every stage even if output exists"],
-        ["FORCE_FROM=rings|punch|backfill|pdf", "Recompute from the named stage onward"],
-        ["SLICE_AXIS=H|K|L", "Direction for ring-removal iteration (default H)"],
+        ["DATA_FILE=/path/to/file.nxs", "Path to the input file"],
+        ["NO_VIEWER=1", "Stop after the outputs and the consistency check; open no GUI viewer"],
+        ["FORCE=1", "Recompute every stage even if its output exists"],
+        ["FORCE_FROM=rings|punch|backfill|flatten|pdf|check", "Recompute from the named stage onward"],
+        ["FLATTEN=0", "Skip the background correction (stage 4)"],
+        ["CONSISTENCY=0", "Skip the final back-FFT consistency check"],
       ],
     }),
+    p("The symmetry average (stage 0) runs from the Python API and the console (Sections 6.4 and 9.2). For a 3D-PDF that keeps the Bragg peaks (total scattering, a Patterson-like map), examples/run_pipeline_pdf.py skips the punch and the backfill."),
 
     h2("6.2", "Stage-by-Stage Commands"),
     ...code(`PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl RING_PRESET=cc_on \\
-  python examples/remove_rings_3d.py`, "Stage 1 · Ring removal"),
+  python3 examples/remove_rings_3d.py`, "Stage 1 · Ring removal"),
     ...code(`PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl \\
   PUNCH_PRESET=cc_on MODE=both MIN_I=0.8 MIN_PROM=0.8 \\
   INTEGER_FIT_POSITION=1 INTEGER_FIT_SHAPE=1 INTEGER_H_GUARD=0.12 \\
   SEARCH_EXCLUDE_H_FRACTIONS=0.3333,0.6667 SEARCH_EXCLUDE_H_WIDTH=0.08 \\
-  python examples/punch_bragg_3d.py`, "Stage 2 · Bragg punch"),
-    ...code(`PYTHONPATH=src METHOD=local \\
-  python examples/backfill_bragg_3d.py`, "Stage 3 · Backfill"),
+  PREVIEW=0 \\
+  python3 examples/punch_bragg_3d.py`, "Stage 2 · Bragg punch"),
+    p("The SEARCH_EXCLUDE_H_* settings protect the planes H = n ± 1/3; leave them out for a sample without that modulation."),
+    ...code(`PYTHONPATH=src METHOD=laplace \\
+  python3 examples/backfill_bragg_3d.py`, "Stage 3 · Backfill"),
     ...code(`PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl \\
-  SUBTRACT_BG="0,1.5,1.5" CROP_H=4 CROP_K=8 CROP_L=15 \\
+  python3 examples/flatten_background_3d.py`, "Stage 4 · Background correction"),
+    p("Set ION to the sample's magnetic ion and Q2=1 for a background that rises with |Q|. examples/validate_flatten.py checks isotropy, feature retention and over-subtraction on your own volume."),
+    ...code(`PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl \\
   APODIZE=gaussian GAUSSIAN_SIGMA=0.4 \\
-  python examples/delta_pdf.py`, "Stage 4 · 3D-ΔPDF"),
+  python3 examples/delta_pdf.py`, "Stage 5 · 3D-ΔPDF"),
+    p("The transform uses the full |Q| range by default. CROP_H=4 CROP_K=8 CROP_L=15 is an optional band-limit: a smaller transform that trims the noisier outer shells, at the cost of a coarser real-space grid."),
+    ...code(`PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl \\
+  DATA_FILE=data/processed/your_volume_ringremoved_braggpunched_backfilled_flattened.h5 \\
+  python3 examples/delta_pdf_consistency.py`, "Stage 6 · Consistency check"),
+    p("Outputs, in data/processed/: *_ringremoved.h5, *_braggpunched.h5, *_braggpunched_backfilled.h5, *_backfilled_flattened.h5; examples/delta_pdf.py writes examples/_delta_pdf.h5 and PNG central cuts."),
 
     h2("6.3", "Multi-Volume Workflow"),
     p("Run the pipeline once per input volume by pointing DATA_FILE at each raw volume:"),
     ...code(`# condition A
 NO_VIEWER=1 DATA_FILE="data/raw/condition_a_cc_sub_bkg.nxs" \\
-  python examples/run_pipeline.py
+  python3 examples/run_pipeline.py
 
 # condition B
 NO_VIEWER=1 DATA_FILE="data/raw/condition_b_cc_sub_bkg.nxs" \\
-  python examples/run_pipeline.py
+  python3 examples/run_pipeline.py
 
 # condition C
 NO_VIEWER=1 DATA_FILE="data/raw/condition_c_cc_sub_bkg.nxs" \\
-  python examples/run_pipeline.py`, "bash"),
+  python3 examples/run_pipeline.py`, "bash"),
+    p("To write a ΔPDF file under a name of your choice, use PROC_FILE and OUT_FILE:"),
+    ...code(`PROC_FILE="data/processed/condition_a_flattened.h5" \\
+OUT_FILE="data/processed/condition_a_delta_pdf.h5" \\
+APODIZE=gaussian GAUSSIAN_SIGMA=0.4 \\
+python3 examples/delta_pdf.py`, "bash"),
 
     h2("6.4", "Python API"),
+    p("run_pipeline runs the whole pipeline, the one the console runs. Each cleanup stage has a switch (rings_enabled, punch_enabled, backfill_enabled, flatten_enabled); a stage switched off passes its input through. A run keeps the outputs that exist and still match its settings; force=True or force_from recomputes."),
+    ...code(`from nebula3d.pipeline import (
+    PipelineParams, SymmetryAverageParams, run_pipeline,
+)
+
+p = PipelineParams(
+    symmetry_average_enabled=True,          # stage 0, off by default
+    symmetry_average=SymmetryAverageParams(laue="6/mmm"),
+    modulation={"k": "1/3, 0, 0", "form": "planes"},  # if the sample has one
+)
+p.flatten.ion = None             # or the sample's magnetic ion
+p.delta_pdf.q_band = (0.5, 5.0)  # optional |Q| band, in 1/Angstrom
+
+paths = run_pipeline("data/raw/your_volume.nxs", p,
+                     proc_dir="data/processed")
+print(paths.delta_pdf)`, "python · the whole pipeline"),
+    p("Which Laue class to declare for stage 0: compare the candidates on the raw volume, its coverage edge trimmed as the run trims it."),
+    ...code(`from nebula3d.pipeline import PipelineParams, load_input
+from nebula3d.analysis.laue_compare import compare_laue_classes
+
+vol = load_input("data/raw/your_volume.nxs", PipelineParams())
+result = compare_laue_classes(vol)
+print(result.suggestion, "-", result.reason)`, "python · comparing Laue classes"),
+    p("The stages can also be called one at a time:"),
     ...code(`import nebula3d
 from nebula3d.analysis import BraggRemover, backfill_bragg, compute_delta_pdf
 
 vol = nebula3d.load("data/processed/sample_ringremoved.h5")
 
 remover = BraggRemover(
-    mode="both", punch_radii=(0.09, 0.12, 0.45),
-    min_intensity=0.8, min_prominence=0.8,
+    mode="both",
+    punch_spherical_radii=(0.097, 0.072, 0.115),  # 1/Angstrom
+    integer_detect="significance",  # no intensity floor at the nodes
+    min_significance=5.0,
+    integer_max_shell_fraction=0.15,  # no broader than a Bragg peak
     integer_optimize_position=True, integer_optimize_shape=True,
-    integer_h_guard_hkl=0.12, integer_local_prominence_n_mad=8.0,
+    integer_h_guard_hkl=0.12,
     search_n_mad=4.0,
+    search_floor_unit="scatter",  # floors x the diffuse scatter
+    search_min_intensity=27.0, search_min_prominence=27.0,
     search_exclude_h_fractions=(1/3, 2/3),
     search_exclude_h_half_width=0.08,
     incident_beam_ellipsoid_radii_hkl=(0.15, 0.50, 1.00),
 )
 punched = remover.apply(vol)
-filled  = backfill_bragg(punched)  # method="local"
+filled  = backfill_bragg(punched)  # method="laplace"
 
-dpdf = compute_delta_pdf(
-    filled, apodization="gaussian", gaussian_sigma=0.4,
-    crop_hkl=(4, 8, 15), subtract_smooth_bg=(0, 1.5, 1.5),
-)
-nebula3d.save(dpdf, "output_delta_pdf.h5")`, "python"),
+dpdf = compute_delta_pdf(filled, apodization="gaussian", gaussian_sigma=0.4)
+print(dpdf.data.shape, dpdf.x_axis.max())`, "python · stage by stage"),
   ];
 }
 
@@ -879,46 +931,84 @@ function sec7() {
   });
   return [
     h1(7, "Configuration Reference"),
-    lead("Every environment variable, its type, default, and effect — grouped by stage."),
-    h2("7.1", "Ring Removal"),
+    lead("The scripts' environment variables with the defaults examples/run_pipeline.py runs them with, then the settings of the Python pipeline."),
+    h2("7.1", "Ring Removal Parameters"),
     ...cfg([
-      ["RING_PRESET", "str", "cc_on", "Preset: cc_on (conservative) or cc_off (aggressive)"],
+      ["RING_PRESET", "str", "cc_on", "Preset: cc_on (conservative) or cc_off (more freedom in the ring texture)"],
+      ["RING_MODEL", "str", "pooled", "Ring model: pooled, patched or parametric"],
       ["Q_STEP", "float", "0.02", "Radial bin width for the profile (Å⁻¹)"],
-      ["N_FOURIER", "int", "8", "Number of Fourier terms for the T(φ) fit"],
-      ["PROFILE_METHOD", "str", "trimmed_mean", "Bin statistic: trimmed_mean or median"],
-      ["TEXTURE_Q_SMOOTH", "float", "0.1", "Smoothing σ for texture along |Q| (Å⁻¹)"],
-      ["SLICE_AXIS", "str", "H", "Axis along which slices iterate: H, K, or L"],
+      ["N_SECTORS", "int", "72", "Azimuthal sectors of the pooled model"],
+      ["POOL_DEG", "float", "5.0", "Half-width of the pooled model's window over the planes (degrees)"],
+      ["MIN_SNR", "float", "6.0", "Signal-to-noise a ring candidate needs (pooled model)"],
+      ["CONFIRM_RINGS", "0/1", "1", "Subtract only the shells the 3D ring test confirms"],
+      ["PROFILE_METHOD", "str", "median", "Bin statistic of the per-plane models: median or trimmed_mean"],
+      ["N_FOURIER", "int", "6", "Fourier terms for the texture fit (per-plane models)"],
+      ["SLICE_AXIS", "str", "H", "Axis along which the per-plane models iterate slices: H, K, or L"],
     ]),
-    h2("7.2", "Bragg Punch"),
+    h2("7.2", "Bragg Punch Parameters"),
     ...cfg([
-      ["MODE", "str", "both", "Detection: integer, search, or both"],
-      ["PUNCH_PRESET", "str", "cc_on", "Preset for radii and thresholds"],
-      ["MIN_I", "float", "0.8", "Minimum intensity for Bragg detection"],
-      ["MIN_PROM", "float", "0.8", "Minimum local-median prominence"],
+      ["MODE", "str", "both", "Detection: integer, search (auto), or both"],
+      ["PUNCH_PRESET", "str", "cc_on", "Preset for radii and thresholds: cc_on or cc_off"],
+      ["SPHERICAL_R", "str", "0.097,0.072,0.115", "Base punch radii along each peak's radial, polar and azimuthal axes (Å⁻¹)"],
+      ["PUNCH_FOOTPRINT", "str", "profile", "Footprint of the cc_on preset; the Python pipeline's default is own (Section 4.3.4)"],
+      ["MIN_SIGNIFICANCE", "float", "5", "Standard errors a detection's integrated excess must clear"],
+      ["MIN_I", "float", "0.8", "Integer-mode intensity threshold (floors test)"],
+      ["MIN_PROM", "float", "0.8", "Minimum local-median prominence (floors test)"],
       ["INTEGER_FIT_POSITION", "0/1", "1", "Optimize punch centre to the measured max"],
       ["INTEGER_FIT_SHAPE", "0/1", "1", "Fit anisotropic punch radii from data"],
       ["INTEGER_H_GUARD", "float", "0.12", "H-slab half-width for integer-node punches"],
+      ["INTEGER_LOCAL_NMAD", "float", "8", "Keep a small but sharp node peak at this many local MADs"],
       ["SEARCH_EXCLUDE_H_FRACTIONS", "str", "0.3333,0.6667", "Periodic H exclusions (fractional parts mod 1)"],
       ["SEARCH_EXCLUDE_H_WIDTH", "float", "0.08", "Half-width of search-exclusion slabs"],
       ["INCIDENT_ELLIPSOID_R_HKL", "str", "0.15,0.50,1.00", "Direct-beam punch ellipsoid semi-axes (HKL)"],
     ]),
-    h2("7.3", "Backfill"),
+    h2("7.3", "Backfill Parameters"),
     ...cfg([
-      ["METHOD", "str", "local", "local, laplace, q_shell (comparison), tv, symmetry, symmetry+tv"],
+      ["METHOD", "str", "laplace", "Fill method: laplace, local, q_shell (comparison)"],
       ["LAPLACE_GAP", "int", "1", "Voxels outside the punch where the laplace fill takes its boundary"],
+      ["LOCAL_RADIUS", "int", "2", "Shell dilation of the local fill (voxels)"],
       ["Q_SHELL_STEP", "float", "0.05", "Bin width for q-shell fill (Å⁻¹)"],
-      ["Q_SHELL_MIN_COUNT", "int", "10", "Min valid voxels/bin before falling back to local"],
-      ["TV_LAM", "float", "0.1", "TV regularisation λ (higher = smoother)"],
-      ["TV_ITER", "int", "300", "Chambolle–Pock iterations"],
+      ["Q_SHELL_MIN_COUNT", "int", "20", "Min valid voxels per bin; fall back to local if fewer"],
     ]),
-    h2("7.4", "3D-ΔPDF Transform"),
+    h2("7.4", "Background Correction Parameters"),
+    ...cfg([
+      ["FLATTEN", "0/1", "1", "Run the background correction in run_pipeline.py"],
+      ["ION", "str", "none", "The sample's magnetic ion, for the form-factor term; none fits a constant only"],
+      ["FIT_Q_MIN / FIT_Q_MAX", "float", "0.8 / 10", "Fit range of the model (Å⁻¹)"],
+      ["Q2", "0/1", "0", "Also fit b·Q², for a background that rises with |Q|"],
+      ["FLOOR_PCT", "float", "25", "Percentile of a shell taken as its floor"],
+      ["Q_STEP", "float", "0.05", "Width of the |Q| shells (Å⁻¹)"],
+      ["MIN_COUNT", "int", "20", "Measured voxels a shell needs to have a floor"],
+    ]),
+    h2("7.5", "3D-ΔPDF Transform Parameters"),
     ...cfg([
       ["APODIZE", "str", "gaussian", "Window: hann, gaussian, or none"],
       ["GAUSSIAN_SIGMA", "float", "0.4", "Gaussian window width as fraction of Q_max"],
-      ["CROP_H/K/L", "float", "4/8/15", "Symmetric Q-crop limits in HKL"],
-      ["SUBTRACT_BG", "str", "0,1.5,1.5", "Per-axis Gaussian-blur σ for background subtraction"],
-      ["REAL_SPACE_ANGSTROM", "0/1", "1", "Real-space axes in Å (1) or HKL units (0)"],
-      ["OUT_FILE", "str", "_delta_pdf.h5", "Output HDF5 path for the ΔPDF volume"],
+      ["CROP_H / CROP_K / CROP_L", "float", "none", "Optional symmetric Q-crop limits in HKL; the default keeps the full range"],
+      ["SUBTRACT_BG", "str", "0", "Legacy per-axis Gaussian blur σ (H,K,L r.l.u.); off. Never with the background correction"],
+      ["OUT_FILE", "str", "examples/_delta_pdf.h5", "Output path of examples/delta_pdf.py"],
+    ]),
+    h2("7.6", "Python Pipeline Settings"),
+    p("Fields of nebula3d.pipeline.PipelineParams and of its per-stage parameter classes:"),
+    ...cfg([
+      ["symmetry_average_enabled", "bool", "False", "Run the symmetry average (stage 0)"],
+      ["symmetry_average.laue", "str", "None", "The Laue class: a preset or generators"],
+      ["symmetry_average.reaverage", "bool", "False", "Average an input that declares a symmetry already"],
+      ["edge_trim", "int", "1", "Voxel layers trimmed off the raw coverage edge (0 to 3)"],
+      ["symmetry", "str", "auto", "Honour the symmetry the input declares"],
+      ["modulation", "dict/str", "none", "The sample's modulation: k, order, form (points or planes)"],
+      ["rings_enabled, punch_enabled, backfill_enabled, flatten_enabled", "bool", "True", "Stage switches; a stage switched off passes its input through"],
+      ["rings.ring_model", "str", "pooled", "pooled, patched or parametric"],
+      ["punch.punch_frame", "str", "spherical", "spherical, or q for radii along a*, b*, c*"],
+      ["punch.punch_footprint", "str", "own", "own, profile or ellipsoid"],
+      ["punch.supercell", "tuple", "(1, 1, 1)", "The punch's indexing cell, for a supercell"],
+      ["backfill.method", "str", "laplace", "laplace, local or q_shell"],
+      ["flatten.ion", "str", "None", "The sample's magnetic ion"],
+      ["flatten.q2_term", "bool", "False", "Add the b·Q² term"],
+      ["delta_pdf.apodization", "str", "gaussian", "gaussian, hann or none"],
+      ["delta_pdf.q_band", "tuple", "None", "(q_min, q_max) in Å⁻¹: transform this |Q| band only"],
+      ["delta_pdf.window_support", "bool", "True", "Taper the window to the measured coverage"],
+      ["pdf_check_enabled", "bool", "True", "Run the back-FFT consistency check"],
     ]),
   ];
 }
@@ -927,7 +1017,7 @@ function sec7() {
 
 function sec8() {
   return [
-    h1(8, "Visualization & Interactive Exploration"),
+    h1(8, "Visualization and Interactive Exploration"),
     lead("Primitive-first plotting: every function takes an HKLVolume, draws into a Matplotlib Axes, and returns it."),
     h2("8.1", "Visualization API"),
     p("All functions live in nebula3d.visualization and work identically in scripts, IPython, and Jupyter:"),
@@ -955,14 +1045,19 @@ plot_slice(bkg, "kl", value=0.0, log_scale=True)
 # Exact fractional plane with manual colour limits
 plot_slice(data, "hk", value=0.3333, interp=True, vmin=0.0, vmax=0.4)`, "python"),
 
-    h2("8.3", "Radial Profile & Azimuthal Map"),
+    h2("8.3", "plot_radial_profile() and plot_azimuthal_map()"),
     ...code(`# Radial profile with an Al(111) ring marker
 plot_radial_profile(data, mark_q=[2.69])
 
 # Azimuthal texture T(phi) of the Al(111) ring
 plot_azimuthal_map(data, q_center=2.69)`, "python"),
 
-    h2("8.4", "Interactive Viewers"),
+    h2("8.4", "plot_overview()"),
+    ...code(`fig = plot_overview(data, log_scale=True)`, "python"),
+    p("A 2×2 diagnostic figure: KL (H=0), HL (K=0), HK (L=0) slices and a radial profile. The first look at any new volume."),
+
+    h2("8.5", "Interactive Viewers"),
+    p("These Matplotlib viewers run from the command line. The browser console (Section 9) shows the same stages in linked views."),
     h3("Cleanup QA viewer"),
     p("Four panels — raw → ring-removed → Bragg-punched → backfilled — with an H/K/L plane selector and a cut slider. Use it to confirm integer-H Bragg peaks are removed and fractional-H diffuse planes are preserved."),
     ...code(`PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl \\
@@ -985,19 +1080,139 @@ plot_azimuthal_map(data, q_center=2.69)`, "python"),
   ];
 }
 
-// ───────────────────────────── SECTION 9  Examples ──────────────────────────
+// ───────────────────────────── SECTION 9  The Browser Console ───────────────
 
 function sec9() {
   return [
-    h1(9, "Worked Examples"),
-    h2("9.1", "Quick Overview of a New Dataset"),
+    h1(9, "The Browser Console"),
+    lead("One browser application that drives the whole pipeline and shows every stage — in the browser with no install, or locally with no size limit."),
+
+    h2("9.1", "Overview"),
+    p("The console runs in the browser with no install, or locally behind nebula3d-web (Section 5.3); both modes run the same reduction code and offer the same pages. The dataset is picked once, at the top of the sidebar, and every page reads it from there. Use demo on the Configure page loads a synthetic rock-salt-type volume (synthetic_rocksalt), on which every stage has something to act on; the screenshots in this manual show it."),
+    ...dataTable({
+      head: ["Page", "What it is for"],
+      widths: [2500, CONTENT_W - 2500],
+      rows: [
+        [[run("Configure", { bold: true, size: 18, color: NAVY })], "Pick a dataset, check the input in the preview, set each stage's parameters, and run the pipeline."],
+        [[run("Execution", { bold: true, size: 18, color: NAVY })], "The run, live: a stepper over the stages and the log."],
+        [[run("Reciprocal cleanup", { bold: true, size: 18, color: NAVY })], "One view per stage on one plane and cut, with a shared colour range, zoom and crosshair."],
+        [[run("Bragg profile", { bold: true, size: 18, color: NAVY })], "Width diagnostics of the punch's fitted Bragg peaks: widths against |Q|, a peak table, and the selected peak in three slices."],
+        [[run("3D-ΔPDF", { bold: true, size: 18, color: NAVY })], "Three real-space orthoslices with a unit-cell overlay and an optional structure overlay of interatomic vectors."],
+        [[run("Q–R Band Transform", { bold: true, size: 18, color: NAVY })], "The consistency check, with |Q| and |R| bands."],
+        [[run("Figure production", { bold: true, size: 18, color: NAVY })], "One slice of one volume as a figure for a paper."],
+        [[run("NEBULA Pilot", { bold: true, size: 18, color: NAVY })], "The AI agent, docked beside every page (Section 10)."],
+      ],
+    }),
+
+    h2("9.2", "Configure and Run"),
+    p("The Configure page has three cards: Data (the folder, the dataset, the outputs on disk and Run pipeline), the Preview of the raw volume on its three planes with the punch drawn over it, and the 3D-ΔPDF Workflow, one block per stage. Each cleanup stage has an Enable stage switch; a stage switched off passes its input through. A run skips the outputs that exist unless Force is on, and the stage track marks an output stale as soon as a setting it depends on changes. Close volume unloads the dataset."),
+    li([{ text: "Symmetry average.  ", bold: true }, { text: "Off by default. Choose the Laue class from the presets or type Custom generators; the line under it says what the run will do (\"24 operations, pooled with equal weight. Metric (UB) kept to 0.00%\") or why it will refuse. Compare Laue classes runs the comparison of Section 4.1.3 and shows every candidate with its suggestion. Average again and Proceed despite the metric change are under Advanced. Edge trim sets the voxel layers trimmed off the raw coverage edge (0 to 3)." }]),
+    li([{ text: "Ring removal.  ", bold: true }, { text: "The Model: pooled 3D sectors by default." }]),
+    li([{ text: "Bragg punch.  ", bold: true }, { text: "The Footprint: own width by default, profile-matched, or an ellipsoid in the spherical ρ/θ/φ frame or the reciprocal a*/b*/c* frame, whose radii are the punch's reach along each axis (Section 4.3.4). The preview draws the same footprint." }]),
+    li([{ text: "Background correction.  ", bold: true }, { text: "The console's name for the flatten stage (Section 4.5); its output is labelled background-corrected." }]),
+    li([{ text: "3D-ΔPDF.  ", bold: true }, { text: "The window, its shape and Taper to the measured coverage, and the ΔPDF |Q| min and max (Section 4.6.6)." }]),
+
+    h2("9.3", "Reciprocal Cleanup"),
+    p("One view per stage (raw, symmetrized when the symmetry average made one, ring-removed, Bragg-punched, backfilled, background-corrected) on one H, K or L plane and cut. All views share one colour range, set from a reference stage, and one linked zoom and crosshair; hovering reads every stage's value at the same point. The cut readout is an editable box: type 0.3333 and it snaps to the nearest plane. HKL grid draws the lines of integer h, k, l."),
+    ...figure("reciprocal-cleanup.jpg", "Reciprocal cleanup on the demo volume: raw, ring-removed, Bragg-punched, backfilled and background-corrected views of one H plane."),
+
+    h2("9.4", "3D-ΔPDF"),
+    p("Three real-space orthoslices (x_H–y_K, x_H–z_L, y_K–z_L), each with its own cut slider, one shared ± colour range, and a dashed unit-cell overlay. Views open at ±40 Å. On a non-orthogonal cell each section is drawn at its real angle."),
+    p("With a structure added, the structure overlay marks the interatomic vectors. Each marker reads the ΔPDF at its own vector, in units of the robust σ of the map: at or above Fill above (2 to 6σ, default 3σ) it is filled, in the colour map's positive or negative colour; below it the marker stays hollow. ΔPDF type says what the signs mean: Atomic (the default) words them as pairs more common or rarer than in the average structure, Magnetic as moments parallel or antiparallel at that separation."),
+    ...figure("delta-pdf.jpg", "The 3D-ΔPDF page on the demo volume: three orthogonal real-space sections."),
+
+    h2("9.5", "Q–R Band Transform"),
+    p("The consistency check of Section 4.7 as a page: data, 3D-ΔPDF, back-FFT and residual as four views, with the agreement metrics (Pearson r, normalised RMS) in the header. A |Q| band and a real-space |R| band, each with its own Apply, isolate which ranges support a signal. The |Q| band is drawn as its true contour on the r.l.u. axes: a circle for an orthogonal cell, a tilted ellipse for any other. The page opens at the |Q| band the run's ΔPDF was made with."),
+    p("Applying a band here recomputes this page's round trip only. A row under the header shows the |Q| band the pipeline's ΔPDF is made with; Use in pipeline sets Configure's ΔPDF |Q| band to the band applied on the page, and Run from ΔPDF then makes the one ΔPDF that the 3D-ΔPDF page, this page and NEBULA Pilot all read. Undo puts the earlier band back. The |R| band stays on this page: the pipeline has no step that masks the ΔPDF after the transform."),
+    ...figure("qr-use-in-pipeline.jpg", "Q–R Band Transform on the demo volume with a |Q| band of 0.50 to 5.00 Å⁻¹ applied, and the row offering Use in pipeline for it."),
+
+    h2("9.6", "Figure Production"),
+    p("Figure production makes one slice of one volume, any stage on disk or the 3D-ΔPDF, into a figure for a paper. The figure and its rulers are on the left, the controls in four tabs on the right:"),
+    li([{ text: "Slice.  ", bold: true }, { text: "The volume, the plane, the position (a slider, a typed value, or the plane before, after and through the origin; a reciprocal volume can also be cut between two planes, interpolated), Swap axes, and the region shown." }]),
+    li([{ text: "Visual.  ", bold: true }, { text: "The colormap, its saturation and Reverse; the colour range, with the viewer pages' Auto, scales and Brightness; the colour bar; the grid (the HKL grid or the unit cell's edges, or through the ticks); the frame, the ticks and the axes' names; and the lettering: font, and for each kind (axis names, tick numbers, colour bar, title, panel letter) its size in pt, bold and italic. In a name, *H* is italic, x_{H} a subscript and Å^{-1} a superscript." }]),
+    li([{ text: "Layout.  ", bold: true }, { text: "Saved settings (by name in this browser, or as a file), the canvas (a journal's template, or a size in cm or in), the panel's letter, title and margins." }]),
+    li([{ text: "Info.  ", bold: true }, { text: "What is drawn, in words." }]),
+    p("Drag on the figure moves the slice, Ctrl/⌘ + scroll or a pinch zooms, Box and a drag zooms to a rectangle, a double-click fits, and [ and ] step the cut. A section's axes are drawn at the angle they really make and to one scale, so a shell of constant |Q| is a circle in any cell; Axes at their true angle off draws them at right angles, as the reciprocal viewer pages do."),
+    p("Save writes SVG, PDF or PNG. In the SVG and the PDF the frame, ticks, grid and colour bar are vector and the lettering stays text; the slice is one image whose samples are placed in the slice's own grid. The PDF is set in the PDF core fonts (Helvetica, Times or Courier, whichever is nearest the font chosen) and embeds none; a character they lack is written \"?\", and the page says so. The PNG is drawn from the SVG at the dpi asked for."),
+  ];
+}
+
+// ───────────────────────────── SECTION 10  NEBULA Pilot ─────────────────────
+
+function sec10() {
+  const tool = (t) => t.split(", ").flatMap((name, i) =>
+    [...(i ? [run(", ", { size: 18 })] : []), run(name, { font: MONO, size: 17, color: "16213A" })]);
+  const group = (name) => [run(name, { bold: true, size: 18, color: NAVY })];
+  return [
+    h1(10, "NEBULA Pilot"),
+    lead("An AI agent docked beside every page, which reads, judges, runs and tunes the reduction with you — from the app's own checks."),
+
+    h2("10.1", "What It Is"),
+    p("NEBULA Pilot is the console's AI agent: a panel docked beside every page. Connect a local model (Ollama, LM Studio) or a cloud one (OpenAI, Gemini, Anthropic), with one API key per provider, sent to that provider only; a cloud provider shows a warning that your run data leaves your device. docs/pilot-setup.md connects a model step by step."),
+    ...callout("key", "The model explains; the app measures",
+      "Every number the Pilot quotes comes from the app's deterministic, unit-tested metrics and checks. The model reads and explains them; it does not compute them. Each stage's verdict, and the verdict on the whole run, are computed by the checks' rules, not graded by the model."),
+    p("The panel is one chat: free questions, one-click stage reviews, and two one-click requests, Assess the run and Tune for the best result. Four switches sit by the chat box: Tools, Follow (the figure it works on stays in view), Highlights and Vision."),
+
+    h2("10.2", "Tools"),
+    p("With Tools on, a reply is an agent loop of up to twelve rounds in which the model calls 30 tools (29 with the skills off), which run against the same data the viewer pages use:"),
+    ...dataTable({
+      head: ["Group", "Tools"],
+      widths: [1900, CONTENT_W - 1900],
+      rows: [
+        [group("Skills"), tool("read_skill")],
+        [group("Reading"), tool("describe_dataset, current_view, measure_reciprocal_cut, measure_dpdf_cut, line_profile, bragg_peaks, consistency_details, compare_datasets, configure_settings, run_log, run_verdict")],
+        [group("Before a run"), tool("ring_survey, bragg_sense")],
+        [group("Assessing"), tool("assess_stage, radial_profile, texture_check, qmax_coverage, symmetry_check, grain_check, ub_check, dpdf_peaks, compare_laue_classes")],
+        [group("Display"), tool("dpdf_contrast, mark_region")],
+        [group("Acting"), tool("update_settings, run_pipeline, tune_pipeline, show_in_viewer, regrid_refined_ub")],
+      ],
+    }),
+    p("read_skill reads one of the written methods a stage is judged and tuned by; mark_region marks a region in the slice views for you to look at."),
+
+    h2("10.3", "Before a Run: Ring Survey and Bragg Sensing"),
+    p("Two tools are offered only on a dataset before its run, and auto mode's preflight runs both:"),
+    li([{ text: "ring_survey", font: MONO, size: 20 }, { text: " reads the raw volume's powder rings as the ring stage would find them, with nothing removed: the stage's own detection, 3D ring test, aluminium lattice fit and phase match, as a dry run. It returns the Al lattice and its lines, the phase the match names for the other rings (as a possibility, with its evidence), the rings no line explains, the shells the 3D test could not judge, and what the stage would remove and keep. The raw view draws them." }]),
+    li([{ text: "bragg_sense", font: MONO, size: 20 }, { text: " reads the raw volume's Bragg peaks, with nothing punched. On six raw sections it measures the strong peaks' shapes as the punch's fit would (tilt, elongation, lobes) and the share of each peak every footprint would leave with the run's punch settings. Its rule names the punch settings the peaks ask for, which the model sets citing the numbers. On a grid too coarse for a peak's shape it judges nothing, and says why." }]),
+
+    h2("10.4", "Apply Cards and the Changes List"),
+    p("A change a reply proposes shows as a card under the answer, with Apply, Edit and Dismiss: a setting the answer names with a value, a run its changes call for, each tuning trial. Apply goes through the same checks as the Pilot's own calls. Every change, yours, the Pilot's or auto mode's, is listed in Changes above the chat with Undo, and in the report's Decisions."),
+    p([{ text: "Sample facts apply on your click only.  ", bold: true }, { text: "A card for a sample fact (the punch's supercell, the modulation), the edge trim, the Laue class and the symmetry average's switches, the |Q| band or the magnetic ion shows the value and its evidence. Your click counts as you stating the value; nothing the Pilot writes can apply such a fact." }]),
+    ...figure("pilot-apply-cards.jpg", "Apply cards beside the Reciprocal cleanup page on the demo volume, with the Bragg punch's highlights on the views."),
+
+    h2("10.5", "Highlights"),
+    p("Each check draws what it measured where it measured it: leftover peaks and punch holes, ring shells, unmeasured space, the background's judged |Q| band, the Bragg peaks' footprints, the UB check's shift arrows, the ΔPDF features (+ red, − blue). A \"Now examining\" bar above the views names the step, links to it in the chat and holds the legend. The Highlights switch hides them. They clear when a run recomputes their stage, and cost no tokens."),
+
+    h2("10.6", "Auto Mode"),
+    p("Run auto analysis follows a fixed plan: a preflight of the raw volume, a run of what is missing or stale, each stage's checks, then a report. The app runs the checks and moves on by their verdicts. The model is asked only to fix a stage that needs attention (two tries at most) and to write the report; a fix that made its check worse is put back. Before the run, auto mode sets the punch settings the Bragg sensing recommends, and puts them back if the punch's check is worse with them than with the defaults. A sample fact pauses the run, before the stage it affects, for your click or Skip."),
+    p("The Auto panel shows the Now line (what the run is doing), the activity log (one row a step, details on a click), the plan, the time worked and the tokens. Its limits are 30 minutes of working time (time waiting for you not counted), 12 model replies, $2 on Claude, and 16,000 output tokens a reply where the server sets no cap. Pause, Resume and Stop are always there; Stop ends the run with a report the app writes from what was checked, at no model cost. Undo auto changes puts the run's changes back."),
+    ...figure("pilot-auto-done.jpg", "The Auto panel after a run on the demo volume: the plan with each stage's state, and the activity log."),
+
+    h2("10.7", "Context Meter"),
+    p("\"Context 62%\" by the chat box says how much of the model's window the next question takes, with room for the reply: neutral below 70 %, amber to 90 %, red above. From amber it offers Summarize and continue (the app's own summary of the earlier turns, with no model call and no measured numbers) or Start fresh. The chat says when earlier turns are no longer sent. The meter is hidden during an auto run, whose panel counts its tokens."),
+
+    h2("10.8", "What the Pilot Will Not Do"),
+    li([{ text: "Decide facts about your sample.  ", bold: true }, { text: "The modulation, the punch cell and the edge trim change only when your latest message names them or you click Apply on their card. The magnetic ion, the |Q| band and the symmetry average's settings, the Laue class above all, the model cannot change at all: it may suggest a class, with compare_laue_classes as its evidence." }]),
+    li([{ text: "Answer without evidence.  ", bold: true }, { text: "Each verdict in an answer needs the tool that measures it, run in the same reply, and every number must come from a tool result. An answer that fails goes back to the model once; what still fails is noted under the reply." }]),
+    li([{ text: "Change the ring removal on one cut.  ", bold: true }, { text: "A ring setting changes only on the 3D ring verdict: a bump on a single cut can be the crystal's own scattering." }]),
+    li([{ text: "Touch your results while tuning.  ", bold: true }, { text: "Each tuning trial runs in its own folder, and the model proposes settings only from a checked catalog." }]),
+    li([{ text: "Run two things at once.  ", bold: true }, { text: "Neither a run nor a tuning run starts while another is going, and Stop cancels the one the model started." }]),
+    p("How the agent is tested, on scenarios with known answers and on synthetic volumes with a planted truth, and its results per model, are in docs/evals.md."),
+  ];
+}
+
+// ───────────────────────────── SECTION 11  Examples ──────────────────────────
+
+function sec11() {
+  return [
+    h1(11, "Worked Examples"),
+    h2("11.1", "Quick Inspection of a New Dataset"),
     ...code(`import nebula3d
 from nebula3d.visualization import plot_overview
 
 vol = nebula3d.load("path/to/sample.nxs")
 fig = plot_overview(vol, log_scale=True)
 fig.savefig("overview.png", dpi=120)`, "python"),
-    h2("9.2", "Locating and Profiling a Powder Ring"),
+    h2("11.2", "Locating and Profiling a Powder Ring"),
     ...code(`from nebula3d.visualization import plot_radial_profile, plot_azimuthal_map
 import matplotlib.pyplot as plt
 
@@ -1007,7 +1222,7 @@ plot_radial_profile(vol, ax=ax, mark_q=[2.69, 4.39, 5.07])
 
 # Check the azimuthal texture T(phi)
 plot_azimuthal_map(vol, q_center=2.69, q_width=0.05)`, "python"),
-    h2("9.3", "Checking Bragg Punch Quality"),
+    h2("11.3", "Checking Bragg Punch Quality"),
     ...code(`import nebula3d
 from nebula3d.visualization import plot_slice
 import matplotlib.pyplot as plt
@@ -1023,129 +1238,162 @@ plot_slice(punched, "kl", value=0.0, ax=axes[0],
 plot_slice(punched, "kl", value=0.3333, interp=True, ax=axes[1],
            log_scale=True, title="H=1/3 (fractional)")
 fig.savefig("bragg_check.png", dpi=110)`, "python"),
-    h2("9.4", "Computing and Displaying the 3D-ΔPDF"),
+    h2("11.4", "Computing and Displaying the 3D-ΔPDF"),
     ...code(`import nebula3d
 from nebula3d.analysis import compute_delta_pdf
+from nebula3d.io import save_delta_pdf
 import matplotlib.pyplot as plt
 
-filled = nebula3d.load("data/processed/..._backfilled.h5")
-dpdf = compute_delta_pdf(
-    filled, apodization="gaussian", gaussian_sigma=0.4,
-    crop_hkl=(4, 8, 15), subtract_smooth_bg=(0, 1.5, 1.5),
-)
-nebula3d.save(dpdf, "output_delta_pdf.h5")
+vol = nebula3d.load("data/processed/..._backfilled_flattened.h5")
+dpdf = compute_delta_pdf(vol, apodization="gaussian", gaussian_sigma=0.4)
+save_delta_pdf("output_delta_pdf.h5", dpdf.data,
+               dpdf.x_axis, dpdf.y_axis, dpdf.z_axis,
+               ub_matrix=vol.ub_matrix)
 
+# Plot the central x-y section (z = 0); for an orthogonal cell
 hk0 = dpdf.slice_hk0()
-vmax = abs(hk0.data).max()
+vmax = abs(hk0).max()
 fig, ax = plt.subplots(figsize=(7, 6))
-im = ax.imshow(hk0.data.T, origin="lower",
-               extent=[hk0.x_axis[0], hk0.x_axis[-1],
-                       hk0.y_axis[0], hk0.y_axis[-1]],
+im = ax.imshow(hk0.T, origin="lower",
+               extent=[dpdf.x_axis[0], dpdf.x_axis[-1],
+                       dpdf.y_axis[0], dpdf.y_axis[-1]],
                cmap="RdBu_r", vmin=-vmax, vmax=vmax)
 ax.set_xlabel("x_H (A)"); ax.set_ylabel("y_K (A)")
 fig.colorbar(im, ax=ax, label="delta-rho (arb.)")
 fig.savefig("delta_pdf_hk0.png", dpi=150)`, "python"),
+    h2("11.5", "Symmetrizing a Volume and Running the Pipeline"),
+    p("For an unsymmetrized volume: compare the Laue classes, declare the one you decide on, and run the whole pipeline with the symmetry average on."),
+    ...code(`from nebula3d.pipeline import (
+    PipelineParams, SymmetryAverageParams, load_input, run_pipeline,
+)
+from nebula3d.analysis.laue_compare import compare_laue_classes
+
+raw = "data/raw/your_volume.nxs"
+
+# 1. The evidence: every class the cell allows, compared by R_int
+result = compare_laue_classes(load_input(raw, PipelineParams()))
+print(result.suggestion, "-", result.reason)
+
+# 2. Declare the class (yours to decide) and run
+p = PipelineParams(
+    symmetry_average_enabled=True,
+    symmetry_average=SymmetryAverageParams(laue="mmm"),
+)
+paths = run_pipeline(raw, p, proc_dir="data/processed")
+print(paths.symmetrized, paths.delta_pdf)`, "python"),
   ];
 }
 
-// ───────────────────────────── SECTION 10  Testing ──────────────────────────
+// ───────────────────────────── SECTION 12  Testing ──────────────────────────
 
-function sec10() {
+function sec12() {
   return [
-    h1(10, "Testing"),
-    h2("10.1", "Running the Suite"),
+    h1(12, "Testing"),
+    h2("12.1", "Running the Test Suite"),
     ...code(`# Full suite
-PYTHONPATH=src python -m pytest -o addopts='' tests/
+PYTHONPATH=src python3 -m pytest
 
-# Lint
-python -m ruff check src/ tests/
+# Lint (ruff)
+python3 -m ruff check src/ tests/
 
-# Type check
-python -m mypy src/nebula3d --ignore-missing-imports`, "bash"),
-    h2("10.2", "Key Regression Tests"),
+# Type check (mypy)
+python3 -m mypy src/nebula3d --ignore-missing-imports --python-version 3.12`, "bash"),
+    p("make check runs the three together; make check-web runs the console's lint, unit tests and builds."),
+    h2("12.2", "Key Regression Tests"),
     ...dataTable({
       head: ["Test", "What it verifies"],
       widths: [3700, CONTENT_W - 3700], mono: [0],
       rows: [
         ["test_delta_pdf_centring_positive_peak", "FFT centring: a positive cosine input gives a positive real-space peak."],
+        ["tests/test_symmetry_average.py", "The symmetry average, bit for bit (values and mask) against the NeXus Viewer's own code on the same inputs; invariance under every operation; the refusals."],
+        ["tests/test_demo.py", "The demo volume through the whole pipeline: the signs of the 3D-ΔPDF at the neighbour vectors."],
         ["Ring subtraction (synthetic)", "A known Gaussian ring on a flat background is cleanly subtracted."],
         ["Bragg punch / search modes", "Masks match the expected punch radii and guard conditions."],
-        ["Symmetry fill", "Inverse-variance-weighted averaging fills masked voxels from Laue equivalents."],
-        ["TV inpainting convergence", "The Chambolle–Pock solver converges within the iteration budget."],
       ],
     }),
   ];
 }
 
-// ───────────────────────────── SECTION 11  Troubleshooting ──────────────────
+// ───────────────────────────── SECTION 13  Troubleshooting ──────────────────
 
-function sec11() {
+function sec13() {
   const issue = (symptom, cause, fix) => [
     p([{ text: "Symptom.  ", bold: true, color: NAVY }, { text: symptom }], { after: 50 }),
     p([{ text: "Cause.  ", bold: true, color: NAVY }, { text: cause }], { after: 50 }),
     p([{ text: "Fix.  ", bold: true, color: NAVY }, { text: fix }], { after: 150 }),
   ];
   return [
-    h1(11, "Known Limitations & Troubleshooting"),
-    h2("11.1", "Near-Origin Spike"),
+    h1(13, "Known Limitations and Troubleshooting"),
+    h2("13.1", "Near-Origin Spike"),
     ...issue(
       "A very strong feature at r < ~3 Å that dominates the colour scale.",
       "Residual high-|Q| Bragg leakage, discontinuities at punch-hole boundaries, and the direct-beam punch.",
       "Set colour scales from the p99 of |Δρ| at r > 3 Å — the default in all viewer scripts."),
-    h2("11.2", "Axis Cross in ΔPDF"),
+    h2("13.2", "Axis Cross in ΔPDF"),
     ...issue(
       "A bright cross along the y_K = 0 and z_L = 0 axes in the real-space map.",
-      "A residual separable diffuse envelope (see §4.4.3).",
-      "Use SUBTRACT_BG=\"0,1.5,1.5\" (API: subtract_smooth_bg=(0, 1.5, 1.5))."),
-    h2("11.3", "Residual Ring After Subtraction"),
+      "A residual separable diffuse envelope (see Section 4.6.3).",
+      "Keep the background correction on (stage 4, the default). If floors still rise with |Q|, add its Q² term (Q2=1, flatten.q2_term) and set the sample's magnetic ion if it has one."),
+    h2("13.3", "Rings Left, or Not Removed"),
     ...issue(
-      "A faint ring pattern still visible after ring removal.",
-      "Gaussian width σᵢ too narrow, texture mismatch (rank1_variance < 0.90), or wrong preset.",
-      "Widen σᵢ via Q_STEP; try RING_PRESET=cc_off for noisier data; inspect rank1_variance."),
-    h2("11.4", "Search Mode Punching Diffuse Structure"),
+      "A ring pattern still visible after ring removal.",
+      "The stage subtracts only the shells its 3D test confirms. A weak ring under the detection's 6σ floor goes undetected; on a grid too coarse (less than one voxel across 0.16 Å⁻¹) the log line ends on a ⚠ notice naming the candidates it could not confirm. Known limit: a weak ring beside a strong one can be subtracted at more than its amplitude.",
+      "Use a finer grid."),
+    h2("13.4", "Search Mode Punching Diffuse Structure"),
     ...issue(
-      "Structured diffuse on fractional-H planes is partially masked.",
-      "Search mode does not know the crystal lattice.",
-      "Add SEARCH_EXCLUDE_H_FRACTIONS=0.3333,0.6667; the periodic form also catches higher-order satellites."),
-    h2("11.5", "Performance Notes"),
-    ...dataTable({
-      head: ["Operation", "Typical time", "Notes"],
-      widths: [3200, 1900, CONTENT_W - 5100],
-      rows: [
-        ["Ring removal (per-slice)", "~2–5 min", "Sequential per H-slice; embarrassingly parallel"],
-        ["Bragg punch", "~1–2 min", "Scales with the number of peaks"],
-        ["Backfill (local)", "~30 sec", "Linear in the number of voxels"],
-        ["3D-ΔPDF (FFT)", "~10 sec", "Dominated by the FFT of the zero-padded array"],
-      ],
-    }),
-    caption("Benchmarks for a 401×401×301 volume (~48 M voxels) on a typical laptop."),
+      "Satellites or structured diffuse off the lattice are partially masked.",
+      "The search punches sharp peaks off the lattice; nothing is protected by default.",
+      "Declare the sample's modulation (PipelineParams.modulation, or the Configure page). With the scripts, add SEARCH_EXCLUDE_H_FRACTIONS=0.3333,0.6667."),
+    h2("13.5", "Grid Too Coarse for the Punch"),
+    ...issue(
+      "The punch's done line ends on a ⚠ notice: \"grid too coarse for the Bragg punch's node test\".",
+      "The node test reads each node's background in a shell that needs 8 measured voxels: a voxel of about 0.143 Å⁻¹ or less at the default radii. Nodes it cannot judge are left to the search pass, and Bragg peaks the search cannot see may remain.",
+      "Use a finer grid."),
+    h2("13.6", "The 3D-ΔPDF Stage Refuses the Volume"),
+    li([{ text: "Origin.  ", bold: true }, { text: "The transform needs Q = 0 on each axis's centre voxel. Re-bin the volume with a bin centred at 0 on each axis (an odd number of bins), or crop an axis that runs further on one side symmetric about 0 (crop_hkl)." }]),
+    li([{ text: "Coverage.  ", bold: true }, { text: "Where a gap in the coverage runs through Q = 0 and out to the box edge, the window, shrunk to the measured coverage, has no room left and the transform stops with a WindowSupportError. The symmetry average (stage 0) fills most such gaps." }]),
+    h2("13.7", "Rank-1 SVD Failure in the Legacy Ring Model"),
+    ...issue(
+      "rank1_variance < 0.90 after fitting the legacy factored model (PatchedRingModel).",
+      "Different rings have significantly different azimuthal textures; the shared T(φ) model is insufficient.",
+      "Use the default pooled model, which assumes no shared texture."),
+    h2("13.8", "Data Size"),
+    p("The in-browser console stores volumes in float32 and holds up to about 80 M voxels in a desktop browser and about 5 M on a phone or tablet; when a volume or a run is too large it says so and gives the commands for the native mode, which has no size limit. The demo volume (161³, 4.2 M voxels) runs the full chain in about 5 s in the browser on an Apple-silicon Mac."),
+    h2("13.9", "Known Gaps"),
+    li("The reciprocal-space viewer pages draw a*, b*, c* at 90° on non-orthogonal cells; Figure production and the real-space views draw sections at their true angle."),
+    li("The Laue comparison's rule constants are provisional (Section 4.1.3), and twinning can make a lower symmetry look higher."),
   ];
 }
 
-// ───────────────────────────── SECTION 12  Glossary ─────────────────────────
+// ───────────────────────────── SECTION 14  Glossary ─────────────────────────
 
-function sec12() {
+function sec14() {
   const terms = [
     ["Apodization", "A window applied to I(Q) before the FFT to suppress termination ripples (Hann, Gaussian)."],
     ["Backfill", "Replacement of masked (punched) voxels with estimated background intensities."],
+    ["Background correction", "The flatten stage: the isotropic radial background subtracted."],
     ["Bragg peaks", "Sharp peaks at integer (and satellite) reciprocal-lattice nodes encoding the average structure."],
     ["Centrosymmetric", "Having inversion symmetry I(Q) = I(−Q); ensures the Fourier transform is real."],
     ["Diffuse scattering", "Broad, continuous intensity encoding disorder, short-range order, and dynamics."],
     ["Fractional HKL", "Reciprocal-lattice coordinates in units of a*, b*, c*; integers are Bragg positions."],
     ["Hann window", "A cosine-squared taper that smoothly suppresses the signal to zero at the Q boundary."],
+    ["HKL grid", "The lines of integer h, k, l drawn on a reciprocal-space view."],
     ["HKLVolume", "The central data structure: 3D array plus axes, mask, σ, UB matrix, and instrument label."],
-    ["Laue class", "Crystal point-group symmetry class (mmm, m3m, 4/mmm…) determining equivalent Q positions."],
+    ["Laue class", "Crystal point-group symmetry class (mmm, m−3m, 4/mmm…) determining equivalent Q positions."],
+    ["Modulation", "A sample's declared satellites, which the punch's search leaves alone."],
+    ["NEBULA Pilot", "The console's AI agent."],
     ["MAD", "Median Absolute Deviation; a robust spread measure, median(|x − median(x)|)."],
     ["Powder ring", "An azimuthally smooth band at fixed |Q| from polycrystalline material in the beam."],
     ["Punch", "To mask and remove a Bragg peak by setting a region of voxels invalid."],
     ["Q", "Cartesian momentum transfer (Å⁻¹); Q = UB·[h,k,l]ᵀ, |Q| = 2π/d (physics convention)."],
+    ["R_int", "Agreement factor of symmetry-equivalent voxels, Σ|I − ⟨I⟩| / Σ|I|."],
     ["SNIP", "Sensitive Nonlinear Iterative Peak clipping; a morphological 1D baseline method."],
-    ["Total Variation", "The regulariser ‖∇u‖₁, promoting piecewise-smooth solutions; preserves sharp sheets."],
+    ["Symmetry average", "Stage 0: each voxel takes the mean of its measured symmetry equivalents."],
     ["UB matrix", "Orientation (U) × metric (B) matrix; Q = UB·[h, k, l]ᵀ."],
     ["3D-ΔPDF", "Three-dimensional difference pair distribution function; the FT of diffuse scattering."],
   ];
   return [
-    h1(12, "Glossary"),
+    h1(14, "Glossary"),
     ...dataTable({
       head: ["Term", "Definition"],
       widths: [2500, CONTENT_W - 2500],
@@ -1154,9 +1402,9 @@ function sec12() {
   ];
 }
 
-// ───────────────────────────── SECTION 13  References ───────────────────────
+// ───────────────────────────── SECTION 15  References ───────────────────────
 
-function sec13() {
+function sec15() {
   const refs = [
     ['T. Weber and A. Simonov, "The three-dimensional pair distribution function analysis of disordered single crystals: basic concepts," Z. Kristallogr. 227, 238–247 (2012). DOI: 10.1524/zkri.2012.1504.'],
     ['A. Simonov, T. Weber, and W. Steurer, "Experimental uncertainties of three-dimensional pair distribution function investigations exemplified on the diffuse scattering from a tris-tert-butyl-1,3,5-benzene tricarboxamide single crystal," J. Appl. Cryst. 47, 2011–2018 (2014). DOI: 10.1107/S1600576714023668.'],
@@ -1170,7 +1418,7 @@ function sec13() {
   ];
   const W = 760;
   return [
-    h1(13, "References"),
+    h1(15, "References"),
     new Table({
       width: { size: CONTENT_W, type: WidthType.DXA }, columnWidths: [W, CONTENT_W - W],
       rows: refs.map((r, i) => new TableRow({ children: [
@@ -1236,6 +1484,7 @@ const doc = new Document({
       ...toc(),
       ...sec1(), ...sec2(), ...sec3(), ...sec4(), ...sec5(), ...sec6(), ...sec7(),
       ...sec8(), ...sec9(), ...sec10(), ...sec11(), ...sec12(), ...sec13(),
+      ...sec14(), ...sec15(),
     ],
   }],
 });
