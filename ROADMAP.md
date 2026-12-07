@@ -464,8 +464,10 @@ Before treating the pipeline as a stable release candidate:
   optional symmetry average (stage 0) and the Laue comparison; the UB check,
   refinement and regrid; the background correction named so in the console.
   The full list is in [CHANGELOG.md](CHANGELOG.md).
-- Unreleased on `main` (`0.5.0.dev0`): listed in
-  [CHANGELOG.md](CHANGELOG.md#unreleased).
+- Done for `v0.5.0`: Figure production, NEBULA Pilot's Apply cards, auto mode,
+  highlights and context meter, the Bragg sensing before a run, and the
+  corrected geometry on cells that are not orthogonal. The full list is in
+  [CHANGELOG.md](CHANGELOG.md).
 - Still open: add CI coverage that specifically exercises the Bragg
   guard/exclusion behavior, not just import/type checks.
 

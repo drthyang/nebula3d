@@ -208,8 +208,8 @@ fixed. Per-case tables, the graders and spend are in
 
 ## Status
 
-Beta. The latest release is **0.4.0** (2026-11-02). `main` and the live site
-carry the unreleased work since then, listed in
+Beta. The latest release is **0.5.0** (2026-12-07). `main` and the live site
+carry any work since then, listed in
 [CHANGELOG.md](CHANGELOG.md#unreleased). CI runs the Python tests on
 3.10–3.13 with ruff and mypy, and the console's lint, tests and both builds,
 including replays of the agent's evals
