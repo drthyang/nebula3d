@@ -81,6 +81,48 @@ def direct_cell(
     return a, b, c, angle(1, 2), angle(0, 2), angle(0, 1)
 
 
+def reciprocal_axes_orthogonal(
+    ub_matrix: NDArray[np.float64], tol_deg: float = 1e-9,
+    axes: tuple[int, ...] = (0, 1, 2),
+) -> bool:
+    """Whether a*, b* and c* meet at right angles, each to within *tol_deg*.
+
+    True for a cubic, tetragonal or orthorhombic cell in any orientation
+    (reciprocal axes are orthogonal exactly when the direct ones are).  A
+    quantity that has an orthogonal form uses it for these cells, so their
+    results do not change by a rounding error when the general, metric form is
+    added for the others; the tolerance is the one the ΔPDF's direct angles
+    snap to 90° with.  *axes* limits the test to those axes (0, 1, 2 = a*, b*,
+    c*): two of them for one section, as a monoclinic cell's a*–b* plane is
+    right-angled and its a*–c* plane is not.
+    """
+    ub = np.asarray(ub_matrix, dtype=np.float64)
+    # G* = UBᵀ·UB;  cos of the angle between axes i and j = G*ᵢⱼ / √(G*ᵢᵢ·G*ⱼⱼ);
+    # |cos θ| ≤ sin(tol) is |θ − 90°| ≤ tol.
+    g = ub.T @ ub
+    norm = np.sqrt(np.diag(g))
+    limit = float(np.sin(np.radians(tol_deg)))
+    pairs = [(i, j) for n, i in enumerate(axes) for j in axes[n + 1:]]
+    return all(abs(float(g[i, j])) <= limit * float(norm[i] * norm[j]) for i, j in pairs)
+
+
+def reciprocal_axes_cubic(
+    ub_matrix: NDArray[np.float64], tol_deg: float = 1e-9, tol_len: float = 1e-9,
+) -> bool:
+    """Whether a*, b* and c* are at right angles and of one length: a cubic metric.
+
+    Then Q = UB·h is a rotation of h times that length, and a quantity taken in
+    H K L components (an angle, a ratio of lengths, an ellipsoid's principal
+    axes) is the one in Q.  Code that has such a form keeps it for these cells,
+    so their results do not change by a rounding error when the form in Q is
+    used for the others.  Lengths agree to the relative *tol_len*.
+    """
+    if not reciprocal_axes_orthogonal(ub_matrix, tol_deg):
+        return False
+    lengths = np.linalg.norm(np.asarray(ub_matrix, dtype=np.float64), axis=0)
+    return bool(float(lengths.max() - lengths.min()) <= tol_len * float(lengths.max()))
+
+
 def d_spacing(h: int, k: int, l: int, a: float, b: float, c: float) -> float:
     """Return d-spacing (Å) for (hkl) in an orthorhombic lattice."""
     # 1/d² = (h/a)² + (k/b)² + (l/c)²  (orthogonal axes only; no 2π: Q = 2π/d).

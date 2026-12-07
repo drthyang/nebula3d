@@ -49,7 +49,7 @@
 import type { TextureLimits } from "../../api/client";
 import type { VolumeTexture } from "../../api/types";
 import { GRID_TOO_COARSE } from "./coarse";
-import { median, planarRadius, roundSig, type GridSlice, type RadiusFn } from "./sliceStats";
+import { median, planarAzimuth, planarRadius, roundSig, type AzimuthFn, type GridSlice, type RadiusFn } from "./sliceStats";
 
 export interface TextureMetrics {
   n_holes: number;
@@ -348,7 +348,7 @@ function holeBias(
 
 // Median over shells of the coefficient of variation of the sector means,
 // counting only the voxels `keep` accepts.
-function azimuthalVariation(grid: GridSlice, radius: RadiusFn, keep: (i: number) => boolean): number | null {
+function azimuthalVariation(grid: GridSlice, radius: RadiusFn, azimuth: AzimuthFn, keep: (i: number) => boolean): number | null {
   const { nx, ny, x_axis, y_axis } = grid.header;
   let rMax = 0;
   for (let iy = 0; iy < ny; iy++) {
@@ -362,11 +362,11 @@ function azimuthalVariation(grid: GridSlice, radius: RadiusFn, keep: (i: number)
       const i = iy * nx + ix;
       const v = grid.data[i];
       if (!Number.isFinite(v) || !keep(i)) continue;
-      // shell = ⌊radius / rMax · SHELLS⌋; sector = ⌊(φ + π) / 2π · SECTORS⌋, φ = atan2(y, x) of
-      // the cut's own axis values (r.l.u.): the true azimuth only on an orthogonal plane whose
-      // two axes have the same scale.
+      // shell = ⌊radius / rMax · SHELLS⌋; sector = ⌊(φ + π) / 2π · SECTORS⌋, φ = `azimuth` of
+      // the point: the angle of Q in the cut's plane (qAzimuth), so the sectors are equal arcs
+      // of a shell on any cell; atan2(y, x) of the axis values without a cell.
       const shell = Math.min(SHELLS - 1, Math.floor((radius(x_axis[ix], y_axis[iy]) / rMax) * SHELLS));
-      const angle = Math.atan2(y_axis[iy], x_axis[ix]) + Math.PI;
+      const angle = azimuth(x_axis[ix], y_axis[iy]) + Math.PI;
       const sector = Math.min(SECTORS - 1, Math.floor((angle / (2 * Math.PI)) * SECTORS));
       sums[shell * SECTORS + sector] += v;
       counts[shell * SECTORS + sector] += 1;
@@ -395,6 +395,7 @@ export const textureMetrics = (
   punched: GridSlice | null,
   filled: GridSlice | null,
   radius: RadiusFn = planarRadius,
+  azimuth: AzimuthFn = planarAzimuth,
 ): TextureMetrics | null => {
   if (!punched || !filled || punched.data.length !== filled.data.length) return null;
   const { holes, mask } = findHoles(punched, filled);
@@ -424,7 +425,7 @@ export const textureMetrics = (
         biasLevel !== null &&
         Math.abs(biasLevel) >= FILL_BIAS_FLOOR &&
         oneWay,
-    ...azimuthalTexture(before, punched, filled, radius),
+    ...azimuthalTexture(before, punched, filled, radius, azimuth),
   };
 };
 
@@ -439,7 +440,8 @@ export interface AzimuthalTexture {
  * The azimuthal texture on one cut: per |Q| shell the sector means' spread,
  * before the punch over the voxels the punch left (the diffuse without its
  * peaks) and after the backfill over every voxel, each the median over the
- * shells. Without the punched or backfilled cut, nothing; without the cut
+ * shells. The sectors are equal in `azimuth`, the true angle of Q on the cut
+ * (qAzimuth) for a reciprocal cut of a known cell. Without the punched or backfilled cut, nothing; without the cut
  * before the punch, the variation after alone.
  */
 export function azimuthalTexture(
@@ -447,15 +449,16 @@ export function azimuthalTexture(
   punched: GridSlice | null,
   filled: GridSlice | null,
   radius: RadiusFn = planarRadius,
+  azimuth: AzimuthFn = planarAzimuth,
 ): AzimuthalTexture {
   if (!punched || !filled || punched.data.length !== filled.data.length) {
     return { azimuthal_variation_before: null, azimuthal_variation_after: null, azimuthal_ratio: null };
   }
   const varBefore =
     before && before.data.length === punched.data.length
-      ? azimuthalVariation(before, radius, (i) => Number.isFinite(punched.data[i]))
+      ? azimuthalVariation(before, radius, azimuth, (i) => Number.isFinite(punched.data[i]))
       : null;
-  const varAfter = azimuthalVariation(filled, radius, () => true);
+  const varAfter = azimuthalVariation(filled, radius, azimuth, () => true);
   return {
     azimuthal_variation_before: varBefore === null ? null : roundSig(varBefore),
     azimuthal_variation_after: varAfter === null ? null : roundSig(varAfter),

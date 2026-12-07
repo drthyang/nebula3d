@@ -147,6 +147,13 @@ export const robustStats = (data: Float32Array | number[]): RobustStats | null =
 export type RadiusFn = (x: number, y: number) => number;
 export const planarRadius: RadiusFn = (x, y) => Math.hypot(x, y);
 
+// The azimuth (radians, −π…π) of the in-plane point (x, y) about the centre of the cut's
+// shells.  For a reciprocal cut it is the angle of Q in the plane, from the first axis (see
+// qAzimuth in context/pipelineContext.ts); the default, atan2(y, x) of the axis values, is that
+// angle where the two axes are at right angles and of one length.
+export type AzimuthFn = (x: number, y: number) => number;
+export const planarAzimuth: AzimuthFn = (x, y) => Math.atan2(y, x);
+
 // Azimuthally-averaged radial profile I(r) over `nbins` shells of `radius`.
 // Powder rings (Al, sample-environment) are azimuthally-uniform bumps in this
 // profile, so its shape before vs after ring removal is the direct evidence of

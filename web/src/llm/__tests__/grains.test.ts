@@ -80,6 +80,45 @@ describe("grainCheck", () => {
     expect(g.rotated_copy!.indexed).toBeLessThan(g.judged / 2);
   });
 
+  // A monoclinic cell with a long a axis (a = 20, b = 6, c = 16 Å; β = 120°, so a* and c* meet
+  // at 60°). A lattice vector G = h·a* + l·c* is shortest for l ≈ −h·|a*| / (2·|c*|), where
+  // |G| = h·|a*|·sin 60°: within |Q| ≤ 7.5 Å⁻¹ the index h reaches 7.5·a / 2π = 23, past
+  // 7.5 / |a*| = 20.7 as it would end with a* ⟂ c*.
+  describe("on a cell whose reciprocal axes are oblique", () => {
+    const [a, b, c, beta] = [20, 6, 16, (120 * Math.PI) / 180];
+    // Columns a*, b*, c*: 2π·(the direct basis' inverse transpose), direct a = (a, 0, 0),
+    // b = (0, b, 0), c = (c·cos β, 0, c·sin β).
+    const MONO: M3 = [
+      [(2 * Math.PI) / a, 0, 0],
+      [0, (2 * Math.PI) / b, 0],
+      [(-2 * Math.PI * Math.cos(beta)) / (a * Math.sin(beta)), 0, (2 * Math.PI) / (c * Math.sin(beta))],
+    ];
+    const monoInv = inv(MONO);
+    const q = (R: M3, n: V3) => mv(R, mv(MONO, n));
+
+    it("finds a second grain whose strongest reflections are its highest orders along the oblique axis", () => {
+      const R = rot([1, 2, 3], 23);
+      // The grain's six strongest reflections, at h = ±23 (|Q| = 7.23 to 7.40 Å⁻¹) ...
+      const strongest: V3[] = [[23, 0, -9], [23, 0, -10], [23, 1, -9], [-23, 1, 9], [23, -1, -10], [-23, 0, 10]];
+      for (const n of strongest) expect(Math.hypot(...mv(MONO, n))).toBeLessThan(7.41);
+      const peaks: OffLatticePeak[] = strongest.map((n, i) => ({ hkl: mv(monoInv, q(R, n)), intensity: 5000 - i }));
+      // ... and its low orders, weaker.
+      for (let h = -3; h <= 3; h++)
+        for (let k = -1; k <= 1; k++)
+          for (let l = -3; l <= 3; l++) {
+            if (!h && !k && !l) continue;
+            const len = Math.hypot(...mv(MONO, [h, k, l]));
+            if (len > 1.2) continue;
+            peaks.push({ hkl: mv(monoInv, q(R, [h, k, l])), intensity: 1000 - 50 * len + ((h * 7 + k * 3 + l) % 5) });
+          }
+      const g = grainCheck({ peaks, ub: MONO, ops: [I3] });
+      expect(g.judged).toBe(40);
+      expect(g.rotated_copy!.indexed).toBe(g.judged);
+      expect(g.rotated_copy!.misorientation_deg).toBeCloseTo(23, 1);
+      expect(judge("grain", g).reasons).toEqual(["second grain"]);
+    });
+  });
+
   it("groups a symmetrised volume's copies into one orbit each", () => {
     const six: M3[] = [I3, [[0, -1, 0], [1, -1, 0], [0, 0, 1]]];
     const p: OffLatticePeak = { hkl: [2, 1, 1], intensity: 10 };

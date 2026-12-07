@@ -64,12 +64,56 @@ export function metricFromUb(ub: number[][] | null | undefined): Matrix | null {
   return Math.abs(det3(g)) > 1e-300 ? g : null;
 }
 
+// sin(1e-9°): |cos θ| at or under it is θ within 1e-9° of a right angle.
+export const RIGHT_ANGLE_COS = Math.sin(1e-9 * DEG);
+
+/**
+ * Whether the reciprocal axes (the UB's columns a*, b*, c*; `axes` picks two for one section)
+ * meet at right angles, each to within 1e-9°: a cubic, tetragonal or orthorhombic cell in any
+ * orientation. A quantity that has an orthogonal form keeps it for these cells, so their results
+ * do not change by a rounding error when the metric form is used for the others. Mirrors
+ * nebula3d.utils.reciprocal_axes_orthogonal.
+ */
+export function reciprocalAxesOrthogonal(ub: number[][], axes: readonly number[] = [0, 1, 2]): boolean {
+  // G* = UBᵀ·UB; cos of the angle between axes i and j = G*ᵢⱼ / √(G*ᵢᵢ·G*ⱼⱼ)
+  const g = (i: number, j: number) => ub[0][i] * ub[0][j] + ub[1][i] * ub[1][j] + ub[2][i] * ub[2][j];
+  for (let a = 0; a < axes.length; a++)
+    for (let b = a + 1; b < axes.length; b++) {
+      const [i, j] = [axes[a], axes[b]];
+      if (Math.abs(g(i, j)) > RIGHT_ANGLE_COS * Math.sqrt(g(i, i) * g(j, j))) return false;
+    }
+  return true;
+}
+
 /** |Q| (Å⁻¹) of (h, k, l). */
 export function qNorm(G: Matrix, hkl: [number, number, number]): number {
   let s = 0;
   // |Q|² = Σᵢⱼ hᵢ·G*ᵢⱼ·hⱼ (Å⁻²), (h₁, h₂, h₃) = (h, k, l) in r.l.u.; clamped at 0 before the root
   for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) s += hkl[i] * G[i][j] * hkl[j];
   return Math.sqrt(Math.max(0, s));
+}
+
+type Hkl = [number, number, number];
+
+/**
+ * The distance from an HKL point that bragg_peaks sorts by, as a function of a peak's offset
+ * Δ = hkl − point (r.l.u.): |ΔQ| = √(Δᵀ·G*·Δ) in Å⁻¹, with the reciprocal metric G*.
+ *
+ * Where the axes along which the peaks differ from the point are at right angles and of one
+ * length (any axes of a cubic cell; a* and b* of a tetragonal one, for peaks on the point's
+ * own l), |ΔQ| is that length times √(Δh² + Δk² + Δl²): the same order, and the offset's
+ * length in r.l.u. is used itself, so the list comes out as it did, ties included. Without a
+ * cell (`G` null) it is the length in r.l.u. too.
+ */
+export function hklDistance(G: Matrix | null, offsets: readonly Hkl[]): (d: Hkl) => number {
+  const rlu = (d: Hkl) => Math.hypot(...d);
+  if (!G) return rlu;
+  const varies = [0, 1, 2].filter((i) => offsets.some((d) => d[i] !== 0));
+  const right = (i: number, j: number) => Math.abs(G[i][j]) <= RIGHT_ANGLE_COS * Math.sqrt(G[i][i] * G[j][j]);
+  // lengths within 10⁻⁹ of each other: their squares within 2·10⁻⁹
+  const same = (i: number, j: number) => Math.abs(G[i][i] - G[j][j]) <= 2e-9 * Math.max(G[i][i], G[j][j]);
+  const isotropic = varies.every((i) => varies.every((j) => j <= i || (right(i, j) && same(i, j))));
+  return isotropic ? rlu : (d) => qNorm(G, d);
 }
 
 /** The largest |Q| in the box |h| ≤ H, |k| ≤ K, |l| ≤ L (a convex form peaks at a corner). */

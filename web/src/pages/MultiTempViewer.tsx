@@ -263,7 +263,7 @@ export function MultiTempViewer() {
                         fit={fit}
                         bounds={extentBounds(data.header, { sx: 1, sy: 1, angle })}
                         limit={limit}
-                        axes={{ sx: 1, sy: 1, xLabel: p.h, yLabel: p.v, unit: "Å", fovUnit: "Å" }}
+                        axes={{ sx: 1, sy: 1, angle, xLabel: p.h, yLabel: p.v, unit: "Å", fovUnit: "Å" }}
                         cursor={cursor?.plane === p.key ? cursor.p : null}
                         onCursor={(pt) => setCursor(pt ? { plane: p.key, p: pt } : null)}
                       >

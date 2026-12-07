@@ -111,7 +111,9 @@ predicted shift reaches half a voxel:
    outside R and its band, so across the tail; the window's median where a
    ring holds fewer than 8. A level at the same distance follows the diffuse
    centred on the node and falling off from it (thermal diffuse scattering,
-   the peak's own symmetric halo), which is the crystal's, not a tail.
+   the peak's own symmetric halo), which is the crystal's, not a tail. The
+   distance is |ΔQ| in Å⁻¹, on a hexagonal or monoclinic cell too (there by
+   the reciprocal metric, |ΔQ|² = δᵀ·G*·δ).
 3. **The gate:** a voxel stands above that level by the punch's significance
    gate (`min_significance`, 5σ), in the volume's own σ; it is measured,
    unpunched, outside the declared modulation, inside the integer-H guard.

@@ -206,15 +206,17 @@ export const shownGrains = (g: GrainFacts, verdict: string): GrainCheck => ({
 // strongest orbits matched to pairs of lattice vectors of the same lengths and
 // angle.  An orbit is indexed when any of its images is within tol of a node.
 function rotationSearch(qs: V3[], qOrbit: V3[][], B: M3, tolQ = 0.03, tolA = 1, tol = 0.05) {
-  // Lattice vectors G = B·(h, k, l) with |G| ≤ qmax = max |Q| + 0.2 (Å⁻¹), searched over
-  // |h|, |k|, |l| ≤ nMax = ⌈qmax / min |bⱼ|⌉ + 1, bⱼ the columns of B.
+  // Lattice vectors G = B·(h, k, l) with |G| ≤ qmax = max |Q| + 0.2 (Å⁻¹). The index along
+  // axis j is nⱼ = rⱼ·G, rⱼ the row j of B⁻¹ (the direct vector over 2π), so |nⱼ| ≤ qmax·|rⱼ|:
+  // the search runs over |nⱼ| ≤ ⌈qmax·|rⱼ|⌉ + 1. With orthogonal columns bⱼ of B, |rⱼ| = 1/|bⱼ|;
+  // with oblique ones it is larger (1/(|bⱼ|·sin 60°) on a hexagonal a*–b* plane), and
+  // qmax/|bⱼ| would stop short of the highest orders.
   const qmax = Math.max(0, ...qs.map(norm)) + 0.2;
-  const lens = [0, 1, 2].map((j) => norm(col(B, j)));
-  const nMax = Math.ceil(qmax / Math.min(...lens)) + 1;
+  const [nh, nk, nl] = inv3(B).map((row) => Math.ceil(qmax * norm(row)) + 1);
   const G: V3[] = [];
-  for (let h = -nMax; h <= nMax; h++)
-    for (let k = -nMax; k <= nMax; k++)
-      for (let l = -nMax; l <= nMax; l++) {
+  for (let h = -nh; h <= nh; h++)
+    for (let k = -nk; k <= nk; k++)
+      for (let l = -nl; l <= nl; l++) {
         if (!h && !k && !l) continue;
         const g = mv(B, [h, k, l]);
         if (norm(g) <= qmax) G.push(g);

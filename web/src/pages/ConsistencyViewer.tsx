@@ -792,7 +792,7 @@ export function ConsistencyViewer() {
                   fit={rFit}
                   bounds={extentBounds(s.header, { sx: 1, sy: 1, angle: s.header.axes_angle ?? 90 })}
                   limit={rLimit}
-                  axes={{ sx: 1, sy: 1, xLabel: rx, yLabel: ry, unit: "Å", fovUnit: "Å" }}
+                  axes={{ sx: 1, sy: 1, angle: s.header.axes_angle ?? 90, xLabel: rx, yLabel: ry, unit: "Å", fovUnit: "Å" }}
                   cursor={rCursor}
                   onCursor={setRCursor}
                 >
