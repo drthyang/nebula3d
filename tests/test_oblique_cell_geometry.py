@@ -301,38 +301,57 @@ def test_principal_widths_in_q_on_a_cubic_cell():
 # ---------------------------------------------------------------------------
 # the q-frame punch: radii along a*, b*, c*
 # ---------------------------------------------------------------------------
-def _axis_reaches(cell: tuple[float, ...], radii: tuple[float, float, float],
-                  *, beam: bool = False) -> tuple[np.ndarray, float]:
-    """The punch's reach (Å⁻¹) along a*, b* and c* from its centre, on a grid of
-    0.01 r.l.u.: of the q-frame punch at the node (1, 0, 0), or of the direct
-    beam's at the origin.  Also the largest voxel edge (Å⁻¹)."""
+def _q_punch(cell: tuple[float, ...], *, radii: tuple[float, float, float] | None = None,
+             radius: float | None = None, beam: bool = False,
+             margin: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
+    """The voxels a q-frame punch takes on a grid of 0.01 r.l.u. (101³, its
+    centre the middle voxel), and the UB: the punch at the node (1, 0, 0) with
+    radii along a*, b*, c* (*radii*) or one radius (*radius*, a Q-sphere), or
+    the direct beam's at the origin with *radii*."""
     ub = ub_from_lattice(*cell)
     centre = (0.0, 0.0, 0.0) if beam else (1.0, 0.0, 0.0)
     n = 101
-    data = np.full((n, n, n), 0.5)
-    ranges = [(c - 0.5, c + 0.5) for c in centre]
-    vol = HKLVolume.from_arrays(data, *ranges, ub_matrix=ub)
+    vol = HKLVolume.from_arrays(np.full((n, n, n), 0.5), *[(c - 0.5, c + 0.5) for c in centre],
+                                ub_matrix=ub)
     mid = n // 2
     kw = dict(mode="integer", min_intensity=10.0, min_prominence=0.5, intensity_scale=False,
-              margin=0.0, phi_tail_hkl=0.0, integer_optimize_position=False,
+              phi_tail_hkl=0.0, integer_optimize_position=False,
               integer_optimize_shape=False, punch_frame="q")
     if beam:
-        remover = BraggRemover(punch_q_radius=0.01, punch_incident_beam=True,
+        remover = BraggRemover(punch_q_radius=0.01, margin=0.0, punch_incident_beam=True,
                                incident_beam_fit_covariance=False,
-                               incident_beam_q_radii=radii, incident_beam_q_margin=0.0, **kw)
+                               incident_beam_q_radii=radii, incident_beam_q_margin=margin, **kw)
     else:
         vol.data[mid, mid, mid] = 100.0
-        remover = BraggRemover(punch_q_radii=radii, punch_incident_beam=False, **kw)
+        size = {"punch_q_radii": radii} if radii is not None else {"punch_q_radius": radius}
+        remover = BraggRemover(margin=margin, punch_incident_beam=False, **size, **kw)
     punched = ~remover.build_mask(vol)
     assert punched[mid, mid, mid]
-    edges = np.linalg.norm(ub, axis=0) * 0.01
-    lines = (punched[:, mid, mid], punched[mid, :, mid], punched[mid, mid, :])
-    # the hole along each axis line through the centre: (voxels − 1) / 2 steps each way
-    reach = np.array([(int(line.sum()) - 1) / 2 * e for line, e in zip(lines, edges)])
-    return reach, float(edges.max())
+    return punched, ub
 
 
-@pytest.mark.parametrize("cell", [HEXAGONAL, MONOCLINIC], ids=["hexagonal", "monoclinic"])
+def _reach(punched: np.ndarray, ub: np.ndarray,
+           direction: tuple[int, int, int]) -> tuple[float, float]:
+    """How far (Å⁻¹) the hole reaches from its centre along the line of voxels
+    in *direction* (index steps), and one step's length: the mean of the two
+    ways."""
+    mid = punched.shape[0] // 2
+    d = np.asarray(direction)
+    step = float(np.linalg.norm(ub @ (0.01 * d)))
+    count = 0
+    for sign in (1, -1):
+        t = 1
+        while punched[tuple(mid + sign * t * d)]:
+            t += 1
+        count += t - 1
+    return count / 2 * step, step
+
+
+_AXES_HKL = ((1, 0, 0), (0, 1, 0), (0, 0, 1))
+
+
+@pytest.mark.parametrize("cell", [HEXAGONAL, MONOCLINIC, ORTHORHOMBIC],
+                         ids=["hexagonal", "monoclinic", "orthorhombic"])
 @pytest.mark.parametrize("beam", [False, True], ids=["bragg node", "direct beam"])
 def test_q_frame_radii_are_the_punch_reach_along_each_reciprocal_axis(cell, beam):
     """Radii of 0.20, 0.12 and 0.16 Å⁻¹ along a*, b*, c* punch that far along
@@ -340,14 +359,52 @@ def test_q_frame_radii_are_the_punch_reach_along_each_reciprocal_axis(cell, beam
     orthogonal, the hexagonal punch reached 0.154 Å⁻¹ along a* and 0.115 along
     b* (0.77 and 0.96 of the radius)."""
     radii = (0.20, 0.12, 0.16)
-    reach, voxel = _axis_reaches(cell, radii, beam=beam)
-    assert np.abs(reach - radii).max() <= voxel
+    punched, ub = _q_punch(cell, radii=radii, beam=beam)
+    for axis, r in zip(_AXES_HKL, radii):
+        reach, step = _reach(punched, ub, axis)
+        assert abs(reach - r) <= step
 
 
-def test_q_frame_radii_on_an_orthogonal_cell():
-    radii = (0.20, 0.12, 0.16)
-    reach, voxel = _axis_reaches(ORTHORHOMBIC, radii)
-    assert np.abs(reach - radii).max() <= voxel
+@pytest.mark.parametrize("beam", [False, True], ids=["bragg node", "direct beam"])
+def test_a_margin_adds_to_the_reach_along_each_reciprocal_axis(beam):
+    radii, margin = (0.20, 0.12, 0.16), 0.03
+    punched, ub = _q_punch(HEXAGONAL, radii=radii, beam=beam, margin=margin)
+    for axis, r in zip(_AXES_HKL, radii):
+        reach, step = _reach(punched, ub, axis)
+        assert abs(reach - (r + margin)) <= step
+
+
+@pytest.mark.parametrize(("cell", "between"), [
+    (HEXAGONAL, ((1, -1, 0), (1, 1, 0))),    # a* − b* (as long as a*) and a* + b* (√3 times)
+    (MONOCLINIC, ((1, 0, -1), (1, 0, 1))),
+], ids=["hexagonal", "monoclinic"])
+@pytest.mark.parametrize("beam", [False, True], ids=["bragg node", "direct beam"])
+def test_equal_q_frame_radii_reach_as_far_between_the_axes(cell, between, beam):
+    """With one radius r along a*, b* and c* the punch is the sphere |δQ| ≤ r:
+    it reaches r along a* − b* and along a* + b* too.  As the ellipsoid with
+    the three axes for conjugate diameters and nothing between them,
+    diag(|a*ᵢ|²/r²), it reached 0.71 r along a* − b*, a direction the lattice
+    cannot tell from a*, and 1.22 r along a* + b*."""
+    r = 0.16
+    punched, ub = _q_punch(cell, radii=(r, r, r), beam=beam)
+    for direction in (*_AXES_HKL, *between):
+        reach, step = _reach(punched, ub, direction)
+        assert abs(reach - r) <= step
+
+
+@pytest.mark.parametrize("cell", [HEXAGONAL, MONOCLINIC, ORTHORHOMBIC],
+                         ids=["hexagonal", "monoclinic", "orthorhombic"])
+@pytest.mark.parametrize("margin", [0.0, 0.03])
+def test_equal_q_frame_radii_punch_what_the_q_sphere_of_that_radius_does(cell, margin):
+    r = 0.16
+    by_axes, _ = _q_punch(cell, radii=(r, r, r), margin=margin)
+    sphere, _ = _q_punch(cell, radius=r, margin=margin)
+    if cell is ORTHORHOMBIC:
+        # at right angles the per-axis form is kept, bit for bit as it was: equal to the
+        # sphere but for voxels on the rim to the last bits
+        assert int((by_axes ^ sphere).sum()) <= 0.001 * int(sphere.sum())
+    else:
+        assert np.array_equal(by_axes, sphere)
 
 
 # ---------------------------------------------------------------------------

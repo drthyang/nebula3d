@@ -37,17 +37,19 @@
 - **Fix: five definitions that held on a cubic cell only, or on orthogonal
   ones.** Decided by the user, 2026-12-06.
   - **Punch radii along a\*, b\*, c\*** (`punch_q_radii`, and the direct
-    beam's `incident_beam_q_radii`): each radius is how far the punch reaches
-    along its axis, the three axes being the ellipsoid's conjugate diameters
-    (`A = diag(|a*ᵢ|² / rᵢ²)`). They were added as projections on the unit
-    axes as if those were orthogonal, and on a hexagonal cell the punch
-    stopped at 0.77 to 0.96 of the radii (0.89 for equal ones). The Configure
-    preview draws the same. **Saved settings keep their numbers; punch masks
-    change on oblique cells:** the q-frame punch at every node, and the direct
-    beam's punch in every run, the default spherical frame included. A cell a
-    fraction of a degree off right angles is oblique here and changes in
-    proportion (12 rim voxels of the direct beam on a test UB 0.7° off).
-    Cells at right angles: bit-identical.
+    beam's `incident_beam_q_radii`): the metric form,
+    `A_ij = G*_ij / (rᵢ·rⱼ)` with `G* = UBᵀ·UB`. Each radius is how far the
+    punch reaches along its axis, and equal radii are the sphere |δQ| ≤ r,
+    as `punch_q_radius` punches, on any cell. They were added as projections
+    on the unit axes as if those were orthogonal: on a hexagonal cell the
+    punch stopped at 0.77 to 0.96 of the radii, and equal radii reached 0.89 r
+    along a\* and b\*, 0.82 r along a\* + b\* and 1.41 r along a\* − b\*.
+    The Configure preview draws the same. **Saved settings keep their
+    numbers; punch masks change on oblique cells:** the q-frame punch at every
+    node, and the direct beam's punch in every run, the default spherical
+    frame included. A cell a fraction of a degree off right angles is oblique
+    here and changes in proportion (2 rim voxels of the direct beam on a test
+    UB 0.7° off). Cells at right angles: bit-identical.
   - **Principal widths in Q** (`principal_width_q` of the punch's record):
     the ellipsoid's semi-axes in Q, from `UB⁻ᵀ·A·UB⁻¹`. They were the lengths
     in Q of the principal axes taken in H K L components, off by up to 13 % on

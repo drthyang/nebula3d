@@ -152,26 +152,49 @@ describe("the reciprocal-frame footprint on an oblique cell", () => {
     [0, 0, as * Math.sin(Math.PI / 3)],
   ];
 
-  it("reaches each radius along its own axis: A = diag(|a*ᵢ|² / rᵢ²)", () => {
-    for (const [ub, lengths] of [[hex, [as, as, cs]], [mono, [as, cs, as]]] as [number[][], number[]][]) {
+  // G* = UBᵀ·UB
+  const metric = (ub: number[][]) => [0, 1, 2].map((i) => [0, 1, 2].map((j) => ub[0][i] * ub[0][j] + ub[1][i] * ub[1][j] + ub[2][i] * ub[2][j]));
+  // How far (Å⁻¹) the punch δᵀ·A·δ ≤ 1 reaches from the node along the H K L direction d: |UB·d| / √(dᵀ·A·d).
+  const reach = (a: number[][], ub: number[][], d: number[]) => {
+    const quad = (m: number[][]) => d.reduce((t, di, i) => t + di * d.reduce((u, dj, j) => u + m[i][j] * dj, 0), 0);
+    return Math.sqrt(quad(metric(ub)) / quad(a));
+  };
+
+  it("reaches each radius along its own axis: A_ij = G*_ij / (rᵢ·rⱼ)", () => {
+    for (const ub of [hex, mono]) {
       const a = qShapeMatrix(geom, ub)!;
+      const g = metric(ub);
       const radii = [geom.r0, geom.r1, geom.r2];
       for (let i = 0; i < 3; i++) {
-        // δ = t·eᵢ meets the surface at t = 1/√A_ii r.l.u., t·|a*ᵢ| Å⁻¹ from the node
-        close(lengths[i] / Math.sqrt(a[i][i]), radii[i], 1e-12);
-        for (let j = 0; j < 3; j++) if (j !== i) expect(a[i][j]).toBe(0);
+        close(reach(a, ub, [0, 1, 2].map((j) => (j === i ? 1 : 0))), radii[i], 1e-12);
+        for (let j = 0; j < 3; j++) close(a[i][j], g[i][j] / (radii[i] * radii[j]), 1e-9);
       }
     }
   });
 
-  it("draws the a*–b* section with a* and b* as conjugate half-diameters of those radii", () => {
-    // In the preview's units (X = h·2π/a, Y = k·2π/b) the section is (X·|a*|/(sx·r0))² + (Y·|b*|/(sy·r1))² = 1.
+  it("with equal radii is the sphere |δQ| ≤ r: as far between the axes as along them", () => {
+    // a* − b* is as long as a* on the hexagonal cell, and a* + b* √3 times it. With the three
+    // axes for conjugate diameters and nothing between them, diag(|a*ᵢ|²/r²), the punch reached
+    // 0.71 r along the first and 1.22 r along the second.
+    const round = { ...geom, r0: 0.16, r1: 0.16, r2: 0.16 };
+    for (const [ub, between] of [[hex, [[1, -1, 0], [1, 1, 0]]], [mono, [[1, 0, -1], [1, 0, 1]]]] as [number[][], number[][]][]) {
+      const a = qShapeMatrix(round, ub)!;
+      const g = metric(ub);
+      for (const d of [[1, 0, 0], [0, 1, 0], [0, 0, 1], ...between, [2, -1, 3]]) close(reach(a, ub, d), 0.16, 1e-12);
+      // A = G* / r², what the Q-sphere of that radius is (BraggRemover._q_shape_matrix)
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) expect(a[i][j]).toBe(g[i][j] / (0.16 * 0.16));
+    }
+  });
+
+  it("draws the a*–b* section of equal radii as the circle |δQ| = r in Q", () => {
+    // In the preview's units (X = h·2π/a, Y = k·2π/b) a circle in Q on axes at 60° is an ellipse
+    // at 45°: with s = 2π/a over |a*| = sin 60°, its half-axes are r·s/√(1 ∓ cos 60°).
     const lattice = { a: 4.5, b: 4.5, c: 4, alpha: 90, beta: 90, gamma: 120 };
-    const e = qEllipseForPlane("hk", geom, lattice, hex);
-    const s = (2 * Math.PI) / 4.5;
-    close(e.rx, (geom.r0 * s) / as, 1e-12);
-    close(e.ry, (geom.r1 * s) / as, 1e-12);
-    expect(e.angle).toBe(0);
+    const e = qEllipseForPlane("hk", { ...geom, r0: 0.16, r1: 0.16, r2: 0.16 }, lattice, hex);
+    const s = Math.sin(Math.PI / 3);
+    close(e.rx, (0.16 * s) / Math.sqrt(0.5), 1e-12);
+    close(e.ry, (0.16 * s) / Math.sqrt(1.5), 1e-12);
+    close(Math.abs(e.angle), 45, 1e-9);
   });
 
   it("keeps the principal radii on a cell whose axes are at right angles", () => {
