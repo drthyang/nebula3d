@@ -2,74 +2,75 @@
 
 ## Unreleased
 
-Since 0.4.0. The full entries are in `changes/unreleased/` until the next
-release folds them in here; no release is cut yet.
+Nothing yet. Full entries go in `changes/unreleased/`.
+
+## 0.5.0 — 2026-12-07
+
+Since 0.4.0. The full entries are in `changes/0.5.0/`.
 
 - NEBULA Pilot: **Apply cards** with a **Changes** list and Undo
-  ([pilot-apply-cards](changes/unreleased/pilot-apply-cards.md)); a sample
+  ([pilot-apply-cards](changes/0.5.0/pilot-apply-cards.md)); a sample
   fact applies on your click, a one-use grant
-  ([pilot-fact-grant](changes/unreleased/pilot-fact-grant.md)); the next reply
+  ([pilot-fact-grant](changes/0.5.0/pilot-fact-grant.md)); the next reply
   knows what you changed
-  ([pilot-since-last-reply](changes/unreleased/pilot-since-last-reply.md)).
+  ([pilot-since-last-reply](changes/0.5.0/pilot-since-last-reply.md)).
 - NEBULA Pilot: **auto mode**, its panel with the Now line and activity log,
   its limits, Stop and the app's report
-  ([pilot-auto-controller](changes/unreleased/pilot-auto-controller.md),
-  [pilot-auto-panel](changes/unreleased/pilot-auto-panel.md),
-  [pilot-auto-report-cap-stop](changes/unreleased/pilot-auto-report-cap-stop.md)).
+  ([pilot-auto-controller](changes/0.5.0/pilot-auto-controller.md),
+  [pilot-auto-panel](changes/0.5.0/pilot-auto-panel.md),
+  [pilot-auto-report-cap-stop](changes/0.5.0/pilot-auto-report-cap-stop.md)).
 - NEBULA Pilot: **highlights** of each check on the views
-  ([pilot-highlights](changes/unreleased/pilot-highlights.md),
-  [pilot-highlights-v2](changes/unreleased/pilot-highlights-v2.md)).
+  ([pilot-highlights](changes/0.5.0/pilot-highlights.md),
+  [pilot-highlights-v2](changes/0.5.0/pilot-highlights-v2.md)).
 - NEBULA Pilot: a **context meter** with Summarize and continue, and no turn
-  dropped silently ([pilot-context-meter](changes/unreleased/pilot-context-meter.md)).
+  dropped silently ([pilot-context-meter](changes/0.5.0/pilot-context-meter.md)).
 - Tests: the percentile identity test sorts once per input and no longer
-  times out under load ([percentile-test-time](changes/unreleased/percentile-test-time.md)).
+  times out under load ([percentile-test-time](changes/0.5.0/percentile-test-time.md)).
 - Tests: a test holds the version's copies to its source
-  ([version-in-step-test](changes/unreleased/version-in-step-test.md)).
-- `main` now reports version **`0.5.0.dev0`** (web: `0.5.0-dev.0`), not the
-  released `0.4.0` ([dev-version](changes/unreleased/dev-version.md)).
+  ([version-in-step-test](changes/0.5.0/version-in-step-test.md)).
 - **Figure production**, a tab that makes one slice of a volume into a figure
   for a paper, as SVG or PNG
-  ([figure-production](changes/unreleased/figure-production.md)); bold and
+  ([figure-production](changes/0.5.0/figure-production.md)); bold and
   italic for each kind of its lettering
-  ([figure-lettering-style](changes/unreleased/figure-lettering-style.md));
+  ([figure-lettering-style](changes/0.5.0/figure-lettering-style.md));
   **Save PDF**, vector, in the PDF core fonts
-  ([figure-pdf](changes/unreleased/figure-pdf.md)).
+  ([figure-pdf](changes/0.5.0/figure-pdf.md)).
 - Q–R page: **Use in pipeline** for the |Q| band
-  ([qr-band-use-in-pipeline](changes/unreleased/qr-band-use-in-pipeline.md)).
+  ([qr-band-use-in-pipeline](changes/0.5.0/qr-band-use-in-pipeline.md)).
 - Fix: the Q–R page opens at the |Q| band the run's ΔPDF was made with, so its
   |Q| min and max contours are the analysis's own
-  ([qr-opens-at-run-band](changes/unreleased/qr-opens-at-run-band.md)).
+  ([qr-opens-at-run-band](changes/0.5.0/qr-opens-at-run-band.md)).
 - Fix: a ΔPDF made with a |Q| band takes its mean inside the band, so the
   band's edge no longer adds a ripple to the map; runs without a band are
-  unchanged ([dpdf-band-mean](changes/unreleased/dpdf-band-mean.md)).
+  unchanged ([dpdf-band-mean](changes/0.5.0/dpdf-band-mean.md)).
 - **HKL grid**, not Unit cell, on the r.l.u. views
-  ([hkl-grid-name](changes/unreleased/hkl-grid-name.md)).
+  ([hkl-grid-name](changes/0.5.0/hkl-grid-name.md)).
 - 3D-ΔPDF: the structure overlay's **pair-vector markers are filled where the
   ΔPDF has signal**, with a threshold, a fade for the rest, and a *ΔPDF type*
   that words the signs for an atomic or a magnetic map
-  ([pair-vector-signal](changes/unreleased/pair-vector-signal.md)).
+  ([pair-vector-signal](changes/0.5.0/pair-vector-signal.md)).
 - Fixes: a run from a stage remakes a stale earlier output, and the ring gate
   no longer takes a verdict from before a run
-  ([run-from-refreshes-stale](changes/unreleased/run-from-refreshes-stale.md),
-  [rerun-symmetry-and-ring-gate](changes/unreleased/rerun-symmetry-and-ring-gate.md)).
+  ([run-from-refreshes-stale](changes/0.5.0/run-from-refreshes-stale.md),
+  [rerun-symmetry-and-ring-gate](changes/0.5.0/rerun-symmetry-and-ring-gate.md)).
 - Fix: the console reads the Bragg punch's record once per version of its
   file, not on every read of the run; a memory check of a whole scripted auto
-  run ([browser-memory](changes/unreleased/browser-memory.md)).
+  run ([browser-memory](changes/0.5.0/browser-memory.md)).
 - Fix: the global ring model no longer runs the in-browser engine out of
   memory at the size the gate admits; outputs unchanged. A 32-bit check runs
   the package in real Pyodide, and a test lists the calls only 32-bit numpy
-  rejects ([wasm32-audit](changes/unreleased/wasm32-audit.md)).
+  rejects ([wasm32-audit](changes/0.5.0/wasm32-audit.md)).
 - Fix: NEBULA Pilot holds a claim about a stage it just tuned to the tuning's
   verdict on the trial it kept, not to the check from before the tuning
-  ([tuning-verdict-in-answer-checks](changes/unreleased/tuning-verdict-in-answer-checks.md)).
+  ([tuning-verdict-in-answer-checks](changes/0.5.0/tuning-verdict-in-answer-checks.md)).
 - Fix: a sent-back answer's revision has its own output cap and stops when it
-  repeats itself ([revision-limits](changes/unreleased/revision-limits.md)).
+  repeats itself ([revision-limits](changes/0.5.0/revision-limits.md)).
 - Fix: **Compare Laue classes** on data whose equivalents agree exactly
   (symmetrised already but declaring none, or noise-free) suggests the class
   they hold exactly, flagged, instead of a lower class or no preference
-  ([laue-exact](changes/unreleased/laue-exact.md)).
+  ([laue-exact](changes/0.5.0/laue-exact.md)).
 - Fix: at one |Q| band the Q–R page makes the ΔPDF the pipeline makes
-  ([qr-band-same-as-run](changes/unreleased/qr-band-same-as-run.md)).
+  ([qr-band-same-as-run](changes/0.5.0/qr-band-same-as-run.md)).
 - Fix: distances on **hexagonal and monoclinic cells** in the moved-hole
   test, the tail sweep, the Bragg sensing's tilt, the grain check, the
   Highlights of a turned lattice and the ticks of oblique real-space sections;
@@ -77,48 +78,48 @@ release folds them in here; no release is cut yet.
   only: punch radii along a*, b*, c* are the punch's reach (**punch masks
   change on oblique cells**), principal widths in Q, the sensing's fallback
   width, the texture check's sectors, and `bragg_peaks`' distance to an HKL
-  point ([oblique-cell-geometry](changes/unreleased/oblique-cell-geometry.md)).
+  point ([oblique-cell-geometry](changes/0.5.0/oblique-cell-geometry.md)).
 - Validation: three grader artefacts fixed on 2026-11-07, before the THY-52
   re-baseline
-  ([validation-grader-artefacts](changes/unreleased/validation-grader-artefacts.md)).
+  ([validation-grader-artefacts](changes/0.5.0/validation-grader-artefacts.md)).
 - Validation: the Pilot's validation re-baselined on the synthetic dev split,
   with Claude Haiku 5.5 and one capped spend ledger; the test split stays
-  sealed ([thy52-rebaseline](changes/unreleased/thy52-rebaseline.md),
-  [validation-claude-paid-dev](changes/unreleased/validation-claude-paid-dev.md)).
+  sealed ([thy52-rebaseline](changes/0.5.0/thy52-rebaseline.md),
+  [validation-claude-paid-dev](changes/0.5.0/validation-claude-paid-dev.md)).
 - NEBULA Pilot, before a run: a **powder ring survey** (`ring_survey`) and a
   **Bragg sensing** (`bragg_sense`), and the punch check sees what the punch
   leaves beside its holes
-  ([pre-run-ring-survey](changes/unreleased/pre-run-ring-survey.md),
-  [bragg-sensing](changes/unreleased/bragg-sensing.md)).
+  ([pre-run-ring-survey](changes/0.5.0/pre-run-ring-survey.md),
+  [bragg-sensing](changes/0.5.0/bragg-sensing.md)).
 - NEBULA Pilot: the **magnetic reading** of a 3D-ΔPDF's signs in the ΔPDF
-  interpretation skill ([mdpdf-skill-reading](changes/unreleased/mdpdf-skill-reading.md)).
+  interpretation skill ([mdpdf-skill-reading](changes/0.5.0/mdpdf-skill-reading.md)).
 - NEBULA Pilot: **one API key per provider**, sent to that provider only
-  ([pilot-key-per-provider](changes/unreleased/pilot-key-per-provider.md)).
+  ([pilot-key-per-provider](changes/0.5.0/pilot-key-per-provider.md)).
 - Fixes from the demo test runs and layout fixes from the device check
   (phones, tablets, laptop screens)
-  ([demo-test-fixes](changes/unreleased/demo-test-fixes.md),
-  [device-qa-layout](changes/unreleased/device-qa-layout.md)).
+  ([demo-test-fixes](changes/0.5.0/demo-test-fixes.md),
+  [device-qa-layout](changes/0.5.0/device-qa-layout.md)).
 - Fix: on the Q–R page, *Run from ΔPDF* stays after an Undo of a band set with
-  *Use in pipeline* ([qr-undo-run](changes/unreleased/qr-undo-run.md)).
+  *Use in pipeline* ([qr-undo-run](changes/0.5.0/qr-undo-run.md)).
 - Speed and memory, outputs unchanged: auto mode puts a worse fix back, and
   keeps the sensed punch settings, by restoring outputs instead of a second
   run; a tuning takes its first trial from the stage's existing output; the
   native build writes a run's stage files without gzip
-  ([auto-put-back-restores](changes/unreleased/auto-put-back-restores.md),
-  [auto-sensed-compare-restores](changes/unreleased/auto-sensed-compare-restores.md),
-  [tuning-reuses-first-trial](changes/unreleased/tuning-reuses-first-trial.md),
-  [uncompressed-stage-files](changes/unreleased/uncompressed-stage-files.md)).
+  ([auto-put-back-restores](changes/0.5.0/auto-put-back-restores.md),
+  [auto-sensed-compare-restores](changes/0.5.0/auto-sensed-compare-restores.md),
+  [tuning-reuses-first-trial](changes/0.5.0/tuning-reuses-first-trial.md),
+  [uncompressed-stage-files](changes/0.5.0/uncompressed-stage-files.md)).
 - Speed and memory in the Pilot's checks and the server, outputs unchanged: a
   check reads each volume once in the browser and computes a cut's metrics
   once; the percentile routine sorts once; a slice no longer copies its
   volume; simultaneous requests for one volume share one load; the server
   keeps one version of a file
-  ([browser-checks-read-once](changes/unreleased/browser-checks-read-once.md),
-  [check-metrics-once](changes/unreleased/check-metrics-once.md),
-  [percentile-sorts-once](changes/unreleased/percentile-sorts-once.md),
-  [slice-without-volume-copy](changes/unreleased/slice-without-volume-copy.md),
-  [one-load-per-file](changes/unreleased/one-load-per-file.md),
-  [one-cached-version-per-file](changes/unreleased/one-cached-version-per-file.md)).
+  ([browser-checks-read-once](changes/0.5.0/browser-checks-read-once.md),
+  [check-metrics-once](changes/0.5.0/check-metrics-once.md),
+  [percentile-sorts-once](changes/0.5.0/percentile-sorts-once.md),
+  [slice-without-volume-copy](changes/0.5.0/slice-without-volume-copy.md),
+  [one-load-per-file](changes/0.5.0/one-load-per-file.md),
+  [one-cached-version-per-file](changes/0.5.0/one-cached-version-per-file.md)).
 
 ## 0.4.0 — 2026-11-02
 
