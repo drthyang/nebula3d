@@ -2474,11 +2474,21 @@ def _param_string(value: object) -> str:
     return f"{float(value):.12g}"  # type: ignore[arg-type]
 
 
+#: Ends the stamp of a run with a |Q| band, since the band's mean is taken
+#: inside the band (2026-12-06, docs/reports/2026-12-06_dpdf_band_mean.md).  A
+#: banded ΔPDF made before carries the old mean's step at its band edge and no
+#: such key, so it no longer matches and reads as stale.  A run without a band
+#: computes what it always did and keeps its stamp.
+_BAND_MEAN_STAMP = "band_mean=in_band"
+
+
 def delta_pdf_transform_config(p: DeltaPdfParams) -> str:
     """Build the stable ``transform_config`` stamp used by the stale-ΔPDF guard.
 
     Matches the string written by ``examples/delta_pdf.py`` so caches written by
-    either path are interchangeable.
+    either path are interchangeable.  With a ``q_band`` it ends with
+    :data:`_BAND_MEAN_STAMP`, which names how the transform treats the band and
+    is no setting.
     """
     return ";".join((
         f"apodize={p.apodization}",
@@ -2490,6 +2500,7 @@ def delta_pdf_transform_config(p: DeltaPdfParams) -> str:
         f"subtract_bg={_param_string(p.subtract_smooth_bg)}",
         f"window_shape={p.window_shape}",
         f"window_support={int(p.window_support)}",
+        *((_BAND_MEAN_STAMP,) if p.q_band is not None else ()),
     ))
 
 
@@ -2548,7 +2559,8 @@ def delta_pdf_settings_from_config(config: str) -> dict[str, Any]:
     (``DeltaPdfParams(**fields)`` gives the rest their defaults): a stamp
     written before a setting existed lacks it, and the example scripts' stamps
     lack ``q_band``, ``window_shape`` and ``window_support``.  Keys it does not
-    know are ignored (the browser's WebGPU path appends ``fft=…``).  Raises
+    know are ignored (the browser's WebGPU path appends ``fft=…``, a banded
+    run ``band_mean=…``).  Raises
     ValueError on a value that does not read back.
     """
     fields: dict[str, Any] = {}
@@ -2974,9 +2986,10 @@ def consistency_reconstruction(
         q_data_max = _q_max_from_axes(
             vol_c.h_axis, vol_c.k_axis, vol_c.l_axis, vol_c.ub_matrix)
     # The pipeline's own transform (delta_pdf).  The band goes to it and is not
-    # put into the volume's mask: masked voxels leave the support, which takes
-    # the mean over the band only, fits the window to it, and blurs the smooth
-    # background from the cut volume.  The run does none of these.
+    # put into the volume's mask: masked voxels leave the support, which fits
+    # the window to the band and blurs the smooth background from the cut
+    # volume.  The run does neither; it takes the mean over the band, and so
+    # does this, the transform's band being the run's.
     dpdf = delta_pdf(vol_c, dataclasses.replace(p, crop_hkl=None, q_band=q_band))
 
     # max R for the UI scale — farthest real-space corner (Å).  |r| is convex
@@ -2998,7 +3011,9 @@ def consistency_reconstruction(
 
     recon = invert_delta_pdf(dpdf, deapodize=True)
     if q_band is not None:
-        recon.mask &= in_band  # nothing was transformed outside it: left blank
+        # Nothing was transformed outside it: left blank.  The inverse's mask
+        # already is (the ΔPDF's support holds the band); this states it here.
+        recon.mask &= in_band
     # isfinite(masked_data()) without the full NaN-filled copy (see
     # pdf_consistency_check): masked_data is NaN where ~mask.
     data = np.where(vol_c.mask & in_band & np.isfinite(vol_c.data), vol_c.data, 0.0)

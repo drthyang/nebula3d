@@ -39,6 +39,9 @@ release folds them in here; no release is cut yet.
 - Fix: the Q–R page opens at the |Q| band the run's ΔPDF was made with, so its
   |Q| min and max contours are the analysis's own
   ([qr-opens-at-run-band](changes/unreleased/qr-opens-at-run-band.md)).
+- Fix: a ΔPDF made with a |Q| band takes its mean inside the band, so the
+  band's edge no longer adds a ripple to the map; runs without a band are
+  unchanged ([dpdf-band-mean](changes/unreleased/dpdf-band-mean.md)).
 - **HKL grid**, not Unit cell, on the r.l.u. views
   ([hkl-grid-name](changes/unreleased/hkl-grid-name.md)).
 - 3D-ΔPDF: the structure overlay's **pair-vector markers are filled where the
