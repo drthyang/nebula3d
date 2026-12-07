@@ -58,6 +58,12 @@ Step by step (as implemented in `src/nebula3d/analysis/delta_pdf.py`):
    windowing leaves a nonzero windowed sum → a spurious peak at `r=0`; the
    plain mean subtracted *after* windowing leaves a step at the box faces →
    dashed streaks along the axes. See "The dashed axis streaks" below.)
+   Outside the `support` and outside a |Q| band (`q_band`, a hard cut)
+   nothing is transformed: the mean is weighted over the voxels kept, and the
+   rest enter as `ΔI = 0`, zeroed after the subtraction, so neither edge adds
+   a step of `−c`. A band does not move the window. (Until 2026-12-06 a band's
+   cut voxels entered as `I = 0`, and its edge drew a ripple of period
+   ≈ 2π/Q_edge: `docs/reports/2026-12-06_dpdf_band_mean.md`.)
 3. **Apodize**: multiply by a window (`gaussian` in the pipeline, `hann`, or
    `none`) to suppress termination ripples from the finite `|Q|` range. Both
    tapers reach zero at the box edge: the Gaussian is shifted down by its
@@ -211,7 +217,8 @@ I_recon = I_recon / window + mean                       # deapodize, restore DC
 Both windows reach zero on the box faces (the Gaussian is shifted to do so), so
 voxels where the window is below `window_floor` (10⁻³ of its peak) are not
 deapodized and are left out of the recovered volume's `mask`, which marks the
-reliably recovered region.
+reliably recovered region. So are the voxels outside the support and outside a
+`q_band`, where no data went in.
 
 `pdf_consistency_check` (pipeline stage `pdf_check`, default ON; standalone
 `examples/delta_pdf_consistency.py`) runs this inverse and compares it to the
