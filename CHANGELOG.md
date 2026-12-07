@@ -70,8 +70,11 @@ release folds them in here; no release is cut yet.
 - Fix: distances on **hexagonal and monoclinic cells** in the moved-hole
   test, the tail sweep, the Bragg sensing's tilt, the grain check, the
   Highlights of a turned lattice and the ticks of oblique real-space sections;
-  orthogonal cells unchanged
-  ([oblique-cell-geometry](changes/unreleased/oblique-cell-geometry.md)).
+  orthogonal cells unchanged. And five definitions that held on a cubic cell
+  only: punch radii along a*, b*, c* are the punch's reach (**punch masks
+  change on oblique cells**), principal widths in Q, the sensing's fallback
+  width, the texture check's sectors, and `bragg_peaks`' distance to an HKL
+  point ([oblique-cell-geometry](changes/unreleased/oblique-cell-geometry.md)).
 - Validation: three grader artefacts fixed on 2026-11-07, before the THY-52
   re-baseline
   ([validation-grader-artefacts](changes/unreleased/validation-grader-artefacts.md)).
