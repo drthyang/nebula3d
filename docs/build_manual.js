@@ -4,7 +4,7 @@
 //
 //   node docs/build_manual.js
 //
-// Design system lives at the top; content sections (sec1..sec13) below.
+// Design system lives at the top; content sections (sec1..sec15) below.
 
 const GLOBAL_NODE_MODULES = "/Users/thyang/.nvm/versions/node/v24.16.0/lib/node_modules";
 let docx;
@@ -17,7 +17,7 @@ const {
   Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell,
   Header, Footer, AlignmentType, HeadingLevel, BorderStyle, WidthType,
   ShadingType, VerticalAlign, PageNumber, PageBreak, TableOfContents,
-  LevelFormat, TabStopType,
+  LevelFormat, TabStopType, ImageRun,
 } = docx;
 const fs = require("fs");
 const path = require("path");
@@ -338,6 +338,25 @@ function stageFlow(stages) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+//  FIGURE  (a screenshot from docs/media, with its caption)
+// ═══════════════════════════════════════════════════════════════════════════
+
+function figure(name, text, pxW = 1440, pxH = 900) {
+  const w = 600, h = Math.round(w * pxH / pxW);
+  return [
+    new Paragraph({
+      alignment: AlignmentType.CENTER, keepNext: true, spacing: { before: 80, after: 60 },
+      children: [new ImageRun({
+        type: "jpg",
+        data: fs.readFileSync(path.join(__dirname, "media", name)),
+        transformation: { width: w, height: h },
+      })],
+    }),
+    p(text, { size: 17, color: MUTED, italic: true, after: 160, align: AlignmentType.CENTER }),
+  ];
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 //  COVER
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -350,7 +369,7 @@ function hero() {
     borders: bAll(NAVY, 2),
     children: [
       new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 150 },
-        children: [run("NEUTRON SCATTERING ANALYSIS TOOLKIT", { color: "9DB7DD", size: 18, bold: true, tracking: 48 })] }),
+        children: [run("DIFFUSE SCATTERING ANALYSIS TOOLKIT", { color: "9DB7DD", size: 18, bold: true, tracking: 48 })] }),
       new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 40 },
         children: [run("nebula3d", { color: WHITE, size: 100, bold: true })] }),
       new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 80, after: 190 },
@@ -383,8 +402,8 @@ function coverMeta() {
     metaRow("Language", [run("Python ≥ 3.10", { size: 19 })], L, R),
     metaRow("License", [run("AGPL-3.0-or-later", { size: 19 })], L, R),
     metaRow("Core stack", [run("numpy · scipy · h5py · matplotlib", { size: 19 })], L, R),
-    metaRow("Input format", [run("Mantid NeXus (MDHistoWorkspace)", { size: 19 })], L, R),
-    metaRow("Reference data", [run("Mantid NeXus HKL volumes", { size: 19 })], L, R),
+    metaRow("Input", [run("HKL volume: Mantid NeXus or a NeXus Viewer export", { size: 19 })], L, R),
+    metaRow("Console", [run("In the browser, or locally with nebula3d-web", { size: 19 })], L, R),
   ];
   return new Table({ alignment: AlignmentType.CENTER, width: { size: W, type: WidthType.DXA },
     columnWidths: [L, R], rows });
@@ -398,10 +417,10 @@ function cover() {
     new Paragraph({ alignment: AlignmentType.CENTER, indent: { left: 520, right: 520 },
       spacing: { after: 170, line: 300, lineRule: "auto" },
       children: [run(
-        "Three-dimensional reciprocal-space diffuse neutron scattering analysis — powder ring removal, Bragg punch-and-fill, and the 3D-ΔPDF transform, in one reproducible Python pipeline.",
+        "Three-dimensional reciprocal-space diffuse scattering analysis — symmetry average, powder ring removal, Bragg punch-and-fill, background correction and the 3D-ΔPDF transform, in one reproducible pipeline with a browser console and NEBULA Pilot.",
         { size: 23, color: STEEL, italic: true })] }),
     new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 40 },
-      children: [run("Version 0.4.0", { bold: true, color: NAVY, size: 21 })] }),
+      children: [run("Version 0.5.0", { bold: true, color: NAVY, size: 21 })] }),
     gap(260),
     coverMeta(),
     gap(470),
@@ -439,7 +458,7 @@ function pageHeader() {
       run("nebula3d", { bold: true, color: NAVY, size: 16 }),
       run("  ·  User & Reference Manual", { color: STEEL, size: 16 }),
       new TextRun({ text: "\t" }),
-      run("v0.4.0", { color: STEEL, size: 16 }),
+      run("v0.5.0", { color: STEEL, size: 16 }),
     ],
   })] });
 }
@@ -472,29 +491,34 @@ const emptyFooter = new Footer({ children: [new Paragraph({ children: [] })] });
 function sec1() {
   return [
     h1(1, "Introduction"),
-    lead("From a raw single-crystal neutron volume to a real-space map of atomic correlations — one structure, four stages, fully reproducible."),
-    p([{ text: "nebula3d", bold: true }, { text: " is a Python 3.10+ toolkit for the complete analysis of three-dimensional (3D) diffuse neutron scattering volumes. It implements a production-ready four-stage pipeline that transforms a Mantid NeXus volume into a real-space 3D difference pair distribution function (3D-ΔPDF)." }]),
+    lead("From a single-crystal HKL volume to a real-space map of correlations — one structure, one pipeline, fully reproducible."),
+    p([{ text: "nebula3d", bold: true }, { text: " is a Python 3.10+ toolkit for the analysis of three-dimensional (3D) diffuse scattering volumes from single crystals. It takes an HKL volume through cleanup to a real-space 3D difference pair distribution function (3D-ΔPDF)." }]),
 
     h2("1.1", "The Pipeline at a Glance"),
     ...stageFlow([
-      [1, "Powder ring removal", "Subtracts azimuthally smooth powder-ring contamination from the cryostat and sample environment without masking genuine diffuse signal.", "153A66"],
+      [0, "Symmetry average (optional)", "Averages an unsymmetrized volume over the sample's Laue class, so the gaps in its coverage fill from their symmetry equivalents. Off by default.", "3F5878"],
+      [1, "Powder ring removal", "Subtracts the shells its 3D check confirms as powder rings from the cryostat and sample environment, without masking genuine diffuse signal.", "153A66"],
       [2, "Bragg punch", "Masks sharp Bragg and satellite peaks using lattice-aware integer-node detection plus an hkl-agnostic search pass for off-integer satellites.", "1E4E8C"],
-      [3, "Backfill", "Replaces masked voxels with physically reasonable estimates from the surrounding radial background or crystal-symmetry equivalents.", "2C6E8F"],
-      [4, "3D-ΔPDF transform", "Converts the cleaned reciprocal-space volume to a real-space pair-correlation map via a correctly centred 3D DFT with apodization and smooth-background subtraction.", "0E7C6B"],
+      [3, "Backfill", "Replaces the punched voxels with estimates taken from the diffuse intensity around each hole.", "2C6E8F"],
+      [4, "Background correction", "Subtracts the isotropic radial background (the flatten): a constant, and optionally a magnetic form-factor term, fitted to the floor of each |Q| shell.", "2A7F86"],
+      [5, "3D-ΔPDF transform", "Converts the cleaned reciprocal-space volume to a real-space pair-correlation map via a correctly centred 3D DFT with apodization.", "0E7C6B"],
+      [6, "Consistency check", "Transforms the 3D-ΔPDF back to reciprocal space and compares it with the data it was made from.", "1C7A4E"],
     ]),
     ...callout("key", "One structure carries everything",
       [[{ text: "Every stage reads and writes a single " }, { text: "HKLVolume", font: MONO, size: 19 },
         { text: " — the 3D intensity array, per-voxel σ, a validity mask, the HKL axes, and the crystal orientation (UB) matrix travel together from raw input to ΔPDF output." }]]),
+    p("The same pipeline runs three ways: from Python (nebula3d.pipeline.run_pipeline), from the command-line scripts in examples/, and from the browser console (Section 9), which shows every stage in linked views, makes figures for a paper, and hosts NEBULA Pilot (Section 10), an AI agent that reads, judges, runs and tunes the reduction with you."),
 
     h2("1.2", "Scope of This Manual"),
-    p("This manual covers the Python package. The browser console (in-browser and native) and the NEBULA Pilot agent are documented in docs/web.md and docs/pilot.md, and the pipeline's current stages in docs/pipeline.md, at github.com/drthyang/nebula3d/tree/main/docs."),
-    p("It covers the background physics and mathematics of 3D diffuse scattering analysis, the algorithms and their theoretical basis, a step-by-step workflow, the Python API, every configuration parameter, generic worked examples for single-volume and multi-volume workflows, interactive visualization, known limitations, and a complete reference list."),
+    p("This manual covers the background physics and mathematics of 3D diffuse scattering analysis, the algorithms of each stage, a step-by-step workflow, the Python API, configuration parameters, the browser console and NEBULA Pilot, worked examples, known limitations, and a reference list."),
+    p("The repository's docs go further on each part: docs/pipeline.md (every stage and its checks), docs/web.md (the console), docs/pilot.md and docs/pilot-setup.md (the agent and connecting a model), and docs/algorithms/ (the methods), at github.com/drthyang/nebula3d/tree/main/docs."),
 
     h2("1.3", "What nebula3d Does Not Do"),
-    p("The package does not perform raw detector reduction, normalization to an absolute cross-section, or Reverse Monte Carlo (RMC) structural refinement. It assumes the input is a Mantid background-subtracted MDHistoWorkspace volume."),
+    p("The package does not perform raw detector reduction, normalization to an absolute cross-section, or Reverse Monte Carlo (RMC) structural refinement. It assumes the input is an HKL volume binned on the crystal's own H, K, L axes."),
     ...callout("note", null,
-      [[{ text: "Input is the *_cc_sub_bkg.nxs", font: MONO, size: 19 },
-        { text: " file produced by Mantid. For the reduction steps that precede it, use Mantid directly.", }]]),
+      [[{ text: "Input is a Mantid MDHistoWorkspace (" }, { text: "*_cc_sub_bkg.nxs", font: MONO, size: 19 },
+        { text: " or " }, { text: "*_cc_data.nxs", font: MONO, size: 19 },
+        { text: ") or a NeXus Viewer export, neutron or X-ray. For the reduction steps that precede it, use Mantid directly." }]]),
   ];
 }
 
@@ -515,14 +539,14 @@ function sec2() {
     h2("2.2", "The 3D Difference Pair Distribution Function"),
     p("The 3D-ΔPDF is the Fourier transform of the diffuse scattering intensity:"),
     ...math(["Δρ(r) = FT[ I_diffuse(Q) ] = FT[ I_total(Q) − I_Bragg(Q) ]"]),
-    p("In real space, Δρ(r) is a 3D map of interatomic-correlation deviations. A positive value at vector r means more interatomic pairs are separated by r than the average structure predicts; a negative value means fewer. The practical relation linking measurement to analysis is:"),
+    p("In real space, Δρ(r) is a 3D map of interatomic-correlation deviations. A positive value at vector r means more interatomic pairs are separated by r than the average structure predicts; a negative value means fewer. That is the reading of an atomic map. On a map of magnetic diffuse scattering (a 3D-mΔPDF) a positive feature means the moments separated by r are parallel on average, a negative one antiparallel; this reading is exact only without long-range magnetic order. The practical relation linking measurement to analysis is:"),
     ...math(["Δρ(r)  ≈  FT[ I_cleaned(Q) ]"]),
-    p("where I_cleaned(Q) is the diffuse volume after ring removal, Bragg punching, and backfill."),
+    p("where I_cleaned(Q) is the diffuse volume after ring removal, Bragg punching, backfill and background correction."),
     ...callout("note", "Foundational references",
       "Weber & Simonov, Z. Kristallogr. 227, 238–247 (2012), establish the 3D-ΔPDF formalism; Kobas, Weber & Steurer, Phys. Rev. B 71, 224205 (2005), introduced the punch-and-fill reduction; Simonov, Weber & Steurer, J. Appl. Cryst. 47, 2011–2018 (2014), quantify its experimental uncertainties."),
 
     h2("2.3", "Coordinate Systems and Conventions"),
-    li([{ text: "Fractional HKL.  ", bold: true }, { text: "Reciprocal-lattice coordinates (h, k, l) in units of a*, b*, c*. Integer values are Bragg positions." }]),
+    li([{ text: "Fractional HKL.  ", bold: true }, { text: "Reciprocal-lattice coordinates (h, k, l) in units of a*, b*, c*. Integer values are Bragg positions; the lines of integer h, k, l drawn on a reciprocal-space view are its HKL grid." }]),
     li([{ text: "Cartesian Q.  ", bold: true }, { text: "Physical momentum transfer in Å⁻¹, related to HKL by the UB matrix. Magnitude |Q| = 2π/d (physics convention)." }]),
     li([{ text: "UB matrix.  ", bold: true }, { text: "Combines orientation U and reciprocal metric B. Mantid stores the crystallographic UB (no 2π); nebula3d multiplies by 2π on read." }]),
     ...math(["Q = 2π · UB_cryst · [h, k, l]ᵀ      ( Å⁻¹ )"]),
@@ -541,7 +565,7 @@ function sec2() {
 function sec3() {
   return [
     h1(3, "Package Architecture"),
-    lead("A thin, composable layer over NumPy — one data class, modules per pipeline concern, scripts as entry points."),
+    lead("A thin, composable layer over NumPy — one data class, modules per pipeline concern, one pipeline that runs them, scripts and a console as entry points."),
 
     h2("3.1", "Module Map"),
     ...dataTable({
@@ -549,10 +573,14 @@ function sec3() {
       widths: [3200, CONTENT_W - 3200], mono: [0],
       rows: [
         ["nebula3d/core.py", "HKLVolume dataclass — the universal data carrier"],
-        ["nebula3d/io/", "Mantid NeXus reader, HDF5 load/save, ASCII HKL I/O"],
-        ["nebula3d/preprocessing/", "Powder-ring models, radial background, backfill"],
-        ["nebula3d/analysis/", "Bragg punch / backfill, 3D-ΔPDF FFT"],
-        ["nebula3d/inpainting/", "Symmetry fill, TV (Chambolle–Pock), RBF, biharmonic"],
+        ["nebula3d/io/", "Mantid NeXus reader and writer, HDF5 load/save"],
+        ["nebula3d/symmetry.py", "Laue classes, the grid's symmetry operations, the symmetry average"],
+        ["nebula3d/preprocessing/", "Powder-ring models and their 3D ring test, the ring survey, the radial-background flatten"],
+        ["nebula3d/analysis/", "Bragg punch and backfill, 3D-ΔPDF transform and its inverse, Laue-class comparison, Bragg sensing, UB refinement"],
+        ["nebula3d/modulation.py", "The sample's declared modulation: satellites the punch's search leaves alone"],
+        ["nebula3d/pipeline.py", "PipelineParams and run_pipeline: the stages in order, with resume"],
+        ["nebula3d/demo.py", "The synthetic demo volume"],
+        ["nebula3d/server/", "The nebula3d-web backend of the browser console"],
         ["nebula3d/visualization/", "Slice plots, radial profiles, interactive viewers"],
         ["nebula3d/utils/", "UB matrix, d-spacing, Q↔HKL conversion utilities"],
         ["examples/", "Pipeline scripts and interactive viewer entry points"],
@@ -571,7 +599,8 @@ class HKLVolume:
     k_axis : NDArray               # 1D fractional-HKL K coordinates
     l_axis : NDArray               # 1D fractional-HKL L coordinates
     ub_matrix : NDArray[np.float64]  # (3, 3) physics-convention UB (Å⁻¹)
-    instrument: str                # provenance label`, "core.py"),
+    instrument: str                # provenance label
+    sigma_estimated: bool          # True when sigma is sqrt(|I|), not measured`, "core.py"),
     ...dataTable({
       head: ["Method", "Description"],
       widths: [2900, CONTENT_W - 2900], mono: [0],
@@ -584,98 +613,145 @@ class HKLVolume:
     }),
 
     h2("3.3", "File Formats"),
-    h3("Input: Mantid NeXus"),
-    p("Raw input is a Mantid MDHistoWorkspace saved as NeXus (*_cc_sub_bkg.nxs). The reader (nebula3d/io/mantid_nxs.py) extracts the signal, variance, mask, bin-edge arrays, and the UB matrix; the crystallographic UB is rescaled by 2π on read."),
-    h3("Native HDF5"),
-    p("All intermediate and output files are HDF5 (.h5). Load with vol = nebula3d.load(path); save with nebula3d.save(vol, path). The ΔPDF output also stores the transform configuration and direct-lattice constants as HDF5 attributes for the interactive viewers."),
+    h3("Input"),
+    p("The input is an HKL volume, neutron or X-ray: a Mantid MDHistoWorkspace saved as NeXus (*_cc_sub_bkg.nxs or *_cc_data.nxs), or a NeXus Viewer export. The reader (nebula3d/io/mantid_nxs.py) extracts the signal, variance, mask, axes, and the UB matrix; the crystallographic UB is rescaled by 2π on read. The symmetry operations a NeXus Viewer export declares are honoured by every stage."),
+    p("Bin the volume on the crystal's own H, K, L axes; a projected grid is rejected on load. Non-orthogonal cells such as hexagonal or monoclinic are fine: the UB matrix carries the metric, and every |Q|-based stage uses it. The 3D-ΔPDF also needs a bin centred at 0 on each axis."),
+    h3("Output"),
+    p("Every .h5 the package writes, the stage volumes and the 3D-ΔPDF, is a Mantid MDHistoWorkspace NeXus file (the SaveMD layout), so Mantid Workbench's LoadMD opens it. Load with vol = nebula3d.load(path); save with nebula3d.save(vol, path). Each stage output declares the symmetry its data carry, and the ΔPDF output records the transform configuration and the volume it was made from."),
   ];
 }
 
 // ───────────────────────────── SECTION 4  Algorithms ────────────────────────
 
 function sec4() {
+  const mono = (t) => ({ text: t, font: MONO, size: 20 });
   return [
     h1(4, "Algorithms"),
-    lead("The mathematics and design decisions behind each of the four stages."),
+    lead("The mathematics and design decisions behind each stage."),
 
     // 4.1
-    h2("4.1", "Stage 1 — Powder Ring Removal"),
-    h3("4.1.1  Design Principle"),
+    h2("4.1", "Stage 0 — Symmetry Average (Optional)"),
+    h3("4.1.1  What It Does"),
+    p("A single-crystal volume measured on a few detector settings has gaps in its coverage, and an unsymmetrized volume keeps them. The crystal's Laue symmetry fills most of them: every voxel of a symmetry orbit holds the same intensity, so a voxel measured at one equivalent position is measured at all of them. Switched on with the sample's Laue class, the stage averages the raw volume over the class before the ring removal: every voxel takes the equal-weight mean of the measured voxels among its symmetry equivalents. It follows the NeXus Viewer's rules, and a volume averaged here equals the one the viewer exports, voxel for voxel."),
+    p("The stage is off by default. Its output, <stem>_symmetrized.h5, declares the operations, and the stages after it read them there. An input that declares a symmetry already (a NeXus Viewer export) passes through unless reaverage=True. The raw coverage edge is always trimmed before the average (PipelineParams.edge_trim, 0 to 3 voxel layers). The uncertainty of an averaged voxel is √(Σσ²)/n over the n measured members of its orbit."),
+    h3("4.1.2  The Laue Class"),
+    p("laue names a preset or gives generators. The presets are 1, −1, 2/m (b unique), 2/m (c unique), mmm, 4/m, 4/mmm, −3, −3m1, −31m, 6/m, 6/mmm, m−3 and m−3m, the trigonal and hexagonal classes on hexagonal axes. Generators are written like coordinate triplets acting on reflections, for example h+k,-h,l; -k,-h,-l; -h,-k,-l. Which class a sample has is yours to declare. The run refuses a class it cannot apply:"),
+    li([{ text: "Grid.  ", bold: true }, { text: "Every operation must send voxel centres onto voxel centres. The axes an operation mixes need equal steps, and every axis a bin centred at 0." }]),
+    li([{ text: "Metric.  ", bold: true }, { text: "The operations must be symmetries of the lattice. Above a 2 % change of the reciprocal metric G* = UBᵀ·UB the stage refuses; allow_metric_change=True averages anyway and records a warning." }]),
+    h3("4.1.3  Comparing Laue Classes"),
+    p("Too low a class leaves coverage gaps unfilled; too high a class imposes operations the sample lacks. nebula3d.analysis.laue_compare.compare_laue_classes gives the evidence for the choice. For every Laue class the cell allows, it measures how well the equivalent voxels of the raw volume agree:"),
+    ...math(["R_int = Σ |I − ⟨I⟩| / Σ |I|"]),
+    p("in units of the counting noise, with χ²/dof beside it, on every measured voxel and on the diffuse alone (the Bragg nodes masked), with standard errors from a spatial block bootstrap. It suggests the supported class with the most operations: a class is supported when its R_int rises by no more than 10 % over that of each of its subgroups, beyond two standard errors. When the diffuse supports a lower class than the full volume, the suggestion is the diffuse's, flagged. Data whose equivalents agree exactly get the class they hold exactly, flagged. When even pooling whole |Q| shells stays within the noise, it reports no meaningful preference."),
+    ...callout("warn", "A suggestion only",
+      "The class is yours to declare. Twinning, or domains related by an operation the sample lacks, make a lower symmetry look higher, and R_int cannot tell them apart. The rule's two constants (10 %, two standard errors) are provisional: they are not yet calibrated on measured volumes. A volume that already declares its symmetry is refused."),
+
+    // 4.2
+    h2("4.2", "Stage 1 — Powder Ring Removal"),
+    h3("4.2.1  Design Principle"),
     p("Ring removal is strictly subtractive. The algorithm estimates only the azimuthally smooth ring intensity and subtracts it. It never masks or replaces a voxel merely for showing radial excess — that excess can be genuine anisotropic diffuse scattering."),
-    ...callout("warn", "Subtract, never mask",
-      "Masking radial excess would destroy real diffuse signal. Stage 1 only removes the smooth, φ-modulated ring component; everything anisotropic survives to Stage 2."),
-    h3("4.1.2  Non-Parametric Patch Method (production)"),
-    p("The production algorithm (PatchedRadialRingModel) processes one H-slice (0kl plane) at a time, building a non-parametric radial ring model in azimuthal patches:"),
+    h3("4.2.2  Pooled Sector Model (default)"),
+    p("The default model (ring_model=\"pooled\", fit_pooled_rings) assumes no radial line shape. On measured volumes a ring's radial position and width wander with direction, so the volume's own stack of planes supplies the statistics one plane lacks:"),
+    li([{ text: "Sector profiles.  ", bold: true }, { text: "On each plane, the median radial profile of every azimuthal sector (72 sectors of 5°) on |Q| bins of 0.02 Å⁻¹, never finer than half a voxel." }]),
+    li([{ text: "Shells.  ", bold: true }, { text: "Ring candidates are narrow peaks of the pooled profile that rise 6 times its noise above a SNIP baseline. A weaker one is added only if it sits on an FCC aluminium line." }]),
+    li([{ text: "Pooling.  ", bold: true }, { text: "Each sector profile becomes the weighted median over a small solid angle of the ring sphere: the neighbouring sectors and the planes within ±5° at that |Q|." }]),
+    li([{ text: "Ring excess.  ", bold: true }, { text: "A SNIP baseline under each pooled profile, one window per ring cluster; the excess is kept inside the confirmed shells and capped." }]),
+    li([{ text: "Subtraction.  ", bold: true }, { text: "The excess is subtracted, interpolated over azimuth and |Q| at every voxel." }]),
+    ...callout("warn", "Only confirmed rings are subtracted",
+      "A shell is a powder ring only if it rises at its |Q| in nearly every direction over the sphere; the crystal's own scattering rises there in some directions only. A grid too coarse for that test (less than one voxel across 0.16 Å⁻¹) cannot tell the two apart: the stage then subtracts no shell, and its log line ends on a notice, marked ⚠, naming the candidates it did not confirm. Use a finer grid."),
+    h3("4.2.3  Per-Plane Patch Model"),
+    p("ring_model=\"patched\" selects the earlier default (PatchedRadialRingModel). It processes one H-slice (0kl plane) at a time, building a non-parametric radial ring model in azimuthal patches:"),
     li([{ text: "Azimuthal patches.  ", bold: true }, { text: "φ = atan2(k_Q, h_Q) ∈ [0, 2π) is divided into N overlapping Hann-weighted patches." }]),
     li([{ text: "Robust radial profile.  ", bold: true }, { text: "Within each patch, voxels are binned by |Q| and a trimmed-mean profile rejects Bragg peaks and detector gaps." }]),
     li([{ text: "SNIP baseline.  ", bold: true }, { text: "A smooth diffuse baseline is estimated via morphological opening (min then max filters wider than the ring), equivalent to SNIP clipping." }]),
     li([{ text: "Ring component.  ", bold: true }, { text: "ring(|Q|) = max(0, profile − baseline); the positive part prevents over-subtraction." }]),
     li([{ text: "Subtraction.  ", bold: true }, { text: "Each voxel gets a Hann-weighted blend of ring estimates from the two nearest patches, interpolated to its exact |Q|." }]),
-    h3("4.1.3  Factored Gaussian / SVD Model (legacy)"),
+    h3("4.2.4  Factored Gaussian / SVD Model (legacy)"),
     p("The older PatchedRingModel fits a rank-1 factored model to the amplitude matrix:"),
     ...math(["A[i, P]  ≈  Aᵢ · T[P]"]),
     p("A rank-1 SVD extracts per-ring amplitudes Aᵢ and patch textures T[P]; a Fourier series gives a smooth periodic T(φ). The rank1_variance diagnostic monitors the approximation — values ≥ 0.90 confirm the shared-texture assumption."),
 
-    // 4.2
-    h2("4.2", "Stage 2 — Bragg Peak Punching"),
-    p([{ text: "Implemented in nebula3d/analysis/bragg.py by ", }, { text: "BraggRemover", font: MONO, size: 20 },
-       { text: ". The recommended production mode is " }, { text: "mode=\"both\"", font: MONO, size: 20 },
+    // 4.3
+    h2("4.3", "Stage 2 — Bragg Peak Punching"),
+    p([{ text: "Implemented in nebula3d/analysis/bragg.py by " }, mono("BraggRemover"),
+       { text: ". The recommended production mode is " }, mono("mode=\"both\""),
        { text: ": a lattice-aware integer-node pass followed by an hkl-agnostic search pass." }]),
-    h3("4.2.1  Integer-Node Path"),
+    h3("4.3.1  Integer-Node Path"),
     li([{ text: "Enumerate.  ", bold: true }, { text: "All integer (h, k, l) nodes within the volume are listed." }]),
-    li([{ text: "Detect.  ", bold: true }, { text: "A local HKL window is inspected; the node is kept only if the local peak exceeds min_intensity and the local median by min_prominence." }]),
+    li([{ text: "Detect.  ", bold: true }, { text: "By default (integer_detect=\"significance\") a node is kept when the excess at its window's brightest voxel over its own background, the median of a shell between 1× and 2× the resolution ellipsoid, reaches min_significance standard errors. Nothing in the test depends on the intensity units, and a broad diffuse maximum at a node, no higher than its surroundings, is left alone. integer_detect=\"floors\" keeps the earlier test against min_intensity and min_prominence." }]),
     li([{ text: "Recentre.  ", bold: true }, { text: "The punch centre moves to the measured local maximum." }]),
-    li([{ text: "Fit shape (optional).  ", bold: true }, { text: "With integer_optimize_shape, the anisotropic covariance of the peak excess yields per-peak ellipsoid radii, clipped by integer_fit_max_radius_hkl." }]),
+    li([{ text: "Fit shape (optional).  ", bold: true }, { text: "With integer_optimize_shape, the covariance of the peak core gives a tilted ellipsoid along the peak's own principal axes. It always contains the resolution ellipsoid and is capped at max_radius_scale times it." }]),
     li([{ text: "H-slab guard.  ", bold: true }, { text: "integer_h_guard_hkl clips each punch to a slab around the integer-H plane, keeping holes out of diffuse planes at H = ±1/3, ±2/3." }]),
-    h3("4.2.2  Punch Ellipsoid"),
-    p("Each identified peak is punched as an anisotropic ellipsoid in HKL space:"),
-    ...math(["(h−h₀)²/rₕ²  +  (k−k₀)²/rₖ²  +  (l−l₀)²/r_l²   ≤   1"]),
-    p("where (h₀, k₀, l₀) is the fitted centre and (rₕ, rₖ, r_l) the HKL semi-axes; a guard margin is added to all radii."),
-    h3("4.2.3  Search Path (hkl-agnostic)"),
+    h3("4.3.2  Search Path (hkl-agnostic)"),
     p("The search path detects off-integer satellites. At each |Q| shell the background threshold is:"),
     ...math(["bg_threshold = median(I_shell) + n_mad · MAD(I_shell)"]),
-    p("Local maxima above this threshold become punch centres. Structured diffuse planes are protected via search_exclude_h_fractions (periodic, preferred) or search_exclude_h_centers (explicit). For example, fractions [0.3333, 0.6667] protect every H = n ± 1/3 and n ± 2/3 plane across the full H range."),
-
-    // 4.3
-    h2("4.3", "Stage 3 — Bragg-Hole Backfill"),
-    p("Each hole is filled from the diffuse intensity around it (the 3D-ΔPDF punch-and-fill convention). Every punch sits on a reciprocal-lattice node, so any bias of the fill at the nodes repeats on the lattice and Fourier-transforms into spurious ΔPDF features at the lattice vectors."),
-    h3("4.3.1  Local Fill (default)"),
-    p("method=\"local\" fills each connected punched component with the median of a dilated shell of nearby valid voxels. Robust to leaked Bragg tails; the flat fill leaves a small step at the hole edge."),
-    h3("4.3.2  Laplace Fill"),
-    p("method=\"laplace\" solves the discrete Laplace equation in every hole (one sparse system, Jacobi-preconditioned CG), continuing the surrounding diffuse smoothly. The boundary sits laplace_gap (default 1) voxels outside the punch so leaked Bragg tails do not bias it."),
-    h3("4.3.3  Q-Shell Fill (comparison only)"),
-    p("method=\"q_shell\" uses the median of all valid voxels at the same |Q|. It is biased at the lattice nodes and leaves lattice-vector artefacts in the ΔPDF."),
-    h3("4.3.4  TV Inpainting"),
-    p("For complex cases, Total-Variation inpainting solves:"),
-    ...math(["min_u   ½ ‖ W(u − f) ‖²  +  λ ‖∇u‖₁"]),
-    p("where f is the observed data, W the diagonal mask operator, ∇u the 3D forward-difference gradient, and λ the regularisation. The Chambolle–Pock primal-dual algorithm (step sizes τσ = 1/6) preserves piecewise-smooth structures — sharp diffuse sheets and streaks — while suppressing noise."),
+    p("Local maxima above this threshold and the search floors become punch centres. A sample's satellites are a fact about it, declared like its symmetry: in the pipeline that is its modulation (PipelineParams.modulation: the wave vector k, the order, and the form, points or planes), and the search leaves those positions alone at every symmetry-equivalent position. Nothing is protected by default. BraggRemover itself takes H-plane exclusions: search_exclude_h_fractions (periodic, preferred) or search_exclude_h_centers (explicit). For example, fractions [0.3333, 0.6667] protect every H = n ± 1/3 and n ± 2/3 plane across the full H range."),
+    h3("4.3.3  Punch Shape"),
+    p("The punch is sized in Q (Å⁻¹): the physical peak profile is a function of Q and does not depend on the lattice constants. Each peak is punched as an ellipsoid about its fitted centre:"),
+    ...math(["δhklᵀ · A · δhkl  ≤  1"]),
+    li([{ text: "Spherical frame (default).  ", bold: true }, { text: "punch_frame=\"spherical\" with punch_spherical_radii=(0.097, 0.072, 0.115) Å⁻¹ along each peak's radial, polar and azimuthal axes." }]),
+    li([{ text: "Reciprocal-axis frame.  ", bold: true }, { text: "punch_frame=\"q\" takes one Q-sphere (punch_q_radius) or radii along a*, b*, c* (punch_q_radii). Each radius is how far the punch reaches along its axis, and equal radii are the sphere |δQ| ≤ r, on any cell, hexagonal and monoclinic included." }]),
+    p("These radii are the resolution floor; the footprint decides how far each punch goes on top of it:"),
+    li([{ text: "Own width (pipeline default).  ", bold: true }, { text: "punch_footprint=\"own\" punches each peak to its own measured width, so a sharp spike on a broad diffuse maximum takes a narrow punch and leaves the maximum." }]),
+    li([{ text: "Profile-matched.  ", bold: true }, { text: "punch_footprint=\"profile\" gives every peak the shape of the dataset's shared Bragg profile, scaled to its height." }]),
+    li([{ text: "Ellipsoid.  ", bold: true }, { text: "punch_footprint=\"ellipsoid\" punches the frame's ellipsoid itself." }]),
+    h3("4.3.4  Direct Beam"),
+    p("The direct beam at Q = 0 is much broader than ordinary Bragg peaks and is punched after all other peaks, with radii of its own (incident_beam_ellipsoid_radii_hkl; its radii along a*, b*, c*, incident_beam_q_radii, are the punch's reach along each axis)."),
 
     // 4.4
-    h2("4.4", "Stage 4 — 3D-ΔPDF Transform"),
-    h3("4.4.1  The Correct FFT Recipe"),
+    h2("4.4", "Stage 3 — Bragg-Hole Backfill"),
+    p("Each hole is filled from the diffuse intensity around it (the 3D-ΔPDF punch-and-fill convention). Every punch sits on a reciprocal-lattice node, so any bias of the fill at the nodes repeats on the lattice and Fourier-transforms into spurious ΔPDF features at the lattice vectors."),
+    h3("4.4.1  Laplace Fill (default)"),
+    p("method=\"laplace\" solves the discrete Laplace equation in every hole (one sparse system, Jacobi-preconditioned CG), continuing the surrounding diffuse smoothly with no edge step. The boundary sits laplace_gap (default 1) voxels outside the punch so leaked Bragg tails do not bias it."),
+    h3("4.4.2  Local Fill"),
+    p("method=\"local\" fills each connected punched component with the median of a dilated shell of nearby valid voxels. Robust to leaked Bragg tails; the flat fill leaves a small step at the hole edge."),
+    h3("4.4.3  Q-Shell Fill (comparison only)"),
+    p("method=\"q_shell\" uses the median of all valid voxels at the same |Q|. It is biased at the lattice nodes and leaves lattice-vector artefacts in the ΔPDF."),
+    h3("4.4.4  Removed: Generic Image Inpainting"),
+    p("Total-variation, Laue-symmetry copying, RBF and biharmonic inpainting were removed: they carry no model of diffuse scattering, and every symmetry copy of a punched Bragg node is itself punched. Coverage gaps are best filled by symmetrising the data: before it reaches the pipeline, or with the symmetry average (Section 4.1)."),
+
+    // 4.5
+    h2("4.5", "Stage 4 — Background Correction"),
+    p("The console calls this stage Background correction and its output background-corrected; the code, the settings and the files keep the name flatten (flatten_enabled, FlattenParams, *_flattened.h5). It is the pipeline's explicit background-removal step, on by default. It sweeps spherical |Q| shells, fits an isotropic pedestal to each shell's floor, and subtracts it:"),
+    ...math(["I_bg(Q) = const + c · F(Q)²   [ + b · Q² ]"]),
+    p("The constant is nuclear incoherent scattering and F is the form factor of the sample's magnetic ion (ion; the default is none, a constant only). Both terms are self scattering, so the 3D-ΔPDF changes only at r ≈ 0. A background that rises with |Q| (thermal diffuse scattering, and Compton scattering with X-rays) is not F²-shaped: q2_term=True adds the b·Q² term."),
+    p("The floor of a shell is the 25th percentile of its measured voxels, in shells 0.05 Å⁻¹ wide; a shell with fewer than 20 measured voxels has none. The model is fitted to the floors inside the fit range (0.8 to 10 Å⁻¹ by default). Floors that still rise with |Q| after the correction are a pedestal the model left, most often the inelastic background that the Q² term takes."),
+    ...callout("warn", "One background remover, not two",
+      "The transform's own Gaussian subtraction (SUBTRACT_BG, Section 4.6.3) is the legacy alternative and is off by default. Use the background correction or SUBTRACT_BG, never both: running both removes the background twice, and the per-H-plane blur destroys the on-axis H-direction signal that this stage preserves."),
+
+    // 4.6
+    h2("4.6", "Stage 5 — 3D-ΔPDF Transform"),
+    h3("4.6.1  The Correct FFT Recipe"),
     p("The cleaned volume stores Q = 0 at the array centre (index n//2), but NumPy's fftn expects the origin at [0,0,0]. The correct centred transform of real, centrosymmetric I(Q) is:"),
     ...math(["Δρ = fftshift( fftn( ifftshift( I_windowed ) ) ).real"]),
     p("Applied step by step:"),
+    li([{ text: "Check the origin:", bold: true }, { text: " each axis needs a bin centred at 0; a grid that is off is refused." }]),
     li([{ text: "Fill masked voxels", bold: true }, { text: " with 0." }]),
-    li([{ text: "Optional Q-crop:", bold: true }, { text: " symmetrically crop to |H| ≤ h_max, |K| ≤ k_max, |L| ≤ l_max." }]),
-    li([{ text: "Subtract smooth background:", bold: true }, { text: " I_new = I − GaussianBlur(I, σ) — see 4.4.3." }]),
-    li([{ text: "Apodize:", bold: true }, { text: " multiply by a separable Hann / Gaussian window to suppress termination ripples." }]),
-    li([{ text: "Remove DC:", bold: true }, { text: " subtract the post-window mean so ΣI = 0 exactly." }]),
-    li([{ text: "Zero-pad", bold: true }, { text: " symmetrically to the next fast FFT length (5-smooth), keeping Q = 0 centred." }]),
+    li([{ text: "Optional Q-crop:", bold: true }, { text: " symmetrically crop to |H| ≤ h_max, |K| ≤ k_max, |L| ≤ l_max; by default the full range is kept." }]),
+    li([{ text: "Remove DC:", bold: true }, { text: " subtract the window-weighted mean c = Σ w·I / Σ w, so the windowed input sums to zero exactly." }]),
+    li([{ text: "Apodize:", bold: true }, { text: " multiply by a Gaussian (the pipeline's default, σ = 0.4) or Hann window to suppress termination ripples. Where a lattice symmetry mixes the axes (a hexagonal cell) the window is a taper in an ellipsoidal radius (window_shape, default auto)." }]),
+    li([{ text: "Zero-pad", bold: true }, { text: " symmetrically to the next fast FFT length, keeping Q = 0 centred." }]),
     li([{ text: "Transform:", bold: true }, { text: " ifftshift → fftn → fftshift." }]),
     li([{ text: "Take the real part", bold: true }, { text: " — valid because I(Q) = I(−Q) for centrosymmetric data." }]),
-    h3("4.4.2  Real-Space Axes"),
+    h3("4.6.2  Real-Space Axes"),
     ...math(["Δh = (h_max − h_min) / (nₕ − 1)",
              "freq_h = fftshift( fftfreq(nₕ_padded, d=Δh) )",
-             "x_a = freq_h · 2π / |UB[:,0]|        ( Å )"]),
-    h3("4.4.3  Axis-Cross Artifact"),
-    p("A bright cross along the y_K = 0 and z_L = 0 axes can appear in ΔPDF maps. Root cause: a broad separable diffuse envelope whose Fourier transform concentrates energy on the principal axes. Fix: subtract a Gaussian-blurred background before windowing,"),
+             "x_a = freq_h · |a|   ( Å ),   (a, b, c) = rows of 2π · inv(UB)ᵀ"]),
+    p("The 3D-ΔPDF keeps the cell angles of a non-orthogonal cell, and the viewers draw each section at its real angle."),
+    h3("4.6.3  Axis-Cross Artifact"),
+    p("A bright cross along the y_K = 0 and z_L = 0 axes can appear in ΔPDF maps. Root cause: a broad separable diffuse envelope whose Fourier transform concentrates energy on the principal axes. The pipeline removes this background before the transform, at stage 4 (Section 4.5). The transform's own smooth-background subtraction is the legacy alternative:"),
     ...math(["I_new = I − GaussianBlur(I, σ ≈ 1.5 r.l.u.)"]),
-    ...callout("tip", "Validated default",
-      [[{ text: "Use " }, { text: "SUBTRACT_BG=\"0,1.5,1.5\"", font: MONO, size: 19 },
-        { text: " — per-axis Gaussian blur with σH = 0 (slice-wise, preserves H-layering) and σK = σL = 1.5 r.l.u. Tune the blur widths for the smooth background in your volume." }]]),
-    h3("4.4.4  Centring bug (fixed)"),
+    ...callout("note", "Legacy alternative",
+      [[{ text: "SUBTRACT_BG=\"0,1.5,1.5\"", font: MONO, size: 19 },
+        { text: " applies a per-axis Gaussian blur with σH = 0 (slice-wise) and σK = σL = 1.5 r.l.u. It is off by default. Use it only with the background correction off (FLATTEN=0), never together with it." }]]),
+    h3("4.6.4  Centring Bug (fixed)"),
     p("Earlier code computed fftshift(fftn(data)) without ifftshift and used one-sided zero-padding. The missing ifftshift introduces a linear phase ramp e^(−iπk) = (−1)ᵏ, flipping the sign of real-space features by pixel parity. Fixed throughout; regression test: test_delta_pdf_centring_positive_peak."),
+    h3("4.6.5  |Q| Band and Measured Coverage"),
+    p("q_band=(q_min, q_max) transforms only the voxels inside a band of |Q| (the console's ΔPDF |Q| min and max). The band is a hard cut. The mean is taken over the data inside the band, and the voxels outside it enter as ΔI = 0, zeroed after the mean is subtracted, as unmeasured space does. The band's edge therefore adds no step to the input and no ripple to the map. The band does not move the window."),
+    p("With window_support on (the default), the transform takes the input volume's mask as its support: the mean is weighted over the support only, and where unmeasured space reaches the box faces the window is shrunk to the coverage, until at most 10⁻³ of its weight lies on unmeasured space."),
+
+    // 4.7
+    h2("4.7", "Stage 6 — Consistency Check"),
+    p("The check inverse-transforms the 3D-ΔPDF back to reciprocal space (invert_delta_pdf) and compares data | back-FFT | residual. It transforms what the run transformed, as the run did: the volume the ΔPDF was made from, with the same window, padding and subtractions, which the ΔPDF file records. A faithful transform gives a Pearson r close to 1 against the data's even part under Q → −Q (pearson_r_even); against unsymmetrised data r is lower by their odd part, mostly counting noise. The console's Q–R Band Transform page runs the same check interactively (Section 9.5)."),
   ];
 }
 
@@ -1117,7 +1193,7 @@ function sec13() {
 const doc = new Document({
   creator: "Tsung-Han Yang",
   title: "nebula3d — User & Reference Manual",
-  description: "3D diffuse neutron scattering analysis toolkit manual",
+  description: "3D diffuse scattering analysis toolkit manual",
   numbering: {
     config: [{
       reference: "bul",
