@@ -11,6 +11,8 @@ import { describe, expect, it } from "vitest";
 
 import { GRID_TOO_COARSE } from "../metrics/coarse";
 import { azimuthalTexture, FILL_BIAS_FLOOR, holeReach, nodeSpacing, RIM, roomForRims, textureMetrics } from "../metrics/texture";
+import { qAzimuth, qRadius } from "../context/pipelineContext";
+import { planarAzimuth } from "../metrics/sliceStats";
 import { makeSlice } from "./helpers";
 
 // Deterministic noise in [-1, 1).
@@ -201,5 +203,75 @@ describe("the per-cut rule on satellites beside the nodes", () => {
     expect(nodes.n_holes).toBe(25 + 16);
     expect(nodes.median_fill_bias_level!).toBeGreaterThan(FILL_BIAS_FLOOR);
     expect(nodes.systematic_fill_bias).toBe(true);
+  });
+});
+
+// The sectors around a |Q| shell are equal in the true azimuth of Q on the cut, whatever the
+// cell: 24 of 15° each. Taken from atan2(k, h) of the r.l.u. values they are equal only where
+// the cut's two axes are at right angles and of one length.
+describe("the azimuthal texture's sectors", () => {
+  const DEG = Math.PI / 180;
+  const hexagonal = { lattice: { a: 4.5, b: 4.5, c: 4, alpha: 90, beta: 90, gamma: 120 } };
+  const orthorhombic = { lattice: { a: 4.5, b: 6.5, c: 4, alpha: 90, beta: 90, gamma: 90 } };
+  const monoclinic = { lattice: { a: 4.5, b: 4, c: 4.5, alpha: 90, beta: 120, gamma: 90 } };
+  const tetragonal = { lattice: { a: 4.5, b: 4.5, c: 6, alpha: 90, beta: 90, gamma: 90 } };
+  const cubic = { lattice: { a: 4, b: 4, c: 4, alpha: 90, beta: 90, gamma: 90 } };
+
+  it("the azimuth of Q on a hexagonal a*–b* cut: b* at 60° from a*", () => {
+    const az = qAzimuth("hk0", 0, hexagonal)!;
+    expect(az(1, 0) / DEG).toBeCloseTo(0, 10);
+    expect(az(0, 1) / DEG).toBeCloseTo(60, 10);
+    expect(az(1, 1) / DEG).toBeCloseTo(30, 10);
+    expect(az(-1, 2) / DEG).toBeCloseTo(90, 10);
+    expect(Math.abs(az(-1, 0)) / DEG).toBeCloseTo(180, 10); // ±180° is one direction
+    expect(az(0, -1) / DEG).toBeCloseTo(-120, 10);
+  });
+
+  it("on an orthorhombic cut with a ≠ b: the angle of (h·|a*|, k·|b*|)", () => {
+    const az = qAzimuth("hk0", 0, orthorhombic)!;
+    // |a*| / |b*| = b / a = 6.5 / 4.5
+    expect(az(1, 1)).toBeCloseTo(Math.atan2(4.5, 6.5), 12);
+    expect(az(0, 1) / DEG).toBeCloseTo(90, 10);
+  });
+
+  it("about the shells' centre on a cut whose third axis leans into it", () => {
+    // Monoclinic (b unique, β = 120°): on H–K at L = 1 the point nearest the origin is at
+    // h = −c*·a* / |a*|² = −½ (|a*| = |c*|, at 60°), and the |Q| shells are circles about it.
+    const az = qAzimuth("hk0", 1, monoclinic)!;
+    expect(az(-0.5 + 0.3, 0) / DEG).toBeCloseTo(0, 10);
+    expect(az(-0.5, 0.3) / DEG).toBeCloseTo(90, 10);
+    expect(Math.abs(az(-0.5 - 0.3, 0)) / DEG).toBeCloseTo(180, 10);
+  });
+
+  it("is atan2(k, h) itself where the cut's axes are at right angles and of one length", () => {
+    for (const plane of ["hk0", "h0l", "0kl"]) for (const cut of [0, 0.5]) expect(qAzimuth(plane, cut, cubic)).toBe(planarAzimuth);
+    for (const cut of [0, 0.5]) expect(qAzimuth("hk0", cut, tetragonal)).toBe(planarAzimuth);
+    expect(qAzimuth("h0l", 0, tetragonal)).not.toBe(planarAzimuth);
+    expect(qAzimuth("hk0", 0, hexagonal)).not.toBe(planarAzimuth);
+    expect(qAzimuth("hk0", 0, null)).toBeUndefined();
+  });
+
+  // A diffuse that varies as cos(nφ) of the true azimuth, on a cut over ±4 r.l.u.
+  const variation = (meta: typeof hexagonal, n: number) => {
+    const az = qAzimuth("hk0", 0, meta)!;
+    const s = makeSlice(161, 161, (h, k) => 1 + 0.3 * Math.cos(n * az(h, k)), { half: 4 });
+    return {
+      true: azimuthalTexture(null, s, s, qRadius("hk0", 0, meta), az).azimuthal_variation_after!,
+      rlu: azimuthalTexture(null, s, s, qRadius("hk0", 0, meta)).azimuthal_variation_after!,
+    };
+  };
+
+  it.each([["hexagonal", hexagonal], ["orthorhombic a ≠ b", orthorhombic]] as const)("%s: twelve-fold variation averages out over 15° sectors", (_name, meta) => {
+    // cos(12φ) has a period of 30°, two sectors: each sector's mean is that of the shell.
+    const v = variation(meta, 12);
+    expect(v.true).toBeLessThan(0.03);
+    // Sectors of atan2(k, h) span 9° to 25° of the true azimuth and do not average it out.
+    expect(v.rlu).toBeGreaterThan(0.1);
+  });
+
+  it.each([["hexagonal", hexagonal], ["orthorhombic a ≠ b", orthorhombic]] as const)("%s: six-fold variation of 0.3 reads 0.19", (_name, meta) => {
+    // A sector's mean of cos(6φ) is ±cos 45°·sin 45°/(π/4): the spread over the sectors is
+    // 0.3 × 0.9003 × 0.7071 = 0.191.
+    expect(variation(meta, 6).true).toBeCloseTo(0.191, 2);
   });
 });

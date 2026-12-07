@@ -65,7 +65,7 @@ export function metricFromUb(ub: number[][] | null | undefined): Matrix | null {
 }
 
 // sin(1e-9°): |cos θ| at or under it is θ within 1e-9° of a right angle.
-const RIGHT_ANGLE_COS = Math.sin(1e-9 * DEG);
+export const RIGHT_ANGLE_COS = Math.sin(1e-9 * DEG);
 
 /**
  * Whether the reciprocal axes (the UB's columns a*, b*, c*; `axes` picks two for one section)

@@ -8,7 +8,7 @@ import { fetchVolumeTexture } from "../../../api/client";
 import { readSlices } from "../../../api/sliceBatch";
 import type { VolumeTexture } from "../../../api/types";
 import { safe, stageVolumeId } from "../../context/loadContext";
-import { qRadius } from "../../context/pipelineContext";
+import { qAzimuth, qRadius } from "../../context/pipelineContext";
 import { isTooCoarse } from "../../metrics/coarse";
 import { roundSig } from "../../metrics/sliceStats";
 import { azimuthalTexture, FILL_BIAS_FLOOR, FILL_BIAS_LIMITS, FILL_BIAS_MIN_HOLES, FILL_BIAS_MIN_SIGMA, FILL_BIAS_ONE_WAY, volumeFillBias } from "../../metrics/texture";
@@ -77,7 +77,7 @@ export const texture_check: ChatTool = {
         return Promise.all(
           cuts.map(async ({ plane, value }, i) => {
             const [before, punched, filled] = await Promise.all(slices.map((s) => s?.[i] ?? Promise.resolve(null)));
-            const { azimuthal_ratio } = azimuthalTexture(before, punched, filled, qRadius(plane, value, meta));
+            const { azimuthal_ratio } = azimuthalTexture(before, punched, filled, qRadius(plane, value, meta), qAzimuth(plane, value, meta));
             return { cut: planeLabel(plane, value), azimuthal_ratio };
           }),
         );
