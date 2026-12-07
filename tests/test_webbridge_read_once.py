@@ -676,6 +676,7 @@ READ_ONLY = {
     "dpdf_features_json": lambda ds: (f"{ds}.delta_pdf",),
     "dpdf_pair_signal": lambda ds: (f"{ds}.delta_pdf", json.dumps(
         {"diffs": [[0.5, 0.0, 0.0]], "lat": [4.2, 4.2, 4.2]})),
+    "dpdf_correlation_lengths_json": lambda ds: (f"{ds}.delta_pdf", json.dumps({"n_boot": 0})),
     "consistency_meta_json": lambda ds: (ds,),
     "consistency_settings_json": lambda ds: (ds,),
     "consistency_check_json": lambda ds: (ds,),

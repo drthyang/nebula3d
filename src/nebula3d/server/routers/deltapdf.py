@@ -11,6 +11,7 @@ from nebula3d.server.config import ServerConfig
 from nebula3d.server.datasets import StageStatus, resolve_volume, symmetry_declared_by
 from nebula3d.server.deltapdf import (
     DPDF_PLANES,
+    dpdf_correlation_lengths,
     dpdf_features,
     dpdf_meta,
     dpdf_pair_signal_envelope,
@@ -18,7 +19,14 @@ from nebula3d.server.deltapdf import (
     dpdf_slice_envelope,
 )
 from nebula3d.server.deps import etag_matches, get_config
-from nebula3d.server.schemas import DeltaPdfMetaOut, DpdfFeaturesOut, LatticeOut, PairSignalIn
+from nebula3d.server.schemas import (
+    CorrelationLengthsIn,
+    CorrelationLengthsOut,
+    DeltaPdfMetaOut,
+    DpdfFeaturesOut,
+    LatticeOut,
+    PairSignalIn,
+)
 
 router = APIRouter(prefix="/api/deltapdf", tags=["deltapdf"])
 
@@ -101,3 +109,24 @@ def pair_signal(
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return Response(content=out, media_type="application/octet-stream", headers=headers)
+
+
+@router.post("/{volume_id}/correlation-lengths", response_model=CorrelationLengthsOut)
+def correlation_lengths(
+    volume_id: str,
+    body: CorrelationLengthsIn,
+    cfg: ServerConfig = Depends(get_config),
+) -> CorrelationLengthsOut:
+    """How far the ΔPDF's correlations reach: the decay of its features at
+    lattice translations, fitted (analysis.correlation_length;
+    :func:`~nebula3d.server.deltapdf.dpdf_correlation_lengths` describes the
+    answer). The vectors are grouped by the point group the data were
+    symmetrised with, as the feature list's are. Too few features to fit is an
+    answer (``refused``), not an error."""
+    stage = _resolve_dpdf(cfg, volume_id)
+    try:
+        out = dpdf_correlation_lengths(stage.path, body.model_dump(exclude_none=True),
+                                       declared_by=symmetry_declared_by(cfg, volume_id))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return CorrelationLengthsOut(id=volume_id, **out)
