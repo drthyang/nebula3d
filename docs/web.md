@@ -544,6 +544,57 @@ never written to a dataset. For the values, the pair differences (fractions
 of the cell) and the cell lengths, with no element or site names, go to the
 app's own server; the in-browser build reads them in the page.
 
+### Correlation lengths
+
+*Correlation lengths…* on the 3D-ΔPDF page opens a panel that fits how far the
+correlations reach: the decay of the ΔPDF's features at lattice translations
+with distance ([algorithms/correlation_length.md](algorithms/correlation_length.md)
+has the model and its checks). The fit runs again each time a field is
+committed (Enter, or leaving the field), in about a second on the server for a
+401³ volume, and the fit before stays on screen, dimmed, until the next one
+arrives.
+
+The fields describe the sample and the measurement:
+
+- *Vectors fitted*: the lattice vectors, with a centring's translations (the
+  centring of the structure drawn on the page until another is chosen).
+- *Symmetry*: the point group the data were symmetrised with. A vector's
+  images are read as one value and the lengths keep the symmetry. By default
+  it is the one the dataset declares; a Laue class can be chosen when the file
+  declares none. One that is not the cell's is not applied, and the panel's
+  first line says so.
+- *Propagation vector k* (r.l.u., fractions read): the correlation's sign
+  pattern. A run's declared modulation is offered while the field is blank.
+- *Resolution FWHM* (Å⁻¹): the width of a sharp Bragg peak in the volume, one
+  value or three along a*, b*, c*. The fit corrects for it; without it the
+  lengths read short.
+- *Cell a, b, c* (Å): where the features repeat. The ΔPDF's own cell by
+  default; a cell 1 % off moves the far vectors off their features. The
+  angles are the file's.
+- *Decay*: `exp(−r/ξ)`, or the Ornstein–Zernike `exp(−r/ξ)/r`. *Range*: the
+  longest vector fitted. *One length for every direction*: an isotropic fit.
+
+The panel shows ξ along a, b and c with the bootstrap's 16th to 84th
+percentile (200 fits), and the principal lengths with their directions when
+those are not the axes. Under them: the ceiling (the length at or above which
+ξ is not measured, and what sets it), the scatter, the plateau, the share of
+the features with k's signs, the range of the vectors fitted and the cell
+used. A note is added when a length is at its ceiling or its upper limit
+reaches it, when the plateau is 3σ or more, when fewer than 75 % of the
+features have k's signs, when the scatter is 0.9 or more with no k given, and
+when the shortest length is no longer than the nearest vector fitted. Too few
+features to fit is said in place of a result.
+
+The plot is the decay itself: one point per independent value (a vector and
+its symmetry images), its size divided by the pattern and the damping, on a
+logarithmic scale against ρ, the distance in correlation lengths along the
+vector's own direction, with the fitted envelope. Features at or above 4σ are
+drawn large; of the values below, at most 4000 points are drawn in all.
+Pointing at one reads its |r|, ρ, value and the envelope there.
+
+The fields stay in this browser (localStorage) and are cleared when the
+volume is closed. NEBULA Pilot does not call the fit yet.
+
 ### Screen sizes
 
 The layout is tuned for these screens (CSS viewport in Apple points). The tiers
@@ -795,6 +846,7 @@ In-browser: Browser (React/TS SPA) ──RPC──►  Web Worker → Pyodide  �
 | GET | `/api/deltapdf/{id}/slice?plane=xy\|xz\|yz&value=` | binary ΔPDF orthoslice |
 | GET | `/api/deltapdf/{id}/features?min_sigma=&limit=` | the strongest extrema outside the origin's disk, grouped by the point group the raw file declares, else by sign, length and size (`grouped_by`) |
 | POST | `/api/deltapdf/{id}/pair-signal` | the ΔPDF at a structure's pair vectors, in robust σ, for the [structure overlay](#structure-overlay). Body: `{"diffs": [[d0, d1, d2], …], "lat": [a, b, c]}`, the pair differences as fractions of the cell along the ΔPDF's a, b, c and the lengths (Å) the vectors are drawn at. Answer: a uint32 header length, a JSON header (`sigma`, `origin_radius`, `n_vectors`, `n_values`, `max_values`, `skipped`), an int32 table with six numbers per difference (the first lattice translation inside the volume and the count along each axis) and the float32 values, NaN inside the origin's disk. `skipped` is `"too_many"`, with no values, above `max_values` vectors. Carries an ETag of the volume file and the body; `If-None-Match` gives 304. The bridge's `dpdf_pair_signal` returns the same bytes |
+| POST | `/api/deltapdf/{id}/correlation-lengths` | the [correlation lengths](#correlation-lengths) fitted to the ΔPDF's features at lattice translations. Body, every field optional: `lat` (cell lengths, Å), `differences` (pair differences as fractions of the cell, at most 64), `symmetry` (a Laue class's name or generators; the declared one by default), `modulation` (k, r.l.u.), `resolution_fwhm` (Å⁻¹, one value or three), `power`, `r_max` (Å), `isotropic`, `punch_radius` (Å⁻¹), `min_sigma`, `n_boot` (0–1000). Answer: `lat`, and `fit` (the lengths with their bootstrap limits, `ceiling`, `plateau`, `scatter`, `pattern_agreement`, `grouped_by`, and `points` for a plot, at most 4000) or `refused` (why nothing was fitted). 400 for a malformed request. The bridge's `dpdf_correlation_lengths_json` returns the same JSON |
 | GET | `/api/consistency/{dataset_id}/meta?q_min=&q_max=&r_min=&r_max=` | back-FFT metadata and metrics, and `settings`: the volume and transform the round trip ran and where they came from (`source` `"run"`, from the ΔPDF's record, or `"defaults"`; `input` the volume, the record's `made_from` when `same_input`; a `note` for every fallback; `defaulted` names what a partial record lacked) |
 | GET | `/api/consistency/{dataset_id}/settings` | those `settings` alone, with the run's own crop and \|Q\| band (`run_crop_hkl`, `run_q_band`): a record read, no FFT |
 | GET | `/api/consistency/{dataset_id}/check` | the pipeline's saved back-FFT check metrics (no FFT) |

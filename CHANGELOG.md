@@ -48,6 +48,11 @@ release folds them in here; no release is cut yet.
   ΔPDF has signal**, with a threshold, a fade for the rest, and a *ΔPDF type*
   that words the signs for an atomic or a magnetic map
   ([pair-vector-signal](changes/unreleased/pair-vector-signal.md)).
+- 3D-ΔPDF: **correlation lengths** from the decay of the features with
+  distance, along three principal directions, with the part that does not
+  decay and the longest length the data can show; fitted from a panel on the
+  3D-ΔPDF page
+  ([correlation-lengths](changes/unreleased/correlation-lengths.md)).
 - Fixes: a run from a stage remakes a stale earlier output, and the ring gate
   no longer takes a verdict from before a run
   ([run-from-refreshes-stale](changes/unreleased/run-from-refreshes-stale.md),
