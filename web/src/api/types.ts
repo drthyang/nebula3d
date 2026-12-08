@@ -547,6 +547,66 @@ export interface DeltaPdfMeta {
   window_open_weight?: number | null;
 }
 
+// A correlation-length fit's settings (POST /api/deltapdf/{id}/correlation-lengths;
+// nebula3d.analysis.correlation_length): a field left out is the fit's default.
+export interface CorrelationRequest {
+  lat?: [number, number, number]; // cell lengths the vectors are placed at, Å (the ΔPDF's own)
+  differences?: [number, number, number][]; // pair differences, fractions of the cell (the lattice vectors)
+  // The point group the data were symmetrised with: a Laue preset's name or
+  // generators (the one the dataset declares when left out).
+  symmetry?: string;
+  modulation?: [number, number, number]; // k, r.l.u.
+  resolution_fwhm?: number | [number, number, number]; // Gaussian FWHM, Å⁻¹
+  power?: number; // 0 exponential, 1 Ornstein–Zernike in three dimensions
+  r_max?: number; // Å
+  isotropic?: boolean;
+  n_boot?: number;
+}
+
+/** The fit: lengths in Å, amplitudes in robust σ. A bootstrap limit that was not measured is null. */
+export interface CorrelationFit {
+  xi: number[]; // along the principal directions, longest first
+  xi_low: (number | null)[];
+  xi_high: (number | null)[];
+  directions_uvw: number[][]; // along a, b, c; largest component ±1
+  xi_axes: number[]; // along a, b, c
+  xi_axes_low: (number | null)[];
+  xi_axes_high: (number | null)[];
+  amplitude: number; // A of the envelope A·exp(−ρ)·ρ^(−power) + plateau
+  power: number;
+  plateau: number; // the size that does not decay inside the volume
+  scatter: number; // 0 to 1: the share of the envelope that is spread from feature to feature
+  noise: number;
+  sigma: number;
+  origin_radius: number;
+  min_sigma: number; // a value at or above this many σ is a feature
+  n_vectors: number;
+  n_values: number; // independent values fitted
+  n_features: number;
+  free_components: number;
+  grouped_by: string;
+  r_nearest: number; // the shortest vector fitted, Å
+  r_range: number; // the longest
+  ceiling: number; // a ξ at or above this is not distinguished from no decay
+  ceiling_from: "range" | "punch" | "resolution";
+  n_boot: number; // bootstrap fits that converged
+  modulation: number[] | null;
+  pattern_agreement: number | null; // share of the features with k's sign pattern
+  resolution_fwhm: number[] | null; // along a*, b*, c*, Å⁻¹
+  n_points: number; // the values fitted; points holds at most a cap of them
+  // For a plot of the decay: |r| (Å), the fitted ρ, the value (σ, signed) and
+  // gain = |c|·E, which a value is divided by to compare with the envelope.
+  points: { r: number[]; rho: number[]; value: number[]; gain: number[] };
+}
+
+/** The answer: the fit, or why none was made (too few features, too many vectors). */
+export interface CorrelationLengths {
+  id: string;
+  lat: number[]; // the cell lengths used, Å
+  refused: string | null;
+  fit: CorrelationFit | null;
+}
+
 // The ΔPDF's strongest extrema outside the origin's disk, grouped by the point
 // group the dataset's raw file declares, else by sign, length and size
 // (nebula3d.analysis.dpdf_features): one per ± pair.

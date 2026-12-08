@@ -11,6 +11,7 @@ import { useDatasets, useDpdfMeta, useDpdfSlice } from "../api/hooks";
 import type { Slice } from "../api/types";
 import { COLORMAPS, DIVERGING_NAMES, DIVERGING_NAME } from "../colormaps/luts";
 import { fmtLevel } from "../components/colorScale";
+import { CorrelationPanel } from "../components/CorrelationPanel";
 import { DPDF_AUTO_PERCENTILE, withoutOrigin } from "../components/dpdfLevels";
 import { latticeLabel } from "../components/oblique";
 import { SliceCanvas } from "../components/SliceCanvas";
@@ -33,7 +34,8 @@ import { useWorkspaceLayout } from "../components/useWorkspaceLayout";
 import { LayoutControl, Workspace } from "../components/Workspace";
 import { UnitCellsSwitch, WorkspaceHeader } from "../components/WorkspaceHeader";
 import { useTouchOnly } from "../components/usePlatform";
-import { AUTO_TITLES, EDIT_STRUCTURE_TITLE, readVerb, STRUCTURE_TITLE } from "../components/viewerText";
+import { AUTO_TITLES, CORRELATION_TITLE, EDIT_STRUCTURE_TITLE, readVerb, STRUCTURE_TITLE } from "../components/viewerText";
+import { useCorrelationStore } from "../state/correlationStore";
 import { useDatasetStore, useInitializeDataset } from "../state/datasetStore";
 import { defaultDpdfView, useDpdfStore } from "../state/dpdfStore";
 import { useMarkStore, visibleMarks } from "../state/markStore";
@@ -196,6 +198,8 @@ export function DeltaPdfViewer() {
   const setShowStructure = useStructureStore((s) => s.setShow);
   const storedDepth = useStructureStore((s) => s.depth);
   const [structurePanel, setStructurePanel] = useState(false);
+  const correlationPanel = useCorrelationStore((s) => s.open);
+  const setCorrelationPanel = useCorrelationStore((s) => s.setOpen);
   // What the ΔPDF holds at each pair vector: read once per structure, not per cut.
   const signal = useOverlaySignal(volumeId, structure, lut, showStructure);
   const depthFor = (a: Ax) => {
@@ -292,6 +296,16 @@ export function DeltaPdfViewer() {
             >
               {structure ? "Edit structure…" : "Add structure…"}
             </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              title={CORRELATION_TITLE}
+              aria-expanded={correlationPanel}
+              disabled={!volumeId}
+              onClick={() => setCorrelationPanel(!correlationPanel)}
+            >
+              Correlation lengths…
+            </button>
           </>
         }
         end={<LayoutControl state={layout} dispatch={dispatchLayout} />}
@@ -327,6 +341,16 @@ export function DeltaPdfViewer() {
           lattice={meta?.lattice}
           halfVoxel={voxel / 2}
           onClose={() => setStructurePanel(false)}
+        />
+      )}
+
+      {correlationPanel && volumeId && (
+        <CorrelationPanel
+          volumeId={volumeId}
+          datasetId={datasetId ?? undefined}
+          lattice={meta?.lattice}
+          structureCentering={structure?.def.centering ?? null}
+          onClose={() => setCorrelationPanel(false)}
         />
       )}
 

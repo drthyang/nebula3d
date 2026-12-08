@@ -521,6 +521,79 @@ class PairSignalIn(BaseModel):
     lat: tuple[float, float, float]  # the cell lengths the vectors are drawn at, Å
 
 
+class CorrelationLengthsIn(BaseModel):
+    """A correlation-length fit's settings
+    (``POST /api/deltapdf/{id}/correlation-lengths``); a field left out is the
+    fit's default (analysis.correlation_length.correlation_lengths)."""
+    lat: tuple[float, float, float] | None = None  # cell lengths to place the vectors at, Å
+    # Pair differences as fractions of the cell; the lattice vectors when left out.
+    differences: list[tuple[float, float, float]] | None = None
+    # The point group the data were symmetrised with: a Laue preset's name or
+    # generators (symmetry.laue_group); the one the dataset declares when left out.
+    symmetry: str | None = None
+    modulation: tuple[float, float, float] | None = None  # k, r.l.u.
+    # Gaussian FWHM, Å⁻¹: one value, or three along a*, b*, c*.
+    resolution_fwhm: float | tuple[float, float, float] | None = None
+    power: float | None = None  # 0 exponential, 1 Ornstein–Zernike in three dimensions
+    r_max: float | None = None  # Å
+    isotropic: bool | None = None
+    punch_radius: float | None = None  # Å⁻¹; sets the ceiling only
+    min_sigma: float | None = None
+    n_boot: int | None = None
+
+
+class CorrelationPointsOut(BaseModel):
+    """The values a fit read, for a plot of the decay (thinned past a cap)."""
+    r: list[float]  # |r|, Å
+    rho: list[float]  # the fitted ρ
+    value: list[float]  # signed, in robust σ
+    gain: list[float]  # |c|·E: value / gain is what the envelope describes
+
+
+class CorrelationFitOut(BaseModel):
+    """A correlation-length fit (analysis.correlation_length.CorrelationLengths):
+    lengths in Å, amplitudes in robust σ. A bootstrap limit that was not
+    measured is None."""
+    xi: list[float]  # along the principal directions, longest first
+    xi_low: list[float | None]
+    xi_high: list[float | None]
+    directions_uvw: list[list[float]]  # along a, b, c; largest component ±1
+    xi_axes: list[float]  # along a, b, c
+    xi_axes_low: list[float | None]
+    xi_axes_high: list[float | None]
+    amplitude: float
+    power: float
+    plateau: float
+    scatter: float  # 0 to 1
+    noise: float
+    sigma: float
+    origin_radius: float
+    min_sigma: float
+    n_vectors: int
+    n_values: int
+    n_features: int
+    free_components: int
+    grouped_by: str
+    r_nearest: float
+    r_range: float
+    ceiling: float
+    ceiling_from: str  # "range", "punch" or "resolution"
+    n_boot: int
+    modulation: list[float] | None
+    pattern_agreement: float | None
+    resolution_fwhm: list[float] | None  # along a*, b*, c*, Å⁻¹
+    n_points: int  # the values fitted; points holds at most a cap of them
+    points: CorrelationPointsOut
+
+
+class CorrelationLengthsOut(BaseModel):
+    """The answer to a correlation-length request: the fit, or why none was made."""
+    id: str
+    lat: list[float]  # the cell lengths the vectors were placed at, Å
+    refused: str | None  # too few features to fit, or too many vectors to read
+    fit: CorrelationFitOut | None
+
+
 class DeltaPdfMetaOut(BaseModel):
     id: str
     shape: list[int]

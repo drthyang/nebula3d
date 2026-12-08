@@ -115,6 +115,7 @@ __all__ = [
     "dpdf_slice",
     "dpdf_features_json",
     "dpdf_pair_signal",
+    "dpdf_correlation_lengths_json",
     "consistency_meta_json",
     "consistency_settings_json",
     "consistency_check_json",
@@ -1706,6 +1707,20 @@ def dpdf_pair_signal(volume_id: str, body_json: str) -> bytes:
         raise ValueError("the request is a JSON object with diffs and lat")
     stage = _resolve(volume_id, "delta_pdf")
     return _dpdf.dpdf_pair_signal_envelope(stage.path, body.get("diffs"), body.get("lat"))
+
+
+def dpdf_correlation_lengths_json(volume_id: str, body_json: str = "{}") -> str:
+    """How far the ΔPDF's correlations reach, fitted (mirrors
+    POST /api/deltapdf/{id}/correlation-lengths): *body_json* holds the fit's
+    settings, as the endpoint's body does."""
+    body = json.loads(body_json or "{}")
+    if not isinstance(body, dict):
+        raise ValueError("the request is a JSON object of the fit's settings")
+    stage = _resolve(volume_id, "delta_pdf")
+    out = _dpdf.dpdf_correlation_lengths(
+        stage.path, {k: v for k, v in body.items() if v is not None},
+        declared_by=_ds.symmetry_declared_by(_require_cfg(), volume_id))
+    return _json({**out, "id": volume_id})
 
 
 # ---------------------------------------------------------------------------

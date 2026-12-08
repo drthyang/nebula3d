@@ -73,6 +73,7 @@ for v in hkl:
 for v in pdf:
     step(f"{v} dpdf_slices", lambda: wb.dpdf_slices(v, cuts2))
     step(f"{v} dpdf_features", lambda: wb.dpdf_features_json(v))
+    step(f"{v} dpdf_correlation_lengths", lambda: wb.dpdf_correlation_lengths_json(v))
 step("bragg_profile", lambda: wb.bragg_profile_json(ds))
 step("ring_diagnostics", lambda: wb.ring_diagnostics_json(ds))
 step("consistency_check", lambda: wb.consistency_check_json(ds))

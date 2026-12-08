@@ -61,6 +61,7 @@ viewers, and reproducible command recipes in more detail.
 | [algorithms/powder_phases.md](algorithms/powder_phases.md) | Read which phase the extra powder rings may be: the phase library, its sources, the matcher and its limits, or add a phase of your own. |
 | [algorithms/bragg_cleanup.md](algorithms/bragg_cleanup.md) | Tune Bragg punching, satellite search, or q-shell backfill. |
 | [algorithms/delta_pdf.md](algorithms/delta_pdf.md) | Understand the FFT, centring, apodization, background subtraction, and round-trip consistency check. |
+| [algorithms/correlation_length.md](algorithms/correlation_length.md) | Measure how far a correlation reaches: the decay of the ΔPDF's features with distance, its model, its limits and its checks. |
 | [algorithms/inpainting.md](algorithms/inpainting.md) | Compare general inpainting fallbacks such as symmetry and TV. |
 | [algorithms/turned_ub.md](algorithms/turned_ub.md) | Read how the punch reads a UB slightly turned in the reduction off its own peaks, and what the tail sweep and *Follow a turned UB* do. |
 | [algorithms/ub_refinement.md](algorithms/ub_refinement.md) | Refine the UB from the Bragg peaks' centres, or regrid a volume onto a refined UB. |

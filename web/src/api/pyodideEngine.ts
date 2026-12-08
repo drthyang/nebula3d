@@ -40,6 +40,7 @@ import type {
   ConsistencyCheck,
   ConsistencyMeta,
   ConsistencySettings,
+  CorrelationLengths,
   Dataset,
   DeltaPdfMeta,
   DpdfFeatures,
@@ -630,6 +631,9 @@ export const engine = {
   },
   dpdfFeatures(volumeId: string, minSigma: number, limit: number): Promise<DpdfFeatures> {
     return jsonCall<DpdfFeatures>("dpdf_features_json", [volumeId, minSigma, limit]);
+  },
+  dpdfCorrelationLengths(volumeId: string, bodyJson: string): Promise<CorrelationLengths> {
+    return jsonCall<CorrelationLengths>("dpdf_correlation_lengths_json", [volumeId, bodyJson]);
   },
   dpdfSlice(volumeId: string, plane: string, value: number): Promise<Slice> {
     return sliceCall("dpdf_slice", [volumeId, plane, value]);

@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 
 import {
   fetchBraggProfile,
+  fetchCorrelationLengths,
   fetchDataRoot,
   fetchDatasets,
   fetchDpdfMeta,
@@ -15,6 +16,7 @@ import {
   fetchRingDiagnostics,
 } from "./client";
 import { getBootStatus, subscribeBoot, type BootStatus } from "./pyodideEngine";
+import type { CorrelationRequest } from "./types";
 
 /** The in-browser engine's boot status, updated as it boots (Pyodide build). */
 export function useBootStatus(): BootStatus {
@@ -73,6 +75,21 @@ export function usePairSignal(
     queryKey: ["dpdfPairSignal", volumeId, key],
     queryFn: () => fetchPairSignal(volumeId as string, vectors!.diffs, lat!, key),
     enabled: Boolean(volumeId && vectors && lat && vectors.diffs.length > 0),
+    retry: false,
+  });
+}
+
+/**
+ * The correlation-length fit of a ΔPDF under one request (null: nothing is
+ * asked, as while a field of the panel cannot be read). The fit before stays
+ * on screen while the next one runs.
+ */
+export function useCorrelationLengths(volumeId: string | undefined, request: CorrelationRequest | null) {
+  return useQuery({
+    queryKey: ["dpdfCorrelation", volumeId, request ? JSON.stringify(request) : ""],
+    queryFn: () => fetchCorrelationLengths(volumeId as string, request!),
+    enabled: Boolean(volumeId && request),
+    placeholderData: keepPreviousData,
     retry: false,
   });
 }

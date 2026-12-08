@@ -10,6 +10,7 @@ from nebula3d.analysis.bragg_fill_texture import (
     hole_texture,
     judge_fill_bias,
 )
+from nebula3d.analysis.correlation_length import CorrelationLengths, correlation_lengths
 from nebula3d.analysis.delta_pdf import DeltaPDF, compute_delta_pdf, invert_delta_pdf
 
 __all__ = [
@@ -24,4 +25,6 @@ __all__ = [
     "compute_delta_pdf",
     "invert_delta_pdf",
     "DeltaPDF",
+    "correlation_lengths",
+    "CorrelationLengths",
 ]

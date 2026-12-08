@@ -465,3 +465,201 @@ def dpdf_pair_signal_envelope(path: Path, diffs: object, lengths: object) -> byt
     hb = json.dumps(header).encode("utf-8")
     hb += b" " * (-(4 + len(hb)) % 4)
     return struct.pack("<I", len(hb)) + hb + body
+
+
+#: The most pair differences a correlation-length request may carry: a
+#: lattice's own translations (the centring's, at most four) or one kind of
+#: pair of a structure.
+CORRELATION_MAX_DIFFERENCES = 64
+
+#: The most bootstrap fits a request may ask for.
+CORRELATION_MAX_BOOT = 1000
+
+#: The most values a correlation-length answer carries for the page's plot of
+#: the decay: every feature first, then the rest thinned evenly.
+CORRELATION_MAX_POINTS = 4000
+
+
+def _triple(value: object, what: str) -> tuple[float, float, float]:
+    try:
+        v = np.asarray(value, dtype=np.float64)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{what} must be three numbers") from exc
+    if v.shape != (3,) or not np.isfinite(v).all():
+        raise ValueError(f"{what} must be three numbers")
+    return (float(v[0]), float(v[1]), float(v[2]))
+
+
+def _number(value: object, what: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not np.isfinite(value):
+        raise ValueError(f"{what} must be a number")
+    return float(value)
+
+
+def _correlation_request(request: dict, cell: tuple[float | None, ...]) -> dict:
+    """A correlation-length request's fields as
+    :func:`nebula3d.analysis.correlation_length.correlation_lengths` takes
+    them, checked; a field left out (or None) is the fit's default."""
+    def given(name: str) -> object:
+        return request.get(name)
+
+    known = {"lat", "differences", "symmetry", "modulation", "resolution_fwhm", "power",
+             "r_max", "isotropic", "punch_radius", "min_sigma", "n_boot"}
+    unknown = sorted(set(request) - known)
+    if unknown:
+        raise ValueError(f"unknown field(s) {', '.join(unknown)}")
+    out: dict = {}
+    if given("lat") is not None:
+        lat = _triple(given("lat"), "lat (the cell lengths, Å)")
+    elif any(c is None or not c > 0 for c in cell):
+        raise ValueError("this ΔPDF records no cell: give lat, the cell lengths in Å")
+    else:
+        lat = (float(cell[0]), float(cell[1]), float(cell[2]))  # type: ignore[arg-type]
+    if not all(x > 0 for x in lat):
+        raise ValueError("the cell lengths must be positive")
+    out["lengths"] = lat
+    if given("differences") is not None:
+        try:
+            d = np.asarray(given("differences"), dtype=np.float64)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("differences must be a list of [u, v, w]") from exc
+        if d.ndim != 2 or d.shape[1] != 3 or len(d) == 0 or not np.isfinite(d).all():
+            raise ValueError("differences must be a list of [u, v, w]")
+        if len(d) > CORRELATION_MAX_DIFFERENCES:
+            raise ValueError(f"at most {CORRELATION_MAX_DIFFERENCES} pair differences are fitted")
+        out["differences"] = d
+    if given("symmetry") is not None:
+        from nebula3d.symmetry import laue_group
+
+        spec = given("symmetry")
+        if not isinstance(spec, str) or len(spec) > 400:
+            raise ValueError("symmetry must be a Laue class's name or its generators")
+        group = laue_group(spec)
+        out["symmetry_label"], out["symmetry_ops"] = group.label, list(group.ops)
+    if given("modulation") is not None:
+        k = _triple(given("modulation"), "modulation (k, r.l.u.)")
+        if not any(k):
+            raise ValueError("k = (0, 0, 0) is no modulation: leave it out")
+        out["modulation"] = k
+    if given("resolution_fwhm") is not None:
+        w = given("resolution_fwhm")
+        widths = _triple(w, "resolution_fwhm (Å⁻¹)") if isinstance(w, (list, tuple)) \
+            else (_number(w, "resolution_fwhm (Å⁻¹)"),) * 3
+        if any(x < 0 for x in widths):
+            raise ValueError("the resolution's widths must not be negative")
+        if any(widths):
+            out["resolution_fwhm"] = widths
+    if given("power") is not None:
+        out["power"] = _number(given("power"), "power")
+        if not 0 <= out["power"] <= 3:
+            raise ValueError("power must be between 0 and 3")
+    for name in ("r_max", "punch_radius", "min_sigma"):
+        if given(name) is not None:
+            out[name] = _number(given(name), name)
+            if not out[name] > 0:
+                raise ValueError(f"{name} must be positive")
+    if given("isotropic") is not None:
+        if not isinstance(given("isotropic"), bool):
+            raise ValueError("isotropic must be true or false")
+        out["isotropic"] = given("isotropic")
+    if given("n_boot") is not None:
+        n = given("n_boot")
+        if isinstance(n, bool) or not isinstance(n, int) or not 0 <= n <= CORRELATION_MAX_BOOT:
+            raise ValueError(f"n_boot must be a whole number from 0 to {CORRELATION_MAX_BOOT}")
+        out["n_boot"] = n
+    return out
+
+
+def dpdf_correlation_lengths(path: Path, request: dict | None = None, *,
+                             declared_by: Path | None = None) -> dict:
+    """The correlation lengths of the ΔPDF's features at lattice translations
+    (:func:`nebula3d.analysis.correlation_length.correlation_lengths`), for
+    the page's panel.
+
+    *request* holds the fit's settings, each optional: ``lat`` (the cell
+    lengths the vectors are placed at, Å; the ΔPDF's own by default),
+    ``differences`` (pair differences as fractions of the cell; the lattice
+    vectors by default), ``symmetry`` (the point group the data were
+    symmetrised with, as :func:`nebula3d.symmetry.laue_group` reads one: a
+    preset's name or generators; by default the one *declared_by* declares),
+    ``modulation`` (k, r.l.u.), ``resolution_fwhm``
+    (Å⁻¹: one value or three along a*, b*, c*), ``power``, ``r_max`` (Å),
+    ``isotropic``, ``punch_radius`` (Å⁻¹), ``min_sigma`` and ``n_boot``.
+    *declared_by* is the file that declares the point group the data were
+    symmetrised with, as :func:`dpdf_features` takes it.
+
+    The answer holds ``lat`` (the lengths used), and either ``fit`` or
+    ``refused``: why nothing was fitted (too few features, or too many
+    vectors). ``fit`` carries the result's numbers (a bootstrap limit that
+    was not measured is None) and ``points``, for a plot of the decay: for
+    each value kept its |r| (Å), fitted ρ, value (σ, signed) and ``gain``
+    (|c|·E, what the value is divided by to compare with the envelope);
+    ``n_points`` says how many values there were. Raises ``ValueError`` for
+    a malformed request.
+    """
+    from nebula3d.analysis.correlation_length import NoDecayMeasured, correlation_lengths
+    from nebula3d.analysis.dpdf_features import TooManyVectors
+    from nebula3d.server.volumes import declared_symmetry
+
+    d = load_dpdf(path)
+    args = _correlation_request(dict(request or {}), (d.lat_a, d.lat_b, d.lat_c))
+    lengths = args.pop("lengths")
+    if "symmetry_ops" not in args:
+        label, ops = declared_symmetry(declared_by) if declared_by is not None else (None, None)
+        args["symmetry_label"], args["symmetry_ops"] = label, ops
+    out: dict[str, object] = {"lat": list(lengths), "refused": None, "fit": None}
+    try:
+        f = correlation_lengths(d.data, d.x_axis, d.y_axis, d.z_axis, d.cell_angles, lengths,
+                                floor=dpdf_floor(path), **args)
+    except NoDecayMeasured as exc:
+        out["refused"] = f"No decay measured: {exc}."
+        return out
+    except TooManyVectors as exc:
+        out["refused"] = (f"Too many vectors to read ({exc.n_values}): "
+                          "give r_max, or fewer pair differences.")
+        return out
+
+    def clean(x: float, digits: int = 4) -> float | None:
+        return round(float(x), digits) + 0.0 if np.isfinite(x) else None
+
+    def triple(v: tuple[float, float, float], digits: int = 4) -> list[float | None]:
+        return [clean(x, digits) for x in v]
+
+    # The plot's points: every feature, and the rest thinned evenly to the cap.
+    size = np.abs(f.values)
+    feature = size >= f.min_sigma
+    keep = np.flatnonzero(feature)
+    rest = np.flatnonzero(~feature)
+    room = max(CORRELATION_MAX_POINTS - len(keep), 0)
+    if len(rest) > room:
+        pick = np.linspace(0, len(rest) - 1, room).round().astype(np.int64)
+        rest = rest[pick] if room else rest[:0]
+    shown = np.sort(np.concatenate([keep, rest]))
+    gain = np.abs(f.pattern) * f.damping
+    fwhm = None if f.resolution_sigma is None else [
+        clean(s * 2.0 * float(np.sqrt(2.0 * np.log(2.0))), 6) for s in f.resolution_sigma]
+    out["fit"] = {
+        "xi": triple(f.xi), "xi_low": triple(f.xi_low), "xi_high": triple(f.xi_high),
+        "directions_uvw": [triple(v) for v in f.directions_uvw],
+        "xi_axes": triple(f.xi_axes), "xi_axes_low": triple(f.xi_axes_low),
+        "xi_axes_high": triple(f.xi_axes_high),
+        "amplitude": clean(f.amplitude), "power": float(f.power), "plateau": clean(f.plateau),
+        "scatter": clean(f.scatter), "noise": clean(f.noise),
+        "sigma": float(f.sigma), "origin_radius": clean(f.origin_radius),
+        "min_sigma": float(f.min_sigma),
+        "n_vectors": f.n_vectors, "n_values": f.n_values, "n_features": f.n_features,
+        "free_components": f.free_components, "grouped_by": f.grouped_by,
+        "r_nearest": clean(f.r_nearest), "r_range": clean(f.r_range),
+        "ceiling": clean(f.ceiling), "ceiling_from": f.ceiling_from, "n_boot": f.n_boot,
+        "modulation": None if f.modulation is None else triple(f.modulation, 6),
+        "pattern_agreement": None if f.pattern_agreement is None else clean(f.pattern_agreement),
+        "resolution_fwhm": fwhm,
+        "n_points": int(len(size)),
+        "points": {
+            "r": [clean(x, 3) for x in f.r[shown]],
+            "rho": [clean(x, 4) for x in f.rho[shown]],
+            "value": [clean(x, 3) for x in f.values[shown]],
+            "gain": [clean(x, 4) for x in gain[shown]],
+        },
+    }
+    return out
