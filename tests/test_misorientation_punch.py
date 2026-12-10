@@ -323,7 +323,8 @@ def test_off_is_the_punch_before_thy60(monkeypatch):
                         lambda self, vol, peaks: Misorientation(status="no_peaks"))
     monkeypatch.setattr(BraggRemover, "_stretch", lambda self, vol, peaks, turn: peaks)
     monkeypatch.setattr(BraggRemover, "_sweep_tails",
-                        lambda self, vol, keep, peaks, reference: (keep, not_run("off", "off")))
+                        lambda self, vol, keep, peaks, reference, turn: (keep,
+                                                                         not_run("off", "off")))
     for name in names:
         main = punch_bragg(_crystal(name).vol, PunchParams(**SETTINGS["off"]))  # type: ignore[attr-defined]
         assert np.array_equal(off[name], main._punched), name  # type: ignore[attr-defined]
