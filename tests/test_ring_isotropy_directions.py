@@ -144,6 +144,8 @@ def test_the_calls_with_the_cells_kept_are_the_calls_without(monkeypatch, slab, 
     assert set(kept._slabs) <= {(i0, min(step, n_h - i0)) for i0 in range(0, n_h, step)}
     assert all(c.dtype == dtype and c.shape == (k[1], *vol.data.shape[1:])
                for k, c in kept._slabs.items())
+    # one volume-sized block, handed back whole: every slab is a view of it
+    assert all(np.shares_memory(c, kept._cells) for c in kept._slabs.values())
 
 
 def test_cells_kept_for_another_volume_or_other_cells_are_not_used():

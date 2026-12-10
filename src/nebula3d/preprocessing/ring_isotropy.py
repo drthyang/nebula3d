@@ -422,7 +422,10 @@ class DirectionCells:
     every voxel in its windows again. This keeps each slab's cells from the
     first call that reads the slab, worked out over the whole slab by the same
     elementwise arithmetic (:func:`_direction_cell`): one byte a voxel for up
-    to 256 cells.
+    to 256 cells. The slabs are written into one volume-sized array, made up
+    front (its pages are taken as the slabs are written) and handed back
+    whole when this is dropped, rather than one block a slab, which the
+    allocator would keep for the rest of the run.
     """
 
     def __init__(self, vol: HKLVolume, config: IsotropyConfig) -> None:
@@ -431,6 +434,7 @@ class DirectionCells:
         n_cells = self.n_cos * self.n_phi
         self.dtype = (np.uint8 if n_cells <= 1 << 8 else
                       np.uint16 if n_cells <= 1 << 16 else np.int32)
+        self._cells: NDArray[np.integer] = np.empty(vol.data.shape, dtype=self.dtype)
         self._slabs: dict[tuple[int, int], NDArray[np.integer]] = {}
 
     def serves(self, vol: HKLVolume, config: IsotropyConfig) -> bool:
@@ -445,7 +449,10 @@ class DirectionCells:
         key = (i0, int(q.shape[0]))
         cells = self._slabs.get(key)
         if cells is None:
-            cells = _direction_cell(qx, qy, qz, q, self.n_cos, self.n_phi).astype(self.dtype)
+            # A slab's planes are its own in any one call; slabs of another
+            # size overlap them with the same cells, each voxel's own.
+            cells = self._cells[i0:i0 + key[1]]
+            cells[...] = _direction_cell(qx, qy, qz, q, self.n_cos, self.n_phi)
             self._slabs[key] = cells
         return cells
 
