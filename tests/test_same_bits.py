@@ -210,6 +210,95 @@ def test_json_keys_and_list_lengths_are_compared_and_key_order_is_not(pair):
     assert any(d.where == "/shells" and "1 items against 2" in d.detail for d in same_bits(a, b))
 
 
+@pytest.mark.parametrize("text_a, text_b, differs", [
+    ("-0.0", "0.0", True),   # equal as numbers, not as bits
+    ("NaN", "NaN", False),   # the same bits, unequal as numbers
+    ("1e400", "Infinity", False),
+])
+def test_json_floats_are_compared_by_their_bits(pair, text_a, text_b, differs):
+    a, b = pair
+    for folder, text in ((a, text_a), (b, text_b)):
+        (folder / "vol_consistency.json").write_text(
+            f'{{"pearson_r": {text}, "n": 3, "even": null, "ok": true}}')
+    found = same_bits(a, b)
+    assert bool(found) == differs, [d.line() for d in found]
+    if differs:
+        assert _only(found).where == "/pearson_r"
+
+
+def test_large_json_integers_are_reported_exactly(pair):
+    a, b = pair
+    for folder, n in ((a, 2**60), (b, 2**60 + 1)):
+        (folder / "vol_consistency.json").write_text(json.dumps(
+            {"pearson_r": 0.999, "n": n, "even": None, "ok": True}))
+    d = _only(same_bits(a, b))
+    assert d.max_abs_diff == 1 and "largest |a - b| = 1" in d.line()
+    assert "sign of a zero" not in d.line()
+
+
+def test_large_integers_in_a_dataset_are_reported_exactly(pair):
+    a, b = pair
+    for folder, n in ((a, 2**60), (b, 2**60 + 1)):
+        with _edit(folder) as fh:
+            fh.create_dataset("count", data=np.array([7, n], dtype=np.int64))
+    d = _only(same_bits(a, b))
+    assert (d.where, d.differing, d.max_abs_diff) == ("/count", 1, 1)
+    assert "largest |a - b| = 1" in d.line() and "sign of a zero" not in d.line()
+
+
+def test_a_difference_in_the_last_partial_block_is_found(pair, monkeypatch):
+    # Datasets are read a block at a time; the last block is a partial one.
+    from nebula3d.validation import same_bits as module
+
+    monkeypatch.setattr(module, "_BLOCK_BYTES", 2 * 3 * 8)  # two rows of three float64
+    a, b = pair
+    rows = np.arange(15, dtype=np.float64).reshape(5, 3)
+    for folder in (a, b):
+        with _edit(folder) as fh:
+            ds = fh.create_dataset("rows", data=rows)
+            if folder == b:
+                ds[0, 1] = -1.0  # the first block
+                ds[4, 2] = -2.0  # the last, partial block
+    d = _only(same_bits(a, b))
+    assert (d.where, d.differing, d.total) == ("/rows", 2, 15)
+    assert d.max_abs_diff == 16.0  # |14 - (-2)|
+
+
+def test_a_string_s_encoding_is_compared(pair):
+    # utf-8 and ascii text compare equal as numpy dtypes and as values.
+    a, b = pair
+    for folder, encoding in ((a, "utf-8"), (b, "ascii")):
+        with _edit(folder) as fh:
+            kind = h5py.string_dtype(encoding)
+            fh.create_dataset("label", data="abc", dtype=kind)
+            fh["label"].attrs.create("text", "abc", dtype=kind)
+    found = {d.where: d.what for d in same_bits(a, b)}
+    assert found == {"/label": "the dataset's dtype differs",
+                     "/label@text": "the attribute's type differs"}
+
+
+def test_text_and_numbers_of_another_type_differ_even_when_equal():
+    # Variable-length values arrive as Python objects: 1 == 1.0 == True, but
+    # their types differ.
+    from nebula3d.validation.same_bits import _count_differing
+
+    a = np.array([1, 1, "x", b"y"], dtype=object)
+    b = np.array([1.0, True, "x", b"y"], dtype=object)
+    assert _count_differing(a, b) == (2, None)
+    assert _count_differing(a, a.copy()) == (0, None)
+
+
+def test_only_the_instrument_map_s_date_is_skipped(pair):
+    a, b = pair
+    for folder, value in ((a, "1"), (b, "2")):
+        with _edit(folder) as fh:
+            fh.create_dataset("MDHistoWorkspace/experiment0/logs/run/date", data=value)
+            fh.create_dataset("MDHistoWorkspace/other_map/date", data=value)
+    found = {d.where for d in same_bits(a, b)}
+    assert found == {"/MDHistoWorkspace/experiment0/logs/run/date",
+                     "/MDHistoWorkspace/other_map/date"}
+
+
 def test_an_extra_or_missing_file_is_reported(pair):
     a, b = pair
     (b / "extra.json").write_text("{}")

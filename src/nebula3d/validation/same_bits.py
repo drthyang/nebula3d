@@ -125,10 +125,12 @@ class Difference:
         if self.differing is not None:
             of = "" if self.total is None else f" of {self.total:,}"
             parts.append(f"{self.differing:,}{of} differ")
-        if self.max_abs_diff is not None:
-            parts.append(
-                "largest |a - b| = 0 (the sign of a zero, or a NaN's bits)"
-                if self.max_abs_diff == 0.0 else f"largest |a - b| = {self.max_abs_diff:.6g}")
+        gap = self.max_abs_diff
+        if isinstance(gap, int):  # integers: exact, however large
+            parts.append(f"largest |a - b| = {gap}")
+        elif gap is not None:
+            parts.append("largest |a - b| = 0 (the sign of a zero, or a NaN's bits)"
+                         if gap == 0.0 else f"largest |a - b| = {gap:.6g}")
         if self.detail:
             parts.append(self.detail)
         return "; ".join(parts)
@@ -292,10 +294,11 @@ def _skip(out: Comparison, kind: str, name: str, file: str) -> bool:
 # ---------------------------------------------------------------------------
 # Arrays
 # ---------------------------------------------------------------------------
-def _count_differing(a: np.ndarray, b: np.ndarray) -> tuple[int, float | None]:
+def _count_differing(a: np.ndarray, b: np.ndarray) -> tuple[int, float | int | None]:
     """How many elements of two arrays of one dtype and shape differ in their
-    bytes, and the largest ``|a - b|`` among those (numbers only; 0.0 when the
-    differing elements are equal as numbers, or NaN on both sides)."""
+    bytes, and the largest ``|a - b|`` among those: numbers only, an exact
+    ``int`` for integers, else a float (0.0 when the differing elements are
+    equal as numbers, or NaN on both sides)."""
     if a.dtype.kind == "O":
         flat_a, flat_b = a.reshape(-1).tolist(), b.reshape(-1).tolist()
         for x in (*flat_a, *flat_b):
@@ -313,10 +316,12 @@ def _count_differing(a: np.ndarray, b: np.ndarray) -> tuple[int, float | None]:
         return 0, None
     differ = (a.view(np.uint8).reshape(-1, size) != b.view(np.uint8).reshape(-1, size)).any(axis=1)
     n = int(differ.sum())
-    if a.dtype.kind not in "biufc":
+    if a.dtype.kind in "biu":  # in Python integers: exact beyond 2**53
+        return n, int(max(abs(int(x) - int(y))
+                          for x, y in zip(a[differ].tolist(), b[differ].tolist())))
+    if a.dtype.kind not in "fc":
         return n, None
-    wide: type = (np.complex128 if a.dtype.kind == "c"
-                  else np.float64 if a.dtype.kind == "f" or size == 8 else np.int64)
+    wide = np.complex128 if a.dtype.kind == "c" else np.float64
     with np.errstate(all="ignore"):
         gap = np.abs(a[differ].astype(wide) - b[differ].astype(wide)).astype(np.float64)
     gap = gap[~np.isnan(gap)]
@@ -483,10 +488,13 @@ def _number(x: object) -> bool:
     return isinstance(x, (int, float)) and not isinstance(x, bool)
 
 
-def _gap(a: object, b: object) -> float | None:
-    """``|a - b|`` of two numbers; 0.0 when equal or NaN on both sides."""
+def _gap(a: object, b: object) -> float | int | None:
+    """``|a - b|`` of two numbers (exact for two integers); 0.0 when equal or
+    NaN on both sides."""
     if not (_number(a) and _number(b)):
         return None
+    if isinstance(a, int) and isinstance(b, int):
+        return abs(a - b)
     try:
         gap = abs(float(a) - float(b))  # type: ignore[arg-type]
     except OverflowError:
