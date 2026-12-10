@@ -841,7 +841,7 @@ def default_run(demo_raw, tmp_path_factory) -> Path:
 
 def _assert_identical(a: Path, b: Path) -> None:
     found = compare(a, b)
-    assert found.identical, found.report()
+    assert found.verdict == "identical", found.report()  # something compared, nothing differs
     assert found.datasets > 0 and found.json_files >= 3
 
 
@@ -898,7 +898,9 @@ def test_the_preflight_records_computed_twice_are_identical(demo_raw, default_ru
                                           before_flatten=made.backfilled)
         assert tuple(written) == PREFLIGHT_RECORDS
     found = compare(tmp_path / "one", tmp_path / "two")
-    assert found.identical, found.report()
+    # JSON files alone: "nothing compared" as a verdict (no dataset), so the
+    # records are counted here, and nothing may differ or fail.
+    assert found.identical and found.verdict == "nothing compared", found.report()
     assert found.json_files == len(PREFLIGHT_RECORDS)
     # The two records that hold a clock were met.
     assert found.skipped == {"json key timing_s": 1, "json key seconds": 1}
