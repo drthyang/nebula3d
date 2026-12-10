@@ -601,6 +601,25 @@ def test_data_this_module_does_not_compare_is_never_a_pass(pair, capsys, make, v
     assert code == 2 and "COULD NOT COMPARE" in out
 
 
+@pytest.mark.parametrize("value_a, value_b, found", [
+    (h5py.Empty("f8"), h5py.Empty("f8"), {}),
+    (h5py.Empty("f8"), h5py.Empty("i8"),
+     {"/empty": "the dataset's dtype differs", "/@empty": "the attribute's type differs"}),
+    (h5py.Empty("f8"), np.float64(0.0),
+     {"/empty": "the dataset's shape differs", "/@empty": "the attribute's shape differs"}),
+])
+def test_an_empty_value_is_compared_by_its_type(pair, value_a, value_b, found):
+    # A null dataspace (h5py.Empty) holds no value: equal when the types are.
+    a, b = pair
+    for folder, value in ((a, value_a), (b, value_b)):
+        with _edit(folder) as fh:
+            fh.create_dataset("empty", data=value)
+            fh.attrs.create("empty", value)
+    result = compare(a, b)
+    assert not result.errors, result.report()
+    assert {d.where: d.what for d in result.differences} == found
+
+
 def test_a_file_that_is_not_json_could_not_be_compared(pair):
     a, b = pair
     (b / "vol_consistency.json").write_text("{not json")

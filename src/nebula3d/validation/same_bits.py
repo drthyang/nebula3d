@@ -515,7 +515,11 @@ def _compare_attributes(name: str, path: str, oa: _Object, ob: _Object,
         where = f"{path}@{attr}"
         # The type as stored (a fixed-length string is not a variable-length one).
         ta, tb = oa.attrs.get_id(attr).dtype, ob.attrs.get_id(attr).dtype
-        va, vb = _as_array(oa.attrs[attr]), _as_array(ob.attrs[attr])
+        raw_a, raw_b = oa.attrs[attr], ob.attrs[attr]
+        if isinstance(raw_a, h5py.Empty) or isinstance(raw_b, h5py.Empty):
+            _compare_empty(name, where, "attribute", ta, tb, raw_a, raw_b, out)
+            continue
+        va, vb = _as_array(raw_a), _as_array(raw_b)
         if (ta != tb or va.dtype != vb.dtype
                 or h5py.check_string_dtype(ta) != h5py.check_string_dtype(tb)):
             out.differences.append(Difference(
@@ -534,6 +538,21 @@ def _compare_attributes(name: str, path: str, oa: _Object, ob: _Object,
             out.differences.append(Difference(
                 name, where, "the attribute's value differs", differing=n, total=int(va.size),
                 max_abs_diff=gap, detail=_value_detail(va, vb)))
+
+
+def _compare_empty(name: str, where: str, kind: str, ta: np.dtype, tb: np.dtype,
+                   a: object, b: object, out: Comparison) -> None:
+    """An attribute or dataset with a null dataspace (``h5py.Empty``) on one
+    side or both: it holds no value, so it is its type alone."""
+    empty_a, empty_b = isinstance(a, h5py.Empty), isinstance(b, h5py.Empty)
+    if empty_a != empty_b:
+        out.differences.append(Difference(
+            name, where, f"the {kind}'s shape differs",
+            detail=f"{'empty' if empty_a else 'a value'} against "
+                   f"{'empty' if empty_b else 'a value'}"))
+    elif ta != tb or h5py.check_string_dtype(ta) != h5py.check_string_dtype(tb):
+        out.differences.append(Difference(name, where, f"the {kind}'s type differs",
+                                          detail=f"{ta} against {tb}"))
 
 
 def _text(value: np.ndarray) -> str | None:
@@ -597,6 +616,8 @@ def _compare_dataset(name: str, path: str, da: h5py.Dataset, db: h5py.Dataset,
     if da.shape != db.shape:
         out.differences.append(Difference(name, path, "the dataset's shape differs",
                                           detail=f"{da.shape} against {db.shape}"))
+        return
+    if da.shape is None:  # a null dataspace on both sides: no value, the same type
         return
     differing, largest = 0, None
     for sel in _blocks(da):
