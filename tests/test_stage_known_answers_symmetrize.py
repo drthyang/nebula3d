@@ -32,12 +32,14 @@ from __future__ import annotations
 import functools
 import re
 from dataclasses import dataclass
+from unittest import mock
 
 import numpy as np
 import pytest
 
 from nebula3d import pipeline
 from nebula3d.core import HKLVolume
+from nebula3d.symmetry import symmetry_average
 from nebula3d.utils import ub_from_lattice
 
 #: The unit roundoff of float64: a correctly rounded operation is off by at
@@ -55,6 +57,7 @@ class Case:
     # bin sits at 0, as the operations need
     axes: tuple[tuple[int, int, float], ...]
     seed: int
+    order: int  # the class's order, from crystallography (not from the presets)
 
     def axis_values(self) -> tuple[np.ndarray, ...]:
         return tuple(np.arange(lo, hi + 1) * step for lo, hi, step in self.axes)
@@ -63,15 +66,20 @@ class Case:
 CASES = {
     "m-3m": Case("m-3m", "k,l,h; k,-h,l; -h,-k,-l", "k,-h,l; h,-k,-l; -h,-k,-l",
                  (4.0, 4.0, 4.0, 90.0, 90.0, 90.0),
-                 ((-20, 20, 0.1), (-20, 20, 0.1), (-20, 15, 0.1)), seed=11),
+                 ((-20, 20, 0.1), (-20, 20, 0.1), (-20, 15, 0.1)), seed=11, order=48),
     "6/mmm": Case("6/mmm", "h+k,-h,l; -k,-h,-l; -h,-k,-l", "h+k,-h,l; -h,-k,-l",
                   (3.5, 3.5, 5.0, 90.0, 90.0, 120.0),
-                  ((-16, 20, 0.125), (-20, 16, 0.125), (-10, 12, 0.25)), seed=12),
+                  ((-16, 20, 0.125), (-20, 16, 0.125), (-10, 12, 0.25)), seed=12, order=24),
     "2/m": Case("2/m (b unique)", "-h,k,-l; -h,-k,-l", "-h,-k,-l",
                 (4.0, 5.0, 6.0, 90.0, 100.0, 90.0),
-                ((-20, 22, 0.1), (-18, 20, 0.125), (-16, 14, 0.15)), seed=13),
+                ((-20, 22, 0.1), (-18, 20, 0.125), (-16, 14, 0.15)), seed=13, order=4),
 }
 PRECISIONS = {"float64": np.float64, "float32": np.float32}
+#: The stage averages a slab of H planes at a time (symmetry_average's slab_voxels,
+#: about a million voxels), and these grids fit in one.  "many-slabs" runs it with
+#: slabs of 3000 voxels (one to three H planes), so orbits cross slab boundaries as
+#: they do on a full-size volume.
+SLABS = {"one-slab": None, "many-slabs": 3000}
 
 
 # ---------------------------------------------------------------------------
@@ -261,12 +269,18 @@ def _raw(case: Case, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarr
     return data, measured, sigma
 
 
-def _run(vol: HKLVolume, laue: str) -> tuple[HKLVolume, list[tuple]]:
-    """``pipeline.symmetrize`` as ``run_pipeline`` calls it."""
+def _run(vol: HKLVolume, laue: str, slab_voxels: int | None = None,
+         ) -> tuple[HKLVolume, list[tuple]]:
+    """``pipeline.symmetrize`` as ``run_pipeline`` calls it (with *slab_voxels*,
+    its average goes slabs of that many voxels at a time)."""
     params = pipeline.SymmetryAverageParams(laue=laue)
     group = pipeline.symmetry_average_group(params)
     events: list[tuple] = []
-    out = pipeline.symmetrize(vol, params, progress=lambda *a: events.append(a), group=group)
+    average = (symmetry_average if slab_voxels is None
+               else functools.partial(symmetry_average, slab_voxels=slab_voxels))
+    with mock.patch.object(pipeline, "symmetry_average", average):
+        out = pipeline.symmetrize(vol, params, progress=lambda *a: events.append(a),
+                                  group=group)
     return out, events
 
 
@@ -288,19 +302,23 @@ def _volume_copy(vol: HKLVolume) -> HKLVolume:
 
 
 @functools.cache
-def _case_run(name: str, precision: str, estimated: bool = False) -> Run:
+def _case_run(name: str, precision: str, estimated: bool = False,
+              slabs: str = "one-slab") -> Run:
     case, dtype = CASES[name], PRECISIONS[precision]
     rows = _orbit_rows(name, case.generators)
     data, measured, sigma = _raw(case, rows)
     vol = _volume(case, dtype, data, measured, None if estimated else sigma)
     vol_in = _volume_copy(vol)
-    out, _events = _run(vol, case.laue)
+    if SLABS[slabs] is not None:
+        assert vol.data.size >= 10 * SLABS[slabs]  # many slabs indeed
+    out, _events = _run(vol, case.laue, SLABS[slabs])
     return Run(case=case, dtype=dtype, vol_in=vol_in, out=out, exp=_expected(vol_in, rows),
                order=len(_group(case.generators)), rows=rows)
 
 
 both = pytest.mark.parametrize("precision", list(PRECISIONS))
 each = pytest.mark.parametrize("name", list(CASES))
+slabbed = pytest.mark.parametrize("slabs", list(SLABS))
 
 
 # ---------------------------------------------------------------------------
@@ -311,14 +329,18 @@ def test_the_stage_averages_over_the_classes_group(name):
     case = CASES[name]
     group = pipeline.symmetry_average_group(pipeline.SymmetryAverageParams(laue=case.laue))
     ours = {tuple(m.ravel()) for m in _group(case.generators)}
+    # The generators here are the presets' text; the order is the class's own
+    # (48, 24, 4), so a preset that generated another class would show.
+    assert len(ours) == case.order
     assert {tuple(np.asarray(m).ravel()) for m in group.ops} == ours
     assert group.order == len(ours)
 
 
 @each
 @both
-def test_each_voxel_is_the_mean_of_the_measured_members_of_its_orbit(name, precision):
-    r = _case_run(name, precision)
+@slabbed
+def test_each_voxel_is_the_mean_of_the_measured_members_of_its_orbit(name, precision, slabs):
+    r = _case_run(name, precision, slabs=slabs)
     assert r.out.data.dtype == r.dtype
     assert r.exp.has.any() and (~r.exp.has).any()
     assert (r.exp.members >= 2).any()  # some orbits pool several measured voxels
@@ -330,8 +352,9 @@ def test_each_voxel_is_the_mean_of_the_measured_members_of_its_orbit(name, preci
 
 @each
 @both
-def test_an_orbit_with_no_measured_member_stays_unmeasured(name, precision):
-    r = _case_run(name, precision)
+@slabbed
+def test_an_orbit_with_no_measured_member_stays_unmeasured(name, precision, slabs):
+    r = _case_run(name, precision, slabs=slabs)
     never = ~r.exp.has
     assert never.sum() > 0
     assert not r.out.mask[never].any()
@@ -341,8 +364,9 @@ def test_an_orbit_with_no_measured_member_stays_unmeasured(name, precision):
 @each
 @both
 @pytest.mark.parametrize("estimated", [False, True], ids=["measured-sigma", "estimated-sigma"])
-def test_sigma_is_the_means_by_the_documented_rule(name, precision, estimated):
-    r = _case_run(name, precision, estimated)
+@slabbed
+def test_sigma_is_the_means_by_the_documented_rule(name, precision, estimated, slabs):
+    r = _case_run(name, precision, estimated, slabs)
     assert r.vol_in.sigma_estimated is estimated
     mean_tol = _mean_tol(r.exp, r.order, r.dtype)
     tol = _sigma_tol(r.exp, mean_tol, r.order, r.dtype, estimated)
@@ -351,12 +375,13 @@ def test_sigma_is_the_means_by_the_documented_rule(name, precision, estimated):
 
 
 @each
-def test_the_record_counts_what_was_averaged(name):
+@slabbed
+def test_the_record_counts_what_was_averaged(name, slabs):
     """The stage's record (what ``run_pipeline`` writes into its output):
     the voxels pooled, the voxels measured after, the orbits averaged, and
     R_int = Σ|I − ⟨I⟩| / Σ|I| over the measured members of the orbits measured
     at least twice."""
-    r = _case_run(name, "float64")
+    r = _case_run(name, "float64", slabs=slabs)
     rec = getattr(r.out, "_symmetry_average")
     before = int((r.vol_in.mask & np.isfinite(r.vol_in.data)).sum())
     after = int(r.exp.has.sum())
@@ -378,7 +403,8 @@ def test_the_record_counts_what_was_averaged(name):
 
 @each
 @both
-def test_a_symmetric_input_comes_back_unchanged(name, precision):
+@slabbed
+def test_a_symmetric_input_comes_back_unchanged(name, precision, slabs):
     """Each orbit's members equal (the reference's own average of a fully
     measured volume, the same float at every member) and whole orbits left
     unmeasured: the stage gives back the values, to the mean's tolerance, and
@@ -395,7 +421,7 @@ def test_a_symmetric_input_comes_back_unchanged(name, precision):
     flat = before.data.ravel()
     members = flat[np.where(rows >= 0, rows, 0)]
     assert ((members == flat[:, None]) | (rows < 0)).all()  # symmetric indeed
-    out, _ = _run(vol, case.laue)
+    out, _ = _run(vol, case.laue, SLABS[slabs])
     assert _worst(out.data, before.data, _mean_tol(exp, len(_group(case.generators)),
                                                    dtype)) <= 1.0
     np.testing.assert_array_equal(out.mask, before.mask)
