@@ -118,6 +118,52 @@ jobs:
         continue-on-error: true
         run: node --experimental-wasm-jspi run_pytest.mjs ../.. --skip-env-only -q -rfE --tb=short
 
+  # The same-bits gate (docs/development.md, "Same-bits gate"): the pipeline
+  # and the preflight records on the demo, written from the base and from the
+  # head in ONE environment (the same Python, numpy, scipy and h5py on both
+  # sides, PYTHONPATH on each side's src), and the two folders compared bit for
+  # bit. A pull request is held against its merge base, a push to main against
+  # its first parent. Both sides are run by the head's runner and compared by
+  # the head's same_bits (scripts/same_bits_gate.sh), so a base from before the
+  # gate runs too; a base that cannot run the head's runner fails the job with
+  # a message. A change that moves the numerics on purpose fails here: the
+  # difference is then explained in the pull request, the gate not loosened.
+  same-bits:
+    name: same bits (head against base, demo)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # The pull request's own head, not its merge with the base, with the
+      # history the merge base is found in.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install one environment for both sides
+        run: pip install -e ".[dev,web]"
+
+      - name: Find the base
+        id: base
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            base="$(git merge-base HEAD "origin/$BASE_REF")"
+          else
+            base="$(git rev-parse HEAD^1)"
+          fi
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+
+      - name: Run both sides and compare
+        run: PY=python bash scripts/same_bits_gate.sh "${{ steps.base.outputs.sha }}"
+
   frontend:
     runs-on: ubuntu-latest
     defaults:
