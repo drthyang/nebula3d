@@ -189,6 +189,13 @@ def test_the_tuning_runs_lists_are_the_tables(tmp_path):
     assert tuning.TRIAL_PIPELINE_STAGES == stages.TRIAL_STAGES
     assert list(tuning.ARTIFACT_STAGE.items()) == [
         (f.field, s.tune) for s in STAGE_TABLE if s.tune for f in s.files]
+    # A trial is named after a tuning stage, and only after one.
+    for stage in STAGES:
+        if stage in stages.TUNE_STAGES:
+            assert tuning.parse_trial(f"{stage}-12") == (stage, 12)
+        else:
+            with pytest.raises(ValueError):
+                tuning.parse_trial(f"{stage}-1")
     paths = pipeline_paths(tmp_path / "raw" / "s.nxs", proc_dir=tmp_path)
     for p in _settings_grid():
         for stage in tuning.TUNE_STAGES:
