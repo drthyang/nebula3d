@@ -125,15 +125,16 @@ def _reports(remover: BraggRemover, vol: HKLVolume) -> dict[str, Any]:
     }
 
 
-def _heads(events: list[tuple[Any, ...]]) -> list[str]:
-    """The punch's log lines by their first words."""
+def _heads(events: list[tuple[Any, ...]]) -> list[tuple[str, int]]:
+    """The punch's log lines by their first words, each with the number of
+    the sequence's steps that had ended when it was written."""
     heads = ("Bragg punch", "integer nodes", "search floors", "own-width punch",
              "punch shared", "UB check", "UB turned", "rotation-aware round 1", "tail sweep",
              "detected")
     out = []
-    for ev in events:
+    for *ev, ended in events:
         found = [h for h in heads if str(ev[3]).startswith(h)]
-        out.append(found[0] if found else str(ev[3]))
+        out.append((found[0] if found else str(ev[3]), ended))
     return out
 
 
@@ -143,7 +144,7 @@ def test_both_entry_points_run_the_five_steps_in_order_and_find_the_same(name, s
     vol, p, gs = case.vol, case.params, case.symmetry
     events: list[tuple[Any, ...]] = []
     facts: dict[str, Any] = {} if gs is None else {"symmetry": gs}
-    out = punch_bragg(vol, p, progress=lambda *a: events.append(a), **facts)
+    out = punch_bragg(vol, p, progress=lambda *a: events.append((*a, len(steps))), **facts)
     console = list(steps)
     steps.clear()
     remover = bragg_remover(p)
@@ -180,15 +181,20 @@ def test_both_entry_points_run_the_five_steps_in_order_and_find_the_same(name, s
     else:
         assert round2 is None
 
-    # What each case finds, and the log in the steps' order.
+    # What each case finds, and the log in the steps' order, each line
+    # written as the step it tells of ends: the detection's before any punch,
+    # round 1's (the sharing, the turn) before the sweep, the sweep's after it.
     assert reports["node"]["examined"] == 728 and reports["node"]["left_to_search"] is True
     assert {"diffuse_scatter", "min_intensity", "min_prominence"} <= set(reports["search"])
+    round1 = len(console) - 1
     shared = ["punch shared", "UB check"] if gs is not None else ["UB turned"]
     aware = ["rotation-aware round 1"] if p.rotation_aware else []
-    assert _heads(events) == ["Bragg punch", "integer nodes", "search floors", "own-width punch",
-                              *shared, *aware,
-                              *(["tail sweep"] if json.loads(reports["sweep"])["ran"] else []),
-                              "detected"]
+    swept = ["tail sweep"] if json.loads(reports["sweep"])["ran"] else []
+    assert _heads(events) == [
+        ("Bragg punch", 0),
+        *[(h, 1) for h in ("integer nodes", "search floors", "own-width punch")],
+        *[(h, round1) for h in (*shared, *aware)],
+        *[(h, len(console)) for h in (*swept, "detected")]]
     if gs is not None:
         assert turn.status == "symmetrised" and not turn.fitted
         assert json.loads(reports["sweep"])["ran"] is False

@@ -64,14 +64,14 @@ from nebula3d.analysis import (
     compute_delta_pdf,
     invert_delta_pdf,
 )
-from nebula3d.analysis.bragg import _WIDTH_REFERENCE_MIN
+from nebula3d.analysis.bragg import _WIDTH_REFERENCE_MIN, Detection, ProfileInputs, PunchLog
 from nebula3d.analysis.delta_pdf import (
     Window,
     WindowShape,
     _q_max_from_axes,
     real_space_radius,
 )
-from nebula3d.analysis.misorientation import Misorientation
+from nebula3d.analysis.tail_sweep import TailSweep
 from nebula3d.core import HKLVolume, sigma_note
 from nebula3d.core import low_memory as _low_memory
 from nebula3d.io.delta_pdf_file import load_delta_pdf, save_delta_pdf
@@ -284,15 +284,21 @@ def bragg_profile_from_records(
     remover: BraggRemover,
     peaks: Sequence,
     footprint: _BraggProfile | None = None,
+    *,
+    inputs: ProfileInputs | None = None,
 ) -> dict:
     """Summarise detected Bragg peak ellipsoid widths for review charts.
 
     *footprint* is the learned Bragg profile of the profile-matched punch
-    (``BraggRemover._detect``); it is recorded as ``footprint_profile``.
+    (``Detection.footprint``); it is recorded as ``footprint_profile``.
+    *inputs* is what the record takes from *remover* on *vol*
+    (``PunchResult.profile_inputs``; made here when not given).
     """
-    base = remover._fit_base_radii(vol)  # noqa: SLF001 - profile mirrors punch internals
+    if inputs is None:
+        inputs = ProfileInputs.of(remover, vol)
+    base = inputs.base_radii
     n_sigma = max(float(remover.integer_fit_radius_n_sigma), 0.0)
-    steps = tuple(abs(s) for s in remover._steps(vol))  # noqa: SLF001
+    steps = tuple(abs(s) for s in inputs.steps)
     pad_hkl = tuple(0.5 * s for s in steps)  # half-voxel: the punch-width pad floor
     is_spherical = str(remover.punch_frame).lower() == "spherical"
     ub = vol.ub_matrix
@@ -307,7 +313,7 @@ def bragg_profile_from_records(
         elif is_spherical:
             # Fixed spherical punch: report the *real* per-peak ellipsoid so the
             # principal widths/directions follow Q̂ (ρ) and the two transverse axes.
-            sm = remover._spherical_shape_matrix(vol, tuple(peak.center_hkl))  # noqa: SLF001
+            sm = inputs.spherical_shape_matrix(tuple(peak.center_hkl))
             if sm is not None:
                 shape = sm
                 fit_kind = "spherical"
@@ -352,12 +358,12 @@ def bragg_profile_from_records(
         # azimuth).  width_hkl / principal_* stay as-is (the slice ellipses are on
         # hkl planes); only the per-axis Q-widths are reframed.
         if is_spherical:
-            frame = remover._spherical_frame(vol, tuple(peak.center_hkl))  # noqa: SLF001
+            frame = inputs.spherical_frame(tuple(peak.center_hkl))
             if frame is not None:
                 dirs = list(frame)  # ρ̂, θ̂, φ̂
                 cov_q_fit = ub @ np.linalg.pinv(shape) @ ub.T
                 widths_q = _widths_along_dirs(cov_q_fit, dirs)
-                cov_hkl_meas = remover.measure_peak_covariance(  # noqa: SLF001
+                cov_hkl_meas = remover.measure_peak_covariance(
                     vol, tuple(peak.center_hkl))
                 if cov_hkl_meas is not None:
                     cov_q_meas = ub @ cov_hkl_meas @ ub.T
@@ -2167,7 +2173,7 @@ def _sharp_off_lattice(rows: Sequence[Mapping[str, Any]]) -> list[tuple[float, f
     return out
 
 
-def _off_lattice_bunching(vol: HKLVolume, remover: BraggRemover,
+def _off_lattice_bunching(vol: HKLVolume, remover: BraggRemover, inputs: ProfileInputs,
                           rows: Sequence[Mapping[str, Any]], symmetry: GridSymmetry | None,
                           modulation: Modulation | None) -> Bunching | None:
     """Whether the search's sharp peaks off the lattice bunch at one
@@ -2177,8 +2183,7 @@ def _off_lattice_bunching(vol: HKLVolume, remover: BraggRemover,
     peaks = _sharp_off_lattice(rows)
     if len(peaks) < MIN_HITS:
         return None
-    eligible = (vol.mask & np.isfinite(vol.data)
-                & ~remover._search_excluded_h_mask(vol))  # noqa: SLF001
+    eligible = vol.mask & np.isfinite(vol.data) & ~inputs.search_excluded_h()
     return detect_commensurate(peaks, (vol.h_axis, vol.k_axis, vol.l_axis), symmetry,
                                modulation, cell=remover.supercell, eligible=eligible)
 
@@ -2208,6 +2213,96 @@ def _modulation_record(p: PunchParams, modulation: Modulation | None,
     }
 
 
+class _PunchLog(PunchLog):
+    """The punch stage's run log: the lines it writes as each of the punch's
+    steps ends (:class:`~nebula3d.analysis.bragg.PunchLog`)."""
+
+    def __init__(self, progress: ProgressFn | None, p: PunchParams,
+                 symmetry: GridSymmetry | None) -> None:
+        self.progress, self.p, self.symmetry = progress, p, symmetry
+
+    def _say(self, message: str) -> None:
+        _emit(self.progress, "punch", "progress", None, message)
+
+    def detected(self, found: Detection) -> None:
+        p, peak_records, footprint = self.p, found.peaks, found.footprint
+        n_integer = sum(r.found_by == "integer" for r in peak_records)
+        # The search's Bragg peaks at the nodes the node test left to it (G2).
+        n_claimed = sum(r.found_by == "search" and r.source_node_hkl is not None
+                        for r in peak_records)
+        from_search = 0 if footprint is None else int(footprint.from_search)
+        learned = (f", {from_search} of them the search's at nodes the node test left to it"
+                   if from_search else "")
+        # The nodes whose background shell the grid (or the mask) left under the
+        # node test's floor: not judged, or judged provisionally (G2).
+        node_test = _node_test_record(found.node_report)
+        if p.mode in {"integer", "both"}:
+            width = ("" if p.integer_max_shell_fraction is None else
+                     f", no broader than a Bragg peak (shell fraction "
+                     f"≤ {p.integer_max_shell_fraction:g})")
+            test = (f"excess over its shell ≥ {p.min_significance:g}σ after the "
+                    f"window search{width}, no intensity floor"
+                    if p.integer_detect == "significance" else "intensity floors")
+            tally = ""
+            if node_test is not None:
+                shell = (f"fewer than {node_test['min_voxels']} measured voxels in the "
+                         f"background shell")
+                tally = (f"; {node_test['under_floor']} of {node_test['examined']} nodes "
+                         + (f"not judged ({shell}), left to the search pass"
+                            if node_test["left_to_search"] else
+                            f"judged provisionally, against the window's median ({shell})"))
+            self._say(f"integer nodes ({test}): {n_integer} peaks{tally}")
+        floors_used = found.search_report  # what the search pass used
+        if "min_intensity" in floors_used:
+            floors = (f"{floors_used['min_intensity']:.4g} intensity, "
+                      f"{floors_used['min_prominence']:.4g} prominence")
+            if "diffuse_scatter" in floors_used:
+                floors = (f"{p.search_min_intensity:g} / {p.search_min_prominence:g} × "
+                          f"diffuse scatter {floors_used['diffuse_scatter']:.4g} = {floors}")
+            broad = floors_used.get("broad_kept")
+            self._say(f"search floors {floors}: {len(peak_records) - n_integer} peaks"
+                      + (f", {n_claimed} of them the Bragg peaks of nodes the node test "
+                         "left to it" if n_claimed else "")
+                      + (f" ({broad} broader than {p.search_max_width_ratio:g} × the Bragg "
+                         "width left as diffuse)" if broad else ""))
+        if p.punch_footprint == "profile":
+            self._say(
+                f"profile-matched punch: Bragg profile learned from "
+                f"{sum(footprint.n_peaks)} peaks in {len(footprint.n_peaks)} |Q| range(s)"
+                f"{learned}"
+                if footprint is not None else
+                "profile-matched punch: too few bright peaks to learn the Bragg "
+                "profile; every peak gets the ellipsoid punch")
+        elif p.punch_footprint == "own":
+            own = sum(1 for r in peak_records if getattr(r, "footprint_kind", None) == "own")
+            self._say(
+                f"own-width punch: {own:,} of {len(peak_records):,} peaks punched to their "
+                f"own measured width, the rest to the "
+                + (f"shared Bragg profile (learned from {sum(footprint.n_peaks)} peaks"
+                   f"{learned})" if footprint is not None and from_search else
+                   "shared Bragg profile" if footprint is not None else "ellipsoid"))
+
+    def round1(self, found: Detection, shared: int | None) -> None:
+        if self.symmetry is not None and shared is not None:
+            self._say(f"punch shared across {self.symmetry.order} symmetry operations: "
+                      f"{shared:,} more voxels punched "
+                      f"at positions equivalent to punched ones")
+        # A UB turned in the reduction (THY-60): the diagnosis, and round 1's
+        # rotation-aware punches; round 2, the tail sweep, comes next.
+        turn = found.turn
+        if turn is not None and turn.status != "no_peaks":
+            self._say(turn.describe())
+        if found.stretched:
+            centred = found.centred
+            self._say(f"rotation-aware round 1: {found.stretched:,} node punches swept along "
+                      f"±ω × q" + (f", {centred:,} of them centred where the rotation puts "
+                                   "the node (centre not fitted)" if centred else ""))
+
+    def swept(self, sweep: TailSweep) -> None:
+        if sweep.ran or self.p.tail_sweep == "on":
+            self._say(sweep.describe())
+
+
 def punch_bragg(vol: HKLVolume, params: PunchParams | None = None, *,
                 progress: ProgressFn | None = None,
                 symmetry: GridSymmetry | None = None,
@@ -2223,6 +2318,8 @@ def punch_bragg(vol: HKLVolume, params: PunchParams | None = None, *,
     whether its sharp peaks off the lattice bunch at one commensurate
     fraction, as a modulation it was not told of would make them
     (``_bragg_profile["modulation"]``); a line in its log says so when they do.
+    The punch itself is :meth:`BraggRemover.punch`; its log lines are written
+    as its steps end (:class:`_PunchLog`).
     """
     p = params or PunchParams()
     constraints = ", fit constraints dropped" if p.integer_fit_unconstrained else ""
@@ -2237,104 +2334,25 @@ def punch_bragg(vol: HKLVolume, params: PunchParams | None = None, *,
         remover = dataclasses.replace(remover, symmetry_ops=symmetry.ops)
     if modulation is not None:
         remover = dataclasses.replace(remover, search_protect=modulation)
-    peak_records, reference, footprint = remover._detect(vol)  # noqa: SLF001 - avoid refitting
-    n_integer = sum(r.found_by == "integer" for r in peak_records)
-    # The search's Bragg peaks at the nodes the node test left to it (G2).
-    n_claimed = sum(r.found_by == "search" and r.source_node_hkl is not None
-                    for r in peak_records)
-    from_search = 0 if footprint is None else int(footprint.from_search)
-    learned = (f", {from_search} of them the search's at nodes the node test left to it"
-               if from_search else "")
-    # The nodes whose background shell the grid (or the mask) left under the
-    # node test's floor: not judged, or judged provisionally (G2).
-    node_test = _node_test_record(remover._node_report)  # noqa: SLF001
-    if p.mode in {"integer", "both"}:
-        width = ("" if p.integer_max_shell_fraction is None else
-                 f", no broader than a Bragg peak (shell fraction "
-                 f"≤ {p.integer_max_shell_fraction:g})")
-        test = (f"excess over its shell ≥ {p.min_significance:g}σ after the "
-                f"window search{width}, no intensity floor"
-                if p.integer_detect == "significance" else "intensity floors")
-        tally = ""
-        if node_test is not None:
-            shell = (f"fewer than {node_test['min_voxels']} measured voxels in the "
-                     f"background shell")
-            tally = (f"; {node_test['under_floor']} of {node_test['examined']} nodes "
-                     + (f"not judged ({shell}), left to the search pass"
-                        if node_test["left_to_search"] else
-                        f"judged provisionally, against the window's median ({shell})"))
-        _emit(progress, "punch", "progress", None,
-              f"integer nodes ({test}): {n_integer} peaks{tally}")
-    found = remover._search_report  # noqa: SLF001 - what the search pass used
-    if "min_intensity" in found:
-        floors = (f"{found['min_intensity']:.4g} intensity, "
-                  f"{found['min_prominence']:.4g} prominence")
-        if "diffuse_scatter" in found:
-            floors = (f"{p.search_min_intensity:g} / {p.search_min_prominence:g} × "
-                      f"diffuse scatter {found['diffuse_scatter']:.4g} = {floors}")
-        broad = found.get("broad_kept")
-        _emit(progress, "punch", "progress", None,
-              f"search floors {floors}: {len(peak_records) - n_integer} peaks"
-              + (f", {n_claimed} of them the Bragg peaks of nodes the node test left to it"
-                 if n_claimed else "")
-              + (f" ({broad} broader than {p.search_max_width_ratio:g} × the Bragg "
-                 "width left as diffuse)" if broad else ""))
-    if p.punch_footprint == "profile":
-        _emit(progress, "punch", "progress", None, (
-            f"profile-matched punch: Bragg profile learned from "
-            f"{sum(footprint.n_peaks)} peaks in {len(footprint.n_peaks)} |Q| range(s)"
-            f"{learned}"
-            if footprint is not None else
-            "profile-matched punch: too few bright peaks to learn the Bragg "
-            "profile; every peak gets the ellipsoid punch"))
-    elif p.punch_footprint == "own":
-        own = sum(1 for r in peak_records if getattr(r, "footprint_kind", None) == "own")
-        _emit(progress, "punch", "progress", None,
-              f"own-width punch: {own:,} of {len(peak_records):,} peaks punched to their "
-              f"own measured width, the rest to the "
-              + (f"shared Bragg profile (learned from {sum(footprint.n_peaks)} peaks"
-                 f"{learned})" if footprint is not None and from_search else
-                 "shared Bragg profile" if footprint is not None else "ellipsoid"))
-    # No search peak's footprint takes a voxel its search left alone.
-    keep = remover._punch_centers(  # noqa: SLF001
-        vol, np.ones(vol.shape, dtype=bool), peak_records, reference=reference,
-        protect=remover._search_protected(vol))  # noqa: SLF001
-    keep = remover._punch_incident_beam(vol, keep)  # noqa: SLF001
-    if symmetry is not None:
-        before = int((vol.mask & ~keep).sum())
-        keep = remover._symmetric_keep(vol, keep)  # noqa: SLF001
-        _emit(progress, "punch", "progress", None,
-              f"punch shared across {symmetry.order} symmetry operations: "
-              f"{int((vol.mask & ~keep).sum()) - before:,} more voxels punched "
-              f"at positions equivalent to punched ones")
-    # A UB turned in the reduction (THY-60): the diagnosis, round 1's
-    # rotation-aware punches, and round 2, the tail sweep, before any backfill.
-    rotation = remover._rotation_report  # noqa: SLF001
-    turn: Misorientation | None = rotation.get("misorientation")
-    if turn is not None and turn.status != "no_peaks":
-        _emit(progress, "punch", "progress", None, turn.describe())
-    if rotation.get("stretched"):
-        centred = int(rotation.get("centred", 0))
-        _emit(progress, "punch", "progress", None,
-              f"rotation-aware round 1: {rotation['stretched']:,} node punches swept along "
-              f"±ω × q" + (f", {centred:,} of them centred where the rotation puts the "
-                           "node (centre not fitted)" if centred else ""))
-    round1 = keep
-    keep, sweep = remover._sweep_tails(vol, keep, peak_records, reference, turn)  # noqa: SLF001
-    if sweep.ran or p.tail_sweep == "on":
-        _emit(progress, "punch", "progress", None, sweep.describe())
-    profile = bragg_profile_from_records(vol, remover, peak_records, footprint)
+    result = remover.punch(vol, _PunchLog(progress, p, symmetry))
+    found, sweep = result.found, result.sweep
+    peak_records = found.peaks
+    node_test = _node_test_record(found.node_report)
+    turn = found.turn
+    profile = bragg_profile_from_records(vol, remover, peak_records, found.footprint,
+                                         inputs=result.profile_inputs)
     profile["misorientation"] = None if turn is None else turn.to_json()
     if turn is not None:
         profile["misorientation"]["round1"] = {
             "rotation_aware": bool(p.rotation_aware),
-            "stretched": int(rotation.get("stretched", 0)),
-            "centred": int(rotation.get("centred", 0))}
+            "stretched": found.stretched,
+            "centred": found.centred}
     profile["tail_sweep"] = sweep.to_json(vol)
     # Sharp peaks off the lattice bunched at one commensurate fraction: what a
     # modulation the sample did not declare would leave. Measured and
     # recorded; whether the sample has one is the user's to say.
-    bunching = _off_lattice_bunching(vol, remover, profile["peaks"], symmetry, modulation)
+    bunching = _off_lattice_bunching(vol, remover, result.profile_inputs, profile["peaks"],
+                                     symmetry, modulation)
     profile["modulation"] = _modulation_record(p, modulation, symmetry, bunching)
     if bunching is not None:
         _emit(progress, "punch", "progress", None, bunching.describe())
@@ -2343,6 +2361,7 @@ def punch_bragg(vol: HKLVolume, params: PunchParams | None = None, *,
         # The punch's record of it, for as long as the output it describes.
         profile["node_test"] = node_test
         notice = node_test["notice"]
+    keep = result.keep
     punched = vol.mask & np.isfinite(vol.data) & ~keep
     out_vol = dataclasses.replace(vol, mask=vol.mask & keep)
     _emit(progress, "punch", "done", 1.0,
@@ -2356,7 +2375,7 @@ def punch_bragg(vol: HKLVolume, params: PunchParams | None = None, *,
     setattr(out_vol, "_punched", punched)
     # Round 2's voxels, recorded apart (code 2 in the punch record).
     setattr(out_vol, "_punched_round2",
-            None if not sweep.added.size else punched & round1)
+            None if not sweep.added.size else punched & result.round1)
     return out_vol
 
 
