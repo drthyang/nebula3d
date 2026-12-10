@@ -12,7 +12,7 @@ from __future__ import annotations
 import dataclasses
 import importlib.util
 import itertools
-import re
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -322,14 +322,12 @@ def test_the_same_bits_runner_states_the_tables_files():
 # ---------------------------------------------------------------- the console
 
 
-def _ts_list(path: str, name: str) -> list[str]:
-    source = (ROOT / path).read_text()
-    m = re.search(rf"export const {name} = \[([^\]]*)\]", source)
-    assert m is not None, f"{path} no longer holds {name} as a list"
-    return re.findall(r'"([a-z_]+)"', m.group(1))
+FIXTURE = ROOT / "web" / "src" / "api" / "__tests__" / "stageTable.json"
 
 
-def test_the_consoles_lists_are_the_tables():
-    assert _ts_list("web/src/state/pipelineStore.ts", "STAGES") == list(STAGES)
-    assert _ts_list("web/src/api/stale.ts", "OUTPUT_ORDER") == [
-        s.output.field for s in STAGE_TABLE if s.listing is not None]
+def test_the_consoles_fixture_is_the_tables():
+    """The fixture the console's lists are held to (stageTable.test.ts, the
+    other half of this pin) is the table's."""
+    assert json.loads(FIXTURE.read_text()) == stages.console_lists(), (
+        "write it again: PYTHONPATH=src python -m nebula3d.stages "
+        "> web/src/api/__tests__/stageTable.json")

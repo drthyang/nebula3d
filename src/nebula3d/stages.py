@@ -21,7 +21,8 @@ the ΔPDF and the volume it was made from.
 
 The standard library only, and no other module of the package: the same-bits
 runner loads this file from its own checkout, whatever package is on
-``PYTHONPATH`` (``scripts/same_bits_run.py``).
+``PYTHONPATH`` (``scripts/same_bits_run.py``).  The console's TypeScript
+copies of the order are held to it through a fixture (:func:`console_lists`).
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ __all__ = [
     "TRIAL_STAGES",
     "Stage",
     "StageFile",
+    "console_lists",
     "file_names",
     "stage_files",
     "stages_from",
@@ -231,3 +233,24 @@ def written(params: object, stages: Iterable[str] = STAGES) -> list[str]:
     wanted = set(stages)
     return [f for s in STAGES if s in wanted and switched_on(s, params)
             for f in stage_files(s, params)]
+
+
+def console_lists() -> dict[str, list[str]]:
+    """What the console's TypeScript holds of the table, in its order: the
+    stages (``STAGES``, web/src/state/pipelineStore.ts), the outputs the
+    dataset listing shows (``OUTPUT_ORDER``, web/src/api/stale.ts) and the
+    tuning stages (``TUNE_STAGES``, web/src/llm/tune/catalog.ts).  A test on
+    each side holds them to ``web/src/api/__tests__/stageTable.json``, which
+    ``python -m nebula3d.stages`` writes."""
+    return {
+        "stages": list(STAGES),
+        "outputs": [s.output.field for s in STAGE_TABLE
+                    if s.output is not None and s.listing is not None],
+        "tune_stages": list(TUNE_STAGES),
+    }
+
+
+if __name__ == "__main__":  # the console's fixture (console_lists)
+    import json
+
+    print(json.dumps(console_lists(), indent=2))
