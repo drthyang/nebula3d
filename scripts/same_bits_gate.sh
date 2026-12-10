@@ -26,7 +26,10 @@
 # NEBULA3D_SAME_BITS_KEEP=1 (keep the outputs; they are kept anyway when the
 # two sides differ, and their folder is printed).
 #
-# Exit code: 0 identical, 1 different, 2 the gate could not run.
+# Exit code: 0 identical, 1 different, 2 otherwise: the gate could not run,
+# the comparison could not compare something or compared nothing, or the
+# runs did not write the files the runner states (the comparison's report is
+# printed all the same, so everything that changed is shown).
 set -uo pipefail
 
 BASE="${1:-${BASE:-}}"
@@ -108,12 +111,13 @@ side() {  # side <name> <src>: this checkout's runner on the package in <src>
     # --own-demo: each side also builds the demo with its own package (into
     # its demo folder, compared); the runs read the one shared build.
     local demo=(--out "$WORK/$name/demo" --demo-root "$WORK/input" --own-demo
-                --n "${NEBULA3D_SAME_BITS_N:-161}")
+                --n "${NEBULA3D_SAME_BITS_N:-161}") as_stated=1
     PYTHONPATH="$src" "$PY" "$REPO/scripts/same_bits_run.py" "${demo[@]}" || return 1
     # Each run's folder holds the files the runner states for it, no others:
-    # a run that wrote nothing, or less, is not compared as if it had.
+    # a run that wrote nothing, or less, does not pass. The comparison runs
+    # all the same, so that everything that changed is shown.
     PYTHONPATH="$REPO/src" "$PY" "$REPO/scripts/same_bits_run.py" "${demo[@]}" --check-outputs \
-        || return 3
+        || as_stated=0
     if [ -n "${NEBULA3D_SAME_BITS_INPUT:-}" ]; then
         local volume=(--out "$WORK/$name/volume" --input "$NEBULA3D_SAME_BITS_INPUT")
         if [ -n "${NEBULA3D_SAME_BITS_SETTINGS:-}" ]; then
@@ -121,22 +125,24 @@ side() {  # side <name> <src>: this checkout's runner on the package in <src>
         fi
         PYTHONPATH="$src" "$PY" "$REPO/scripts/same_bits_run.py" "${volume[@]}" || return 1
         PYTHONPATH="$REPO/src" "$PY" "$REPO/scripts/same_bits_run.py" "${volume[@]}" \
-            --check-outputs || return 3
+            --check-outputs || as_stated=0
     fi
     echo "[same-bits] $name side: $((SECONDS - t0)) s"
+    [ "$as_stated" -eq 1 ] || return 3
 }
 
 # The head first: it builds the demo's raw volume, which both sides read.
+not_stated=""
 side head "$REPO/src"
 case $? in
     0) ;;
-    3) echo "[same-bits] the head's runs did not write the files they state (above)" >&2; exit 2 ;;
+    3) not_stated="the head's" ;;
     *) echo "[same-bits] the head's runs failed" >&2; exit 2 ;;
 esac
 side base "$BASE_SRC/src"
 case $? in
     0) ;;
-    3) echo "[same-bits] the base's runs did not write the files they state (above)" >&2; exit 2 ;;
+    3) not_stated="${not_stated:+$not_stated and }the base's" ;;
     *)
         echo "[same-bits] the base ($(git rev-parse --short "$BASE_SHA")) could not run this checkout's runner" >&2
         echo "            (scripts/same_bits_run.py). If the runner or its settings changed here, that" >&2
@@ -147,10 +153,20 @@ esac
 
 PYTHONPATH="$REPO/src" "$PY" -m nebula3d.validation same-bits "$WORK/base" "$WORK/head"
 status=$?
-if [ "$status" -ne 0 ]; then
+if [ "$status" -ne 0 ] || [ -n "$not_stated" ]; then
     keep=1
-    echo "[same-bits] FAILED: the base (A) and the head (B) differ" >&2
-    exit 1
 fi
-echo "[same-bits] passed: the head's outputs are the base's, bit for bit"
-exit 0
+case "$status" in
+    0) ;;
+    1) echo "[same-bits] FAILED: the base (A) and the head (B) differ" >&2 ;;
+    *) echo "[same-bits] FAILED: the comparison could not be completed (could not compare, or nothing compared: above)" >&2 ;;
+esac
+if [ -n "$not_stated" ]; then
+    echo "[same-bits] FAILED: $not_stated runs did not write the files the runner states (above)" >&2
+    exit 2
+fi
+case "$status" in
+    0) echo "[same-bits] passed: the head's outputs are the base's, bit for bit"; exit 0 ;;
+    1) exit 1 ;;
+    *) exit 2 ;;
+esac

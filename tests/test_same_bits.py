@@ -628,9 +628,12 @@ def test_a_file_that_is_not_json_could_not_be_compared(pair):
     assert found.errors[0].file == "vol_consistency.json"
 
 
-def test_a_folder_that_is_not_there_is_an_error(tmp_path):
+def test_a_folder_that_is_not_there_is_an_error(tmp_path, capsys):
     with pytest.raises(NotADirectoryError):
         same_bits(_write(tmp_path / "a"), tmp_path / "missing")
+    # On the command line: "could not compare" (2), never "different" (1).
+    code, _ = _cli(tmp_path / "a", tmp_path / "missing", capsys)
+    assert code == 2
 
 
 @pytest.fixture

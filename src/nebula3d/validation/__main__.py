@@ -265,7 +265,11 @@ def cmd_same_bits(args: argparse.Namespace) -> None:
     compared or nothing was (no file, or no HDF5 dataset)."""
     from .same_bits import compare
 
-    found = compare(args.a, args.b)
+    try:
+        found = compare(args.a, args.b)
+    except Exception as err:  # never "different" (1): the comparison did not happen
+        print(f"same-bits: could not compare: {type(err).__name__}: {err}", file=sys.stderr)
+        sys.exit(2)
     print(found.report(limit=args.limit))
     if found.exit_code:
         sys.exit(found.exit_code)
