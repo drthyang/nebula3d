@@ -53,46 +53,27 @@ from nebula3d.pipeline import (
     resume_plan,
 )
 from nebula3d.server.config import ServerConfig
+from nebula3d.stages import STAGE_TABLE, TRIAL_STAGES, written
+from nebula3d.stages import TUNE_STAGES as _TABLE_TUNE_STAGES
 
 TUNING_DIR = "tuning"
 VIEW_SEP = "~tune~"
 
-#: The stages a tuning run steps through, in order (``pdf`` includes its check).
-TUNE_STAGES: tuple[str, ...] = ("rings", "punch", "backfill", "flatten", "pdf")
+#: The stages a tuning run steps through, in order (``pdf`` includes its check):
+#: the stage table's (:data:`nebula3d.stages.STAGE_TABLE`).
+TUNE_STAGES: tuple[str, ...] = _TABLE_TUNE_STAGES
 
 #: The pipeline stages one trial of each tuning stage runs.
-TRIAL_PIPELINE_STAGES: dict[str, tuple[str, ...]] = {
-    "rings": ("rings",),
-    "punch": ("punch",),
-    "backfill": ("backfill",),
-    "flatten": ("flatten",),
-    "pdf": ("pdf", "pdf_check"),
-}
+TRIAL_PIPELINE_STAGES: dict[str, tuple[str, ...]] = TRIAL_STAGES
 
 #: The tuning stage that writes each :class:`~nebula3d.pipeline.PipelinePaths`
 #: artifact.
-ARTIFACT_STAGE: dict[str, str] = {
-    "ringremoved": "rings",
-    "ring_diagnostics_json": "rings",
-    "braggpunched": "punch",
-    "bragg_profile_json": "punch",
-    "backfilled": "backfill",
-    "flattened": "flatten",
-    "delta_pdf": "pdf",
-    "pdf_check_json": "pdf",
-    "pdf_check_png": "pdf",
-}
-
-#: Each cleanup stage's output volume (the ``inputs`` keys of run_pipeline).
-_STAGE_OUTPUT: dict[str, str] = {
-    "rings": "ringremoved",
-    "punch": "braggpunched",
-    "backfill": "backfilled",
-    "flatten": "flattened",
-}
+ARTIFACT_STAGE: dict[str, str] = {f.field: s.tune for s in STAGE_TABLE
+                                  if s.tune is not None for f in s.files}
 
 _RUN_RE = re.compile(r"^[0-9]{8}T[0-9]{6}-[0-9a-f]{4}$")
-_TRIAL_RE = re.compile(r"^(rings|punch|backfill|flatten|pdf)-([1-9][0-9]{0,2})$")
+_TRIAL_RE = re.compile(
+    rf"^({'|'.join(map(re.escape, TUNE_STAGES))})-([1-9][0-9]{{0,2}})$")
 
 
 @dataclass(frozen=True)
@@ -231,40 +212,21 @@ def trial_target(cfg: ServerConfig, run_id: str, trial: str) -> tuple[Run, Path,
     folder.mkdir(parents=True)
     paths = artifact_paths(cfg, run, trial)
     inputs = {
-        s: paths[_STAGE_OUTPUT[s]]
-        for s in _STAGE_OUTPUT
-        if _stage_index(s) < _stage_index(stage)
+        s.name: paths[s.output.field]
+        for s in STAGE_TABLE
+        if s.cleanup and s.tune is not None and s.output is not None
+        and _stage_index(s.tune) < _stage_index(stage)
     }
     # The symmetry average (never tuned) is upstream of every trial.
     inputs["symmetry_average"] = paths["symmetrized"]
     return run, folder, inputs
 
 
-#: The ring models that write the ring diagnostics beside their output
-#: (:func:`nebula3d.pipeline.remove_rings`); the per-plane models write none.
-_RING_MODELS_WITH_DIAGNOSTICS = frozenset({"pooled", "global", "global_v2", "sample_only"})
-
-
 def _trial_files(stage: str, p: PipelineParams, paths: PipelinePaths) -> list[Path]:
     """The files a computed trial of *stage* leaves with the settings *p*:
-    the stage's output and the side files written with it."""
-    if stage == "rings":
-        files = [paths.ringremoved]
-        if p.rings.ring_model.strip().lower() in _RING_MODELS_WITH_DIAGNOSTICS:
-            files.append(paths.ring_diagnostics_json)
-        return files
-    if stage == "punch":  # the punch record is a dataset of the output itself
-        return [paths.braggpunched, paths.bragg_profile_json]
-    if stage == "backfill":
-        return [paths.backfilled]
-    if stage == "flatten":
-        return [paths.flattened]
-    files = [paths.delta_pdf]
-    if p.pdf_check_enabled:
-        files.append(paths.pdf_check_json)
-        if p.pdf_check_figure:
-            files.append(paths.pdf_check_png)
-    return files
+    the files its pipeline stages write (:func:`nebula3d.stages.written`),
+    each stage's output and the side files written with it."""
+    return [getattr(paths, f) for f in written(p, TRIAL_PIPELINE_STAGES[stage])]
 
 
 #: Bytes copied at a time where a file is copied by hand (:func:`_copy_sized`).

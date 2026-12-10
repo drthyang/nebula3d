@@ -50,7 +50,8 @@ from nebula3d.pipeline import (
     resume_plan,
 )
 from nebula3d.server.config import ServerConfig
-from nebula3d.server.tuning import ARTIFACT_STAGE, TUNE_STAGES, _clone, _trial_files
+from nebula3d.server.tuning import TUNE_STAGES, _clone
+from nebula3d.stages import STAGE, stages_from, written
 
 SET_ASIDE_DIR = "set-aside"
 _MANIFEST = "manifest.json"
@@ -111,24 +112,20 @@ def _from_index(from_stage: str) -> int:
 
 
 def _artifacts_from(paths: PipelinePaths, from_stage: str) -> list[Path]:
-    """Every artifact a run from *from_stage* may write, whether it exists or not."""
-    first = _from_index(from_stage)
-    out = [paths.symmetrized] if first == 0 else []
-    out += [getattr(paths, attr) for attr, stage in ARTIFACT_STAGE.items()
-            if FROM_STAGES.index(stage) >= first]
-    return out
+    """Every artifact a run from *from_stage* may write, whether it exists or
+    not: every file of that stage and the stages after it
+    (:data:`nebula3d.stages.STAGE_TABLE`)."""
+    _from_index(from_stage)
+    return [getattr(paths, f.field) for stage in stages_from(from_stage)
+            for f in STAGE[stage].files]
 
 
 def _rewritten(p: PipelineParams, paths: PipelinePaths, from_stage: str) -> list[Path]:
     """The files a run from *from_stage* with the settings *p* writes: each
     stage switched on from there, with the side files its settings leave
-    (:func:`nebula3d.server.tuning._trial_files`)."""
-    first = _from_index(from_stage)
-    out = [paths.symmetrized] if first == 0 and p.stage_enabled("symmetry_average") else []
-    for stage in TUNE_STAGES:
-        if FROM_STAGES.index(stage) >= first and p.stage_enabled(stage):
-            out += _trial_files(stage, p, paths)
-    return out
+    (:func:`nebula3d.stages.written`)."""
+    _from_index(from_stage)
+    return [getattr(paths, f) for f in written(p, stages_from(from_stage))]
 
 
 def space_refusal(need: int, free: int) -> str | None:

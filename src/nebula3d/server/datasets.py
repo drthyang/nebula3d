@@ -27,29 +27,20 @@ from nebula3d.pipeline import (
 )
 from nebula3d.server import tuning
 from nebula3d.server.config import ServerConfig
+from nebula3d.stages import STAGE_TABLE
 
-# Stage name -> PipelinePaths attribute.  "raw" is handled separately.
-_STAGE_ATTRS = {
-    "symmetrized": "symmetrized",
-    "ringremoved": "ringremoved",
-    "braggpunched": "braggpunched",
-    "backfilled": "backfilled",
-    "flattened": "flattened",
-    "delta_pdf": "delta_pdf",
-}
-
-# delta_pdf is a real-space ΔPDF (different .h5 schema); the rest are HKLVolumes.
-_DELTA_PDF_STAGES = {"delta_pdf"}
-
-# Stages a run makes only when asked (the symmetry average, off by default):
-# listed only once their output exists, so a dataset that never used one does
-# not carry it as a step never taken.
-_OPTIONAL_STAGES = {"symmetrized"}
+#: The stage outputs a dataset lists, in pipeline order: each one's name (its
+#: PipelinePaths field), its kind ("hkl" for an HKLVolume, "delta_pdf" for
+#: the real-space ΔPDF, another .h5 schema), and whether its stage runs only
+#: when asked (the symmetry average, off by default), when it is listed only
+#: once it exists, so a dataset that never used one does not carry it as a
+#: step never taken.  "raw" is handled separately.
+_LISTED: tuple[tuple[str, str, bool], ...] = tuple(
+    (s.output.field, s.listing, s.optional) for s in STAGE_TABLE
+    if s.output is not None and s.listing is not None)
 
 #: HKLVolume-valued stages, in pipeline order (for the reciprocal-space viewer).
-HKL_STAGES: tuple[str, ...] = (
-    "raw", "symmetrized", "ringremoved", "braggpunched", "backfilled", "flattened",
-)
+HKL_STAGES: tuple[str, ...] = ("raw", *(name for name, kind, _ in _LISTED if kind == "hkl"))
 
 _TEMP_RE = re.compile(r"(\d+)\s*K", re.IGNORECASE)
 
@@ -207,14 +198,11 @@ def discover_datasets(cfg: ServerConfig) -> list[Dataset]:
         raw = stems[stem]
         paths = pipeline_paths(raw, proc_dir=cfg.processed_dir)
         stages = [StageStatus("raw", raw.exists(), raw, "hkl")]
-        for name, attr in _STAGE_ATTRS.items():
-            path: Path = getattr(paths, attr)
-            if name in _DELTA_PDF_STAGES:
+        for name, kind, optional in _LISTED:
+            path: Path = getattr(paths, name)
+            if kind == "delta_pdf":
                 path = _find_delta_pdf(cfg.processed_dir, stem, path)
-                kind = "delta_pdf"
-            else:
-                kind = "hkl"
-            if name in _OPTIONAL_STAGES and not path.exists():
+            if optional and not path.exists():
                 continue
             stages.append(StageStatus(name, path.exists(), path, kind))
         datasets.append(Dataset(
@@ -236,12 +224,11 @@ def _tuning_view(cfg: ServerConfig, base: Dataset, run: tuning.Run,
     """*base* as seen through a tuning run's chain, or through one trial."""
     artifacts = tuning.artifact_paths(cfg, run, trial)
     stages = [StageStatus("raw", base.raw_path.exists(), base.raw_path, "hkl")]
-    for name, attr in _STAGE_ATTRS.items():
-        path = artifacts[attr]
-        if name in _OPTIONAL_STAGES and not path.exists():
+    for name, kind, optional in _LISTED:
+        path = artifacts[name]
+        if optional and not path.exists():
             continue
-        stages.append(StageStatus(name, path.exists(), path,
-                                  "delta_pdf" if name in _DELTA_PDF_STAGES else "hkl"))
+        stages.append(StageStatus(name, path.exists(), path, kind))
     tag = f"tuned {run.label_time}" + (f" · trial {trial}" if trial else "")
     return Dataset(
         id=tuning.view_id(base.id, run.id, trial),
@@ -349,10 +336,8 @@ def symmetry_declared_by(cfg: ServerConfig, volume_id: str) -> Path | None:
 
 
 #: resume_plan's stages → the dataset's stage (output) names.
-_PLAN_OUTPUTS = {
-    "symmetry_average": "symmetrized", "rings": "ringremoved", "punch": "braggpunched",
-    "backfill": "backfilled", "flatten": "flattened", "pdf": "delta_pdf",
-}
+_PLAN_OUTPUTS: dict[str, str] = {s.name: s.output.field for s in STAGE_TABLE
+                                 if s.output is not None}
 
 
 def stale_outputs(cfg: ServerConfig, ds: Dataset, params: PipelineParams, *,
