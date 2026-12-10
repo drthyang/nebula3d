@@ -127,6 +127,8 @@ with `NEBULA_HOLDOUT_TESTS=1`:
   `.github/constraints/typecheck.txt` (mypy's verdict depends on them);
 - the tests again under the numpy, scipy, h5py and matplotlib that Pyodide
   0.27.7 ships, the stack the browser build runs on;
+- the [same-bits gate](#same-bits-gate): the pipeline and the preflight
+  records on the demo, from the base and from the head, compared bit for bit;
 - the tests in real Pyodide 0.27.7 under Node, the browser's own 32-bit build
   (["The 32-bit check"](#the-32-bit-check-the-package-in-real-pyodide)), less
   the tests the environment cannot run (`scripts/wasm32/env-only.txt`). It is
@@ -177,6 +179,139 @@ by reason, in `scripts/wasm32/env-only.txt`, and `run_pytest.mjs
 does; a new test that cannot run in Pyodide is added there with its reason.
 The failures to look for are the two errors above and `MemoryError`.
 Synthetic data only.
+
+### Same-bits gate
+
+A change that must not move the numerics (a refactor, a speed-up) is held to
+it: the same input, run by the code before and after the change in the same
+environment, must give the same outputs, bit for bit.
+
+What is compared (`nebula3d.validation.same_bits`), between two output folders:
+
+- the files and folders themselves: both sides hold the same ones (a dangling
+  link counts as a file);
+- every HDF5 file (the stage outputs, `*_symmetrized.h5` included, and the
+  3D-ΔPDF): the same groups and datasets; every dataset equal in dtype, shape
+  and raw bytes, so `-0.0` is not `+0.0` and a NaN with another payload
+  counts; every attribute of every group and dataset equal the same way, which
+  covers the stage record, and a string's encoding with it; every soft or
+  external link equal in its class and its target (it is not followed);
+- every JSON side file, as parsed values: the same keys, a float equal only to
+  the float with the same 64 bits, and `1` not equal to `1.0`;
+- the preflight records, which the server computes before a run (UB check,
+  Laue comparison, ring survey, Bragg sensing, shell floors): computed by the
+  server's own functions and written as JSON files
+  (`same_bits.write_preflight_records`).
+
+A difference is reported with its file, its dataset, attribute or key, how
+many elements differ and the largest absolute difference (exact for
+integers). The comparison ends in one verdict, and the command in its exit
+code:
+
+| verdict | exit code | when |
+|---|---|---|
+| identical | 0 | at least one file and one HDF5 dataset were compared, and nothing differs |
+| different | 1 | something differs |
+| could not compare | 2 | a file or an object could not be read or compared: an unreadable file, variable-length numbers, references, a compound with variable-length fields. Never a pass, never "different" |
+| nothing compared | 2 | no file, or no HDF5 dataset, was compared: a gate that compared nothing has not passed |
+
+Not compared are the fields that hold a clock, each named in one list
+(`same_bits.SKIPPED`): the root attribute `file_time`, the dataset
+`…/instrument_parameter_map/date`, `timing_s` in the ring diagnostics and in
+the ring survey's record, and `seconds` in the Bragg sensing's record. A
+skipped field must still be present on both sides. Also not compared: the
+pixels of a PNG (it must be there), and how a dataset is stored (chunks,
+compression). A new field that changes from run to run fails the gate until
+it is added to that list, in the open.
+
+The package version every stage file records (the attribute `version` of
+`/MDHistoWorkspace/nebula3d`) changes with every release while the numbers do
+not, so it is not compared between the sides, and not skipped either. Each
+side's runner writes a side record into its folder (`same_bits_side.json`:
+the versions of the package, Python, numpy, scipy, h5py and HDF5 it ran
+with), and that attribute must hold its own side's package version, on each
+side; anything else is a difference. The two side records must agree on
+everything but the package version: the two sides ran in one environment.
+
+Run it before pushing such a change, against the commit it started from:
+
+```bash
+make same-bits BASE=origin/main          # or: bash scripts/same_bits_gate.sh origin/main
+```
+
+It makes a temporary worktree of the base under `/tmp`, runs
+`scripts/same_bits_run.py` on each side with `PYTHONPATH` on that side's `src`
+(one interpreter, one numpy), compares the two folders, removes its own
+worktree and prints each side's seconds. The script gates the checkout it
+belongs to, wherever it is called from. The runs are the demo (161³,
+simulated data) through the default pipeline, the same in low-memory mode
+(`NEBULA3D_LOW_MEMORY=1`, the browser build's path), low-memory mode in
+float32 storage precision (the precision the browser computes in), a second
+set of settings (symmetry average, pooled rings, the `profile` punch
+footprint, the `model` flatten with its Q² term), and the preflight records.
+All of them read one build of the demo, made by the head (a stage records
+the bytes of its input); each side also builds the demo with its own
+package, and that build is compared like any output, so a change to the demo
+itself is seen.
+
+Both sides are run by the head's runner and compared by the head's
+`same_bits`, so a base from before the gate works. So that a runner which
+wrote nothing, or less, cannot pass, each run states the files it writes,
+and after the runs the gate checks each side's folder against them
+(`same_bits_run.py ... --check-outputs`: a file missing or one not stated
+stops the gate with exit code 2). A pipeline run that wrote no `.h5` file
+fails, as does one whose files do not record its precision (float32 for the
+browser's run, float64 otherwise), and a preflight run whose shell floors
+have no flattened output to read.
+
+A volume of your own is run as well, with the console's settings in a JSON
+file, when the environment names it; nothing of it is written into the
+repository:
+
+```bash
+NEBULA3D_SAME_BITS_INPUT=/path/to/raw.nxs NEBULA3D_SAME_BITS_SETTINGS=/path/to/settings.json \
+  make same-bits BASE=origin/main
+```
+
+Two folders you already have are compared with
+
+```bash
+PYTHONPATH=src python3 -m nebula3d.validation same-bits BEFORE AFTER   # exit code 0, 1 or 2 (above)
+```
+
+CI runs the gate on the demo on every pull request (the head against its
+merge base) and on every push to `main` (against the commit before the push,
+so every commit of it is gated; the first parent for a new branch or a force
+push, with a log line). A pull request that changes the numerics on purpose
+fails it: that is then the finding to explain, not a test to loosen. The
+gate's own code (`same_bits.py`, the `same-bits` command, the runner, the
+gate script, the demo script it builds with, the `Makefile` and the CI
+workflow) comes from the head, so a change to it together with other code
+under `src/` gets a warning to read before the gate's result is trusted.
+`tests/test_same_bits.py` holds the gate to its own rules (a flipped bit, a
+signed zero, a NaN's payload, a changed attribute, a missing dataset, a link,
+a changed JSON value and an extra file are each reported; a clock field is
+not; nothing compared is not a pass), and the pipeline to itself: run twice,
+on one thread against the default thread count, and in low-memory mode twice.
+
+What it does not promise. "Identical" is before against after in one
+environment. Outputs are not the same bits across machines, across numpy,
+scipy or BLAS versions, or between the native run and the browser's
+(low-memory mode differs from the native run at about 1e-14 on the demo).
+Two places are known to tie today's bits to the environment, and are left
+exactly as they are:
+
+- the ring stage's weighted median (`pooled_rings._weighted_median`) sorts
+  with numpy's default `argsort`, which is not stable: where weighted values
+  tie, their order, and so the order the float32 weights are summed in, is
+  that sort's. A stable sort there, or another numpy sort kernel, can move
+  the last bit;
+- the backfill's Laplace solver (`bragg_fill._pcg`) takes its dot products
+  and norms through the BLAS (`r @ z`, `p @ ap`), whose last bits can depend
+  on how the arrays are aligned in memory. Today's runs repeat because the
+  large arrays the solver gets are page-aligned in practice; numpy promises
+  only 16 bytes. A view with an offset passed to the solver, another
+  allocator or another BLAS can move the last bits.
 
 ### The replay tests: the dev cases through the Pages path
 
