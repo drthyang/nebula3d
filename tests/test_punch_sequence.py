@@ -26,7 +26,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from nebula3d.analysis.bragg import BraggRemover, bragg_mask
+from nebula3d.analysis.bragg import BraggRemover, PunchResult, bragg_mask
 from nebula3d.core import HKLVolume
 from nebula3d.demo import demo_volume
 from nebula3d.pipeline import PunchParams, _node_test_record, bragg_remover, punch_bragg
@@ -71,6 +71,21 @@ def steps(monkeypatch: pytest.MonkeyPatch) -> list[_Call]:
     return calls
 
 
+@pytest.fixture
+def punches(monkeypatch: pytest.MonkeyPatch) -> list[PunchResult]:
+    """What each :meth:`BraggRemover.punch` returned, the console's and the
+    remover's own alike."""
+    results: list[PunchResult] = []
+    real = BraggRemover.punch
+
+    def punch(self: BraggRemover, *args: Any, **kwargs: Any) -> PunchResult:
+        results.append(real(self, *args, **kwargs))
+        return results[-1]
+
+    monkeypatch.setattr(BraggRemover, "punch", punch)
+    return results
+
+
 @dataclasses.dataclass(frozen=True)
 class _Case:
     vol: HKLVolume
@@ -111,16 +126,15 @@ def _check_sequence(calls: list[_Call], vol: HKLVolume, shared: bool) -> None:
     assert sweep.args[2] is peaks and sweep.args[3] == reference
 
 
-def _reports(remover: BraggRemover, vol: HKLVolume) -> dict[str, Any]:
+def _reports(result: PunchResult, vol: HKLVolume) -> dict[str, Any]:
     """What the detection and the sweep reported, comparable as text."""
-    rotation = remover._rotation_report  # noqa: SLF001 - the reports as they stand today
-    turn = rotation.get("misorientation")
-    sweep = rotation["sweep"]
+    found, sweep = result.found, result.sweep
+    turn = found.turn
     return {
-        "node": remover._node_report,  # noqa: SLF001
-        "search": remover._search_report,  # noqa: SLF001
+        "node": found.node_report,
+        "search": found.search_report,
         "misorientation": None if turn is None else json.dumps(turn.to_json()),
-        "stretched": rotation.get("stretched"), "centred": rotation.get("centred"),
+        "stretched": found.stretched, "centred": found.centred,
         "sweep": json.dumps(sweep.to_json(vol)), "added": sweep.added.tolist(),
     }
 
@@ -139,7 +153,8 @@ def _heads(events: list[tuple[Any, ...]]) -> list[tuple[str, int]]:
 
 
 @pytest.mark.parametrize("name", CASES)
-def test_both_entry_points_run_the_five_steps_in_order_and_find_the_same(name, steps):
+def test_both_entry_points_run_the_five_steps_in_order_and_find_the_same(name, steps,
+                                                                         punches):
     case = _case(name)
     vol, p, gs = case.vol, case.params, case.symmetry
     events: list[tuple[Any, ...]] = []
@@ -161,15 +176,19 @@ def test_both_entry_points_run_the_five_steps_in_order_and_find_the_same(name, s
     np.testing.assert_array_equal(out.mask, vol.mask & keep)
     punched = vol.mask & np.isfinite(vol.data) & ~keep
     np.testing.assert_array_equal(getattr(out, "_punched"), punched)
-    reports = _reports(remover, vol)
-    assert _reports(console[0].remover, vol) == reports
+    console_result, own_result = punches
+    reports = _reports(own_result, vol)
+    assert _reports(console_result, vol) == reports
+    # The sweep takes the turn the detection diagnosed.
+    assert console[-1].args[4] is console_result.found.turn
+    assert own[-1].args[4] is own_result.found.turn
 
     # The console records what was found.
     profile = getattr(out, "_bragg_profile")
     assert profile["n_peaks"] == len(own[0].out[0])
     assert profile.get("node_test") == _node_test_record(reports["node"])
     assert json.dumps(profile["tail_sweep"]) == reports["sweep"]
-    turn = remover._rotation_report["misorientation"]  # noqa: SLF001
+    turn = own_result.found.turn
     assert profile["misorientation"] == {
         **turn.to_json(), "round1": {"rotation_aware": p.rotation_aware,
                                      "stretched": reports["stretched"],

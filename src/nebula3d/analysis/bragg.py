@@ -851,8 +851,9 @@ class BraggRemover:
     _node_report: dict[str, Any] = dataclasses.field(
         default_factory=dict, init=False, repr=False, compare=False)
     # The last detection's misorientation diagnosis and what round 1 did with
-    # it ("misorientation", "stretched", "centred"), and the last tail sweep
-    # ("sweep"), for the run log and the punch's record.
+    # it ("misorientation", "stretched", "centred"). These three reports are
+    # the detection's working state: a caller reads the copies in
+    # ``detect()``'s Detection (``punch()``'s ``found``).
     _rotation_report: dict[str, Any] = dataclasses.field(
         default_factory=dict, init=False, repr=False, compare=False)
 
@@ -1919,7 +1920,7 @@ class BraggRemover:
     ) -> tuple[NDArray[np.bool_], TailSweep]:
         """Round 2 (``tail_sweep``) on the round-1 *keep*, along the *turn*
         the detection diagnosed: the keep-mask with the tails added to the
-        holes, and the sweep's record (also in the rotation report).  Runs
+        holes, and the sweep's record.  Runs
         with ``"on"`` whenever a rotation was fitted, with ``"auto"`` only
         when it is active; *keep* comes back unchanged otherwise.  On
         symmetrised data no rotation is fitted, so it never runs there."""
@@ -1936,7 +1937,6 @@ class BraggRemover:
                 z_gate=float(self.min_significance) if self.min_significance is not None else 5.0,
                 setting=setting, protect=self._search_protected(vol),
                 h_forms=self._h_forms(vol))
-        self._rotation_report["sweep"] = sweep
         if not sweep.added.size:
             return keep, sweep
         out = keep.copy()

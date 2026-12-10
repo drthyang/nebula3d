@@ -448,9 +448,10 @@ def test_symmetrised_data_are_never_read_for_a_turn():
     ops = (np.eye(3, dtype=np.int64),)
     on = dataclasses.replace(bragg_remover(PunchParams()), symmetry_ops=ops)
     off = dataclasses.replace(bragg_remover(PunchParams(**SETTINGS["off"])), symmetry_ops=ops)
-    keep = on.build_mask(vol)
-    assert on._rotation_report["misorientation"].status == "symmetrised"
-    assert on._rotation_report["sweep"].ran is False
+    punched = on.punch(vol)
+    keep = punched.keep
+    assert punched.found.turn.status == "symmetrised"
+    assert punched.sweep.ran is False
     assert np.array_equal(keep, off.build_mask(vol))
 
 
@@ -502,8 +503,7 @@ def test_round1_centres_an_unfitted_peak_where_the_turn_puts_its_node():
     |ω × q| along ω × q̂ (swept ±½ ω × q)."""
     vol = _crystal("t05").vol  # type: ignore[attr-defined]
     rem = bragg_remover(PunchParams(**SETTINGS["both"]))
-    peaks, _, _ = rem._detect(vol)
-    turn = rem._rotation_report["misorientation"]
+    turn = rem.detect(vol).turn
     node = (8, 1, 0)
     q = vol.ub_matrix @ np.array(node, dtype=np.float64)
     shift = np.linalg.inv(vol.ub_matrix) @ turn.shift(q)
@@ -519,7 +519,6 @@ def test_round1_centres_an_unfitted_peak_where_the_turn_puts_its_node():
     # Peaks found by the off-lattice search are left as they are.
     found = dataclasses.replace(base, found_by="search", source_node_hkl=None)
     assert rem._stretch(vol, [found], turn) == [found]
-    del peaks
 
 
 def test_the_run_writes_the_record_and_the_api_serves_it(tmp_path):
