@@ -67,7 +67,7 @@ import struct
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeAlias
 
 import h5py
 import numpy as np
@@ -288,7 +288,8 @@ def _side_versions(root: Path, files: set[str], out: Comparison) -> dict[str, st
         if rel.name != SIDE_RECORD:
             continue
         try:
-            found[rel.parent.as_posix() if rel.parent != Path(".") else ""] = (
+            # A str: _read_side_record checks it.
+            found[rel.parent.as_posix() if rel.parent != Path(".") else ""] = str(
                 _read_side_record(root / rel)["nebula3d_version"])
         except Exception as err:
             out.errors.append(_error(name, "", err))
@@ -415,7 +416,7 @@ def _blocks(ds: h5py.Dataset) -> Iterator[tuple[slice, ...] | tuple[()]]:
 # ---------------------------------------------------------------------------
 # HDF5
 # ---------------------------------------------------------------------------
-_Object = h5py.Group | h5py.Dataset | h5py.Datatype
+_Object: TypeAlias = h5py.Group | h5py.Dataset | h5py.Datatype
 
 
 def _walk(fh: h5py.File) -> tuple[dict[str, _Object], dict[str, tuple[str, ...]]]:
