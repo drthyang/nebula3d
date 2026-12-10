@@ -3290,6 +3290,16 @@ FORCED_REASON = "forced"
 MISSING_REASON = "no output yet"
 
 
+def _forced(stage: str, force: bool, force_from: str | None) -> bool:
+    """Whether a run with *force* or *force_from* computes *stage* whatever
+    its output holds: every stage with *force*, *force_from* and every stage
+    after it with that (a name that is no stage forces none)."""
+    if force:
+        return True
+    return (force_from is not None and force_from in STAGES
+            and STAGES.index(stage) >= STAGES.index(force_from))
+
+
 def _pdf_reason(p: PipelineParams, paths: PipelinePaths, pdf_input: Path,
                 configs: Collection[str]) -> str | None:
     """Why the ΔPDF on disk would not follow from *pdf_input* with the run's
@@ -3317,9 +3327,10 @@ def resume_plan(
     """Which stages :func:`run_pipeline` computes with these arguments, and why.
 
     The single source of truth for the resume rule, shared by
-    ``run_pipeline`` itself, by the browser's out-of-band ring stage
-    (:func:`ring_stage_pending`) and by the Configure page's stage track,
-    which shows the outputs a run would make again.  Each stage it computes
+    ``run_pipeline`` itself (every stage, the check included), by the
+    browser's out-of-band ring stage (:func:`ring_stage_pending`) and its
+    WebGPU ΔPDF (``nebula3d.webbridge``), and by the Configure page's stage
+    track, which shows the outputs a run would make again.  Each stage it computes
     maps to the reason: :data:`FORCED_REASON`, :data:`MISSING_REASON`, or
     why its output on disk no longer follows from its input and settings:
     its record says it was made from another input, edge trim, symmetry or
@@ -3339,10 +3350,7 @@ def resume_plan(
     plan: dict[str, str] = {}
 
     def forced(stage: str) -> bool:
-        if force:
-            return True
-        return (force_from is not None and force_from in STAGES
-                and STAGES.index(stage) >= STAGES.index(force_from))
+        return _forced(stage, force, force_from)
 
     def input_made_again(src: Path) -> str | None:
         up = made_by.get(src)
@@ -3580,6 +3588,30 @@ def _flatten_step(run: _Run) -> None:
     run.hand_on(out, paths.flattened)
 
 
+def write_pdf_stage(dpdf: DeltaPDF, vol: HKLVolume, p: PipelineParams, src: Path,
+                    paths: PipelinePaths, *, source_record: str,
+                    transform_config: str | None = None) -> None:
+    """Write the ΔPDF stage's output: *dpdf*, transformed from the volume
+    *vol* read from *src*, with its record of that input (*source_record*,
+    :func:`_pdf_source_record`), the edge trim when *src* is the raw input,
+    and the transform's stamp (*transform_config*, default the run's own).
+    Shared by :func:`run_pipeline` and the browser's WebGPU path
+    (``nebula3d.webbridge``)."""
+    write_delta_pdf_h5(dpdf, vol, p.delta_pdf, src.name, paths.delta_pdf,
+                       transform_config=transform_config,
+                       source_record=source_record,
+                       edge_trim=int(p.edge_trim) if src == paths.input else None,
+                       compression=working_compression())
+
+
+def write_check_stage(metrics: Mapping[str, Any], paths: PipelinePaths) -> None:
+    """Write the check stage's metrics (its JSON; the figure is drawn by
+    :func:`pdf_consistency_check`).  Shared by :func:`run_pipeline` and the
+    browser's WebGPU path."""
+    paths.pdf_check_json.parent.mkdir(parents=True, exist_ok=True)
+    paths.pdf_check_json.write_text(json.dumps(metrics, indent=2))
+
+
 def _pdf_step(run: _Run) -> None:
     """Stage 5: the 3D-ΔPDF of the cleaned volume."""
     p, paths, progress, pdf_input = run.p, run.paths, run.progress, run.pdf_input
@@ -3589,12 +3621,7 @@ def _pdf_step(run: _Run) -> None:
         _emit(progress, "pdf", "progress", None, notice)
     run.pdf_vol = run.load(pdf_input, "pdf")
     run.dpdf = delta_pdf(run.pdf_vol, p.delta_pdf, progress=progress)
-    write_delta_pdf_h5(run.dpdf, run.pdf_vol, p.delta_pdf,
-                       pdf_input.name, paths.delta_pdf,
-                       source_record=source_record,
-                       edge_trim=(int(p.edge_trim) if pdf_input == paths.input
-                                  else None),
-                       compression=working_compression())
+    write_pdf_stage(run.dpdf, run.pdf_vol, p, pdf_input, paths, source_record=source_record)
     # sigma is unused by the ΔPDF and the back-FFT check that follow;
     # free it so it does not sit under the check's inverse-FFT transient.
     if _low_memory():
@@ -3620,8 +3647,7 @@ def _pdf_check_step(run: _Run) -> None:
         run.pdf_vol, run.dpdf, p.delta_pdf,
         figure_path=paths.pdf_check_png if p.pdf_check_figure else None,
         consume_dpdf=True)
-    paths.pdf_check_json.parent.mkdir(parents=True, exist_ok=True)
-    paths.pdf_check_json.write_text(json.dumps(metrics, indent=2))
+    write_check_stage(metrics, paths)
     even = metrics.get("pearson_r_even")
     _emit(progress, "pdf_check", "done", 1.0,
           f"back-FFT vs data: r={metrics['pearson_r']:.5f}, "
@@ -3715,8 +3741,8 @@ def run_pipeline(
     run = _Run(p, paths, selected, inputs, progress,
                pdf_input=_stage_input("pdf", p, paths, selected, inputs))
     # What this run computes, and why (resume_plan): forced, missing, or an
-    # output that no longer follows from its input and settings.  The rest is
-    # reused.
+    # output that no longer follows from its input and settings; the check
+    # also when the ΔPDF is made again.  The rest is reused.
     plan = resume_plan(input_path, p, proc_dir=proc_dir, stages=stages,
                        force=force, force_from=force_from, inputs=inputs)
 
@@ -3727,25 +3753,6 @@ def run_pipeline(
         reason = plan.get(stage)
         if reason is not None and reason not in (FORCED_REASON, MISSING_REASON):
             _emit(progress, stage, "progress", None, f"{path.name} stale — recomputing")
-
-    def forced(stage: str) -> bool:
-        if force:
-            return True
-        if force_from is not None:
-            return STAGES.index(stage) >= STAGES.index(force_from)
-        return False
-
-    def pending(stage: str) -> bool:
-        # Whether the stage computes its output again (the rest are reused).
-        if stage == "pdf_check":
-            # Re-run if the ΔPDF was (re)computed this run, if outputs are
-            # missing, or if explicitly forced; otherwise the cached check is
-            # still valid.
-            outputs_exist = (paths.pdf_check_json.exists()
-                             and (paths.pdf_check_png.exists()
-                                  or not p.pdf_check_figure))
-            return not (run.dpdf is None and outputs_exist and not forced("pdf_check"))
-        return stage in plan
 
     # In-memory pass-through between consecutive stages: each stage's output is
     # still saved to disk (same artifacts, resume behaviour unchanged), but when
@@ -3774,7 +3781,7 @@ def run_pipeline(
             if notice is not None:
                 _emit(progress, stage.name, "skip", None, notice)
             continue
-        if not pending(stage.name):
+        if stage.name not in plan:
             _emit(progress, stage.name, "skip", None,
                   f"{getattr(paths, stage.main_file.field).name} {stage.reused}")
             continue
