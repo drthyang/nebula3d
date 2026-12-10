@@ -34,8 +34,16 @@ if [ -z "$BASE" ]; then
     echo "usage: bash scripts/same_bits_gate.sh <base commit>   (or: make same-bits BASE=<base>)" >&2
     exit 2
 fi
-REPO="$(git rev-parse --show-toplevel 2>/dev/null)" \
-    || REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# The checkout this script belongs to, wherever it is called from: running a
+# worktree's script from another checkout gates that worktree. The caller's
+# checkout only when the script's own folder is not one.
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." 2>/dev/null && pwd -P)"
+if [ ! -d "$REPO/src/nebula3d" ] || ! git -C "$REPO" rev-parse --git-dir >/dev/null 2>&1; then
+    REPO="$(git rev-parse --show-toplevel 2>/dev/null)" || {
+        echo "[same-bits] not in a checkout of nebula3d" >&2
+        exit 2
+    }
+fi
 cd "$REPO" || exit 2
 BASE_SHA="$(git rev-parse --verify --quiet "${BASE}^{commit}")" || {
     echo "[same-bits] no such commit: $BASE" >&2
@@ -50,12 +58,32 @@ if [ -z "${PY:-}" ]; then
 fi
 export MPLCONFIGDIR="${MPLCONFIGDIR:-/tmp/mpl}"
 
+# The gate's own folder, by its real path (macOS: /private/tmp), as git
+# records a worktree's. Checked before anything can remove it: only a folder
+# named nebula3d-same-bits.* is ever the gate's.
 WORK="$(mktemp -d /tmp/nebula3d-same-bits.XXXXXX)" || exit 2
+if [ -z "$WORK" ] || [ ! -d "$WORK" ]; then
+    echo "[same-bits] could not make a work folder" >&2
+    exit 2
+fi
+WORK="$(cd "$WORK" && pwd -P)" || exit 2
+case "$WORK" in
+    */nebula3d-same-bits.??????) ;;
+    *) echo "[same-bits] unexpected work folder: $WORK" >&2; exit 2 ;;
+esac
 BASE_SRC="$WORK/base-src"
 keep="${NEBULA3D_SAME_BITS_KEEP:-}"
 cleanup() {
-    git -C "$REPO" worktree remove --force "$BASE_SRC" >/dev/null 2>&1
-    git -C "$REPO" worktree prune >/dev/null 2>&1
+    # The gate's own worktree only (never a prune of the others): removed, or
+    # if that fails, its registration, found by the folder it names.
+    if ! git -C "$REPO" worktree remove --force "$BASE_SRC" >/dev/null 2>&1; then
+        local admin
+        for admin in "$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir)"/worktrees/*; do
+            if [ -f "$admin/gitdir" ] && [ "$(cat "$admin/gitdir")" = "$BASE_SRC/.git" ]; then
+                rm -rf "$admin"
+            fi
+        done
+    fi
     if [ -z "$keep" ]; then
         rm -rf "$WORK"
     else
