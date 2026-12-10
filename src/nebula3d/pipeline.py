@@ -2320,7 +2320,7 @@ def punch_bragg(vol: HKLVolume, params: PunchParams | None = None, *,
               f"±ω × q" + (f", {centred:,} of them centred where the rotation puts the "
                            "node (centre not fitted)" if centred else ""))
     round1 = keep
-    keep, sweep = remover._sweep_tails(vol, keep, peak_records, reference)  # noqa: SLF001
+    keep, sweep = remover._sweep_tails(vol, keep, peak_records, reference, turn)  # noqa: SLF001
     if sweep.ran or p.tail_sweep == "on":
         _emit(progress, "punch", "progress", None, sweep.describe())
     profile = bragg_profile_from_records(vol, remover, peak_records, footprint)

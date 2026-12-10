@@ -33,6 +33,8 @@ Punch → backfill (``nebula3d.analysis.backfill_bragg``) → ΔPDF.
 from __future__ import annotations
 
 import dataclasses
+import functools
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -344,6 +346,95 @@ _FWHM_REACH = 5
 # shell holds fewer, the test does not judge (BraggRemover._detect_integer;
 # the grid that takes, BraggRemover.node_test_limit).
 _SHELL_MIN_VOXELS = 8
+
+
+@dataclass(frozen=True)
+class Detection:
+    """What the punch's first step found (:meth:`BraggRemover.detect`).
+
+    ``peaks`` are the peaks to punch, round 1's rotation-aware changes made;
+    ``reference`` the intensity-scaling reference; ``footprint`` the learned
+    Bragg profile (None without one). The reports, each a copy of the step's
+    own: ``node_report`` the nodes the node test could not judge (empty with
+    the floors test or no integer pass), ``search_report`` the search's floors
+    in data units and its width test (empty with no search pass), ``turn``
+    the diagnosis of a turned UB, and ``stretched`` / ``centred`` the node
+    punches round 1 swept along it and those it moved to the turned node.
+    """
+
+    peaks: list[_PeakPunch]
+    reference: float
+    footprint: _BraggProfile | None
+    node_report: dict[str, Any]
+    search_report: dict[str, Any]
+    turn: Misorientation | None
+    stretched: int
+    centred: int
+
+
+@dataclass(frozen=True)
+class ProfileInputs:
+    """What a record of the punched peaks (``pipeline.bragg_profile_from_records``)
+    takes from the remover that punched them, for one volume: the HKL
+    bounding box of the base ellipsoid, the grid's steps (signed), the
+    spherical punch's shape matrix and frame at a peak centre, and the legacy
+    H planes the search leaves alone (a mask that broadcasts to the volume,
+    made when called)."""
+
+    base_radii: tuple[float, float, float]
+    steps: tuple[float, float, float]
+    spherical_shape_matrix: Callable[[tuple[float, float, float]], NDArray[np.float64] | None]
+    spherical_frame: Callable[
+        [tuple[float, float, float]],
+        tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]] | None]
+    search_excluded_h: Callable[[], NDArray[np.bool_]]
+
+    @classmethod
+    def of(cls, remover: BraggRemover, vol: HKLVolume) -> ProfileInputs:
+        """The inputs *remover* gives a record of its peaks on *vol*."""
+        return cls(
+            base_radii=remover._fit_base_radii(vol),  # noqa: SLF001 - the remover's own module
+            steps=remover._steps(vol),  # noqa: SLF001
+            spherical_shape_matrix=functools.partial(
+                remover._spherical_shape_matrix, vol),  # noqa: SLF001
+            spherical_frame=functools.partial(remover._spherical_frame, vol),  # noqa: SLF001
+            search_excluded_h=functools.partial(
+                remover._search_excluded_h_mask, vol))  # noqa: SLF001
+
+
+@dataclass(frozen=True)
+class PunchResult:
+    """The punch (:meth:`BraggRemover.punch`): the keep-mask (True = valid,
+    False = punched) and what it found. ``round1`` is the keep-mask before
+    round 2, the tail sweep (the same array when the sweep added nothing);
+    ``shared`` the voxels the symmetry sharing punched beyond round 1's own,
+    among the measured ones (None without a symmetry); ``sweep`` round 2's
+    record; ``profile_inputs`` what a record of the peaks takes from the
+    remover."""
+
+    keep: NDArray[np.bool_]
+    round1: NDArray[np.bool_]
+    found: Detection
+    shared: int | None
+    sweep: TailSweep
+    profile_inputs: ProfileInputs
+
+
+class PunchLog:
+    """What :meth:`BraggRemover.punch` tells a caller as its steps end, for a
+    run log: each method is called at that moment, between the steps. These
+    say nothing; a caller's subclass says what it wants."""
+
+    def detected(self, found: Detection) -> None:
+        """The detection ended; no voxel is punched yet."""
+
+    def round1(self, found: Detection, shared: int | None) -> None:
+        """Round 1 ended (the peaks' centres, the direct beam, and with a
+        symmetry its sharing, which punched *shared* more voxels); round 2,
+        the tail sweep, has not begun."""
+
+    def swept(self, sweep: TailSweep) -> None:
+        """Round 2 ended, or did not run (``sweep.ran``)."""
 
 
 @dataclass
@@ -1824,14 +1915,14 @@ class BraggRemover:
         keep: NDArray[np.bool_],
         peaks: list[_PeakPunch],
         reference: float | None,
+        turn: Misorientation | None,
     ) -> tuple[NDArray[np.bool_], TailSweep]:
-        """Round 2 (``tail_sweep``) on the round-1 *keep*: the keep-mask with
-        the tails added to the holes, and the sweep's record (also in the
-        rotation report).  Runs with ``"on"`` whenever a rotation was fitted,
-        with ``"auto"`` only when it is active; *keep* comes back unchanged
-        otherwise.  On symmetrised data no rotation is fitted, so it never
-        runs there."""
-        turn: Misorientation | None = self._rotation_report.get("misorientation")
+        """Round 2 (``tail_sweep``) on the round-1 *keep*, along the *turn*
+        the detection diagnosed: the keep-mask with the tails added to the
+        holes, and the sweep's record (also in the rotation report).  Runs
+        with ``"on"`` whenever a rotation was fitted, with ``"auto"`` only
+        when it is active; *keep* comes back unchanged otherwise.  On
+        symmetrised data no rotation is fitted, so it never runs there."""
         setting = self.tail_sweep
         if setting == "off":
             sweep = not_run(setting, "off")
@@ -2683,20 +2774,54 @@ class BraggRemover:
         # radius multiplier: (I / I_ref)^⅓ clipped to [1, max_radius_scale]
         return float(np.clip((peak / ref) ** (1.0 / 3.0), 1.0, self.max_radius_scale))
 
-    def build_mask(self, vol: HKLVolume) -> NDArray[np.bool_]:
-        """Return a keep-mask (True = valid, False = punched Bragg voxel).
+    def detect(self, vol: HKLVolume) -> Detection:
+        """The punch's first step alone: the peaks it would punch, and what
+        the detection reported (see :class:`Detection`)."""
+        peaks, reference, footprint = self._detect(vol)
+        rotation = self._rotation_report
+        return Detection(
+            peaks=peaks, reference=reference, footprint=footprint,
+            node_report=dict(self._node_report), search_report=dict(self._search_report),
+            turn=rotation.get("misorientation"),
+            stretched=int(rotation.get("stretched", 0)),
+            centred=int(rotation.get("centred", 0)))
 
-        Built on local windows around each detected peak, so the cost is
-        ``n_peaks × small_window`` rather than ``n_peaks × whole_volume``.
+    def punch(self, vol: HKLVolume, log: PunchLog | None = None) -> PunchResult:
+        """The punch: its steps, written here once, and what each found.
+
+        Detect the peaks; punch their centres; punch the direct beam; with
+        ``symmetry_ops``, share every punch across its symmetry orbit; then
+        round 2, the tail sweep (``tail_sweep``). *log* (:class:`PunchLog`)
+        hears of each step as it ends. The punch is built on local windows
+        around each detected peak, so the cost is ``n_peaks × small_window``
+        rather than ``n_peaks × whole_volume``.
         """
-        peaks, reference, _ = self._detect(vol)
+        log = log if log is not None else PunchLog()
+        found = self.detect(vol)
+        log.detected(found)
+        # No search peak's footprint takes a voxel its search left alone.
         keep = self._punch_centers(
-            vol, np.ones(vol.shape, dtype=bool), peaks, reference=reference,
+            vol, np.ones(vol.shape, dtype=bool), found.peaks, reference=found.reference,
             protect=self._search_protected(vol))
-        keep = self._symmetric_keep(vol, self._punch_incident_beam(vol, keep))
+        keep = self._punch_incident_beam(vol, keep)
+        shared = None
+        if self.symmetry_ops is not None:
+            before = int((vol.mask & ~keep).sum())
+            keep = self._symmetric_keep(vol, keep)
+            shared = int((vol.mask & ~keep).sum()) - before
+        log.round1(found, shared)
         # Round 2: the tails a turned UB leaves (tail_sweep); never on
         # symmetrised data, so the orbit sharing above is not undone.
-        return self._sweep_tails(vol, keep, peaks, reference)[0]
+        round1 = keep
+        keep, sweep = self._sweep_tails(vol, keep, found.peaks, found.reference, found.turn)
+        log.swept(sweep)
+        return PunchResult(keep=keep, round1=round1, found=found, shared=shared, sweep=sweep,
+                           profile_inputs=ProfileInputs.of(self, vol))
+
+    def build_mask(self, vol: HKLVolume) -> NDArray[np.bool_]:
+        """Return a keep-mask (True = valid, False = punched Bragg voxel):
+        the keep-mask of :meth:`punch`."""
+        return self.punch(vol).keep
 
     def _punch_centers(
         self,
