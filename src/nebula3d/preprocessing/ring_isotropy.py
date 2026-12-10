@@ -451,8 +451,11 @@ class DirectionCells:
         if cells is None:
             # A slab's planes are its own in any one call; slabs of another
             # size overlap them with the same cells, each voxel's own.
+            # Plane by plane: the formula's float64 and int64 temporaries are
+            # one plane's, not the slab's (each voxel's cell is its own).
             cells = self._cells[i0:i0 + key[1]]
-            cells[...] = _direction_cell(qx, qy, qz, q, self.n_cos, self.n_phi)
+            for p in range(key[1]):
+                cells[p] = _direction_cell(qx[p], qy[p], qz[p], q[p], self.n_cos, self.n_phi)
             self._slabs[key] = cells
         return cells
 

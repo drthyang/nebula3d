@@ -140,7 +140,8 @@ def test_the_calls_with_the_cells_kept_are_the_calls_without(monkeypatch, slab, 
     # every slab's cells worked out once, over the whole slab, and kept
     n_h = vol.data.shape[0]
     step = slab or max(1, min(16, n_h // 32))
-    assert worked_kept == len(kept._slabs) > 0
+    # each kept slab's cells worked out once, plane by plane, and never again
+    assert worked_kept == sum(k[1] for k in kept._slabs) > 0
     assert set(kept._slabs) <= {(i0, min(step, n_h - i0)) for i0 in range(0, n_h, step)}
     assert all(c.dtype == dtype and c.shape == (k[1], *vol.data.shape[1:])
                for k, c in kept._slabs.items())
