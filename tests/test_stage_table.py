@@ -331,3 +331,14 @@ def test_the_consoles_fixture_is_the_tables():
     assert json.loads(FIXTURE.read_text()) == stages.console_lists(), (
         "write it again: PYTHONPATH=src python -m nebula3d.stages "
         "> web/src/api/__tests__/stageTable.json")
+
+
+def test_the_dev_cases_bridge_orders_a_run_as_the_table():
+    """The replay tests' CPython bridge (web/src/llm/evals/devData/bridge.py)
+    orders a run's stages as the pipeline worker does: the table's order."""
+    path = ROOT / "web" / "src" / "llm" / "evals" / "devData" / "bridge.py"
+    spec = importlib.util.spec_from_file_location("_devdata_bridge_under_test", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.STAGES == STAGES

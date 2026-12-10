@@ -7,11 +7,33 @@
 in the order a run takes them: its name, its name in the run's log, the switch
 that turns it on, the file it writes and the side files written with it (with
 the setting a side file depends on), how its record is made, the tuning stage
-it is tried in, and how the dataset listing shows its output.  Everything
-else that needs a stage's files, their order or their names reads it: the
-runner, the reuse rule (:func:`nebula3d.pipeline.resume_plan`), the tuning
-runs, the outputs set aside, the dataset listing, the browser's WebGPU path
-and the same-bits runner.
+it is tried in, and how the dataset listing shows its output.
+
+What reads it:
+
+- the runner (``nebula3d.pipeline``): ``STAGES``, the loop of
+  :func:`~nebula3d.pipeline.run_pipeline` (each stage's step is
+  ``pipeline._STAGE_STEPS``), the cleanup stages, their log names and what
+  one switched off leaves undone, ``PipelineParams.stage_enabled``, the file
+  names of :func:`~nebula3d.pipeline.pipeline_paths`, and the outputs
+  ``_stage_input`` walks back through;
+- the reuse rule (:func:`~nebula3d.pipeline.resume_plan`): the cleanup
+  stages, their outputs and how their records are read, and the check's
+  files;
+- the tuning runs (``nebula3d.server.tuning``): the tuning stages, the stages
+  and the files of a trial, which artifacts each writes, the trials' names;
+- the outputs set aside (``nebula3d.server.setaside``);
+- the dataset listing (``nebula3d.server.datasets``): the outputs listed,
+  their kinds and order, the names the stale outputs go by;
+- the browser (``nebula3d.webbridge``): the stages the WebGPU core computes
+  and those run before the ring stage fans out;
+- the same-bits runner (``scripts/same_bits_run.py``): the files a run states;
+- the console's lists, through a fixture (:func:`console_lists`).
+
+Not from it (yet): :func:`~nebula3d.pipeline.pipeline_paths` takes the five
+cleanup switches as keyword arguments and maps them to their stages itself,
+and :func:`~nebula3d.pipeline.resume_plan` writes the ΔPDF's and the check's
+rules out in branches of their own, naming them.
 
 What a stage reads (its input rule): a *cleanup* stage, and the ΔPDF, read the
 output of the last cleanup stage before them that the run's settings switch
@@ -21,8 +43,7 @@ the ΔPDF and the volume it was made from.
 
 The standard library only, and no other module of the package: the same-bits
 runner loads this file from its own checkout, whatever package is on
-``PYTHONPATH`` (``scripts/same_bits_run.py``).  The console's TypeScript
-copies of the order are held to it through a fixture (:func:`console_lists`).
+``PYTHONPATH`` (``scripts/same_bits_run.py``).
 """
 
 from __future__ import annotations

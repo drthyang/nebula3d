@@ -184,7 +184,7 @@ jobs:
           BASE: ${{ steps.base.outputs.sha }}
         run: |
           changed="$(git diff --name-only "$BASE" HEAD)"
-          own='src/nebula3d/validation/same_bits\.py|src/nebula3d/validation/__main__\.py|scripts/same_bits_run\.py|scripts/same_bits_gate\.sh|scripts/demo/synthetic_volume\.py|Makefile|\.github/workflows/ci\.yml'
+          own='src/nebula3d/validation/same_bits\.py|src/nebula3d/validation/__main__\.py|src/nebula3d/stages\.py|scripts/same_bits_run\.py|scripts/same_bits_gate\.sh|scripts/demo/synthetic_volume\.py|Makefile|\.github/workflows/ci\.yml'
           gate="$(printf '%s\n' "$changed" | grep -x -E "$own" || true)"
           other="$(printf '%s\n' "$changed" | grep -E '^src/' | grep -v -x -E "$own" || true)"
           if [ -n "$gate" ] && [ -n "$other" ]; then

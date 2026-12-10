@@ -285,9 +285,10 @@ merge base) and on every push to `main` (against the commit before the push,
 so every commit of it is gated; the first parent for a new branch or a force
 push, with a log line). A pull request that changes the numerics on purpose
 fails it: that is then the finding to explain, not a test to loosen. The
-gate's own code (`same_bits.py`, the `same-bits` command, the runner, the
-gate script, the demo script it builds with, the `Makefile` and the CI
-workflow) comes from the head, so a change to it together with other code
+gate's own code (`same_bits.py`, the `same-bits` command, the runner and
+the stage table it reads the files a run writes from (`stages.py`), the gate
+script, the demo script it builds with, the `Makefile` and the CI workflow)
+comes from the head, so a change to it together with other code
 under `src/` gets a warning to read before the gate's result is trusted.
 `tests/test_same_bits.py` holds the gate to its own rules (a flipped bit, a
 signed zero, a NaN's payload, a changed attribute, a missing dataset, a link,
