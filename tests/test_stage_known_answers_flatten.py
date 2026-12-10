@@ -8,18 +8,22 @@ voxel measured but an unmeasured region open to the box faces, 0 and masked)
 and its :class:`~nebula3d.pipeline.FlattenParams`, with a progress callback.
 The volume is a planted radial background B(|Q|) (|Q| from a hexagonal UB),
 a localized diffuse feature F (a Gaussian in h, k, l) and normal noise of
-standard deviation s from a seeded generator.  Two modes: the default (the
-``model`` estimator without an ion: a constant) on a constant background, and
-``q2_term`` (constant + b·Q²) on a background rising as Q², the |Q| range kept
-below the fit range's end, so the Q² term is never held.  A third input has
-no background at all.
+standard deviation s from a seeded generator, and below the fit range a
+low-|Q| halo (a beam halo, small-angle scattering) that the model must not
+see.  Two modes: the default (the ``model`` estimator without an ion: a
+constant) on a constant background, also with the floor at the 20th
+percentile, and ``q2_term`` (constant + b·Q²) on a background rising as Q²,
+the |Q| range kept below the fit range's end, so the Q² term is never held.
+A last input has no background at all.
 
 The known answer follows the documented rule (``radial_flatten``): each |Q|
-shell's floor is its ``floor_percentile`` (p = 25 %), the model is fitted by
-least squares to the floors at the shell centres, and the fitted curve is
+shell's floor is its ``floor_percentile`` (p, 25 % by default), the model is
+fitted by least squares to the floors of the shells in ``fit_q_range`` at
+their centres, and the fitted curve is
 subtracted at each voxel's |Q|.  For this input each shell's floor converges,
 as its voxels grow in number, to the p-quantile of the shell's distribution:
-the mixture of N(B(Q_v) + F_v, s²) over its voxels v, which is computed here
+the mixture of N(B(Q_v) + F_v + H_v, s²) over its voxels v (H the halo),
+which is computed here
 exactly (bisection on the mixture's distribution function).  Fitted through
 those quantiles, the model gives the expected removal.  It is the planted
 background plus the floor's offset Φ⁻¹(p)·s (−0.674·s; the floor lies below
@@ -30,6 +34,7 @@ Masked voxels are not compared: they are no part of this known answer.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 from dataclasses import dataclass
 
@@ -46,7 +51,12 @@ AXIS = (np.arange(N) - 30) * 0.1  # h, k, l from −3 to 3 r.l.u.
 UB = ub_from_lattice(4.2, 4.2, 6.5, 90.0, 90.0, 120.0)
 NOISE = 0.3  # s
 FEATURE = (2.0, (1.2, 0.7, 0.4), 0.15)  # amplitude, centre (h, k, l), width (r.l.u.)
-U32_SPACING = float(np.spacing(np.float32(16.0)))  # a float32 step at |values| < 16
+#: The halo, HALO·(1 − Q/q_h)² below q_h and 0 above it: q_h is short of the
+#: fit range's start, so no fitted shell holds any of it.  Its amplitude is
+#: the input's, set for the halo to matter: a fit over every shell would take
+#: it in and move by many times its tolerance (the last negative control).
+HALO = 24.0
+HALO_END = 0.9 * pipeline.FlattenParams().fit_q_range[0]  # type: ignore[index]
 
 
 @dataclass(frozen=True)
@@ -55,12 +65,14 @@ class Case:
     b2: float
     q2_term: bool  # the stage's mode
     seed: int
+    percentile: float = 25.0  # the stage's floor_percentile
 
 
 CASES = {
     "constant": Case(const=2.0, b2=0.0, q2_term=False, seed=641_021),
     "rising-q2": Case(const=1.0, b2=0.08, q2_term=True, seed=641_022),
     "zero": Case(const=0.0, b2=0.0, q2_term=False, seed=641_023),
+    "constant-p20": Case(const=2.0, b2=0.0, q2_term=False, seed=641_024, percentile=20.0),
 }
 PRECISIONS = {"float64": np.float64, "float32": np.float32}
 
@@ -76,6 +88,10 @@ def _grid() -> tuple[np.ndarray, np.ndarray]:
     return q, feature
 
 
+def _halo(q: np.ndarray) -> np.ndarray:
+    return HALO * np.square(np.clip(1.0 - q / HALO_END, 0.0, None))
+
+
 def _measured() -> np.ndarray:
     """Measured everywhere but an open gap: the top L planes and a wedge."""
     m = np.ones((N, N, N), dtype=bool)
@@ -89,11 +105,12 @@ def _background(case: Case, q: np.ndarray, scale: float = 1.0) -> np.ndarray:
 
 
 def _input(case: Case, dtype: type) -> tuple[HKLVolume, np.ndarray]:
-    """The backfill's output: B + F + noise where measured, 0 and masked in the gap."""
+    """The backfill's output: B + F + H + noise where measured, 0 and masked in the gap."""
     q, feature = _grid()
     noise = np.random.default_rng(case.seed).normal(0.0, NOISE, q.shape)
     measured = _measured()
-    data = np.where(measured, _background(case, q) + feature + noise, 0.0).astype(dtype)
+    data = np.where(measured, _background(case, q) + feature + _halo(q) + noise, 0.0)
+    data = data.astype(dtype)
     sigma = np.where(measured, NOISE, 0.0).astype(dtype)
     vol = HKLVolume(data=data, sigma=sigma, mask=measured, h_axis=AXIS, k_axis=AXIS,
                     l_axis=AXIS, ub_matrix=UB)
@@ -101,7 +118,7 @@ def _input(case: Case, dtype: type) -> tuple[HKLVolume, np.ndarray]:
 
 
 def _params(case: Case) -> pipeline.FlattenParams:
-    return pipeline.FlattenParams(q2_term=case.q2_term)
+    return pipeline.FlattenParams(q2_term=case.q2_term, floor_percentile=case.percentile)
 
 
 def _run(vol: HKLVolume, params: pipeline.FlattenParams) -> HKLVolume:
@@ -133,7 +150,7 @@ def _floor_fit(case: Case, scale: float, params: pipeline.FlattenParams) -> Expe
     Shells (``radial_flatten.shell_edges``): ``q_step`` apart from the smallest
     to the largest |Q| of the measured voxels; a shell with fewer than
     ``min_count`` of them gets no floor.  Floor of shell b: the p-quantile
-    x_b of the mixture of N(μ_v, s²), μ_v = B_v + F_v, over its N_b voxels.
+    x_b of the mixture of N(μ_v, s²), μ_v = B_v + F_v + H_v, over its N_b voxels.
     The model: least squares through (centre_b, x_b) over the shells in
     ``fit_q_range``, coef = W·x with W = (XᵀX)⁻¹Xᵀ; the removal at Q is
     x(Q)ᵀ·coef.
@@ -158,7 +175,7 @@ def _floor_fit(case: Case, scale: float, params: pipeline.FlattenParams) -> Expe
     background = _background(case, q, scale)
     measured = _measured()
     s, p = NOISE, params.floor_percentile / 100.0
-    qv, mu = q[measured], (background + feature)[measured]
+    qv, mu = q[measured], (background + feature + _halo(q))[measured]
     edges = np.arange(qv.min(), qv.max() + params.q_step, params.q_step)
     centres = 0.5 * (edges[:-1] + edges[1:])
     nb = centres.size
@@ -193,6 +210,7 @@ def _floor_fit(case: Case, scale: float, params: pipeline.FlattenParams) -> Expe
     # largest p-quantiles.  No μ_v is below min B_v in the shell; all but the
     # fraction φ_b of voxels where F_v > ε have μ_v ≤ max B_v + ε, so
     # (1 − φ_b)·Φ((x − max B − ε)/s) ≤ p and x ≤ max B + ε + s·Φ⁻¹(p/(1 − φ_b)).
+    # (No fitted shell holds any of the halo.)
     # B + Φ⁻¹(p)·s is in the model's span, so the fit gives it back, and the
     # expected removal lies within Σ_b |(x(Q)ᵀW)_b|·δ_b of it.
     eps = 0.01 * s
@@ -229,9 +247,12 @@ def _floor_fit(case: Case, scale: float, params: pipeline.FlattenParams) -> Expe
 
 
 @functools.cache
-def _expected(name: str, scale: float = 1.0) -> Expected:
+def _expected(name: str, scale: float = 1.0, fit_range: bool = True) -> Expected:
     case = CASES[name]
-    return _floor_fit(case, scale, _params(case))
+    params = _params(case)
+    if not fit_range:
+        params = dataclasses.replace(params, fit_q_range=None)
+    return _floor_fit(case, scale, params)
 
 
 def _worst(actual: np.ndarray, expected: np.ndarray, tol: np.ndarray) -> float:
@@ -262,10 +283,13 @@ def _flattened(name: str, precision: str = "float64") -> Flattened:
 
 def _float32_tol(r: Flattened, exp: Expected) -> np.ndarray | float:
     """In float32 each stored value is within half a step of the float64 it
-    stands for (every |value| here is below 16): the floors move by at most
-    that, the fit by leverage times it, and the input and output values
-    compared each by half a step more."""
-    return U32_SPACING * (0.5 * exp.leverage + 1.0) if r.float32 else 0.0
+    stands for, a step at most that at the largest |value|: the floors move
+    by at most half of it, the fit by leverage times that, and the input and
+    output values compared each by half a step more."""
+    if not r.float32:
+        return 0.0
+    step = float(np.spacing(np.float32(np.abs(r.data_in).max())))
+    return step * (0.5 * exp.leverage + 1.0)
 
 
 each = pytest.mark.parametrize("name", list(CASES))
@@ -276,6 +300,13 @@ both = pytest.mark.parametrize("precision", list(PRECISIONS))
 # ---------------------------------------------------------------------------
 # The known answers
 # ---------------------------------------------------------------------------
+def test_the_flatten_defaults_these_tests_describe():
+    p = pipeline.FlattenParams()
+    assert (p.estimator, p.ion, p.q2_term) == ("model", None, False)
+    assert p.floor_percentile == 25  # the docstrings' 25 % and −0.674·s
+    assert p.fit_q_range is not None and HALO_END < p.fit_q_range[0]
+
+
 @each
 def test_the_floor_rule_on_the_planted_input_is_the_background_and_its_offset(name):
     """The expected removal itself (no stage): the planted background plus the
@@ -340,6 +371,17 @@ def test_with_no_background_only_the_floor_offset_is_removed():
 def test_the_comparison_rejects_twice_the_background(name):
     r = _flattened(name)
     wrong = _expected(name, scale=2.0)
+    m = r.vol_in.mask
+    removed = r.data_in - r.out.data
+    assert _worst(removed[m], wrong.removed[m], wrong.tol[m]) > 1.0
+
+
+@pytest.mark.parametrize("name", ["constant", "rising-q2"])
+def test_the_comparison_rejects_a_fit_over_every_shell(name):
+    """The same rule with no fit range takes the halo's shells in: that is not
+    what the stage removes."""
+    r = _flattened(name)
+    wrong = _expected(name, fit_range=False)
     m = r.vol_in.mask
     removed = r.data_in - r.out.data
     assert _worst(removed[m], wrong.removed[m], wrong.tol[m]) > 1.0
