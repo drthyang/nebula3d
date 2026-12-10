@@ -11,6 +11,7 @@ JSON and Force.  The log lines it writes are the console's.
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 import types
 
@@ -18,7 +19,7 @@ import numpy as np
 import pytest
 
 from nebula3d import webbridge
-from nebula3d.pipeline import pipeline_paths
+from nebula3d.pipeline import STAGES, pipeline_paths
 from nebula3d.server.params import build_params
 
 
@@ -136,3 +137,15 @@ def test_the_check_follows_its_json_and_force(bridge):
     assert done and _seen(events, lines) == ["check exists"]
     # A figure is the native run's, never the browser's: its absence is no gap.
     assert not bridge.pdf_check_png.exists()
+
+
+def test_the_stages_before_it_do_not_decide_for_it(bridge):
+    """run_async hands the GPU path every stage of the run, the CPU stages
+    included, once they ran.  Their state is the CPU run's to decide: an
+    upstream output newer than the stage after it (the punch's input here)
+    does not make the GPU path compute the ΔPDF or the check again."""
+    lines = _lines(bridge)
+    _gpu()
+    os.utime(bridge.ringremoved)  # newer than the punched volume made from it
+    done, events = _gpu(stages=STAGES)
+    assert done and _seen(events, lines) == ["pdf current", "check exists"]

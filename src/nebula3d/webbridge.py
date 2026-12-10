@@ -1121,12 +1121,16 @@ async def _run_pdf_stages_gpu(
     if pdf_input == paths.input or not pdf_input.exists():
         return False  # the raw input (its edge trim), or none → the CPU path
     gpu_cfg = delta_pdf_transform_config(p) + _GPU_FFT_TOKEN
-    # What to compute: the run's rule (resume_plan), the CPU stages run
-    # already.  A ΔPDF this core made (its own stamp) follows; one the CPU
-    # made is made again.  The check writes no figure here (below): its JSON
-    # is its whole output.
+    # What to compute: the run's rule (resume_plan), asked about this path's
+    # own stages only.  The CPU stages before them are the CPU run's to
+    # decide (it ran them already): their state never decides here, as
+    # before; and with them left out, resume_plan reads the ΔPDF's input
+    # from disk, the volume found above.  A ΔPDF this core made (its own
+    # stamp) follows; one the CPU made is made again.  The check writes no
+    # figure here (below): its JSON is its whole output.
     plan = resume_plan(_S.input, dataclasses.replace(run_params, pdf_check_figure=False),
-                       proc_dir=proc, stages=stages, force=force, force_from=force_from,
+                       proc_dir=proc, stages=tuple(s for s in stages if s in _GPU_STAGES),
+                       force=force, force_from=force_from,
                        inputs=inputs, pdf_configs=(gpu_cfg,))
 
     async def forward_dpdf(vol: HKLVolume) -> DeltaPDF | None:
