@@ -58,9 +58,9 @@ class Case:
 
 
 CASES = {
-    "constant": Case(const=2.0, b2=0.0, q2_term=False, seed=21),
-    "rising-q2": Case(const=1.0, b2=0.08, q2_term=True, seed=22),
-    "zero": Case(const=0.0, b2=0.0, q2_term=False, seed=23),
+    "constant": Case(const=2.0, b2=0.0, q2_term=False, seed=641_021),
+    "rising-q2": Case(const=1.0, b2=0.08, q2_term=True, seed=641_022),
+    "zero": Case(const=0.0, b2=0.0, q2_term=False, seed=641_023),
 }
 PRECISIONS = {"float64": np.float64, "float32": np.float32}
 
