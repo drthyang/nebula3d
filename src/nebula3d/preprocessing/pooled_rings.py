@@ -269,15 +269,18 @@ def fit_pooled_rings(
         abs_total += float(np.abs(data2[valid2]).sum())
         if int(valid2.sum()) < _MIN_PLANE_VOXELS:
             continue   # too few voxels for a profile (as _shell_profile)
+        keep2 = _sampling_keep(vol, cfg, axis, i, q2, phi2)
+        fit2 = keep2 & np.isfinite(data2)
         # One |Q| binning and one sort of the plane's values serve both of its
         # profiles (_plane_order); each profile's medians are those of a
         # lexsort of its own voxels (tests/test_pooled_rings_one_sort.py).
+        # Made after the sampling mask and freed with the plane, so neither
+        # stacks on the other nor outlives the loop (the browser's heap).
         qi, by_value = _plane_order(q2, data2, edges)
         shell_prof[i], shell_cnt[i] = _shell_profile_sorted(qi, data2, valid2, by_value, n_bins)
-        keep2 = _sampling_keep(vol, cfg, axis, i, q2, phi2)
-        fit2 = keep2 & np.isfinite(data2)
         sector_med[i], sector_cnt[i] = _sector_profiles_sorted(
             qi, phi2, data2, fit2, by_value, n_bins, n_sec)
+        del qi, by_value
         _put_plane(sampled, axis, i, keep2)
         fitted[i] = True
         if progress is not None and (i + 1) % 30 == 0:
