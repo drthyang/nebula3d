@@ -298,10 +298,10 @@ def _same_bits_run():
 def test_the_same_bits_runner_states_the_tables_files():
     run = _same_bits_run()
     names = stages.file_names("{stem}")
-    groups = {s.tune or s.name: [] for s in STAGE_TABLE}
-    for s in STAGE_TABLE:
-        groups[s.tune or s.name] += [names[f.field] for f in s.files]
-    assert run.STAGE_FILES == {k: tuple(v) for k, v in groups.items()}
+    # The runner's own leg states them, as a run names them.
+    assert run.pipeline_files({}) == tuple(
+        names[f] for s in STAGE_TABLE if not s.optional for f in stages.stage_files(
+            s.name, PipelineParams()))
     console = ("symmetry_average_enabled", "rings_enabled", "punch_enabled", "backfill_enabled")
     for values in itertools.product((None, False, True), repeat=len(console)):
         for model in (None, *RING_MODELS):
