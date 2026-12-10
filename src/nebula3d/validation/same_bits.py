@@ -1,0 +1,557 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Tsung-han Yang
+
+"""The same-bits gate: are two output folders identical, bit for bit?
+
+A change that must not move the numerics (a refactor, a speed-up) is run on
+the same input before and after, in the same environment, and the two output
+folders are compared here (docs/development.md, "Same-bits gate"):
+
+    python -m nebula3d.validation same-bits BEFORE AFTER     # exit code 1 on any difference
+
+- The two folders must hold the same files (sub-folders included).
+- HDF5 files (``.h5``, ``.nxs``): the same tree of groups and datasets; every
+  dataset equal in dtype, shape and raw bytes, so ``-0.0`` against ``+0.0``
+  and a NaN with another payload count; every attribute of every group and
+  dataset equal the same way (the stage record is one of them).
+- JSON files: equal as parsed values. The key sets are equal, a float equals
+  a float with the same 64 bits only, and ``1`` is not ``1.0``. Key order and
+  white space are not compared.
+- PNG files must be present on both sides; their pixels are not compared.
+- Any other file: equal bytes.
+
+Not compared are the fields that hold a clock, and only those, each named in
+:data:`SKIPPED`. A skipped field must still be present on both sides. How a
+dataset is stored (chunks, compression) is not compared either: the values are
+the same bits with or without a filter.
+
+:func:`compare` returns a :class:`Comparison`: its ``differences`` (empty when
+identical), what was compared, and a readable ``report()``. :func:`same_bits`
+returns the differences alone.
+
+The records the server computes before a run (UB check, Laue comparison, ring
+survey, Bragg sensing, shell floors) are written as JSON files by
+:func:`write_preflight_records`, into a folder this module compares like any
+other.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import json
+import math
+import struct
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import h5py
+import numpy as np
+
+if TYPE_CHECKING:
+    from nebula3d.pipeline import PipelineParams
+
+__all__ = [
+    "SKIPPED",
+    "Comparison",
+    "Difference",
+    "Skipped",
+    "compare",
+    "same_bits",
+    "write_preflight_records",
+]
+
+
+@dataclass(frozen=True)
+class Skipped:
+    """One field the comparison leaves out, because it holds a clock."""
+
+    kind: str  #: "attribute", "dataset" or "json key"
+    name: str  #: the attribute's name, the end of the dataset's path, or the key
+    files: str  #: the file names it is skipped in (a glob)
+    where: str  #: where in the file
+    why: str
+
+
+#: Every field that is not compared. Nothing else is skipped: a new field that
+#: changes from run to run fails the gate until it is listed here, in the open.
+SKIPPED: tuple[Skipped, ...] = (
+    Skipped("attribute", "file_time", "*", "the root group of an HDF5 file",
+            "when the file was written"),
+    Skipped("dataset", "instrument_parameter_map/date", "*", "a dataset whose path ends so",
+            "the Mantid layout's write stamp"),
+    Skipped("json key", "timing_s", "*_diagnostics.json", "a key of the top level",
+            "the ring stage's seconds per step, in its diagnostics"),
+    Skipped("json key", "timing_s", "ring_survey.json", "a key of the top level",
+            "the ring survey's seconds per step (a preflight record)"),
+    Skipped("json key", "seconds", "bragg_sense.json", "a key of the top level",
+            "the Bragg sensing's elapsed seconds (a preflight record)"),
+)
+
+_HDF5_SUFFIXES = (".h5", ".hdf5", ".nxs")
+#: Bytes of one dataset read at a time from each side.
+_BLOCK_BYTES = 64 << 20
+
+
+@dataclass(frozen=True)
+class Difference:
+    """One place where the two folders differ."""
+
+    file: str  #: the file, relative to the folders
+    where: str  #: a dataset or group ("/a/b"), an attribute ("/a/b@name"), a JSON key, or ""
+    what: str  #: what differs, in a few words
+    differing: int | None = None  #: how many elements differ
+    total: int | None = None  #: out of how many
+    max_abs_diff: float | None = None  #: the largest |a - b| among them (numbers only)
+    detail: str = ""
+
+    def line(self) -> str:
+        """The difference on one line."""
+        place = self.file + (f" :: {self.where}" if self.where else "")
+        parts = [f"{place}: {self.what}"]
+        if self.differing is not None:
+            of = "" if self.total is None else f" of {self.total:,}"
+            parts.append(f"{self.differing:,}{of} differ")
+        if self.max_abs_diff is not None:
+            parts.append(
+                "largest |a - b| = 0 (the sign of a zero, or a NaN's bits)"
+                if self.max_abs_diff == 0.0 else f"largest |a - b| = {self.max_abs_diff:.6g}")
+        if self.detail:
+            parts.append(self.detail)
+        return "; ".join(parts)
+
+
+@dataclass
+class Comparison:
+    """What :func:`compare` found."""
+
+    a: Path
+    b: Path
+    differences: list[Difference] = field(default_factory=list)
+    files: int = 0  #: files present on both sides
+    datasets: int = 0  #: HDF5 datasets compared
+    attributes: int = 0  #: HDF5 attributes compared
+    json_files: int = 0  #: JSON files compared
+    other_files: int = 0  #: files compared as bytes
+    not_compared: list[str] = field(default_factory=list)  #: present on both sides, content unread
+    skipped: dict[str, int] = field(default_factory=dict)  #: skipped field -> times met
+
+    @property
+    def identical(self) -> bool:
+        return not self.differences
+
+    def report(self, limit: int = 60) -> str:
+        """A readable report: what was compared, what was skipped, and every
+        difference (the first *limit* of them)."""
+        lines = [
+            f"same-bits: A = {self.a}",
+            f"           B = {self.b}",
+            f"compared {self.files} files: {self.datasets} datasets and {self.attributes} "
+            f"attributes in HDF5 files, {self.json_files} JSON files, "
+            f"{self.other_files} other files by their bytes",
+        ]
+        if self.not_compared:
+            lines.append(f"present on both sides, content not compared: {len(self.not_compared)} "
+                         f"({', '.join(sorted({Path(n).suffix for n in self.not_compared}))})")
+        if self.skipped:
+            met = ", ".join(f"{name} ({n})" for name, n in sorted(self.skipped.items()))
+            lines.append(f"clock fields skipped: {met}")
+        if self.identical:
+            lines.append("IDENTICAL")
+            return "\n".join(lines)
+        lines.append(f"NOT IDENTICAL: {len(self.differences)} differences")
+        lines += [f"  - {d.line()}" for d in self.differences[:limit]]
+        if len(self.differences) > limit:
+            lines.append(f"  ... and {len(self.differences) - limit} more")
+        return "\n".join(lines)
+
+
+def same_bits(a: str | Path, b: str | Path) -> list[Difference]:
+    """The differences between the output folders *a* and *b*: an empty list
+    when they are identical, bit for bit (this module's rules)."""
+    return compare(a, b).differences
+
+
+def compare(a: str | Path, b: str | Path) -> Comparison:
+    """Compare the output folders *a* and *b* (this module's rules)."""
+    a, b = Path(a), Path(b)
+    for folder in (a, b):
+        if not folder.is_dir():
+            raise NotADirectoryError(f"{folder} is not a folder")
+    out = Comparison(a=a, b=b)
+    files_a, files_b = _files(a), _files(b)
+    for name in sorted(files_a - files_b):
+        out.differences.append(Difference(name, "", "the file is only in A"))
+    for name in sorted(files_b - files_a):
+        out.differences.append(Difference(name, "", "the file is only in B"))
+    for name in sorted(files_a & files_b):
+        out.files += 1
+        pa, pb = a / name, b / name
+        suffix = pa.suffix.lower()
+        if suffix in _HDF5_SUFFIXES:
+            _compare_hdf5(name, pa, pb, out)
+        elif suffix == ".json":
+            _compare_json_file(name, pa, pb, out)
+        elif suffix == ".png":
+            out.not_compared.append(name)
+        else:
+            out.other_files += 1
+            if pa.read_bytes() != pb.read_bytes():
+                out.differences.append(Difference(name, "", "the bytes differ"))
+    return out
+
+
+def _files(root: Path) -> set[str]:
+    return {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+
+
+def _skip(out: Comparison, kind: str, name: str, file: str) -> bool:
+    """Whether the field is one of :data:`SKIPPED` (counted in *out* if so)."""
+    base = Path(file).name
+    for s in SKIPPED:
+        if s.kind == kind and s.name == name and fnmatch.fnmatchcase(base, s.files):
+            label = f"{kind} {name}"
+            out.skipped[label] = out.skipped.get(label, 0) + 1
+            return True
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Arrays
+# ---------------------------------------------------------------------------
+def _count_differing(a: np.ndarray, b: np.ndarray) -> tuple[int, float | None]:
+    """How many elements of two arrays of one dtype and shape differ in their
+    bytes, and the largest ``|a - b|`` among those (numbers only; 0.0 when the
+    differing elements are equal as numbers, or NaN on both sides)."""
+    if a.dtype.kind == "O":
+        flat_a, flat_b = a.reshape(-1).tolist(), b.reshape(-1).tolist()
+        return sum(type(x) is not type(y) or x != y for x, y in zip(flat_a, flat_b)), None
+    size = a.dtype.itemsize
+    if a.size == 0 or size == 0:
+        return 0, None
+    a, b = np.ascontiguousarray(a).reshape(-1), np.ascontiguousarray(b).reshape(-1)
+    if a.tobytes() == b.tobytes():
+        return 0, None
+    differ = (a.view(np.uint8).reshape(-1, size) != b.view(np.uint8).reshape(-1, size)).any(axis=1)
+    n = int(differ.sum())
+    if a.dtype.kind not in "biufc":
+        return n, None
+    wide: type = (np.complex128 if a.dtype.kind == "c"
+                  else np.float64 if a.dtype.kind == "f" or size == 8 else np.int64)
+    with np.errstate(all="ignore"):
+        gap = np.abs(a[differ].astype(wide) - b[differ].astype(wide)).astype(np.float64)
+    gap = gap[~np.isnan(gap)]
+    return n, float(gap.max()) if gap.size else 0.0
+
+
+def _as_array(value: object) -> np.ndarray:
+    """*value* (an attribute, or a block of a dataset) as an array; text as
+    Python objects, since a string's length is not its type."""
+    a = np.asarray(value)
+    return a.astype(object) if a.dtype.kind in "USO" else a
+
+
+def _blocks(ds: h5py.Dataset) -> Iterator[tuple[slice, ...] | tuple[()]]:
+    """Selections that read *ds* whole, a bounded number of bytes at a time."""
+    if ds.ndim == 0:
+        yield ()
+        return
+    row = max(1, int(np.prod(ds.shape[1:], dtype=np.int64)) * max(1, ds.dtype.itemsize))
+    step = max(1, _BLOCK_BYTES // row)
+    for start in range(0, ds.shape[0], step):
+        yield (slice(start, start + step),)
+
+
+# ---------------------------------------------------------------------------
+# HDF5
+# ---------------------------------------------------------------------------
+def _objects(fh: h5py.File) -> dict[str, h5py.Group | h5py.Dataset]:
+    found: dict[str, h5py.Group | h5py.Dataset] = {"/": fh}
+    fh.visititems(lambda name, obj: found.__setitem__("/" + name, obj))
+    return found
+
+
+def _kind(obj: h5py.Group | h5py.Dataset) -> str:
+    return "dataset" if isinstance(obj, h5py.Dataset) else "group"
+
+
+def _compare_hdf5(name: str, pa: Path, pb: Path, out: Comparison) -> None:
+    with h5py.File(pa, "r") as fa, h5py.File(pb, "r") as fb:
+        objs_a, objs_b = _objects(fa), _objects(fb)
+        for path in sorted(set(objs_a) - set(objs_b)):
+            what = f"the {_kind(objs_a[path])} is only in A"
+            out.differences.append(Difference(name, path, what))
+        for path in sorted(set(objs_b) - set(objs_a)):
+            what = f"the {_kind(objs_b[path])} is only in B"
+            out.differences.append(Difference(name, path, what))
+        for path in sorted(set(objs_a) & set(objs_b)):
+            oa, ob = objs_a[path], objs_b[path]
+            if _kind(oa) != _kind(ob):
+                out.differences.append(
+                    Difference(name, path, f"a {_kind(oa)} in A, a {_kind(ob)} in B"))
+                continue
+            _compare_attributes(name, path, oa, ob, out)
+            if isinstance(oa, h5py.Dataset) and isinstance(ob, h5py.Dataset):
+                _compare_dataset(name, path, oa, ob, out)
+
+
+def _compare_attributes(name: str, path: str, oa: h5py.Group | h5py.Dataset,
+                        ob: h5py.Group | h5py.Dataset, out: Comparison) -> None:
+    names_a, names_b = set(oa.attrs), set(ob.attrs)
+    for attr in sorted(names_a - names_b):
+        out.differences.append(Difference(name, f"{path}@{attr}", "the attribute is only in A"))
+    for attr in sorted(names_b - names_a):
+        out.differences.append(Difference(name, f"{path}@{attr}", "the attribute is only in B"))
+    for attr in sorted(names_a & names_b):
+        if path == "/" and _skip(out, "attribute", attr, name):
+            continue
+        out.attributes += 1
+        where = f"{path}@{attr}"
+        # The type as stored (a fixed-length string is not a variable-length one).
+        ta, tb = oa.attrs.get_id(attr).dtype, ob.attrs.get_id(attr).dtype
+        va, vb = _as_array(oa.attrs[attr]), _as_array(ob.attrs[attr])
+        if (ta != tb or va.dtype != vb.dtype
+                or h5py.check_string_dtype(ta) != h5py.check_string_dtype(tb)):
+            out.differences.append(Difference(
+                name, where, "the attribute's type differs",
+                detail=f"{ta} ({va.dtype}) against {tb} ({vb.dtype})"))
+            continue
+        if va.shape != vb.shape:
+            out.differences.append(Difference(name, where, "the attribute's shape differs",
+                                              detail=f"{va.shape} against {vb.shape}"))
+            continue
+        n, gap = _count_differing(va, vb)
+        if n:
+            out.differences.append(Difference(
+                name, where, "the attribute's value differs", differing=n, total=int(va.size),
+                max_abs_diff=gap, detail=_value_detail(va, vb)))
+
+
+def _value_detail(va: np.ndarray, vb: np.ndarray) -> str:
+    """A differing attribute, shown: the keys that differ when both sides are
+    JSON text (the stage record), else the two values, shortened."""
+    if va.ndim == 0:
+        a, b = va[()], vb[()]
+        text_a = a.decode(errors="replace") if isinstance(a, bytes) else a
+        text_b = b.decode(errors="replace") if isinstance(b, bytes) else b
+        if isinstance(text_a, str) and isinstance(text_b, str):
+            try:
+                ja, jb = json.loads(text_a), json.loads(text_b)
+            except ValueError:
+                pass
+            else:
+                found: list[_Leaf] = []
+                _json_differences(ja, jb, "", found, None)
+                if found:
+                    keys = ", ".join(leaf.path or "/" for leaf in found[:5])
+                    return f"JSON text; differs at {keys}" + (" ..." if len(found) > 5 else "")
+        return f"{_short(a)} against {_short(b)}"
+    return ""
+
+
+def _short(value: object, width: int = 60) -> str:
+    text = repr(value)
+    return text if len(text) <= width else text[:width - 3] + "..."
+
+
+def _compare_dataset(name: str, path: str, da: h5py.Dataset, db: h5py.Dataset,
+                     out: Comparison) -> None:
+    if _skip_dataset(out, path, name):
+        return
+    out.datasets += 1
+    if (da.dtype != db.dtype
+            or h5py.check_string_dtype(da.dtype) != h5py.check_string_dtype(db.dtype)):
+        out.differences.append(Difference(name, path, "the dataset's dtype differs",
+                                          detail=f"{da.dtype} against {db.dtype}"))
+        return
+    if da.shape != db.shape:
+        out.differences.append(Difference(name, path, "the dataset's shape differs",
+                                          detail=f"{da.shape} against {db.shape}"))
+        return
+    differing, largest = 0, None
+    for sel in _blocks(da):
+        n, gap = _count_differing(_as_array(da[sel]), _as_array(db[sel]))
+        differing += n
+        if gap is not None:
+            largest = gap if largest is None else max(largest, gap)
+    if differing:
+        out.differences.append(Difference(name, path, "the dataset's values differ",
+                                          differing=differing, total=int(da.size),
+                                          max_abs_diff=largest))
+
+
+def _skip_dataset(out: Comparison, path: str, file: str) -> bool:
+    for s in SKIPPED:
+        if s.kind == "dataset" and path.endswith("/" + s.name):
+            return _skip(out, "dataset", s.name, file)
+    return False
+
+
+# ---------------------------------------------------------------------------
+# JSON
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class _Leaf:
+    path: str  #: a JSON pointer ("/a/0/b"; "" is the whole document)
+    what: str
+    gap: float | None = None
+
+
+def _number(x: object) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def _gap(a: object, b: object) -> float | None:
+    """``|a - b|`` of two numbers; 0.0 when equal or NaN on both sides."""
+    if not (_number(a) and _number(b)):
+        return None
+    try:
+        gap = abs(float(a) - float(b))  # type: ignore[arg-type]
+    except OverflowError:
+        return math.inf
+    return 0.0 if math.isnan(gap) else gap
+
+
+def _json_differences(a: object, b: object, path: str, found: list[_Leaf],
+                      skip: tuple[Comparison, str] | None) -> None:
+    """Append to *found* every place the parsed JSON values *a* and *b* differ.
+    *skip* (the comparison and the file's name) turns on the top level's
+    skipped keys (:data:`SKIPPED`)."""
+    if type(a) is not type(b):
+        found.append(_Leaf(path, f"{type(a).__name__} against {type(b).__name__}", _gap(a, b)))
+    elif isinstance(a, dict) and isinstance(b, dict):
+        for key in sorted(set(a) - set(b)):
+            found.append(_Leaf(f"{path}/{key}", "the key is only in A"))
+        for key in sorted(set(b) - set(a)):
+            found.append(_Leaf(f"{path}/{key}", "the key is only in B"))
+        for key in sorted(set(a) & set(b)):
+            if skip is not None and path == "" and _skip(skip[0], "json key", key, skip[1]):
+                continue
+            _json_differences(a[key], b[key], f"{path}/{key}", found, skip)
+    elif isinstance(a, list) and isinstance(b, list):
+        if len(a) != len(b):
+            found.append(_Leaf(path, f"{len(a)} items against {len(b)}"))
+        for i, (x, y) in enumerate(zip(a, b)):
+            _json_differences(x, y, f"{path}/{i}", found, skip)
+    elif isinstance(a, float) and isinstance(b, float):
+        if struct.pack("<d", a) != struct.pack("<d", b):
+            found.append(_Leaf(path, "the value differs", _gap(a, b)))
+    elif a != b:
+        found.append(_Leaf(path, "the value differs", _gap(a, b)))
+
+
+def _compare_json_file(name: str, pa: Path, pb: Path, out: Comparison) -> None:
+    out.json_files += 1
+    try:
+        ja, jb = json.loads(pa.read_text()), json.loads(pb.read_text())
+    except ValueError as err:
+        out.differences.append(Difference(name, "", "not JSON", detail=str(err)))
+        return
+    found: list[_Leaf] = []
+    _json_differences(ja, jb, "", found, (out, name))
+    if not found:
+        return
+    gaps = [leaf.gap for leaf in found if leaf.gap is not None]
+    first = found[0]
+    more = f"; then {', '.join(leaf.path or '/' for leaf in found[1:5])}" if len(found) > 1 else ""
+    out.differences.append(Difference(
+        name, first.path or "/", "the JSON values differ", differing=len(found),
+        max_abs_diff=max(gaps) if gaps else None,
+        detail=f"first: {first.what}{more}{' ...' if len(found) > 5 else ''}"))
+
+
+# ---------------------------------------------------------------------------
+# The preflight records
+# ---------------------------------------------------------------------------
+#: The preflight records, in the order they are computed, and the file of each.
+PREFLIGHT_RECORDS: tuple[str, ...] = (
+    "ub_check", "laue_compare", "ring_survey", "bragg_sense", "shell_floors")
+
+
+def _plain(value: object) -> object:
+    """JSON's ``default``: a numpy scalar or array as plain Python values
+    (``float(x)`` of a numpy float is exact)."""
+    if isinstance(value, np.generic):
+        return value.item()
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    raise TypeError(f"{type(value).__name__} is not a JSON value")
+
+
+def write_preflight_records(
+    raw: str | Path,
+    out_dir: str | Path,
+    params: PipelineParams | None = None,
+    *,
+    flattened: str | Path | None = None,
+    before_flatten: str | Path | None = None,
+    records: tuple[str, ...] = PREFLIGHT_RECORDS,
+) -> dict[str, Path]:
+    """Compute the records the server computes before a run, by the functions
+    the server calls, and write each as ``<record>.json`` into *out_dir*.
+
+    *raw* is the raw volume and *params* the run's settings
+    (:class:`~nebula3d.pipeline.PipelineParams`; the defaults when ``None``).
+    The UB check (:func:`nebula3d.server.volumes.volume_ub_check`), the Laue
+    comparison (:func:`nebula3d.server.laue.laue_compare`), the ring survey
+    (:func:`nebula3d.server.volumes.volume_ring_survey`) and the Bragg sensing
+    (:func:`nebula3d.server.bragg.volume_bragg_sense`) read *raw*. The shell
+    floors (:func:`nebula3d.server.volumes.volume_shell_floors`) read a run's
+    *flattened* output with the flatten's input *before_flatten*, and are
+    left out when *flattened* is ``None``. *records* chooses among
+    :data:`PREFLIGHT_RECORDS`. Returns the file written for each record.
+
+    A check that refuses the volume as the server would (a ``ValueError``:
+    too few peaks for the UB fit, a volume symmetrized already for the Laue
+    comparison) is recorded as ``{"refused": <its message>}``.
+
+    The server's caches are emptied first, so every record is computed here.
+    A float is written with ``repr``'s digits, which give its 64 bits back.
+    """
+    from nebula3d.pipeline import PipelineParams
+    from nebula3d.server import bragg, laue, volumes
+
+    raw, out_dir = Path(raw), Path(out_dir)
+    p = params if params is not None else PipelineParams()
+    unknown = [r for r in records if r not in PREFLIGHT_RECORDS]
+    if unknown:
+        raise ValueError(f"unknown preflight records {unknown}; choose from {PREFLIGHT_RECORDS}")
+    volumes.release()
+    laue.clear_cache()
+    bragg._sense_cache.clear()
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    def compute(record: str) -> Mapping[str, object] | None:
+        if record == "ub_check":
+            return volumes.volume_ub_check(raw)
+        if record == "laue_compare":
+            return laue.laue_compare(raw, p)
+        if record == "ring_survey":
+            return volumes.volume_ring_survey(
+                raw, slice_axis=p.rings.slice_axis, edge_trim=int(p.edge_trim),
+                precision=p.precision)
+        if record == "bragg_sense":
+            return bragg.volume_bragg_sense(raw, p)
+        if flattened is None:
+            return None
+        return volumes.volume_shell_floors(
+            Path(flattened), None if before_flatten is None else Path(before_flatten))
+
+    written: dict[str, Path] = {}
+    try:
+        for record in records:
+            try:
+                result = compute(record)
+            except ValueError as refusal:
+                result = {"refused": str(refusal)}
+            if result is None:
+                continue
+            path = out_dir / f"{record}.json"
+            path.write_text(json.dumps(result, sort_keys=True, indent=1, default=_plain) + "\n")
+            written[record] = path
+    finally:
+        volumes.release()
+        laue.clear_cache()
+        bragg._sense_cache.clear()
+    return written

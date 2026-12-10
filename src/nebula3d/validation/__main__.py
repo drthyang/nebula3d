@@ -9,6 +9,7 @@
     python -m nebula3d.validation make --root R --split dev --arms B,C --runs 3
     python -m nebula3d.validation score --root R --record web/.validation/<label>.json
     python -m nebula3d.validation summarize --record web/.validation/<label>.json
+    python -m nebula3d.validation same-bits BEFORE AFTER   # two output folders, bit for bit
 
 The test split is held out: every command that reads it needs ``--report``,
 which says the numbers are for the record, not for improving anything. Its
@@ -258,6 +259,17 @@ def cmd_arm_d(args: argparse.Namespace) -> None:
         print(f"{r['case']}: {'passes' if r['pass'] else 'FAILS ' + ', '.join(bad)}")
 
 
+def cmd_same_bits(args: argparse.Namespace) -> None:
+    """The same-bits gate (:mod:`.same_bits`, docs/development.md): the report,
+    and exit code 1 when the two folders differ anywhere."""
+    from .same_bits import compare
+
+    found = compare(args.a, args.b)
+    print(found.report(limit=args.limit))
+    if not found.identical:
+        sys.exit(1)
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(
         prog="python -m nebula3d.validation",
@@ -310,6 +322,14 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="allow the held-out test split (reported numbers only)",
     )
+    p = sub.add_parser(
+        "same-bits",
+        help="compare two output folders bit for bit (exit code 1 on any difference)",
+    )
+    p.set_defaults(fn=cmd_same_bits)
+    p.add_argument("a", help="the output folder before the change")
+    p.add_argument("b", help="the output folder after it")
+    p.add_argument("--limit", type=int, default=60, help="differences listed (default 60)")
     args = ap.parse_args(argv)
     if args.cmd == "manifest":
         try:

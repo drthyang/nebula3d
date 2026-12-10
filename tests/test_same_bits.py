@@ -1,0 +1,378 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Tsung-han Yang
+
+"""The same-bits gate (:mod:`nebula3d.validation.same_bits`).
+
+First the gate against itself: every kind of difference it must report, each
+planted in a small folder, and the clock fields it must not report. Then the
+pipeline against itself on the demo: run twice, on one thread against the
+default, and in low-memory mode twice. These hold on today's numerics; a
+failure here is a finding about the pipeline, not a test to loosen.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import struct
+import sys
+from pathlib import Path
+
+import h5py
+import numpy as np
+import pytest
+
+import nebula3d
+from nebula3d.demo import demo_volume
+from nebula3d.pipeline import PipelineParams, run_pipeline
+from nebula3d.preprocessing import ring_isotropy
+from nebula3d.validation.__main__ import main as validation_main
+from nebula3d.validation.same_bits import (
+    PREFLIGHT_RECORDS,
+    SKIPPED,
+    compare,
+    same_bits,
+    write_preflight_records,
+)
+
+DATE = "MDHistoWorkspace/experiment0/instrument/instrument_parameter_map/date"
+SIGNAL = "MDHistoWorkspace/data/signal"
+
+
+def _nan(payload: int) -> float:
+    """A quiet NaN whose low mantissa bits are *payload*."""
+    return struct.unpack("<d", struct.pack("<Q", 0x7FF8000000000000 | payload))[0]
+
+
+def _write(folder: Path, *, clock: str = "2026-01-01T00:00:00") -> Path:
+    """A small output folder in the layout of a run's: a stage file with the
+    two clock fields, the ring diagnostics with theirs, a second JSON file and
+    a figure. *clock* fills every clock field (and the figure's bytes)."""
+    folder.mkdir(parents=True)
+    with h5py.File(folder / "vol_ringremoved.h5", "w") as fh:
+        fh.attrs["file_time"] = clock
+        fh.attrs["creator"] = "test"
+        signal = np.linspace(-1.0, 1.0, 5 * 4 * 3).reshape(5, 4, 3)
+        signal[0, 0, 0] = 0.0
+        signal[0, 0, 1] = _nan(1)
+        fh.create_dataset(SIGNAL, data=signal)
+        fh.create_dataset("MDHistoWorkspace/data/mask", data=np.arange(60, dtype=np.int8) % 2)
+        fh.create_dataset("MDHistoWorkspace/data/low", data=np.ones(7, dtype=np.float32))
+        fh.create_dataset("MDHistoWorkspace/title", data="a title")
+        fh.create_dataset(DATE, data=clock)
+        fh[SIGNAL].attrs["units"] = "counts"
+        fh[SIGNAL].attrs["scale"] = np.array([1.0, 2.0])
+        group = fh.create_group("NEBULA3D")
+        group.attrs["stage_record"] = json.dumps({"stage": "rings", "settings": {"q_min": 1.5}})
+    (folder / "vol_ringremoved_diagnostics.json").write_text(json.dumps(
+        {"timing_s": {"total": float(sum(map(ord, clock)))}, "status": "fitted",
+         "shells": [{"q": 2.7, "fwhm": 0.1, "n": 12}]}))
+    (folder / "vol_consistency.json").write_text(json.dumps(
+        {"pearson_r": 0.999, "n": 3, "even": None, "ok": True}))
+    (folder / "vol_consistency.png").write_bytes(b"\x89PNG " + clock.encode())
+    return folder
+
+
+@pytest.fixture
+def pair(tmp_path):
+    """Two folders that differ in their clock fields and figure only."""
+    return (_write(tmp_path / "a", clock="2026-01-01T00:00:00"),
+            _write(tmp_path / "b", clock="2026-02-02T11:11:11"))
+
+
+def _edit(folder: Path) -> h5py.File:
+    return h5py.File(folder / "vol_ringremoved.h5", "r+")
+
+
+def _only(found):
+    assert len(found) == 1, [d.line() for d in found]
+    return found[0]
+
+
+# ---------------------------------------------------------------------------
+# The gate against itself
+# ---------------------------------------------------------------------------
+def test_folders_that_differ_in_their_clock_fields_only_are_identical(pair):
+    a, b = pair
+    found = compare(a, b)
+    assert found.identical and same_bits(a, b) == []
+    # The clock fields were met, and left out; the figure was not read.
+    assert found.skipped == {"attribute file_time": 1, "dataset instrument_parameter_map/date": 1,
+                             "json key timing_s": 1}
+    assert found.not_compared == ["vol_consistency.png"]
+    assert (found.files, found.json_files, found.datasets) == (4, 2, 4)
+    assert "IDENTICAL" in found.report() and "NOT IDENTICAL" not in found.report()
+
+
+def test_the_skipped_fields_are_named_in_one_place():
+    assert {(s.kind, s.name) for s in SKIPPED} == {
+        ("attribute", "file_time"), ("dataset", "instrument_parameter_map/date"),
+        ("json key", "timing_s"), ("json key", "seconds")}
+
+
+def test_one_flipped_bit_in_a_dataset_is_reported(pair):
+    a, b = pair
+    with _edit(b) as fh:
+        signal = fh[SIGNAL][()]
+        flipped = signal.copy()
+        flipped.view(np.uint64)[2, 1, 1] ^= np.uint64(1)
+        fh[SIGNAL][...] = flipped
+    d = _only(same_bits(a, b))
+    assert (d.file, d.where) == ("vol_ringremoved.h5", "/" + SIGNAL)
+    assert (d.differing, d.total) == (1, 60)
+    assert d.max_abs_diff == abs(float(signal[2, 1, 1]) - float(flipped[2, 1, 1])) > 0
+
+
+def test_a_negative_zero_against_a_positive_zero_is_reported(pair):
+    a, b = pair
+    with _edit(b) as fh:
+        fh[SIGNAL][0, 0, 0] = -0.0
+    d = _only(same_bits(a, b))
+    assert d.where == "/" + SIGNAL and d.differing == 1 and d.max_abs_diff == 0.0
+    assert "sign of a zero" in d.line()
+
+
+def test_a_nan_with_another_payload_is_reported(pair):
+    a, b = pair
+    with _edit(b) as fh:
+        fh[SIGNAL][0, 0, 1] = _nan(2)
+    d = _only(same_bits(a, b))
+    assert d.where == "/" + SIGNAL and d.differing == 1 and d.max_abs_diff == 0.0
+
+
+def test_a_changed_attribute_is_reported(pair):
+    a, b = pair
+    with _edit(b) as fh:
+        fh["NEBULA3D"].attrs["stage_record"] = json.dumps(
+            {"stage": "rings", "settings": {"q_min": 1.6}})
+        fh[SIGNAL].attrs["scale"] = np.array([1.0, np.nextafter(2.0, 3.0)])
+    scale, record = sorted(same_bits(a, b), key=lambda d: d.where)
+    assert scale.where == f"/{SIGNAL}@scale" and (scale.differing, scale.total) == (1, 2)
+    assert scale.max_abs_diff == np.nextafter(2.0, 3.0) - 2.0
+    assert record.where == "/NEBULA3D@stage_record" and "/settings/q_min" in record.detail
+
+
+def test_an_attribute_or_dataset_of_another_type_or_shape_is_reported(pair):
+    a, b = pair
+    with _edit(b) as fh:
+        fh[SIGNAL].attrs["scale"] = np.array([1.0, 2.0], dtype=np.float32)
+        del fh["MDHistoWorkspace/data/low"]
+        fh.create_dataset("MDHistoWorkspace/data/low", data=np.ones(7, dtype=np.float64))
+        del fh["MDHistoWorkspace/data/mask"]
+        fh.create_dataset("MDHistoWorkspace/data/mask", data=np.arange(61, dtype=np.int8) % 2)
+    what = {d.where.rsplit("/", 1)[-1]: d.what for d in same_bits(a, b)}
+    assert what == {"signal@scale": "the attribute's type differs",
+                    "low": "the dataset's dtype differs", "mask": "the dataset's shape differs"}
+
+
+def test_a_missing_dataset_group_or_attribute_is_reported(pair):
+    a, b = pair
+    with _edit(b) as fh:
+        del fh["MDHistoWorkspace/data/mask"]
+        del fh[SIGNAL].attrs["units"]
+        fh.create_group("extra")
+    found = {d.where: d.what for d in same_bits(a, b)}
+    assert found == {"/MDHistoWorkspace/data/mask": "the dataset is only in A",
+                     f"/{SIGNAL}@units": "the attribute is only in A",
+                     "/extra": "the group is only in B"}
+
+
+@pytest.mark.parametrize("value, what", [
+    (float(np.nextafter(0.999, 1.0)), "the value differs"),
+    (1, "float against int"),
+    ("0.999", "float against str"),
+])
+def test_a_changed_json_value_is_reported(pair, value, what):
+    a, b = pair
+    (b / "vol_consistency.json").write_text(json.dumps(
+        {"pearson_r": value, "n": 3, "even": None, "ok": True}))
+    d = _only(same_bits(a, b))
+    assert (d.file, d.where, d.differing) == ("vol_consistency.json", "/pearson_r", 1)
+    assert what in d.detail
+    if isinstance(value, float):
+        assert d.max_abs_diff == value - 0.999 > 0
+
+
+def test_json_keys_and_list_lengths_are_compared_and_key_order_is_not(pair):
+    a, b = pair
+    (b / "vol_consistency.json").write_text(json.dumps(
+        {"ok": True, "even": None, "n": 3, "pearson_r": 0.999}, indent=2))
+    assert same_bits(a, b) == []
+    (b / "vol_consistency.json").write_text(json.dumps(
+        {"pearson_r": 0.999, "n": 3, "even": None, "added": 1}))
+    d = _only(same_bits(a, b))
+    assert d.differing == 2 and "/added" in d.line() and "/ok" in d.line()
+    diagnostics = json.loads((a / "vol_ringremoved_diagnostics.json").read_text())
+    diagnostics["shells"].append({"q": 3.1})
+    (b / "vol_ringremoved_diagnostics.json").write_text(json.dumps(diagnostics))
+    assert any(d.where == "/shells" and "1 items against 2" in d.detail for d in same_bits(a, b))
+
+
+def test_an_extra_or_missing_file_is_reported(pair):
+    a, b = pair
+    (b / "extra.json").write_text("{}")
+    (b / "vol_consistency.png").unlink()
+    found = {d.file: d.what for d in same_bits(a, b)}
+    assert found == {"extra.json": "the file is only in B",
+                     "vol_consistency.png": "the file is only in A"}
+
+
+def test_a_clock_field_is_skipped_only_where_it_is_listed(pair):
+    a, b = pair
+    # A skipped field must still be there on both sides.
+    with _edit(b) as fh:
+        del fh.attrs["file_time"]
+        del fh[DATE]
+    found = {d.where: d.what for d in same_bits(a, b)}
+    assert found == {"/@file_time": "the attribute is only in A",
+                     "/" + DATE: "the dataset is only in A"}
+
+
+def test_a_clock_name_elsewhere_is_compared(tmp_path):
+    a, b = _write(tmp_path / "a"), _write(tmp_path / "b")
+    # timing_s is skipped in the ring diagnostics, at the top level: not in
+    # another file, not deeper, and file_time only on the root group.
+    for folder, seconds in ((a, 1.0), (b, 2.0)):
+        (folder / "vol_consistency.json").write_text(json.dumps({"timing_s": seconds}))
+        (folder / "vol_ringremoved_diagnostics.json").write_text(json.dumps(
+            {"timing_s": seconds, "inner": {"timing_s": seconds}}))
+        with _edit(folder) as fh:
+            fh["NEBULA3D"].attrs["file_time"] = str(seconds)
+    found = {(d.file, d.where) for d in same_bits(a, b)}
+    assert found == {("vol_consistency.json", "/timing_s"),
+                     ("vol_ringremoved_diagnostics.json", "/inner/timing_s"),
+                     ("vol_ringremoved.h5", "/NEBULA3D@file_time")}
+
+
+def test_another_file_is_compared_by_its_bytes_and_sub_folders_are_walked(pair):
+    a, b = pair
+    for folder, text in ((a, "one"), (b, "two")):
+        (folder / "sub").mkdir()
+        (folder / "sub" / "notes.txt").write_text(text)
+    d = _only(same_bits(a, b))
+    assert (d.file, d.what) == ("sub/notes.txt", "the bytes differ")
+
+
+def test_the_command_exits_1_on_a_difference(pair, capsys):
+    a, b = pair
+    validation_main(["same-bits", str(a), str(b)])  # identical: returns
+    assert "IDENTICAL" in capsys.readouterr().out
+    with _edit(b) as fh:
+        fh[SIGNAL][0, 0, 0] = -0.0
+    with pytest.raises(SystemExit) as stop:
+        validation_main(["same-bits", str(a), str(b)])
+    assert stop.value.code == 1
+    out = capsys.readouterr().out
+    assert "NOT IDENTICAL: 1 differences" in out and SIGNAL in out
+
+
+def test_a_folder_that_is_not_there_is_an_error(tmp_path):
+    with pytest.raises(NotADirectoryError):
+        same_bits(_write(tmp_path / "a"), tmp_path / "missing")
+
+
+# ---------------------------------------------------------------------------
+# The pipeline against itself, on the demo
+# ---------------------------------------------------------------------------
+#: The demo's grid points per axis in these runs (8m + 1 keeps every node on
+#: a voxel): small for the suite's time, and large enough that the ring stage's
+#: slabs run on threads and the UB check finds its peaks.
+N = 81
+
+#: The thread counts held against the default run. Today's switches are the
+#: ring stage's (NEBULA3D_RING_THREADS, NEBULA3D_RING_WORKERS); a task that
+#: puts more of the pipeline on threads extends this to 1, 2, 4, 8, 12.
+THREAD_COUNTS = (1,)
+
+
+def _thread_env(threads: int) -> dict[str, str]:
+    return {"NEBULA3D_RING_THREADS": str(threads), "NEBULA3D_RING_WORKERS": str(threads)}
+
+
+@pytest.fixture(scope="module")
+def demo_raw(tmp_path_factory) -> Path:
+    raw = tmp_path_factory.mktemp("same-bits-demo") / "demo.nxs"
+    nebula3d.save(demo_volume(N), raw)
+    return raw
+
+
+def _run(raw: Path, out: Path) -> Path:
+    run_pipeline(raw, PipelineParams(), proc_dir=out)
+    return out
+
+
+def _counting_slab_workers(used: list[int]):
+    """``ring_isotropy._slab_workers``, noting in *used* each count it gives."""
+    slab_workers = ring_isotropy._slab_workers
+
+    def counted(*args, **kwargs):
+        used.append(slab_workers(*args, **kwargs))
+        return used[-1]
+
+    return counted
+
+
+#: The thread counts the default run's ring stage read its slabs on.
+_DEFAULT_RUN_THREADS: list[int] = []
+
+
+@pytest.fixture(scope="module")
+def default_run(demo_raw, tmp_path_factory) -> Path:
+    """The pipeline with its defaults and the default thread count."""
+    patch = pytest.MonkeyPatch()
+    patch.setattr(ring_isotropy, "_slab_workers", _counting_slab_workers(_DEFAULT_RUN_THREADS))
+    try:
+        return _run(demo_raw, tmp_path_factory.mktemp("same-bits-default"))
+    finally:
+        patch.undo()
+
+
+def _assert_identical(a: Path, b: Path) -> None:
+    found = compare(a, b)
+    assert found.identical, found.report()
+    assert found.datasets > 0 and found.json_files >= 3
+
+
+def test_the_pipeline_run_twice_is_identical(demo_raw, default_run, tmp_path):
+    _assert_identical(default_run, _run(demo_raw, tmp_path / "again"))
+
+
+@pytest.mark.parametrize("threads", THREAD_COUNTS)
+def test_a_thread_count_is_identical_to_the_default(demo_raw, default_run, tmp_path,
+                                                   monkeypatch, threads):
+    for name, value in _thread_env(threads).items():
+        monkeypatch.setenv(name, value)
+    used: list[int] = []
+    monkeypatch.setattr(ring_isotropy, "_slab_workers", _counting_slab_workers(used))
+    _assert_identical(default_run, _run(demo_raw, tmp_path / f"threads-{threads}"))
+    # The setting was read: the ring stage's slabs ran on no more threads.
+    assert used and max(used) <= threads
+
+
+@pytest.mark.skipif(sys.platform == "emscripten" or (os.cpu_count() or 1) < 2,
+                    reason="one thread is all there is")
+def test_the_default_run_uses_more_than_one_thread(default_run):
+    # Else the comparison above would hold one thread against one thread.
+    assert _DEFAULT_RUN_THREADS and max(_DEFAULT_RUN_THREADS) > 1
+
+
+def test_low_memory_mode_run_twice_is_identical(demo_raw, tmp_path, monkeypatch):
+    # Low-memory mode against itself: against the native run it is known to
+    # differ at about 1e-14, which this does not assert.
+    monkeypatch.setenv("NEBULA3D_LOW_MEMORY", "1")
+    _assert_identical(_run(demo_raw, tmp_path / "one"), _run(demo_raw, tmp_path / "two"))
+
+
+def test_the_preflight_records_computed_twice_are_identical(demo_raw, default_run, tmp_path):
+    from nebula3d.pipeline import pipeline_paths
+
+    made = pipeline_paths(demo_raw, proc_dir=default_run)
+    for name in ("one", "two"):
+        written = write_preflight_records(demo_raw, tmp_path / name, flattened=made.flattened,
+                                          before_flatten=made.backfilled)
+        assert tuple(written) == PREFLIGHT_RECORDS
+    found = compare(tmp_path / "one", tmp_path / "two")
+    assert found.identical, found.report()
+    assert found.json_files == len(PREFLIGHT_RECORDS)
+    # The two records that hold a clock were met.
+    assert found.skipped == {"json key timing_s": 1, "json key seconds": 1}
