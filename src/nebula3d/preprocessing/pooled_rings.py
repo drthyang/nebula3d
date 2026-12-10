@@ -381,6 +381,15 @@ def fit_pooled_rings(
         float(q_grid[widen > 1.0].max()) if np.any(widen > 1.0) else None)
 
     # ---- pass 2: pool, ring excess, subtract ----
+    # The weighted median sorts every (sector, bin) lane of the pooled
+    # profiles. Natively the profiles are held with the stack axis last, so
+    # each lane it sorts is contiguous: the same values in the same order as
+    # the stack-first lane (_pool_lanes_last). Each copy replaces its
+    # original; low-memory mode keeps the stack-first layout.
+    lanes_last = _lanes_last()
+    if lanes_last:
+        sector_med = np.ascontiguousarray(np.moveaxis(sector_med, 0, -1))
+        sector_cnt = np.ascontiguousarray(np.moveaxis(sector_cnt, 0, -1))
     removed = 0.0
     for i in range(n_planes):
         if not fitted[i]:
@@ -393,9 +402,13 @@ def fit_pooled_rings(
             # Weight of plane j at |Q|: voxel count · max(0, 1 − |a_j − a_i| / reach(|Q|)),
             # a triangle kernel;  a profile shifted by s sectors gets a further 1 − |s| / (n_s + 1)
             tri = np.clip(1.0 - dist[planes, None] / reach[None, b0:b1], 0.0, None)
+            ns = int(half_sectors[b0])
+            if lanes_last:
+                pooled[:, b0:b1], weight[:, b0:b1] = _weighted_median_lanes_last(
+                    *_pool_lanes_last(sector_med, sector_cnt, planes, tri, b0, b1, ns))
+                continue
             w = sector_cnt[planes, :, b0:b1] * tri[:, None, :].astype(np.float32)
             v = sector_med[planes, :, b0:b1]
-            ns = int(half_sectors[b0])
             if ns:
                 shifts = range(-ns, ns + 1)
                 v = np.concatenate([np.roll(v, sh, axis=1) for sh in shifts])
@@ -607,6 +620,55 @@ def _weighted_median(
     out = np.take_along_axis(vs, k[None], axis=0)[0]
     out[total <= 0] = np.nan
     return out, total
+
+
+def _lanes_last() -> bool:
+    """Whether pass 2 holds the sector profiles with the stack axis last
+    (natively) or first (low-memory mode, the browser)."""
+    return not low_memory()
+
+
+def _pool_lanes_last(
+    med: NDArray[np.float32], cnt: NDArray[np.float32], planes: NDArray[np.intp],
+    tri: NDArray[np.float64], b0: int, b1: int, ns: int,
+) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
+    """The values and weights pass 2 pools for bins ``b0:b1`` from the
+    sector profiles held stack last, ``(sector, bin, plane)``: ``planes`` with
+    their triangle weights ``tri`` (planes × bins), each shifted by −ns … ns
+    sectors. Lane ``[s, b]`` holds, entry for entry, what ``[:, s, b]`` holds
+    when the profiles are stack first: shift by shift, plane by plane, each
+    weight the same float32 product."""
+    w = cnt[:, b0:b1, planes] * tri.T.astype(np.float32)
+    v = med[:, b0:b1, planes]
+    if ns:
+        shifts = range(-ns, ns + 1)
+        v = np.concatenate([np.roll(v, sh, axis=0) for sh in shifts], axis=-1)
+        w = np.concatenate([np.roll(w, sh, axis=0)
+                            * np.float32(1.0 - abs(sh) / (ns + 1.0)) for sh in shifts], axis=-1)
+    return v, w
+
+
+def _weighted_median_lanes_last(
+    values: NDArray[np.float32], weights: NDArray[np.float32],
+) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
+    """:func:`_weighted_median` along the last axis, for lanes laid out
+    contiguously: each lane sorted by the same call (numpy's default
+    ``argsort``) on the same values in the same order, its weights summed in
+    that order, so the same bits. The sorted values and weights are read by
+    flat position."""
+    shape, n = values.shape[:-1], values.shape[-1]
+    weights = np.where(np.isfinite(values), weights, np.float32(0.0)).reshape(-1, n)
+    v = np.where(weights > 0, values.reshape(-1, n), np.float32(np.inf))
+    order = np.argsort(v, axis=-1)
+    rows = np.arange(v.shape[0], dtype=np.intp)
+    flat = order + (rows * n)[:, None]
+    vs = v.ravel()[flat]
+    cw = np.cumsum(weights.ravel()[flat], axis=-1)
+    total = cw[:, -1]
+    k = np.minimum(np.sum(cw < 0.5 * total[:, None], axis=-1), n - 1)
+    out = vs[rows, k]
+    out[total <= 0] = np.nan
+    return out.reshape(shape), total.reshape(shape)
 
 
 def _sector_excess(

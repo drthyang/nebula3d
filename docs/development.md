@@ -301,7 +301,9 @@ scipy or BLAS versions, or between the native run and the browser's
 Two places are known to tie today's bits to the environment, and are left
 exactly as they are:
 
-- the ring stage's weighted median (`pooled_rings._weighted_median`) sorts
+- the ring stage's weighted median (`pooled_rings._weighted_median`, and in
+  the native run its twin `_weighted_median_lanes_last`, which hands the same
+  sort the same lanes laid out contiguously) sorts
   with numpy's default `argsort`, which is not stable: where weighted values
   tie, their order, and so the order the float32 weights are summed in, is
   that sort's. A stable sort there, or another numpy sort kernel, can move
