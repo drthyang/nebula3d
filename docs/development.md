@@ -300,10 +300,12 @@ What it does not promise. "Identical" is before against after in one
 environment. Outputs are not the same bits across machines, across numpy,
 scipy or BLAS versions, or between the native run and the browser's
 (low-memory mode differs from the native run at about 1e-14 on the demo).
-Two places are known to tie today's bits to the environment, and are left
+Three places are known to tie today's bits to the environment, and are left
 exactly as they are:
 
-- the ring stage's weighted median (`pooled_rings._weighted_median`) sorts
+- the ring stage's weighted median (`pooled_rings._weighted_median`, and in
+  the native run its twin `_weighted_median_lanes_last`, which hands the same
+  sort the same lanes laid out contiguously) sorts
   with numpy's default `argsort`, which is not stable: where weighted values
   tie, their order, and so the order the float32 weights are summed in, is
   that sort's. A stable sort there, or another numpy sort kernel, can move
@@ -313,7 +315,15 @@ exactly as they are:
   on how the arrays are aligned in memory. Today's runs repeat because the
   large arrays the solver gets are page-aligned in practice; numpy promises
   only 16 bytes. A view with an offset passed to the solver, another
-  allocator or another BLAS can move the last bits.
+  allocator or another BLAS can move the last bits;
+- the ring stage's direction cells (`ring_isotropy.DirectionCells`, in the
+  native run): each voxel's cell is worked out once over a whole H plane and
+  kept, where it was worked out over the voxels of each call's windows. The
+  two are the same cells only if `np.arctan2` gives an element the same value
+  whatever the length of the array it sits in. Today's kernels do (scalar
+  libm on arm64; AVX-512 SVML with masked tails on x86, where CI's same-bits
+  job passes); a kernel that took another path for a short tail could move a
+  voxel on a sector edge into the next cell.
 
 ### The replay tests: the dev cases through the Pages path
 

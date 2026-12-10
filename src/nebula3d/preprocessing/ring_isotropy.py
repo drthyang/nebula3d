@@ -122,8 +122,10 @@ risen 6 σ above the across-stack profile's noise to be detected.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import os
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
@@ -396,6 +398,97 @@ class _CellMedians:
     offsets: NDArray[np.int_]     # each window's first bin
 
 
+def _direction_cell(qx: NDArray[np.float64], qy: NDArray[np.float64], qz: NDArray[np.float64],
+                    q: NDArray[np.float64], n_cos: int, n_phi: int) -> NDArray[np.int64]:
+    """Each voxel's direction cell from its Q = (Qx, Qy, Qz) and |Q|; every
+    operation elementwise, so a voxel's cell does not depend on the others."""
+    # Direction cell: cos θ = Qz / |Q| in n_cos equal bands, band = ⌊(cos θ + 1)/2 · n_cos⌋
+    # (equal steps in cos θ are equal solid angles); φ = atan2(Qy, Qx) in n_phi sectors,
+    # sector = ⌊(φ + π)/2π · n_phi⌋;  cell = band·n_phi + sector
+    cos = np.clip(np.divide(qz, q, out=np.zeros_like(q), where=q > 0), -1.0, 1.0)
+    band = np.minimum(((cos + 1.0) * 0.5 * n_cos).astype(np.int64), n_cos - 1)
+    phi = np.arctan2(qy, qx)
+    sector = np.minimum(((phi + np.pi) / (2.0 * np.pi) * n_phi).astype(np.int64), n_phi - 1)
+    return band * n_phi + sector
+
+
+class DirectionCells:
+    """Every voxel's direction cell, kept across the passes over one volume
+    (:func:`keep_direction_cells`).
+
+    The ring stage judges its shells in several calls of :func:`_cell_medians`
+    on the same volume (:func:`judge_shells`, :func:`al_cell_scales`,
+    :func:`judge_al_lines`), and each call worked out the direction cell of
+    every voxel in its windows again. This keeps each slab's cells from the
+    first call that reads the slab, worked out over the whole slab by the same
+    elementwise arithmetic (:func:`_direction_cell`): one byte a voxel for up
+    to 256 cells. The slabs are written into one volume-sized array, made up
+    front (its pages are taken as the slabs are written) and handed back
+    whole when this is dropped, rather than one block a slab, which the
+    allocator would keep for the rest of the run.
+    """
+
+    def __init__(self, vol: HKLVolume, config: IsotropyConfig) -> None:
+        self.vol = vol
+        self.n_cos, self.n_phi = config.n_cos, config.n_phi
+        n_cells = self.n_cos * self.n_phi
+        self.dtype = (np.uint8 if n_cells <= 1 << 8 else
+                      np.uint16 if n_cells <= 1 << 16 else np.int32)
+        self._cells: NDArray[np.integer] = np.empty(vol.data.shape, dtype=self.dtype)
+        self._slabs: dict[tuple[int, int], NDArray[np.integer]] = {}
+
+    def serves(self, vol: HKLVolume, config: IsotropyConfig) -> bool:
+        """Whether these are ``vol``'s cells for ``config``'s cells."""
+        return vol is self.vol and (config.n_cos, config.n_phi) == (self.n_cos, self.n_phi)
+
+    def of_slab(self, i0: int, qx: NDArray[np.float64], qy: NDArray[np.float64],
+                qz: NDArray[np.float64], q: NDArray[np.float64]) -> NDArray[np.integer]:
+        """The cells of the slab of ``q.shape[0]`` H planes from plane ``i0``,
+        from its Q, worked out on first use.
+
+        Nothing locks a slab. Within one :func:`_cell_medians` call each slab
+        belongs to one thread, and the calls run one after another. But two
+        threads that both hold this object (copied contexts allow it) could
+        write the same slab's view at once: they would write the same bytes,
+        so the cells would stand, but it would be a data race.
+        """
+        # TODO(THY-118): when the ring work goes on threads, lock each slab or
+        # work the cells out before the threads start.
+        key = (i0, int(q.shape[0]))
+        cells = self._slabs.get(key)
+        if cells is None:
+            # A slab's planes are its own in any one call; slabs of another
+            # size overlap them with the same cells, each voxel's own.
+            # Plane by plane: the formula's float64 and int64 temporaries are
+            # one plane's, not the slab's (each voxel's cell is its own).
+            cells = self._cells[i0:i0 + key[1]]
+            for p in range(key[1]):
+                cells[p] = _direction_cell(qx[p], qy[p], qz[p], q[p], self.n_cos, self.n_phi)
+            self._slabs[key] = cells
+        return cells
+
+
+#: The direction cells :func:`keep_direction_cells` keeps, per thread and task.
+_KEPT_CELLS: contextvars.ContextVar[DirectionCells | None] = contextvars.ContextVar(
+    "nebula3d_kept_direction_cells", default=None)
+
+
+@contextlib.contextmanager
+def keep_direction_cells(vol: HKLVolume, config: IsotropyConfig) -> Iterator[DirectionCells | None]:
+    """Within the block, every :func:`_cell_medians` call on ``vol`` (the
+    judging functions' passes) keeps each voxel's direction cell for the next
+    (:class:`DirectionCells`, yielded). The functions are called as always: the
+    cells go through this context, not their arguments. Natively only:
+    low-memory mode (the browser) keeps nothing and yields None.
+    """
+    kept = None if low_memory() else DirectionCells(vol, config)
+    token = _KEPT_CELLS.set(kept)
+    try:
+        yield kept
+    finally:
+        _KEPT_CELLS.reset(token)
+
+
 #: The most threads :func:`_cell_medians` reads slabs on, natively
 #: (``NEBULA3D_RING_THREADS`` sets it; 1 reads them in turn).
 _MAX_SLAB_THREADS = 8
@@ -448,8 +541,12 @@ def _cell_medians(vol: HKLVolume, windows: Sequence[tuple[float, int, bool]],
     planes, reading only the voxels inside a window; masked and non-finite
     voxels are left out. An aligned window bins each voxel's |Q| in its cell's
     Al frame, |Q| / (1 + ``cell_scale[cell]``) (:func:`al_cell_scales`). None
-    when no window holds a measured voxel."""
+    when no window holds a measured voxel. Inside :func:`keep_direction_cells`
+    on this volume, each voxel's direction cell is kept for the next call."""
     lean = low_memory()
+    directions = _KEPT_CELLS.get()
+    if directions is not None and (lean or not directions.serves(vol, cfg)):
+        directions = None
     n_h = int(np.size(vol.h_axis))
     # Each slab's float64 |Q| arrays stay a small share of the volume.
     slab = slab or (1 if lean else max(1, min(16, n_h // 32)))
@@ -508,16 +605,14 @@ def _cell_medians(vol: HKLVolume, windows: Sequence[tuple[float, int, bool]],
             return out_keys, out_vals, None
         data = vol.data[i0:i0 + slab]
         ok = vol.mask[i0:i0 + slab] & np.isfinite(data) & window
-        q_w, qz_w = q[window], qz[window]
-        # Direction cell: cos θ = Qz / |Q| in n_cos equal bands, band = ⌊(cos θ + 1)/2 · n_cos⌋
-        # (equal steps in cos θ are equal solid angles); φ = atan2(Qy, Qx) in n_phi sectors,
-        # sector = ⌊(φ + π)/2π · n_phi⌋;  cell = band·n_phi + sector
-        cos = np.clip(np.divide(qz_w, q_w, out=np.zeros_like(q_w), where=q_w > 0), -1.0, 1.0)
-        band = np.minimum(((cos + 1.0) * 0.5 * cfg.n_cos).astype(np.int64), cfg.n_cos - 1)
-        phi = np.arctan2(qy[window], qx[window])
-        sector = np.minimum(((phi + np.pi) / (2.0 * np.pi) * cfg.n_phi).astype(np.int64),
-                            cfg.n_phi - 1)
-        cell_w = (band * cfg.n_phi + sector).astype(np.int32)
+        q_w = q[window]
+        # Each window voxel's direction cell (_direction_cell), kept from an
+        # earlier call on this volume where ``directions`` holds the slab's.
+        if directions is not None:
+            cell_w = directions.of_slab(i0, qx, qy, qz, q)[window].astype(np.int32)
+        else:
+            cell_w = _direction_cell(qx[window], qy[window], qz[window], q_w,
+                                     cfg.n_cos, cfg.n_phi).astype(np.int32)
         q_al = q_w / (1.0 + scale[cell_w]) if any_aligned else q_w
         measured = ok[window]
         read = bool(measured.any())

@@ -112,9 +112,11 @@ from nebula3d.preprocessing.ring_isotropy import (
     al_cell_scales,
     judge_al_lines,
     judge_shells,
+    keep_direction_cells,
 )
 from nebula3d.preprocessing.sampling import azimuthal_sampling_mask
 from nebula3d.utils.counting import bincount
+from nebula3d.utils.sorting import stable_argsort_float64, stable_argsort_small
 
 # plane → (stack axis, stack-axis attribute, the two in-plane axis indices)
 _PLANES: dict[str, tuple[int, str, tuple[int, int]]] = {
@@ -265,14 +267,20 @@ def fit_pooled_rings(
     for i in range(n_planes):
         q2, phi2, data2, valid2 = _plane_inputs(vol, cfg.plane, axis, i)
         abs_total += float(np.abs(data2[valid2]).sum())
-        profile = _shell_profile(q2, data2, valid2, edges)
-        if profile is None:
-            continue
-        shell_prof[i], shell_cnt[i] = profile
+        if int(valid2.sum()) < _MIN_PLANE_VOXELS:
+            continue   # too few voxels for a profile (as _shell_profile)
         keep2 = _sampling_keep(vol, cfg, axis, i, q2, phi2)
         fit2 = keep2 & np.isfinite(data2)
-        sector_med[i], sector_cnt[i] = _sector_profiles(
-            q2[fit2], phi2[fit2], data2[fit2], edges, n_sec)
+        # One |Q| binning and one sort of the plane's values serve both of its
+        # profiles (_plane_order); each profile's medians are those of a
+        # lexsort of its own voxels (tests/test_pooled_rings_one_sort.py).
+        # Made after the sampling mask and freed with the plane, so neither
+        # stacks on the other nor outlives the loop (the browser's heap).
+        qi, by_value = _plane_order(q2, data2, edges)
+        shell_prof[i], shell_cnt[i] = _shell_profile_sorted(qi, data2, valid2, by_value, n_bins)
+        sector_med[i], sector_cnt[i] = _sector_profiles_sorted(
+            qi, phi2, data2, fit2, by_value, n_bins, n_sec)
+        del qi, by_value
         _put_plane(sampled, axis, i, keep2)
         fitted[i] = True
         if progress is not None and (i + 1) % 30 == 0:
@@ -377,6 +385,15 @@ def fit_pooled_rings(
         float(q_grid[widen > 1.0].max()) if np.any(widen > 1.0) else None)
 
     # ---- pass 2: pool, ring excess, subtract ----
+    # The weighted median sorts every (sector, bin) lane of the pooled
+    # profiles. Natively the profiles are held with the stack axis last, so
+    # each lane it sorts is contiguous: the same values in the same order as
+    # the stack-first lane (_pool_lanes_last). Each copy replaces its
+    # original; low-memory mode keeps the stack-first layout.
+    lanes_last = _lanes_last()
+    if lanes_last:
+        sector_med = np.ascontiguousarray(np.moveaxis(sector_med, 0, -1))
+        sector_cnt = np.ascontiguousarray(np.moveaxis(sector_cnt, 0, -1))
     removed = 0.0
     for i in range(n_planes):
         if not fitted[i]:
@@ -389,9 +406,13 @@ def fit_pooled_rings(
             # Weight of plane j at |Q|: voxel count · max(0, 1 − |a_j − a_i| / reach(|Q|)),
             # a triangle kernel;  a profile shifted by s sectors gets a further 1 − |s| / (n_s + 1)
             tri = np.clip(1.0 - dist[planes, None] / reach[None, b0:b1], 0.0, None)
+            ns = int(half_sectors[b0])
+            if lanes_last:
+                pooled[:, b0:b1], weight[:, b0:b1] = _weighted_median_lanes_last(
+                    *_pool_lanes_last(sector_med, sector_cnt, planes, tri, b0, b1, ns))
+                continue
             w = sector_cnt[planes, :, b0:b1] * tri[:, None, :].astype(np.float32)
             v = sector_med[planes, :, b0:b1]
-            ns = int(half_sectors[b0])
             if ns:
                 shifts = range(-ns, ns + 1)
                 v = np.concatenate([np.roll(v, sh, axis=1) for sh in shifts])
@@ -468,7 +489,8 @@ def _find_shells(
     judged in 3D on ``vol`` with ``cfg.confirm_rings``, and the phase match of
     the rings the Al lines leave (:func:`_phase_match`, with ``cfg.match_phases``):
     what the ring removal subtracts, and the pre-run ring survey reads
-    (:mod:`nebula3d.preprocessing.ring_survey`)."""
+    (:mod:`nebula3d.preprocessing.ring_survey`). Every voxel's direction cell
+    is kept across the judging passes (:func:`keep_direction_cells`)."""
 
     def confirm(c: NDArray[np.float64], f: NDArray[np.float64], rings: list[tuple[float, float]],
                 others: list[tuple[float, float]]) -> list[ShellIsotropy]:
@@ -480,12 +502,13 @@ def _find_shells(
         judge=lambda clusters, scale, others: judge_al_lines(
             vol, clusters, cfg.isotropy, cell_scale=scale, others=others),
         width_ratio=cfg.isotropy.al_width_ratio)
-    found = _detect_shells(q_grid, shell_prof, shell_cnt, q_step, cfg,
-                           confirm if cfg.confirm_rings else None,
-                           al_test if cfg.confirm_rings else None)
-    phases = (_phase_match(q_grid, shell_prof, shell_cnt, q_step, cfg, found,
-                           confirm if cfg.confirm_rings else None, sample)
-              if cfg.match_phases else None)
+    with keep_direction_cells(vol, cfg.isotropy):
+        found = _detect_shells(q_grid, shell_prof, shell_cnt, q_step, cfg,
+                               confirm if cfg.confirm_rings else None,
+                               al_test if cfg.confirm_rings else None)
+        phases = (_phase_match(q_grid, shell_prof, shell_cnt, q_step, cfg, found,
+                               confirm if cfg.confirm_rings else None, sample)
+                  if cfg.match_phases else None)
     return found, phases
 
 
@@ -528,27 +551,62 @@ def _put_plane(dest: NDArray, axis: int, index: int, plane: NDArray) -> None:
     dest[tuple(sl)] = plane
 
 
-def _sector_profiles(
-    q: NDArray[np.float64], phi: NDArray[np.float64], data: NDArray[np.float64],
-    edges: NDArray[np.float64], n_sec: int,
-) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
-    """Median and voxel count per (azimuthal sector, |Q| bin) — one sort."""
-    n_bins = edges.size - 1
-    qi = np.digitize(q, edges) - 1
-    # Sector index s = ⌊(φ + π) / 2π · n_sec⌋ mod n_sec: sector 0 starts at φ = −π
-    si = np.floor((phi + np.pi) / (2.0 * np.pi) * n_sec).astype(np.intp) % n_sec
-    ok = (qi >= 0) & (qi < n_bins)
-    key = si[ok] * n_bins + qi[ok]
-    vals = data[ok]
-    n = bincount(key, minlength=n_sec * n_bins)
-    sorted_vals = vals[np.lexsort((vals, key))]
+def _plane_order(
+    q2: NDArray[np.float64], data2: NDArray[np.float64], edges: NDArray[np.float64],
+) -> tuple[NDArray[np.intp], NDArray[np.intp]]:
+    """A plane's |Q| bin index ``np.digitize(|Q|, edges) − 1`` and numpy's
+    stable order of its values (``np.argsort(data2, kind="stable")``), both
+    over the flattened plane: what its two profiles share."""
+    qi = (np.digitize(q2, edges) - 1).ravel()
+    return qi, stable_argsort_float64(data2.ravel())
+
+
+def _medians_in_order(
+    cell: NDArray[np.intp], flat: NDArray[np.float64], sel: NDArray[np.bool_],
+    by_value: NDArray[np.intp], n_cells: int,
+) -> tuple[NDArray[np.float64], NDArray[np.intp]]:
+    """The median and the count of the selected voxels in each of ``n_cells``
+    cells, from the stable order ``by_value`` of every value of the plane.
+
+    The selected voxels taken in that order, then grouped stably by cell (a
+    radix sort of the cell index), are sorted by cell, then by value, with ties
+    in plane order: the order ``np.lexsort((values, cell))`` gives the selected
+    voxels alone, so every cell's middle values are the lexsort's, to the bit.
+    """
+    picked = by_value[sel[by_value]]
+    sorted_vals = flat[picked[stable_argsort_small(cell[picked])]]
+    n = bincount(cell[sel], minlength=n_cells)
     starts = np.zeros_like(n)
     np.cumsum(n[:-1], out=starts[1:])
-    med = np.full(n_sec * n_bins, np.nan)
+    med = np.full(n_cells, np.nan)
     nz = np.nonzero(n > 0)[0]
     # Median of each cell = mean of its two central order statistics (one and the same for odd n)
     med[nz] = 0.5 * (sorted_vals[starts[nz] + (n[nz] - 1) // 2]
                      + sorted_vals[starts[nz] + n[nz] // 2])
+    return med, n
+
+
+def _shell_profile_sorted(
+    qi: NDArray[np.intp], data2: NDArray[np.float64], valid2: NDArray[np.bool_],
+    by_value: NDArray[np.intp], n_bins: int,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """:func:`_shell_profile` of a plane with enough valid voxels, from its
+    bin index and value order (:func:`_plane_order`)."""
+    sel = valid2.ravel() & (qi >= 0) & (qi < n_bins)
+    med, n = _medians_in_order(qi, data2.ravel(), sel, by_value, n_bins)
+    return med, n.astype(np.float64)
+
+
+def _sector_profiles_sorted(
+    qi: NDArray[np.intp], phi2: NDArray[np.float64], data2: NDArray[np.float64],
+    fit2: NDArray[np.bool_], by_value: NDArray[np.intp], n_bins: int, n_sec: int,
+) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
+    """Median and voxel count per (azimuthal sector, |Q| bin) of the voxels
+    ``fit2``, from the plane's bin index and value order (:func:`_plane_order`)."""
+    # Sector index s = ⌊(φ + π) / 2π · n_sec⌋ mod n_sec: sector 0 starts at φ = −π
+    si = (np.floor((phi2 + np.pi) / (2.0 * np.pi) * n_sec).astype(np.intp) % n_sec).ravel()
+    sel = fit2.ravel() & (qi >= 0) & (qi < n_bins)
+    med, n = _medians_in_order(si * n_bins + qi, data2.ravel(), sel, by_value, n_sec * n_bins)
     return (med.reshape(n_sec, n_bins).astype(np.float32),
             n.reshape(n_sec, n_bins).astype(np.float32))
 
@@ -568,6 +626,55 @@ def _weighted_median(
     out = np.take_along_axis(vs, k[None], axis=0)[0]
     out[total <= 0] = np.nan
     return out, total
+
+
+def _lanes_last() -> bool:
+    """Whether pass 2 holds the sector profiles with the stack axis last
+    (natively) or first (low-memory mode, the browser)."""
+    return not low_memory()
+
+
+def _pool_lanes_last(
+    med: NDArray[np.float32], cnt: NDArray[np.float32], planes: NDArray[np.intp],
+    tri: NDArray[np.float64], b0: int, b1: int, ns: int,
+) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
+    """The values and weights pass 2 pools for bins ``b0:b1`` from the
+    sector profiles held stack last, ``(sector, bin, plane)``: ``planes`` with
+    their triangle weights ``tri`` (planes × bins), each shifted by −ns … ns
+    sectors. Lane ``[s, b]`` holds, entry for entry, what ``[:, s, b]`` holds
+    when the profiles are stack first: shift by shift, plane by plane, each
+    weight the same float32 product."""
+    w = cnt[:, b0:b1, planes] * tri.T.astype(np.float32)
+    v = med[:, b0:b1, planes]
+    if ns:
+        shifts = range(-ns, ns + 1)
+        v = np.concatenate([np.roll(v, sh, axis=0) for sh in shifts], axis=-1)
+        w = np.concatenate([np.roll(w, sh, axis=0)
+                            * np.float32(1.0 - abs(sh) / (ns + 1.0)) for sh in shifts], axis=-1)
+    return v, w
+
+
+def _weighted_median_lanes_last(
+    values: NDArray[np.float32], weights: NDArray[np.float32],
+) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
+    """:func:`_weighted_median` along the last axis, for lanes laid out
+    contiguously: each lane sorted by the same call (numpy's default
+    ``argsort``) on the same values in the same order, its weights summed in
+    that order, so the same bits. The sorted values and weights are read by
+    flat position."""
+    shape, n = values.shape[:-1], values.shape[-1]
+    weights = np.where(np.isfinite(values), weights, np.float32(0.0)).reshape(-1, n)
+    v = np.where(weights > 0, values.reshape(-1, n), np.float32(np.inf))
+    order = np.argsort(v, axis=-1)
+    rows = np.arange(v.shape[0], dtype=np.intp)
+    flat = order + (rows * n)[:, None]
+    vs = v.ravel()[flat]
+    cw = np.cumsum(weights.ravel()[flat], axis=-1)
+    total = cw[:, -1]
+    k = np.minimum(np.sum(cw < 0.5 * total[:, None], axis=-1), n - 1)
+    out = vs[rows, k]
+    out[total <= 0] = np.nan
+    return out.reshape(shape), total.reshape(shape)
 
 
 def _sector_excess(

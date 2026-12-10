@@ -86,6 +86,7 @@ from scipy.ndimage import gaussian_filter1d
 from nebula3d.core import HKLVolume, low_memory, q_bin_indices, q_magnitude_from_axes
 from nebula3d.preprocessing.form_factor import ion_key, magnetic_form_factor
 from nebula3d.preprocessing.radial_background import _estimate_baseline, _fill_nan_1d
+from nebula3d.utils.sorting import as_uint16_key
 
 #: H planes per |Q| slab (one float64 slab is the only |Q| ever resident).
 _SLAB = 16
@@ -243,8 +244,10 @@ def flatten_radial_background(
     # q_shell backfill lookup), so each shell is touched once.  Prompt frees:
     # each flattened array covers most of the volume, so the gather runs in
     # storage precision and is widened to float64 (exact) only after the sort
-    # permutation is freed.
-    flat_b = bin_idx[valid]
+    # permutation is freed.  The shell index is held as uint16 when the shells
+    # fit one (always, in practice), which numpy sorts stably by radix: the
+    # same permutation as the int32 index's stable sort (utils/sorting.py).
+    flat_b = as_uint16_key(bin_idx[valid])
     del bin_idx  # full-volume index array no longer needed
     order = np.argsort(flat_b, kind="stable")
     sb = flat_b[order]
