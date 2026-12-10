@@ -72,6 +72,8 @@ ARTIFACT_STAGE: dict[str, str] = {f.field: s.tune for s in STAGE_TABLE
                                   if s.tune is not None for f in s.files}
 
 _RUN_RE = re.compile(r"^[0-9]{8}T[0-9]{6}-[0-9a-f]{4}$")
+#: How many run ids :func:`new_run` draws before giving up on a collision.
+_NEW_RUN_TRIES = 8
 _TRIAL_RE = re.compile(
     rf"^({'|'.join(map(re.escape, TUNE_STAGES))})-([1-9][0-9]{{0,2}})$")
 
@@ -124,9 +126,21 @@ def _stage_index(stage: str) -> int:
 def new_run(cfg: ServerConfig, dataset_id: str, raw_path: Path, first_stage: str) -> Run:
     """Create a run folder for *dataset_id*, starting at *first_stage*."""
     _stage_index(first_stage)
-    run_id = f"{time.strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(2)}"
-    root = tuning_root(cfg) / run_id
-    (root / "processed").mkdir(parents=True)
+    tuning_root(cfg).mkdir(parents=True, exist_ok=True)
+    # Two runs started in the same second share the timestamp; the 16-bit
+    # suffix can collide too.  The folder is claimed with an exclusive mkdir,
+    # so a run never takes over another run's folder: on a collision a new
+    # suffix is drawn.
+    for attempt in range(_NEW_RUN_TRIES):
+        run_id = f"{time.strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(2)}"
+        root = tuning_root(cfg) / run_id
+        try:
+            root.mkdir()
+            break
+        except FileExistsError:
+            if attempt == _NEW_RUN_TRIES - 1:
+                raise
+    (root / "processed").mkdir()
     (root / "trials").mkdir()
     (root / "run.json").write_text(json.dumps({
         "dataset_id": dataset_id,
