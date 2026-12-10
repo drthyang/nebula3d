@@ -1,0 +1,26 @@
+{
+  "stages": [
+    "symmetry_average",
+    "rings",
+    "punch",
+    "backfill",
+    "flatten",
+    "pdf",
+    "pdf_check"
+  ],
+  "outputs": [
+    "symmetrized",
+    "ringremoved",
+    "braggpunched",
+    "backfilled",
+    "flattened",
+    "delta_pdf"
+  ],
+  "tune_stages": [
+    "rings",
+    "punch",
+    "backfill",
+    "flatten",
+    "pdf"
+  ]
+}

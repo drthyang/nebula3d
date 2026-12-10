@@ -6,7 +6,8 @@
 // The view resamples its slice in r.l.u. under each display pixel (one scale on
 // both axes, so a peak's shape is not stretched), then overlays the punch fit
 // ellipses (fitted / measured / |Q|-floor), a crosshair at the peak centre,
-// the voxels the punch's tail sweep added on this plane (THY-60) and, with
+// an arrow along Q where the widths are in the spherical frame, the voxels
+// the punch's tail sweep added on this plane (THY-60) and, with
 // "HKL grid" on, dashed lines at integer h, k, l.  The raster and the
 // overlay map r.l.u. to pixels with the same viewport (viewport.ts), so the
 // ellipses stay registered to the data at any zoom.
@@ -48,6 +49,9 @@ interface Props {
   // The tail sweep's voxels on this plane (x, y in r.l.u.) and a voxel's size.
   swept?: [number, number][];
   sweptStep?: [number, number];
+  // Draw an arrow along Q at the peak, in this colour (the ρ axis's): the
+  // peak's own hkl on the view's two axes, away from the origin.
+  qColor?: string;
   children?: ReactNode; // drawn above the fit (the Highlights), in the view's frame
 }
 
@@ -130,9 +134,29 @@ function TileOverlay({
   floor,
   swept,
   sweptStep,
-}: Pick<Props, "centre" | "viewport" | "fitted" | "measured" | "floor" | "swept" | "sweptStep">) {
+  qColor,
+}: Pick<Props, "centre" | "viewport" | "fitted" | "measured" | "floor" | "swept" | "sweptStep" | "qColor">) {
   const { w, h } = useViewSize();
   const [X, Y] = displayToPixel(viewport, centre[0], centre[1], w, h);
+  // Q on the view's axes is (centre x, centre y); the view's y points up and
+  // both axes share one scale, so its pixel direction is (x, −y) / |(x, y)|.
+  // Drawn clear of the ellipses: from 0.3 to 0.5 of the view's half-size.
+  const qLen = Math.hypot(centre[0], centre[1]);
+  const qArrow = (() => {
+    if (!qColor || !(qLen > 1e-6)) return null;
+    const ux = centre[0] / qLen, uy = -centre[1] / qLen;
+    const size = Math.min(w, h) / 2;
+    const x0 = X + ux * size * 0.3, y0 = Y + uy * size * 0.3;
+    const x1 = X + ux * size * 0.5, y1 = Y + uy * size * 0.5;
+    // the head: 6 px back along the shaft, 3.5 px to each side
+    const head = `M${x1} ${y1} L${x1 - ux * 6 - uy * 3.5} ${y1 - uy * 6 + ux * 3.5} L${x1 - ux * 6 + uy * 3.5} ${y1 - uy * 6 - ux * 3.5} Z`;
+    return (
+      <g className="bragg-q-arrow" stroke={qColor} fill={qColor}>
+        <line x1={x0} y1={y0} x2={x1 - ux * 4} y2={y1 - uy * 4} />
+        <path d={head} />
+      </g>
+    );
+  })();
   const voxel = (x: number, y: number, i: number) => {
     const [dx, dy] = sweptStep ?? [0, 0];
     const [x0, y0] = displayToPixel(viewport, x - dx / 2, y + dy / 2, w, h);
@@ -160,6 +184,7 @@ function TileOverlay({
       {floor && ell(floor, "bragg-ell-floor")}
       {measured && ell(measured, "bragg-ell-meas")}
       {ell(fitted, "bragg-ell-fit")}
+      {qArrow}
     </svg>
   );
 }
@@ -185,7 +210,7 @@ export function BraggPeakSlice({ slice, failed = false, ...p }: Props) {
     >
       <TileRaster slice={slice} viewport={p.viewport} lut={p.lut} levels={p.levels} scale={p.scale} soft={p.soft} />
       {p.gridlines && <HklGrid viewport={p.viewport} geom={RLU_GEOM} lut={p.lut} />}
-      <TileOverlay centre={p.centre} viewport={p.viewport} fitted={p.fitted} measured={p.measured} floor={p.floor} swept={p.swept} sweptStep={p.sweptStep} />
+      <TileOverlay centre={p.centre} viewport={p.viewport} fitted={p.fitted} measured={p.measured} floor={p.floor} swept={p.swept} sweptStep={p.sweptStep} qColor={p.qColor} />
       {p.children}
     </ViewFrame>
   );

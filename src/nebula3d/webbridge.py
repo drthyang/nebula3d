@@ -37,6 +37,7 @@ All file I/O happens in Pyodide's in-memory filesystem; nothing is uploaded.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import inspect
 import json
@@ -56,7 +57,6 @@ import nebula3d
 from nebula3d._ringplane import RingWorkerContext, _PlaneResult
 from nebula3d.analysis.delta_pdf import FFTOriginError
 from nebula3d.core import HKLVolume
-from nebula3d.io.mantid_nxs import working_compression
 from nebula3d.pipeline import (
     STAGES,
     PipelineParams,
@@ -67,7 +67,6 @@ from nebula3d.pipeline import (
     resolve_symmetry_average,
     ring_stage_pending,
     run_pipeline,
-    write_delta_pdf_h5,
 )
 from nebula3d.pipeline import load_input as _load_run_input
 from nebula3d.server import consistency as _cons
@@ -709,6 +708,11 @@ def run(
 # ---------------------------------------------------------------------------
 # Async run — parallel ring removal over the browser worker pool
 # ---------------------------------------------------------------------------
+#: The stages run_async runs before the rest when the ring stage fans out
+#: over the browser's worker pool: the ring stage and every stage before it.
+_UP_TO_RINGS: tuple[str, ...] = STAGES[:STAGES.index("rings") + 1]
+
+
 def _ring_pool_js() -> object | None:
     """The ring-worker pool the JS layer installs on the worker global scope
     (``self.nebulaRingPool``); ``None`` natively or when not installed."""
@@ -885,10 +889,10 @@ async def run_async(
     split_pdf = (
         gpu is not None
         and params.precision == "float32"
-        and any(st in stages for st in ("pdf", "pdf_check"))
+        and any(st in stages for st in _GPU_STAGES)
         and await _gpu_usable(gpu)
     )
-    cpu_stages = (tuple(st for st in stages if st not in ("pdf", "pdf_check"))
+    cpu_stages = (tuple(st for st in stages if st not in _GPU_STAGES)
                   if split_pdf else stages)
     # A reused ΔPDF trial must carry the transform config this run stamps.
     proc_dir, inputs, force = _run_target(
@@ -937,7 +941,7 @@ async def run_async(
         del vol
         run_pipeline(
             _S.input, params, proc_dir=proc_dir,
-            stages=tuple(st for st in cpu_stages if st not in ("symmetry_average", "rings")),
+            stages=tuple(st for st in cpu_stages if st not in _UP_TO_RINGS),
             force=bool(force), force_from=force_from, progress=cb,
             carry_in=(paths.ringremoved, out), inputs=inputs,
         )
@@ -956,7 +960,7 @@ async def run_async(
         if not done:
             run_pipeline(
                 _S.input, params, proc_dir=proc_dir,
-                stages=tuple(st for st in stages if st in ("pdf", "pdf_check")),
+                stages=tuple(st for st in stages if st in _GPU_STAGES),
                 force=bool(force), force_from=force_from, progress=cb,
                 inputs=inputs,
             )
@@ -966,6 +970,10 @@ async def run_async(
 # ---------------------------------------------------------------------------
 # WebGPU ΔPDF backend (the FFT core runs on the GPU; everything else CPU)
 # ---------------------------------------------------------------------------
+#: The stages the WebGPU core computes: the ΔPDF and the stage after it, its
+#: check (the stage table's order, nebula3d.stages).
+_GPU_STAGES: tuple[str, ...] = STAGES[STAGES.index("pdf"):]
+
 #: Appended to the transform_config stamp so CPU- and GPU-computed ΔPDFs never
 #: masquerade as each other in the stale-cache guard (the GPU pads to strict
 #: 5-smooth lengths and computes the FFT in f32).
@@ -1073,7 +1081,10 @@ async def _run_pdf_stages_gpu(
     force_from: str | None, cb: object, gpu: object,
     proc_dir: Path | None = None, inputs: dict[str, Path] | None = None,
 ) -> bool:
-    """pdf + pdf_check with the GPU FFT core (mirrors run_pipeline's blocks).
+    """The ΔPDF and its check with the GPU's FFT core, after the CPU stages
+    of the run (*stages*) ran.  What it computes and what it reuses is
+    :func:`~nebula3d.pipeline.resume_plan`'s decision, as for the CPU run; it
+    writes what the run writes (``write_pdf_stage``, ``write_check_stage``).
 
     Returns False whenever the GPU cannot serve this volume — the caller then
     runs the same stages through the normal CPU ``run_pipeline`` path.
@@ -1085,32 +1096,42 @@ async def _run_pdf_stages_gpu(
     )
     from nebula3d.core import low_memory  # noqa: PLC0415
     from nebula3d.pipeline import (  # noqa: PLC0415
+        FORCED_REASON,
         _drop_sigma,
         _passed_through_notice,
-        _pdf_is_current,
+        _pdf_reason,
         _pdf_source_record,
         _run_paths,
         _stage_input,
+        resume_plan,
+        write_check_stage,
+        write_pdf_stage,
     )
 
     cfg = _require_cfg()
     assert _S.input is not None
-    paths = _run_paths(_S.input, params, proc_dir=proc_dir or cfg.processed_dir)  # type: ignore[arg-type]
+    run_params = cast(PipelineParams, params)
+    proc = proc_dir or cfg.processed_dir
+    paths = _run_paths(_S.input, run_params, proc_dir=proc)
     p = params.delta_pdf  # type: ignore[attr-defined]
-
-    def forced(stage: str) -> bool:
-        if force:
-            return True
-        if force_from is not None and force_from in STAGES:
-            return STAGES.index(stage) >= STAGES.index(force_from)
-        return False
 
     # The volume run_pipeline's ΔPDF stage would read: the stages switched off
     # passed through, a tuning trial's input from its run (`inputs`).
-    pdf_input = _stage_input("pdf", params, paths, stages, inputs)  # type: ignore[arg-type]
+    pdf_input = _stage_input("pdf", run_params, paths, stages, inputs)
     if pdf_input == paths.input or not pdf_input.exists():
         return False  # the raw input (its edge trim), or none → the CPU path
     gpu_cfg = delta_pdf_transform_config(p) + _GPU_FFT_TOKEN
+    # What to compute: the run's rule (resume_plan), asked about this path's
+    # own stages only.  The CPU stages before them are the CPU run's to
+    # decide (it ran them already): their state never decides here, as
+    # before; and with them left out, resume_plan reads the ΔPDF's input
+    # from disk, the volume found above.  A ΔPDF this core made (its own
+    # stamp) follows; one the CPU made is made again.  The check writes no
+    # figure here (below): its JSON is its whole output.
+    plan = resume_plan(_S.input, dataclasses.replace(run_params, pdf_check_figure=False),
+                       proc_dir=proc, stages=tuple(s for s in stages if s in _GPU_STAGES),
+                       force=force, force_from=force_from,
+                       inputs=inputs, pdf_configs=(gpu_cfg,))
 
     async def forward_dpdf(vol: HKLVolume) -> DeltaPDF | None:
         plan = _prepare_forward(
@@ -1129,46 +1150,45 @@ async def _run_pdf_stages_gpu(
     dpdf: DeltaPDF | None = None
     pdf_vol: HKLVolume | None = None
     if "pdf" in stages:
-        source_record = _pdf_source_record(pdf_input, params, paths)  # type: ignore[arg-type]
-        is_current = _pdf_is_current(paths.delta_pdf, pdf_input.name, gpu_cfg, pdf_input,
-                                     expected_record=source_record)
-        if is_current and not forced("pdf"):
+        reason = plan.get("pdf")
+        if reason is None:
             _cb_emit(cb, "pdf", "skip", None,
                      f"{paths.delta_pdf.name} is current")
         else:
-            if paths.delta_pdf.exists() and not is_current:
+            # A ΔPDF on disk that does not follow is said to be stale, forced
+            # or not (the CPU run says it only when not forced).
+            if paths.delta_pdf.exists() and (
+                    reason != FORCED_REASON
+                    or _pdf_reason(run_params, paths, pdf_input, (gpu_cfg,)) is not None):
                 _cb_emit(cb, "pdf", "progress", None,
                          f"{paths.delta_pdf.name} stale — recomputing")
-            notice = _passed_through_notice(params, "pdf", pdf_input)  # type: ignore[arg-type]
+            source_record = _pdf_source_record(pdf_input, run_params, paths)
+            notice = _passed_through_notice(run_params, "pdf", pdf_input)
             if notice is not None:
                 _cb_emit(cb, "pdf", "progress", None, notice)
             _cb_emit(cb, "pdf", "start", None,
                      f"3D-ΔPDF FFT (apodize={p.apodization}) [WebGPU]")
-            pdf_vol = nebula3d.load(pdf_input, dtype=params.np_dtype())  # type: ignore[attr-defined]
+            pdf_vol = nebula3d.load(pdf_input, dtype=run_params.np_dtype())
             dpdf = await forward_dpdf(pdf_vol)
             if dpdf is None:
                 return False
-            write_delta_pdf_h5(dpdf, pdf_vol, p, pdf_input.name,
-                               paths.delta_pdf, transform_config=gpu_cfg,
-                               source_record=source_record,
-                               compression=working_compression())
+            write_pdf_stage(dpdf, pdf_vol, run_params, pdf_input, paths,
+                            source_record=source_record, transform_config=gpu_cfg)
             _cb_emit(cb, "pdf", "done", 1.0,
                      f"ΔPDF complete (|Q|max {dpdf.q_max:.2f} Å⁻¹, "
                      f"shape {dpdf.data.shape}) [WebGPU]")
             if low_memory():
                 pdf_vol = _drop_sigma(pdf_vol)
 
-    if "pdf_check" in stages and params.pdf_check_enabled:  # type: ignore[attr-defined]
-        # The browser writes no figure (see below), so only the JSON counts.
-        outputs_exist = paths.pdf_check_json.exists()
-        if dpdf is None and outputs_exist and not forced("pdf_check"):
+    if "pdf_check" in stages and run_params.pdf_check_enabled:
+        if "pdf_check" not in plan:
             _cb_emit(cb, "pdf_check", "skip", None,
                      f"{paths.pdf_check_json.name} exists")
             return True
         _cb_emit(cb, "pdf_check", "start", None,
                  "back-FFT round-trip consistency check [WebGPU]")
         if pdf_vol is None:
-            pdf_vol = nebula3d.load(pdf_input, dtype=params.np_dtype())  # type: ignore[attr-defined]
+            pdf_vol = nebula3d.load(pdf_input, dtype=run_params.np_dtype())
             if low_memory():
                 pdf_vol = _drop_sigma(pdf_vol)
         if dpdf is None:
@@ -1183,8 +1203,7 @@ async def _run_pdf_stages_gpu(
         # wheels) into the Pyodide boot.
         metrics = pdf_consistency_check(
             pdf_vol, dpdf, p, figure_path=None, recon=recon)
-        paths.pdf_check_json.parent.mkdir(parents=True, exist_ok=True)
-        paths.pdf_check_json.write_text(json.dumps(metrics, indent=2))
+        write_check_stage(metrics, paths)
         _cb_emit(cb, "pdf_check", "done", 1.0,
                  f"back-FFT vs data: r={metrics['pearson_r']:.5f}, "
                  f"normalised RMS={metrics['normalized_rms']:.3e}")

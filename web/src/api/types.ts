@@ -741,6 +741,9 @@ export interface BraggPeakWidth {
   principal_width_q?: [number, number, number];
   principal_directions_hkl: number[][];
   fit_kind: string;
+  // Which pass found it: "integer" (the node test) or "search". Null or
+  // absent in a profile written before the punch recorded it.
+  found_by?: string | null;
 }
 
 export interface BraggProfile {

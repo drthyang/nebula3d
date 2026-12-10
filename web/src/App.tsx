@@ -62,7 +62,7 @@ const NAV: { id: Tab; label: string; short?: string; desc?: string; icon: ReactN
     id: "bragg",
     label: "Bragg profile",
     short: "Bragg",
-    desc: "Fitted radius vs. pad-free measured width for every punched peak across all three reciprocal axes — peaks sagging to the half-voxel floor are resolution-limited.",
+    desc: "How wide the punch measured each Bragg peak, how the widths follow |Q|, and which peaks stand apart from that trend.",
     icon: <IconProfileWave />,
   },
   {

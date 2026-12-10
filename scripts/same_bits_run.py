@@ -94,48 +94,55 @@ SECOND_SETTINGS: dict[str, Any] = {
 }
 
 
-#: The files a pipeline run writes, by stage (``{stem}``: the raw file's name
-#: without its suffix), as ``nebula3d.pipeline.pipeline_paths`` names them.
-STAGE_FILES: dict[str, tuple[str, ...]] = {
-    "symmetry_average": ("{stem}_symmetrized.h5",),
-    "rings": ("{stem}_ringremoved.h5", "{stem}_ringremoved_diagnostics.json"),
-    "punch": ("{stem}_ringremoved_braggpunched.h5",
-              "{stem}_ringremoved_braggpunched_profile.json"),
-    "backfill": ("{stem}_ringremoved_braggpunched_backfilled.h5",),
-    "flatten": ("{stem}_ringremoved_braggpunched_backfilled_flattened.h5",),
-    "pdf": ("{stem}_ringremoved_braggpunched_backfilled_delta_pdf.h5",
-            "{stem}_ringremoved_braggpunched_backfilled_delta_pdf_consistency.json",
-            "{stem}_ringremoved_braggpunched_backfilled_delta_pdf_consistency.png"),
-}
-#: The ring models whose stage writes its diagnostics (``*_diagnostics.json``).
-_RING_MODELS_WITH_DIAGNOSTICS = ("pooled", "global", "global_v2", "sample_only")
 #: The files of the preflight records.
 PREFLIGHT_FILES: tuple[str, ...] = (
     "ub_check.json", "laue_compare.json", "ring_survey.json", "bragg_sense.json",
     "shell_floors.json")
 
 
+def _head_module(name: str, path: Path) -> ModuleType:
+    """A module of this checkout, loaded from its file as *name*: the same
+    whatever package is on ``PYTHONPATH`` (the base of a pull request may not
+    have it)."""
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise SystemExit(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _head_stages() -> ModuleType:
+    """This checkout's stage table, ``nebula3d.stages`` (standard library only)."""
+    return _head_module("_stages_of_this_checkout",
+                        HERE.parent / "src" / "nebula3d" / "stages.py")
+
+
 def pipeline_files(settings: dict[str, Any]) -> tuple[str, ...]:
-    """The files a pipeline run with the console's *settings* writes: the
-    stages it switches on (:data:`STAGE_FILES`), the ΔPDF and its check."""
+    """The files a pipeline run with the console's *settings* writes
+    (``{stem}``: the raw file's name without its suffix), as the stage table
+    says: each stage it switches on, with the side files its settings leave
+    (the ring diagnostics by ring model), the ΔPDF and its check with its
+    figure."""
+    table = _head_stages()
+
     def on(name: str, default: bool) -> bool:
         value = settings.get(name)
         return default if value is None else bool(value)
 
-    files: list[str] = []
-    if on("symmetry_average_enabled", False):
-        files += STAGE_FILES["symmetry_average"]
-    if on("rings_enabled", True):
-        model = str(settings.get("rings_model") or "pooled").strip().lower()
-        files += STAGE_FILES["rings"][:1]
-        if model in _RING_MODELS_WITH_DIAGNOSTICS:
-            files += STAGE_FILES["rings"][1:]
-    if on("punch_enabled", True):
-        files += STAGE_FILES["punch"]
-    if on("backfill_enabled", True):
-        files += STAGE_FILES["backfill"]
-    files += STAGE_FILES["flatten"] + STAGE_FILES["pdf"]  # the runner's flatten is on
-    return tuple(files)
+    # The settings as the runner's PipelineParams holds them: a switch the
+    # console leaves out is on, the optional symmetry average's off; the
+    # runner's flatten is on, and its check runs and draws its figure.
+    params = SimpleNamespace(
+        **{s.switch: on(s.switch, not s.optional)
+           for s in table.STAGE_TABLE if s.switch is not None},
+        rings=SimpleNamespace(ring_model=str(settings.get("rings_model") or "pooled")))
+    params.flatten_enabled = params.pdf_check_enabled = params.pdf_check_figure = True
+    names = table.file_names("{stem}")
+    return tuple(names[field] for field in table.written(params))
 
 
 @dataclass(frozen=True)
@@ -206,14 +213,8 @@ def _head_same_bits() -> ModuleType:
     """This checkout's ``nebula3d.validation.same_bits``, loaded from its file:
     the records are then written the same way whatever package is on
     ``PYTHONPATH`` (the base of a pull request may not have the module)."""
-    path = HERE.parent / "src" / "nebula3d" / "validation" / "same_bits.py"
-    spec = importlib.util.spec_from_file_location("_same_bits_of_this_checkout", path)
-    if spec is None or spec.loader is None:
-        raise SystemExit(f"cannot load {path}")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    return _head_module("_same_bits_of_this_checkout",
+                        HERE.parent / "src" / "nebula3d" / "validation" / "same_bits.py")
 
 
 def run_leg(leg: Leg, raw: Path, out: Path) -> None:
