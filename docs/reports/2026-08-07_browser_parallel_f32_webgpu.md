@@ -26,6 +26,9 @@ phases, each landed green and independently verified:
 - New tools: `scripts/hash_stage_outputs.py` (the bit-exactness gate used at
   every phase boundary) and `scripts/measure_stage_peaks.py` (per-stage peak
   RSS; drives the admission-gate constants).
+  (Note, 2026-12: `hash_stage_outputs.py` has since been replaced by the
+  same-bits gate, `python -m nebula3d.validation same-bits`; see
+  [development.md](../development.md#same-bits-gate).)
 
 Verification: full suite green; SHA-256 of every stage HDF5 identical to the
 pre-change baseline in both the browser-like (low-memory) and native modes;

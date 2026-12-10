@@ -4,8 +4,8 @@
 """Tolerance gates for the float32 compute mode (`PipelineParams.precision`).
 
 The float64 path must stay bit-identical to the historical pipeline (that is
-checked by the stage-hash harness, `scripts/hash_stage_outputs.py`); these
-tests gate what float32 is ALLOWED to change: results must agree with the
+checked by the same-bits gate, `nebula3d.validation.same_bits`:
+docs/development.md); these tests gate what float32 is ALLOWED to change: results must agree with the
 float64 reference to well within measurement noise, |Q|-derived decisions must
 be exactly unchanged, and discrete flips (punch masks) must stay within the
 documented boundary-voxel class (ROADMAP "punch frames" precedent).
