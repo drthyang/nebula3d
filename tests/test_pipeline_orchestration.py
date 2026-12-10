@@ -188,7 +188,10 @@ def stubbed(monkeypatch):
         return stub
 
     monkeypatch.setattr(pipeline, "remove_rings", mk("rings"))
-    monkeypatch.setattr(pipeline, "punch_bragg", mk("punch"))
+    # The punch hands on its output in the open (PunchOutput), here with no record.
+    punch = mk("punch")
+    monkeypatch.setattr(pipeline, "punch_bragg_output",
+                        lambda *a, **k: pipeline.PunchOutput(punch(*a, **k), None, None, None))
     monkeypatch.setattr(pipeline, "backfill", mk("backfill"))
     monkeypatch.setattr(pipeline, "flatten", mk("flatten"))
 
@@ -303,16 +306,15 @@ def test_punch_record_survives_a_resume_from_disk(tmp_path, stubbed, monkeypatch
     def punch_stub(v, params=None, *, progress=None, **_facts):
         out = HKLVolume(**{f: getattr(stubbed.vol, f) for f in (
             "data", "sigma", "mask", "h_axis", "k_axis", "l_axis", "ub_matrix")})
-        setattr(out, "_punched", record)
-        return out
+        return pipeline.PunchOutput(out, record, None, None)
 
     seen = []
 
-    def backfill_stub(v, params=None, *, progress=None):
-        seen.append(getattr(v, "_punched", None))
+    def backfill_stub(v, params=None, *, progress=None, punched=None):
+        seen.append(punched)
         return stubbed.vol
 
-    monkeypatch.setattr(pipeline, "punch_bragg", punch_stub)
+    monkeypatch.setattr(pipeline, "punch_bragg_output", punch_stub)
     monkeypatch.setattr(pipeline, "backfill", backfill_stub)
     pipeline.run_pipeline(inp, proc_dir=tmp_path, stages=("punch",))
     events = []
@@ -422,9 +424,13 @@ def levels(monkeypatch):
             return _vol(fill=_LEVEL[name])
         return stub
 
-    for name, fn in (("rings", "remove_rings"), ("punch", "punch_bragg"),
-                     ("backfill", "backfill"), ("flatten", "flatten")):
+    for name, fn in (("rings", "remove_rings"), ("backfill", "backfill"),
+                     ("flatten", "flatten")):
         monkeypatch.setattr(pipeline, fn, mk(name))
+    # The punch hands on its output in the open (PunchOutput), here with no record.
+    punch = mk("punch")
+    monkeypatch.setattr(pipeline, "punch_bragg_output",
+                        lambda *a, **k: pipeline.PunchOutput(punch(*a, **k), None, None, None))
 
     def pdf_stub(v, params=None, *, progress=None):
         read["pdf"] = level(v)

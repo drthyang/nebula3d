@@ -50,9 +50,13 @@ def stubbed(monkeypatch):
             return v
         return stub
 
-    for name, fn in (("rings", "remove_rings"), ("punch", "punch_bragg"),
-                     ("backfill", "backfill"), ("flatten", "flatten")):
+    for name, fn in (("rings", "remove_rings"), ("backfill", "backfill"),
+                     ("flatten", "flatten")):
         monkeypatch.setattr(pipeline, fn, mk(name))
+    # The punch hands on its output in the open (PunchOutput), here with no record.
+    punch = mk("punch")
+    monkeypatch.setattr(pipeline, "punch_bragg_output",
+                        lambda *a, **k: pipeline.PunchOutput(punch(*a, **k), None, None, None))
 
     def pdf_stub(v, params=None, *, progress=None):
         calls.append("pdf")

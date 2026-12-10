@@ -146,6 +146,8 @@ __all__ = [
     "remove_rings",
     "pooled_ring_config",
     "punch_bragg",
+    "punch_bragg_output",
+    "PunchOutput",
     "backfill",
     "flatten",
     "delta_pdf",
@@ -2303,11 +2305,51 @@ class _PunchLog(PunchLog):
             self._say(sweep.describe())
 
 
+@dataclasses.dataclass(frozen=True)
+class PunchOutput:
+    """What the punch stage hands on (:func:`punch_bragg_output`).
+
+    ``volume`` is the punched volume (its mask cleared on the holes);
+    ``punched`` the punch record, the measured voxels the punch removed (the
+    rest of the mask is unmeasured coverage); ``round2`` those of them round
+    2, the tail sweep, removed (None when it removed none); ``profile`` the
+    record of the punched peaks, ``bragg_profile.json``. ``punched`` and
+    ``profile`` are None only for a punch that records nothing.
+    """
+
+    volume: HKLVolume
+    punched: np.ndarray | None
+    round2: np.ndarray | None
+    profile: dict[str, Any] | None
+
+
 def punch_bragg(vol: HKLVolume, params: PunchParams | None = None, *,
                 progress: ProgressFn | None = None,
                 symmetry: GridSymmetry | None = None,
                 modulation: Modulation | None = None) -> HKLVolume:
-    """Detect and punch Bragg/satellite peaks; return the masked volume.
+    """Detect and punch Bragg/satellite peaks; return the masked volume
+    (:func:`punch_bragg_output`'s ``volume``).
+
+    The volume also carries the punch's record as the attributes
+    ``_punched``, ``_punched_round2`` and ``_bragg_profile`` (the fields of
+    :class:`PunchOutput`), for the callers that read them there: the
+    backfill's default (:func:`backfill`), the example scripts and tests.
+    :func:`run_pipeline` reads :class:`PunchOutput` instead.
+    """
+    out = punch_bragg_output(vol, params, progress=progress, symmetry=symmetry,
+                             modulation=modulation)
+    setattr(out.volume, "_bragg_profile", out.profile)
+    setattr(out.volume, "_punched", out.punched)
+    setattr(out.volume, "_punched_round2", out.round2)
+    return out.volume
+
+
+def punch_bragg_output(vol: HKLVolume, params: PunchParams | None = None, *,
+                       progress: ProgressFn | None = None,
+                       symmetry: GridSymmetry | None = None,
+                       modulation: Modulation | None = None) -> PunchOutput:
+    """Detect and punch Bragg/satellite peaks: the masked volume and the
+    punch's record (:class:`PunchOutput`).
 
     With the *symmetry* the data were symmetrised with, every punch decision
     is shared across the symmetry orbit (``BraggRemover.symmetry_ops``).
@@ -2317,7 +2359,7 @@ def punch_bragg(vol: HKLVolume, params: PunchParams | None = None, *,
     only the legacy H planes *params* name. The punch records both, and
     whether its sharp peaks off the lattice bunch at one commensurate
     fraction, as a modulation it was not told of would make them
-    (``_bragg_profile["modulation"]``); a line in its log says so when they do.
+    (``profile["modulation"]``); a line in its log says so when they do.
     The punch itself is :meth:`BraggRemover.punch`; its log lines are written
     as its steps end (:class:`_PunchLog`).
     """
@@ -2368,15 +2410,13 @@ def punch_bragg(vol: HKLVolume, params: PunchParams | None = None, *,
           f"detected {len(peak_records)} peaks; punched {int(punched.sum()):,} voxels"
           + (f" ({sweep.added.size:,} of them by the tail sweep)" if sweep.added.size else "")
           + (f". ⚠ {notice}" if notice else ""))
-    setattr(out_vol, "_bragg_profile", profile)
     # Which masked voxels are punch holes (the rest are unmeasured coverage):
     # the backfill fills each hole from its own surroundings with it, round
-    # 1's and round 2's alike, once.
-    setattr(out_vol, "_punched", punched)
-    # Round 2's voxels, recorded apart (code 2 in the punch record).
-    setattr(out_vol, "_punched_round2",
-            None if not sweep.added.size else punched & result.round1)
-    return out_vol
+    # 1's and round 2's alike, once. Round 2's voxels are recorded apart
+    # (code 2 in the punch record).
+    return PunchOutput(volume=out_vol, punched=punched,
+                       round2=None if not sweep.added.size else punched & result.round1,
+                       profile=profile)
 
 
 # ---------------------------------------------------------------------------
@@ -2388,8 +2428,9 @@ def backfill(vol: HKLVolume, params: BackfillParams | None = None, *,
              symmetry: GridSymmetry | None = None) -> HKLVolume:
     """Fill punched Bragg holes; return the volume for the FFT.
 
-    *punched* (default: the record :func:`punch_bragg` attaches) marks the punch
-    holes, so each is filled from its own surroundings and never merges with
+    *punched* (default: the record :func:`punch_bragg` attaches to its volume;
+    :func:`run_pipeline` hands it on explicitly) marks the punch holes, so
+    each is filled from its own surroundings and never merges with
     unmeasured coverage; see :func:`backfill_bragg`.  Unmeasured space that
     reaches the box edge stays masked (``params.unmeasured``).
 
@@ -3462,9 +3503,11 @@ class _Run:
     pdf_input: Path
     #: The closed group the symmetry average averages over.
     group: LaueGroup | None = None
-    #: In-memory pass-through between consecutive stages (see run_pipeline).
+    #: In-memory pass-through between consecutive stages (see run_pipeline),
+    #: with the punch record when the punch handed it on.
     carry: HKLVolume | None = None
     carry_path: Path | None = None
+    carry_punched: np.ndarray | None = None
     #: The ΔPDF computed in this run and its input volume, for the check.
     dpdf: DeltaPDF | None = None
     pdf_vol: HKLVolume | None = None
@@ -3482,17 +3525,28 @@ class _Run:
         """The volume *src*: the one the stage before handed on when it is
         that one, else read from disk (the raw input with its coverage edge
         trimmed)."""
-        vol = self.carry if (self.carry is not None and self.carry_path == src) else None
-        self.carry, self.carry_path = None, None  # consume (or drop a stale carry)
-        if vol is not None:
-            return vol
-        if src == self.paths.input:  # the raw input: trim its coverage edge
-            return load_input(src, self.p, progress=self.progress, stage=stage)
-        return nebula3d.load(src, dtype=self.p.np_dtype())
+        return self.load_with_record(src, stage)[0]
 
-    def hand_on(self, out: HKLVolume, path: Path) -> None:
-        """Hand the output *out*, saved to *path*, on to the next stage."""
-        self.carry, self.carry_path = out, path
+    def load_with_record(self, src: Path,
+                         stage: str) -> tuple[HKLVolume, np.ndarray | None]:
+        """The volume *src* (as :meth:`load`) and the punch record handed on
+        with it: None when the stage before handed on none, or *src* was
+        read from disk."""
+        carried = self.carry is not None and self.carry_path == src
+        vol, punched = (self.carry, self.carry_punched) if carried else (None, None)
+        # consume (or drop a stale carry)
+        self.carry, self.carry_path, self.carry_punched = None, None, None
+        if vol is not None:
+            return vol, punched
+        if src == self.paths.input:  # the raw input: trim its coverage edge
+            return load_input(src, self.p, progress=self.progress, stage=stage), None
+        return nebula3d.load(src, dtype=self.p.np_dtype()), None
+
+    def hand_on(self, out: HKLVolume, path: Path,
+                punched: np.ndarray | None = None) -> None:
+        """Hand the output *out*, saved to *path*, on to the next stage, with
+        the punch record *punched* when the punch made it."""
+        self.carry, self.carry_path, self.carry_punched = out, path, punched
 
 
 def _symmetry_average_step(run: _Run) -> None:
@@ -3539,19 +3593,17 @@ def _punch_step(run: _Run) -> None:
     modulation = Modulation.parse(p.modulation)
     if modulation is not None:
         facts["modulation"] = modulation
-    out = punch_bragg(vol, p.punch, progress=progress, **facts)
-    nebula3d.save(out, paths.braggpunched, compression=working_compression())
+    out = punch_bragg_output(vol, p.punch, progress=progress, **facts)
+    nebula3d.save(out.volume, paths.braggpunched, compression=working_compression())
     _declare_symmetry(paths.braggpunched, symmetry)
     _write_stage_record(paths.braggpunched, made_from)
-    punch_record = getattr(out, "_punched", None)
-    if punch_record is not None:
-        _write_punched(paths.braggpunched, punch_record,
-                       getattr(out, "_punched_round2", None))
-    del punch_record
-    profile = getattr(out, "_bragg_profile", None)
-    if profile is not None:
-        write_bragg_profile_json(profile, paths.bragg_profile_json)
-    run.hand_on(out, paths.braggpunched)
+    if out.punched is not None:
+        _write_punched(paths.braggpunched, out.punched, out.round2)
+    if out.profile is not None:
+        write_bragg_profile_json(out.profile, paths.bragg_profile_json)
+    # The backfill fills each punch hole from its own surroundings: the
+    # record goes with the volume.
+    run.hand_on(out.volume, paths.braggpunched, punched=out.punched)
 
 
 def _backfill_step(run: _Run) -> None:
@@ -3559,11 +3611,11 @@ def _backfill_step(run: _Run) -> None:
     p, paths, progress = run.p, run.paths, run.progress
     src = run.source("backfill")
     made_from = stage_record("backfill", p, src, paths)
-    vol = run.load(src, "backfill")
-    # A volume reloaded from disk lost the punch record punch_bragg
-    # attached; read it back from the punch artifact (by name: it may
+    vol, record = run.load_with_record(src, "backfill")
+    # A volume reloaded from disk came without the punch record the punch
+    # handed on; read it back from the punch artifact (by name: it may
     # come from another directory, see `inputs`).
-    if getattr(vol, "_punched", None) is None and src.name == paths.braggpunched.name:
+    if record is None and src.name == paths.braggpunched.name:
         record = _read_punched(src)
         if record is None:
             _emit(progress, "backfill", "progress", None,
@@ -3571,12 +3623,12 @@ def _backfill_step(run: _Run) -> None:
                   f"version): holes that touch unmeasured coverage are "
                   f"filled together with it — re-run the punch to "
                   f"fill each hole from its own surroundings")
-        setattr(vol, "_punched", record)
-        del record
     symmetry = input_symmetry(vol, p, src, fallback=paths.input,
                               progress=progress, stage="backfill")
-    out = (backfill(vol, p.backfill, progress=progress) if symmetry is None
-           else backfill(vol, p.backfill, progress=progress, symmetry=symmetry))
+    out = (backfill(vol, p.backfill, progress=progress, punched=record) if symmetry is None
+           else backfill(vol, p.backfill, progress=progress, punched=record,
+                         symmetry=symmetry))
+    del record
     nebula3d.save(out, paths.backfilled, compression=working_compression())
     _declare_symmetry(paths.backfilled, symmetry)
     _write_stage_record(paths.backfilled, made_from)
