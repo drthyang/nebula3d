@@ -1,0 +1,206 @@
+"""The Bragg punch's sequence, pinned through both of its entry points (THY-117).
+
+The punch runs five steps: detect the peaks, punch their centres, punch the
+direct beam, share every punch over the symmetry, sweep the tails a turned UB
+leaves. The console's stage (:func:`nebula3d.pipeline.punch_bragg`) and the
+remover's own entry (:meth:`BraggRemover.build_mask`, which the example
+scripts and :func:`~nebula3d.analysis.bragg.bragg_mask` call) run them in that
+order, each on the keep-mask of the one before, and find the same things: the
+same peaks, the same keep-mask, the same reports (the node test, the search's
+floors, the rotation, the tail sweep), and the console records what they found.
+
+Pinned on the demo with its mmm symmetry (the sharing runs; no turn is read on
+symmetrised data) and on the dev case with a turned UB, where the rotation is
+fitted and the tail sweep runs, without and with the rotation-aware round 1.
+The share step counts only where there is a symmetry: without one it changes
+nothing, and the console's stage does not take it. Synthetic data only.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+from collections.abc import Callable
+from typing import Any
+
+import numpy as np
+import pytest
+
+from nebula3d.analysis.bragg import BraggRemover, bragg_mask
+from nebula3d.core import HKLVolume
+from nebula3d.demo import demo_volume
+from nebula3d.pipeline import PunchParams, _node_test_record, bragg_remover, punch_bragg
+from nebula3d.symmetry import GridSymmetry, laue_group
+from nebula3d.validation import build, case_named
+
+STEPS = ("_detect", "_punch_centers", "_punch_incident_beam", "_symmetric_keep",
+         "_sweep_tails")
+
+
+@dataclasses.dataclass
+class _Call:
+    name: str
+    remover: BraggRemover
+    args: tuple[Any, ...]
+    kwargs: dict[str, Any]
+    out: Any
+
+
+@pytest.fixture
+def steps(monkeypatch: pytest.MonkeyPatch) -> list[_Call]:
+    """The steps of the sequence as they run: each of :data:`STEPS` called at
+    the top (not the punch :meth:`BraggRemover._detect` runs for its own
+    residual), the share step only where there is a symmetry to share over."""
+    calls: list[_Call] = []
+    depth = [0]
+
+    def spy(name: str, real: Callable[..., Any]) -> Callable[..., Any]:
+        def step(self: BraggRemover, *args: Any, **kwargs: Any) -> Any:
+            depth[0] += 1
+            try:
+                out = real(self, *args, **kwargs)
+            finally:
+                depth[0] -= 1
+            if depth[0] == 0 and (name != "_symmetric_keep" or self.symmetry_ops is not None):
+                calls.append(_Call(name, self, args, kwargs, out))
+            return out
+        return step
+
+    for name in STEPS:
+        monkeypatch.setattr(BraggRemover, name, spy(name, getattr(BraggRemover, name)))
+    return calls
+
+
+@dataclasses.dataclass(frozen=True)
+class _Case:
+    vol: HKLVolume
+    params: PunchParams
+    symmetry: GridSymmetry | None
+
+
+_VOLUMES: dict[str, HKLVolume] = {}
+
+
+def _case(name: str) -> _Case:
+    if name == "demo-mmm":
+        vol = _VOLUMES.setdefault("demo", demo_volume(81))
+        return _Case(vol, PunchParams(), GridSymmetry.for_volume(vol, laue_group("mmm").ops))
+    vol = _VOLUMES.setdefault("dev-ub", build(case_named("dev-ub"), 121).raw)
+    return _Case(vol, PunchParams(rotation_aware=name == "dev-ub-rotation-aware"), None)
+
+
+CASES = ("demo-mmm", "dev-ub", "dev-ub-rotation-aware")
+
+
+def _check_sequence(calls: list[_Call], vol: HKLVolume, shared: bool) -> None:
+    """The five steps (four without a symmetry) in order, each on the
+    keep-mask the one before returned, on the detection's peaks."""
+    names = [c.name for c in calls]
+    assert names == [n for n in STEPS if shared or n != "_symmetric_keep"]
+    detect, centres, *rest = calls
+    assert all(c.remover is detect.remover and c.args[0] is vol for c in calls)
+    peaks, reference, _ = detect.out
+    # The centres: punched on a keep-mask of all True, with the detection's reference.
+    assert centres.args[2] is peaks and centres.kwargs["reference"] == reference
+    assert centres.out is centres.args[1]
+    previous = centres.out
+    for step in rest:
+        assert step.args[1] is previous
+        previous = step.out[0] if step.name == "_sweep_tails" else step.out
+    sweep = calls[-1]
+    assert sweep.args[2] is peaks and sweep.args[3] == reference
+
+
+def _reports(remover: BraggRemover, vol: HKLVolume) -> dict[str, Any]:
+    """What the detection and the sweep reported, comparable as text."""
+    rotation = remover._rotation_report  # noqa: SLF001 - the reports as they stand today
+    turn = rotation.get("misorientation")
+    sweep = rotation["sweep"]
+    return {
+        "node": remover._node_report,  # noqa: SLF001
+        "search": remover._search_report,  # noqa: SLF001
+        "misorientation": None if turn is None else json.dumps(turn.to_json()),
+        "stretched": rotation.get("stretched"), "centred": rotation.get("centred"),
+        "sweep": json.dumps(sweep.to_json(vol)), "added": sweep.added.tolist(),
+    }
+
+
+def _heads(events: list[tuple[Any, ...]]) -> list[str]:
+    """The punch's log lines by their first words."""
+    heads = ("Bragg punch", "integer nodes", "search floors", "own-width punch",
+             "punch shared", "UB check", "UB turned", "rotation-aware round 1", "tail sweep",
+             "detected")
+    out = []
+    for ev in events:
+        found = [h for h in heads if str(ev[3]).startswith(h)]
+        out.append(found[0] if found else str(ev[3]))
+    return out
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_both_entry_points_run_the_five_steps_in_order_and_find_the_same(name, steps):
+    case = _case(name)
+    vol, p, gs = case.vol, case.params, case.symmetry
+    events: list[tuple[Any, ...]] = []
+    facts: dict[str, Any] = {} if gs is None else {"symmetry": gs}
+    out = punch_bragg(vol, p, progress=lambda *a: events.append(a), **facts)
+    console = list(steps)
+    steps.clear()
+    remover = bragg_remover(p)
+    if gs is not None:
+        remover = dataclasses.replace(remover, symmetry_ops=gs.ops)
+    keep = remover.build_mask(vol)
+    own = list(steps)
+
+    for calls in (console, own):
+        _check_sequence(calls, vol, shared=gs is not None)
+    # The same peaks, the same keep-mask, the same reports.
+    assert ([repr(r) for r in console[0].out[0]] == [repr(r) for r in own[0].out[0]])
+    assert console[0].out[1] == own[0].out[1]
+    np.testing.assert_array_equal(out.mask, vol.mask & keep)
+    punched = vol.mask & np.isfinite(vol.data) & ~keep
+    np.testing.assert_array_equal(getattr(out, "_punched"), punched)
+    reports = _reports(remover, vol)
+    assert _reports(console[0].remover, vol) == reports
+
+    # The console records what was found.
+    profile = getattr(out, "_bragg_profile")
+    assert profile["n_peaks"] == len(own[0].out[0])
+    assert profile.get("node_test") == _node_test_record(reports["node"])
+    assert json.dumps(profile["tail_sweep"]) == reports["sweep"]
+    turn = remover._rotation_report["misorientation"]  # noqa: SLF001
+    assert profile["misorientation"] == {
+        **turn.to_json(), "round1": {"rotation_aware": p.rotation_aware,
+                                     "stretched": reports["stretched"],
+                                     "centred": reports["centred"]}}
+    round2 = getattr(out, "_punched_round2")
+    if reports["added"]:
+        assert round2 is not None
+        assert set(np.flatnonzero(round2).tolist()) <= set(reports["added"])
+    else:
+        assert round2 is None
+
+    # What each case finds, and the log in the steps' order.
+    assert reports["node"]["examined"] == 728 and reports["node"]["left_to_search"] is True
+    assert {"diffuse_scatter", "min_intensity", "min_prominence"} <= set(reports["search"])
+    shared = ["punch shared", "UB check"] if gs is not None else ["UB turned"]
+    aware = ["rotation-aware round 1"] if p.rotation_aware else []
+    assert _heads(events) == ["Bragg punch", "integer nodes", "search floors", "own-width punch",
+                              *shared, *aware,
+                              *(["tail sweep"] if json.loads(reports["sweep"])["ran"] else []),
+                              "detected"]
+    if gs is not None:
+        assert turn.status == "symmetrised" and not turn.fitted
+        assert json.loads(reports["sweep"])["ran"] is False
+    else:
+        assert turn.active and json.loads(reports["sweep"])["ran"] is True
+        assert (reports["stretched"] > 0) is p.rotation_aware
+
+
+def test_the_convenience_wrapper_runs_the_same_steps(steps):
+    """:func:`bragg_mask` (the example scripts' entry) is the remover's own
+    sequence: the four steps of a punch with no symmetry, in order."""
+    vol = _case("demo-mmm").vol
+    keep = bragg_mask(vol)
+    _check_sequence(steps, vol, shared=False)
+    assert steps[-1].out[0] is keep or np.array_equal(steps[-1].out[0], keep)
