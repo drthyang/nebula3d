@@ -77,28 +77,42 @@ side() {  # side <name> <src>: this checkout's runner on the package in <src>
         echo "[same-bits] $name: nebula3d resolves to $found, not $src" >&2
         return 1
     fi
-    PYTHONPATH="$src" "$PY" "$REPO/scripts/same_bits_run.py" --out "$WORK/$name/demo" \
-        --demo-root "$WORK/input" --n "${NEBULA3D_SAME_BITS_N:-161}" || return 1
+    local demo=(--out "$WORK/$name/demo" --demo-root "$WORK/input" --n "${NEBULA3D_SAME_BITS_N:-161}")
+    PYTHONPATH="$src" "$PY" "$REPO/scripts/same_bits_run.py" "${demo[@]}" || return 1
+    # Each run's folder holds the files the runner states for it, no others:
+    # a run that wrote nothing, or less, is not compared as if it had.
+    PYTHONPATH="$REPO/src" "$PY" "$REPO/scripts/same_bits_run.py" "${demo[@]}" --check-outputs \
+        || return 3
     if [ -n "${NEBULA3D_SAME_BITS_INPUT:-}" ]; then
-        PYTHONPATH="$src" "$PY" "$REPO/scripts/same_bits_run.py" --out "$WORK/$name/volume" \
-            --input "$NEBULA3D_SAME_BITS_INPUT" \
-            ${NEBULA3D_SAME_BITS_SETTINGS:+--settings "$NEBULA3D_SAME_BITS_SETTINGS"} || return 1
+        local volume=(--out "$WORK/$name/volume" --input "$NEBULA3D_SAME_BITS_INPUT")
+        if [ -n "${NEBULA3D_SAME_BITS_SETTINGS:-}" ]; then
+            volume+=(--settings "$NEBULA3D_SAME_BITS_SETTINGS")
+        fi
+        PYTHONPATH="$src" "$PY" "$REPO/scripts/same_bits_run.py" "${volume[@]}" || return 1
+        PYTHONPATH="$REPO/src" "$PY" "$REPO/scripts/same_bits_run.py" "${volume[@]}" \
+            --check-outputs || return 3
     fi
     echo "[same-bits] $name side: $((SECONDS - t0)) s"
 }
 
 # The head first: it builds the demo's raw volume, which both sides read.
-side head "$REPO/src" || {
-    echo "[same-bits] the head's runs failed" >&2
-    exit 2
-}
-side base "$BASE_SRC/src" || {
-    echo "[same-bits] the base ($(git rev-parse --short "$BASE_SHA")) could not run this checkout's runner" >&2
-    echo "            (scripts/same_bits_run.py). If the runner or its settings changed here, that" >&2
-    echo "            change goes into a pull request of its own, merged first: the gate compares" >&2
-    echo "            two sides run the same way." >&2
-    exit 2
-}
+side head "$REPO/src"
+case $? in
+    0) ;;
+    3) echo "[same-bits] the head's runs did not write the files they state (above)" >&2; exit 2 ;;
+    *) echo "[same-bits] the head's runs failed" >&2; exit 2 ;;
+esac
+side base "$BASE_SRC/src"
+case $? in
+    0) ;;
+    3) echo "[same-bits] the base's runs did not write the files they state (above)" >&2; exit 2 ;;
+    *)
+        echo "[same-bits] the base ($(git rev-parse --short "$BASE_SHA")) could not run this checkout's runner" >&2
+        echo "            (scripts/same_bits_run.py). If the runner or its settings changed here, that" >&2
+        echo "            change goes into a pull request of its own, merged first: the gate compares" >&2
+        echo "            two sides run the same way." >&2
+        exit 2 ;;
+esac
 
 PYTHONPATH="$REPO/src" "$PY" -m nebula3d.validation same-bits "$WORK/base" "$WORK/head"
 status=$?

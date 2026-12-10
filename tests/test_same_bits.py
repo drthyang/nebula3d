@@ -597,14 +597,111 @@ def test_a_folder_that_is_not_there_is_an_error(tmp_path):
         same_bits(_write(tmp_path / "a"), tmp_path / "missing")
 
 
-def test_the_runner_holds_every_mode_of_the_demo(monkeypatch):
-    # scripts/same_bits_run.py's demo runs: native, low-memory, and low-memory
-    # in float32, the browser's precision (webbridge._BROWSER_PRECISION).
+@pytest.fixture
+def runner(monkeypatch):
+    """scripts/same_bits_run.py, loaded as a module."""
     script = Path(__file__).resolve().parents[1] / "scripts" / "same_bits_run.py"
     spec = importlib.util.spec_from_file_location("same_bits_run", script)
-    runner = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, spec.name, runner)  # its dataclasses look it up
-    spec.loader.exec_module(runner)
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, module)  # its dataclasses look it up
+    spec.loader.exec_module(module)
+    return module
+
+
+#: What the demo's default run writes, as pipeline_paths names it.
+DEFAULT_RUN_FILES = (
+    "{stem}_ringremoved.h5",
+    "{stem}_ringremoved_diagnostics.json",
+    "{stem}_ringremoved_braggpunched.h5",
+    "{stem}_ringremoved_braggpunched_profile.json",
+    "{stem}_ringremoved_braggpunched_backfilled.h5",
+    "{stem}_ringremoved_braggpunched_backfilled_flattened.h5",
+    "{stem}_ringremoved_braggpunched_backfilled_delta_pdf.h5",
+    "{stem}_ringremoved_braggpunched_backfilled_delta_pdf_consistency.json",
+    "{stem}_ringremoved_braggpunched_backfilled_delta_pdf_consistency.png",
+)
+
+
+def test_each_run_states_the_files_it_writes(runner):
+    legs = {leg.name: leg for leg in runner.DEMO_LEGS}
+    for name in ("default", "low-memory", "browser-float32"):
+        assert set(legs[name].files) == set(DEFAULT_RUN_FILES), name
+    assert set(legs["second-settings"].files) == {*DEFAULT_RUN_FILES, "{stem}_symmetrized.h5"}
+    assert legs["preflight"].files == tuple(f"{r}.json" for r in PREFLIGHT_RECORDS)
+    # A volume of one's own: the stages its settings switch on.
+    run, preflight = runner.input_legs({"punch_enabled": False, "rings_model": "patched"})
+    assert set(run.files) == {f for f in DEFAULT_RUN_FILES
+                              if "braggpunched." not in f and "_profile" not in f
+                              and "_diagnostics" not in f}
+    assert preflight.files == legs["preflight"].files
+
+
+def _touch(folder: Path, names) -> None:
+    for name in names:
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text("")
+
+
+def test_the_output_check_reports_a_file_missing_or_not_stated(runner, tmp_path, capsys):
+    out = tmp_path / "out"
+    stem = "synthetic_rocksalt_81x81x81"
+    expected = runner.expected_files(runner.DEMO_LEGS, stem, shared_input=None)
+    assert SIDE_RECORD in expected and len(expected) == 1 + 4 * 9 + 1 + 5
+    _touch(out, expected)
+    args = ["--out", str(out), "--n", "81", "--demo-root", str(tmp_path / "input"),
+            "--check-outputs"]
+    assert runner.main(args) == 0
+    (out / "default" / f"{stem}_ringremoved.h5").unlink()
+    (out / "preflight" / "extra.json").write_text("{}")
+    assert runner.main(args) == 2
+    err = capsys.readouterr().err
+    assert f"missing: default/{stem}_ringremoved.h5" in err
+    assert "not stated: preflight/extra.json" in err
+    assert runner.check_outputs(tmp_path / "nowhere", expected) == [
+        f"{tmp_path / 'nowhere'} is not a folder"]
+
+
+def test_an_empty_run_folder_fails_the_output_check(runner, tmp_path):
+    (tmp_path / "out").mkdir()
+    assert runner.main(["--out", str(tmp_path / "out"), "--demo-root", str(tmp_path),
+                        "--check-outputs"]) == 2
+
+
+def _stage_file(path: Path, dtype: str | None) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with h5py.File(path, "w") as fh:
+        group = fh.create_group("MDHistoWorkspace/nebula3d")
+        if dtype is not None:
+            group.attrs["dtype"] = dtype
+
+
+def test_a_run_s_files_must_record_its_precision(runner, tmp_path):
+    legs = {leg.name: leg for leg in runner.DEMO_LEGS}
+    _stage_file(tmp_path / "browser-float32" / "a.h5", "float32")
+    _stage_file(tmp_path / "default" / "a.h5", "float64")
+    runner.check_precision(legs["browser-float32"], tmp_path / "browser-float32")
+    runner.check_precision(legs["default"], tmp_path / "default")
+    # A float32 run that ran in float64 (its precision line dropped) fails.
+    with pytest.raises(SystemExit, match="records precision 'float64', not 'float32'"):
+        runner.check_precision(legs["browser-float32"], tmp_path / "default")
+    _stage_file(tmp_path / "none" / "a.h5", None)
+    with pytest.raises(SystemExit, match="records precision None"):
+        runner.check_precision(legs["default"], tmp_path / "none")
+    (tmp_path / "empty").mkdir()
+    with pytest.raises(SystemExit, match="wrote no .h5 file"):
+        runner.check_precision(legs["default"], tmp_path / "empty")
+
+
+def test_shell_floors_without_a_flattened_output_fail_the_run(runner, tmp_path):
+    preflight = next(leg for leg in runner.DEMO_LEGS if leg.name == "preflight")
+    with pytest.raises(SystemExit, match="which run 'default' did not write"):
+        runner.run_leg(preflight, tmp_path / "demo.nxs", tmp_path)
+    assert not (tmp_path / "preflight").exists()
+
+
+def test_the_runner_holds_every_mode_of_the_demo(runner):
+    # scripts/same_bits_run.py's demo runs: native, low-memory, and low-memory
+    # in float32, the browser's precision (webbridge._BROWSER_PRECISION).
     legs = {leg.name: leg for leg in runner.DEMO_LEGS}
     assert set(legs) == {"default", "low-memory", "browser-float32", "second-settings",
                          "preflight"}
@@ -702,6 +799,20 @@ def test_a_thread_count_is_identical_to_the_default(demo_raw, default_run, tmp_p
 def test_the_default_run_uses_more_than_one_thread(default_run):
     # Else the comparison above would hold one thread against one thread.
     assert _DEFAULT_RUN_THREADS and max(_DEFAULT_RUN_THREADS) > 1
+
+
+def test_the_float32_run_computes_in_float32(runner, demo_raw, tmp_path, monkeypatch):
+    # The runner's browser-float32 run, through its own code: its files record
+    # float32 (else run_leg stops), and its values are float32's.
+    leg = next(leg for leg in runner.DEMO_LEGS if leg.name == "browser-float32")
+    for name, value in leg.env.items():
+        monkeypatch.setenv(name, value)
+    runner.run_leg(leg, demo_raw, tmp_path)
+    written = sorted((tmp_path / leg.name).glob("*_flattened.h5"))
+    with h5py.File(written[0], "r") as fh:
+        signal = fh["MDHistoWorkspace/data/signal"][()]
+    finite = signal[np.isfinite(signal)]
+    assert finite.size and np.array_equal(finite, finite.astype(np.float32))
 
 
 def test_low_memory_mode_run_twice_is_identical(demo_raw, tmp_path, monkeypatch):

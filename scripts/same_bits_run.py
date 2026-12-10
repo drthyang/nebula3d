@@ -43,6 +43,18 @@ printed. ``DIR`` also gets the side record (``same_bits_side.json``): the
 versions of the package and of Python, numpy, scipy and h5py this side ran
 with. The comparison holds each stage file's version attribute to its own
 side's version, and the rest of the record to the other side's.
+
+A run that wrote nothing must not pass the gate. So a pipeline run that
+wrote no ``.h5`` file fails, as does a preflight run whose shell floors have
+no flattened output to read; every ``.h5`` a pipeline run wrote must record
+the run's precision (float32 for ``browser-float32``, float64 otherwise); and
+each run states the files it writes (``Leg.files``), which
+
+    PYTHONPATH=src python scripts/same_bits_run.py --out DIR ... --check-outputs
+
+checks after the runs, with the same arguments: a file missing or one not
+stated exits with code 2. The gate (``scripts/same_bits_gate.sh``) runs it
+on each side.
 """
 
 from __future__ import annotations
@@ -79,12 +91,59 @@ SECOND_SETTINGS: dict[str, Any] = {
 }
 
 
+#: The files a pipeline run writes, by stage (``{stem}``: the raw file's name
+#: without its suffix), as ``nebula3d.pipeline.pipeline_paths`` names them.
+STAGE_FILES: dict[str, tuple[str, ...]] = {
+    "symmetry_average": ("{stem}_symmetrized.h5",),
+    "rings": ("{stem}_ringremoved.h5", "{stem}_ringremoved_diagnostics.json"),
+    "punch": ("{stem}_ringremoved_braggpunched.h5",
+              "{stem}_ringremoved_braggpunched_profile.json"),
+    "backfill": ("{stem}_ringremoved_braggpunched_backfilled.h5",),
+    "flatten": ("{stem}_ringremoved_braggpunched_backfilled_flattened.h5",),
+    "pdf": ("{stem}_ringremoved_braggpunched_backfilled_delta_pdf.h5",
+            "{stem}_ringremoved_braggpunched_backfilled_delta_pdf_consistency.json",
+            "{stem}_ringremoved_braggpunched_backfilled_delta_pdf_consistency.png"),
+}
+#: The ring models whose stage writes its diagnostics (``*_diagnostics.json``).
+_RING_MODELS_WITH_DIAGNOSTICS = ("pooled", "global", "global_v2", "sample_only")
+#: The files of the preflight records.
+PREFLIGHT_FILES: tuple[str, ...] = (
+    "ub_check.json", "laue_compare.json", "ring_survey.json", "bragg_sense.json",
+    "shell_floors.json")
+
+
+def pipeline_files(settings: dict[str, Any]) -> tuple[str, ...]:
+    """The files a pipeline run with the console's *settings* writes: the
+    stages it switches on (:data:`STAGE_FILES`), the ΔPDF and its check."""
+    def on(name: str, default: bool) -> bool:
+        value = settings.get(name)
+        return default if value is None else bool(value)
+
+    files: list[str] = []
+    if on("symmetry_average_enabled", False):
+        files += STAGE_FILES["symmetry_average"]
+    if on("rings_enabled", True):
+        model = str(settings.get("rings_model") or "pooled").strip().lower()
+        files += STAGE_FILES["rings"][:1]
+        if model in _RING_MODELS_WITH_DIAGNOSTICS:
+            files += STAGE_FILES["rings"][1:]
+    if on("punch_enabled", True):
+        files += STAGE_FILES["punch"]
+    if on("backfill_enabled", True):
+        files += STAGE_FILES["backfill"]
+    files += STAGE_FILES["flatten"] + STAGE_FILES["pdf"]  # the runner's flatten is on
+    return tuple(files)
+
+
 @dataclass(frozen=True)
 class Leg:
-    """One run: its sub-folder, what it does and the mode it runs in."""
+    """One run: its sub-folder, what it does, the mode it runs in, and the
+    files it writes into its sub-folder (``{stem}``: the raw file's name
+    without its suffix)."""
 
     name: str
     kind: str  #: "pipeline" or "preflight"
+    files: tuple[str, ...]
     settings: dict[str, Any] = field(default_factory=dict)
     env: dict[str, str] = field(default_factory=dict)
     floors_of: str | None = None  #: preflight: the pipeline run whose flattened output it reads
@@ -95,19 +154,20 @@ class Leg:
 
 #: The demo's runs. A later mode (a thread count, say) is one more line here.
 DEMO_LEGS: tuple[Leg, ...] = (
-    Leg("default", "pipeline"),
-    Leg("low-memory", "pipeline", env={"NEBULA3D_LOW_MEMORY": "1"}),
-    Leg("browser-float32", "pipeline", env={"NEBULA3D_LOW_MEMORY": "1"}, precision="float32"),
-    Leg("second-settings", "pipeline", settings=SECOND_SETTINGS),
-    Leg("preflight", "preflight", floors_of="default"),
+    Leg("default", "pipeline", pipeline_files({})),
+    Leg("low-memory", "pipeline", pipeline_files({}), env={"NEBULA3D_LOW_MEMORY": "1"}),
+    Leg("browser-float32", "pipeline", pipeline_files({}), env={"NEBULA3D_LOW_MEMORY": "1"},
+        precision="float32"),
+    Leg("second-settings", "pipeline", pipeline_files(SECOND_SETTINGS), settings=SECOND_SETTINGS),
+    Leg("preflight", "preflight", PREFLIGHT_FILES, floors_of="default"),
 )
 
 
 def input_legs(settings: dict[str, Any]) -> tuple[Leg, ...]:
     """The runs of a volume of one's own (``--input``)."""
     return (
-        Leg("run", "pipeline", settings=settings),
-        Leg("preflight", "preflight", settings=settings, floors_of="run"),
+        Leg("run", "pipeline", pipeline_files(settings), settings=settings),
+        Leg("preflight", "preflight", PREFLIGHT_FILES, settings=settings, floors_of="run"),
     )
 
 
@@ -165,15 +225,59 @@ def run_leg(leg: Leg, raw: Path, out: Path) -> None:
     target = out / leg.name
     if leg.kind == "pipeline":
         run_pipeline(raw, params, proc_dir=target)
+        check_precision(leg, target)
         return
     flattened = before = None
     if leg.floors_of is not None:
         made = pipeline_paths(raw, proc_dir=out / leg.floors_of)
-        if made.flattened.exists():
-            flattened = made.flattened
-            before = made.backfilled if made.backfilled.exists() else None
+        if not made.flattened.is_file():
+            raise SystemExit(f"[{leg.name}] the shell floors read {made.flattened}, "
+                             f"which run {leg.floors_of!r} did not write")
+        flattened = made.flattened
+        before = made.backfilled if made.backfilled.exists() else None
     _head_same_bits().write_preflight_records(
         raw, target, params, flattened=flattened, before_flatten=before)
+
+
+def check_precision(leg: Leg, target: Path) -> None:
+    """A pipeline run wrote ``.h5`` files, each recording the run's precision
+    (``/MDHistoWorkspace/nebula3d@dtype``): a run that drops its precision
+    would else pass under its name."""
+    import h5py
+
+    written = sorted(target.glob("*.h5"))
+    if not written:
+        raise SystemExit(f"[{leg.name}] wrote no .h5 file into {target}")
+    want = leg.precision or "float64"
+    for path in written:
+        with h5py.File(path, "r") as fh:
+            group = fh.get("MDHistoWorkspace/nebula3d")
+            got = None if group is None else group.attrs.get("dtype")
+        got = got.decode() if isinstance(got, bytes) else got
+        if got != want:
+            raise SystemExit(f"[{leg.name}] {path.name} records precision {got!r}, not {want!r}")
+
+
+def expected_files(legs: tuple[Leg, ...], stem: str, *, shared_input: str | None) -> set[str]:
+    """Every file a run of *legs* leaves in its folder: the side record, each
+    leg's :attr:`Leg.files` in its sub-folder, and the demo's raw volume when
+    it was built there (*shared_input*, relative)."""
+    found = {_head_same_bits().SIDE_RECORD}
+    for leg in legs:
+        found |= {f"{leg.name}/{pattern.format(stem=stem)}" for pattern in leg.files}
+    if shared_input is not None:
+        found.add(shared_input)
+    return found
+
+
+def check_outputs(out: Path, expected: set[str]) -> list[str]:
+    """What in *out* is not as *expected*: one line per file missing or not
+    stated (a dangling link counts as a file)."""
+    if not out.is_dir():
+        return [f"{out} is not a folder"]
+    present = {p.relative_to(out).as_posix() for p in out.rglob("*") if not p.is_dir()}
+    return ([f"missing: {name}" for name in sorted(expected - present)]
+            + [f"not stated: {name}" for name in sorted(present - expected)])
 
 
 def side_record() -> dict[str, str]:
@@ -214,6 +318,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="where the demo's raw volume is built, or found (default: OUT/input)")
     ap.add_argument("--n", type=int, default=161, help="the demo's grid points per axis (161)")
     ap.add_argument("--legs", help="only these runs, comma-separated (default: all)")
+    ap.add_argument("--check-outputs", action="store_true",
+                    help="run nothing: check that DIR holds the files the runs state "
+                         "(exit code 2 if not)")
     ap.add_argument("--leg", help=argparse.SUPPRESS)  # one run, in this process
     ap.add_argument("--raw", type=Path, help=argparse.SUPPRESS)  # with --leg: the input
     args = ap.parse_args(argv)
@@ -239,6 +346,22 @@ def main(argv: list[str] | None = None) -> int:
         legs = tuple(leg for leg in legs if leg.name in asked)
 
     out: Path = args.out.resolve()
+    demo_name = f"synthetic_rocksalt_{args.n}x{args.n}x{args.n}.nxs"
+    if args.check_outputs:
+        # As a run names its outputs: after the input path is resolved.
+        stem = (args.input.resolve().stem if args.input is not None
+                else Path(demo_name).stem)
+        shared = (f"input/raw/{demo_name}"
+                  if args.input is None and args.demo_root is None else None)
+        problems = check_outputs(out, expected_files(legs, stem, shared_input=shared))
+        for line in problems:
+            print(f"[check-outputs] {line}", file=sys.stderr)
+        if problems:
+            print(f"[check-outputs] {out}: not as the runs state ({len(problems)} files)",
+                  file=sys.stderr)
+            return 2
+        print(f"[check-outputs] {out}: the files the runs state, no others", flush=True)
+        return 0
     for leg in legs:
         target = out / leg.name
         if target.exists() and any(target.iterdir()):
