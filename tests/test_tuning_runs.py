@@ -579,3 +579,26 @@ def test_server_and_bridge_take_trial_1_from_the_existing_output(
         assert set(log) == {"skip"}, (trial, log)
         assert json.loads(webbridge.tuning_promote_json(run_id, trial))["files"]
     assert _snapshot(processed) == before
+
+
+def test_a_run_started_in_the_same_second_gets_its_own_folder(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two runs in one second whose random suffixes collide: the second draws
+    a new suffix instead of failing, and the first run is left untouched."""
+    cfg = ServerConfig(data_root=tmp_path)
+    raw = tmp_path / "raw" / f"{STEM}.nxs"
+    suffixes = iter(["a1b2", "a1b2", "c3d4"])
+    monkeypatch.setattr(tuning.time, "strftime", lambda fmt: "20260102T030405")
+    monkeypatch.setattr(tuning.secrets, "token_hex", lambda n: next(suffixes))
+
+    first = tuning.new_run(cfg, "first", raw, "punch")
+    meta = first.root / "run.json"
+    before = meta.read_bytes()
+    second = tuning.new_run(cfg, "second", raw, "rings")
+
+    assert (first.id, second.id) == ("20260102T030405-a1b2", "20260102T030405-c3d4")
+    assert first.root != second.root
+    assert meta.read_bytes() == before
+    assert tuning.load_run(cfg, second.id) == second
+    for run in (first, second):
+        assert run.chain.is_dir() and (run.root / "trials").is_dir()
