@@ -107,12 +107,12 @@ from nebula3d.preprocessing.ring_isotropy import (
     GRID_TOO_COARSE,
     AlCluster,
     CellScales,
-    DirectionCells,
     IsotropyConfig,
     ShellIsotropy,
     al_cell_scales,
     judge_al_lines,
     judge_shells,
+    keep_direction_cells,
 )
 from nebula3d.preprocessing.sampling import azimuthal_sampling_mask
 from nebula3d.utils.counting import bincount
@@ -486,28 +486,26 @@ def _find_shells(
     judged in 3D on ``vol`` with ``cfg.confirm_rings``, and the phase match of
     the rings the Al lines leave (:func:`_phase_match`, with ``cfg.match_phases``):
     what the ring removal subtracts, and the pre-run ring survey reads
-    (:mod:`nebula3d.preprocessing.ring_survey`)."""
-    # Every voxel's direction cell, kept across the passes that judge the
-    # shells (natively: one byte a voxel; low-memory mode keeps nothing).
-    directions = None if low_memory() else DirectionCells(vol, cfg.isotropy)
+    (:mod:`nebula3d.preprocessing.ring_survey`). Every voxel's direction cell
+    is kept across the judging passes (:func:`keep_direction_cells`)."""
 
     def confirm(c: NDArray[np.float64], f: NDArray[np.float64], rings: list[tuple[float, float]],
                 others: list[tuple[float, float]]) -> list[ShellIsotropy]:
         return judge_shells(vol, list(zip(c.tolist(), f.tolist())), cfg.isotropy,
-                            rings=rings, others=others, directions=directions)
+                            rings=rings, others=others)
 
     al_test = _AlTest(
-        scales=lambda rings: al_cell_scales(vol, rings, cfg.isotropy, directions=directions),
+        scales=lambda rings: al_cell_scales(vol, rings, cfg.isotropy),
         judge=lambda clusters, scale, others: judge_al_lines(
-            vol, clusters, cfg.isotropy, cell_scale=scale, others=others,
-            directions=directions),
+            vol, clusters, cfg.isotropy, cell_scale=scale, others=others),
         width_ratio=cfg.isotropy.al_width_ratio)
-    found = _detect_shells(q_grid, shell_prof, shell_cnt, q_step, cfg,
-                           confirm if cfg.confirm_rings else None,
-                           al_test if cfg.confirm_rings else None)
-    phases = (_phase_match(q_grid, shell_prof, shell_cnt, q_step, cfg, found,
-                           confirm if cfg.confirm_rings else None, sample)
-              if cfg.match_phases else None)
+    with keep_direction_cells(vol, cfg.isotropy):
+        found = _detect_shells(q_grid, shell_prof, shell_cnt, q_step, cfg,
+                               confirm if cfg.confirm_rings else None,
+                               al_test if cfg.confirm_rings else None)
+        phases = (_phase_match(q_grid, shell_prof, shell_cnt, q_step, cfg, found,
+                               confirm if cfg.confirm_rings else None, sample)
+                  if cfg.match_phases else None)
     return found, phases
 
 

@@ -3,14 +3,17 @@
 The ring stage judges its shells in several calls of ``_cell_medians`` on one
 volume (``judge_shells``, ``al_cell_scales``, ``judge_al_lines``). Each call
 worked out every window voxel's direction cell (cos θ band × φ sector) again;
-natively a ``DirectionCells`` now keeps each slab's cells from the first call
-that reads it, worked out over the whole slab instead of the window's voxels.
-These tests hold the kept cells to the ones worked out per call, and the
-calls, the judging and the whole stage to the runs without it, bit for bit.
+natively, inside ``keep_direction_cells`` (which ``_find_shells`` opens), a
+``DirectionCells`` now keeps each slab's cells from the first call that reads
+it, worked out over the whole slab instead of the window's voxels. The judging
+functions are called as before. These tests hold the kept cells to the ones
+worked out per call, and the calls, the judging and the whole stage to the
+runs without them, bit for bit.
 """
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 
 import numpy as np
@@ -20,13 +23,13 @@ from nebula3d.core import HKLVolume
 from nebula3d.preprocessing import PooledRingConfig, fit_pooled_rings, pooled_rings
 from nebula3d.preprocessing import ring_isotropy as ri
 from nebula3d.preprocessing.ring_isotropy import (
-    DirectionCells,
     IsotropyConfig,
     _cell_medians,
     _direction_cell,
     al_cell_scales,
     judge_al_lines,
     judge_shells,
+    keep_direction_cells,
 )
 from tests.test_ring_al_lines import al_volume
 
@@ -98,6 +101,12 @@ def _calls(vol: HKLVolume, cfg: IsotropyConfig):
     ]
 
 
+def _all(vol: HKLVolume, cfg: IsotropyConfig) -> list:
+    """Every call of :func:`_calls`, run now."""
+    return [_cell_medians(vol, windows, cfg, cell_scale=scale)
+            for windows, scale in _calls(vol, cfg)]
+
+
 def _same(a, b) -> bool:
     if a is None or b is None:
         return a is None and b is None
@@ -117,16 +126,17 @@ def test_the_calls_with_the_cells_kept_are_the_calls_without(monkeypatch, slab, 
     real = ri._direction_cell
     monkeypatch.setattr(ri, "_direction_cell",
                         lambda *a: worked.append(a[3].shape) or real(*a))
-    kept = DirectionCells(vol, cfg)
     worked_kept = 0
-    for windows, scale in _calls(vol, cfg):
-        worked.clear()
-        without = _cell_medians(vol, windows, cfg, slab=slab, cell_scale=scale)
-        worked.clear()
-        with_kept = _cell_medians(vol, windows, cfg, slab=slab, cell_scale=scale,
-                                  directions=kept)
-        worked_kept += len(worked)
-        assert _same(with_kept, without)
+    with keep_direction_cells(vol, cfg) as kept:
+        for windows, scale in _calls(vol, cfg):
+            worked.clear()
+            with keep_direction_cells(vol, IsotropyConfig(n_cos=n_cos + 1)):  # not these cells
+                without = _cell_medians(vol, windows, cfg, slab=slab, cell_scale=scale)
+            worked.clear()
+            with_kept = _cell_medians(vol, windows, cfg, slab=slab, cell_scale=scale)
+            worked_kept += len(worked)
+            assert _same(with_kept, without)
+    assert kept is not None
     # every slab's cells worked out once, over the whole slab, and kept
     n_h = vol.data.shape[0]
     step = slab or max(1, min(16, n_h // 32))
@@ -139,38 +149,61 @@ def test_the_calls_with_the_cells_kept_are_the_calls_without(monkeypatch, slab, 
 def test_cells_kept_for_another_volume_or_other_cells_are_not_used():
     vol, other = _oblique(seed=1), _oblique(seed=2)
     cfg = IsotropyConfig()
-    for kept in (DirectionCells(other, cfg), DirectionCells(vol, IsotropyConfig(n_cos=4))):
-        for windows, scale in _calls(vol, cfg):
-            assert _same(_cell_medians(vol, windows, cfg, cell_scale=scale, directions=kept),
-                         _cell_medians(vol, windows, cfg, cell_scale=scale))
-        assert not kept._slabs
+    plain = _all(vol, cfg)
+    for owner, owner_cfg in ((other, cfg), (vol, IsotropyConfig(n_cos=4))):
+        with keep_direction_cells(owner, owner_cfg) as kept:
+            for (windows, scale), want in zip(_calls(vol, cfg), plain):
+                assert _same(_cell_medians(vol, windows, cfg, cell_scale=scale), want)
+        assert kept is not None and not kept._slabs
 
 
 def test_low_memory_mode_keeps_nothing(monkeypatch):
+    vol, cfg = _oblique(), IsotropyConfig()
+    plain = _all(vol, cfg)
     monkeypatch.setenv("NEBULA3D_LOW_MEMORY", "1")
-    vol, cfg = _oblique(), IsotropyConfig()
-    kept = DirectionCells(vol, cfg)
-    for windows, scale in _calls(vol, cfg):
-        assert _same(_cell_medians(vol, windows, cfg, cell_scale=scale, directions=kept),
-                     _cell_medians(vol, windows, cfg, cell_scale=scale))
-    assert not kept._slabs
+    lean = _all(vol, cfg)
+    with keep_direction_cells(vol, cfg) as kept:     # opened in low-memory mode: nothing kept
+        assert kept is None
+        for (windows, scale), want in zip(_calls(vol, cfg), lean):
+            assert _same(_cell_medians(vol, windows, cfg, cell_scale=scale), want)
+    monkeypatch.delenv("NEBULA3D_LOW_MEMORY")
+    with keep_direction_cells(vol, cfg) as kept:     # opened natively, read in low-memory mode
+        monkeypatch.setenv("NEBULA3D_LOW_MEMORY", "1")
+        for (windows, scale), want in zip(_calls(vol, cfg), lean):
+            assert _same(_cell_medians(vol, windows, cfg, cell_scale=scale), want)
+        assert kept is not None and not kept._slabs   # read in low-memory mode: nothing stored
+        monkeypatch.delenv("NEBULA3D_LOW_MEMORY")
+        for (windows, scale), want in zip(_calls(vol, cfg), plain):
+            assert _same(_cell_medians(vol, windows, cfg, cell_scale=scale), want)
+    assert kept is not None and kept._slabs
 
 
-def test_the_judging_functions_pass_the_cells_on():
+def test_the_context_ends_with_its_block_and_nests():
     vol, cfg = _oblique(), IsotropyConfig()
-    kept = DirectionCells(vol, cfg)
+    with keep_direction_cells(vol, cfg) as outer:
+        with keep_direction_cells(vol, cfg) as inner:
+            assert ri._KEPT_CELLS.get() is inner
+        assert ri._KEPT_CELLS.get() is outer
+    assert ri._KEPT_CELLS.get() is None
+    with pytest.raises(RuntimeError), keep_direction_cells(vol, cfg):
+        raise RuntimeError
+    assert ri._KEPT_CELLS.get() is None
+
+
+def test_the_judging_functions_keep_their_signatures_and_read_the_cells():
+    vol, cfg = _oblique(), IsotropyConfig()
     shells = [(2.0, 0.12), (1.2, 0.1)]
-    assert repr(judge_shells(vol, shells, cfg, directions=kept)) == repr(
-        judge_shells(vol, shells, cfg))
-    filled = len(kept._slabs)
-    assert filled > 0
     rings = [(1.4, 0.1), (2.0, 0.12), (2.6, 0.1)]
-    a = al_cell_scales(vol, rings, cfg, directions=kept)
-    b = al_cell_scales(vol, rings, cfg)
-    assert repr(a) == repr(b)
     clusters = [ri.AlCluster(lines=(2.0,), fwhm=0.12)]
-    assert repr(judge_al_lines(vol, clusters, cfg, cell_scale=a.scale, directions=kept)) == repr(
-        judge_al_lines(vol, clusters, cfg, cell_scale=a.scale))
+    plain_shells = repr(judge_shells(vol, shells, cfg))
+    plain_scales = al_cell_scales(vol, rings, cfg)
+    plain_al = repr(judge_al_lines(vol, clusters, cfg, cell_scale=plain_scales.scale))
+    with keep_direction_cells(vol, cfg) as kept:
+        assert repr(judge_shells(vol, shells, cfg)) == plain_shells
+        assert kept is not None and kept._slabs
+        scales = al_cell_scales(vol, rings, cfg)
+        assert repr(scales) == repr(plain_scales)
+        assert repr(judge_al_lines(vol, clusters, cfg, cell_scale=scales.scale)) == plain_al
 
 
 def _bits(a: np.ndarray) -> np.ndarray:
@@ -183,16 +216,24 @@ def test_the_stage_with_the_cells_kept_is_the_stage_without(monkeypatch):
     vol, _rings, _diffuse = al_volume(seed=5)
     made = []
 
+    @contextlib.contextmanager
+    def recording(v, c):
+        with keep_direction_cells(v, c) as cells:
+            made.append(cells)
+            yield cells
+
+    @contextlib.contextmanager
+    def nothing(v, c):
+        yield None
+
     def run(keep: bool):
         with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(pooled_rings, "DirectionCells",
-                       (lambda *a: made.append(DirectionCells(*a)) or made[-1]) if keep
-                       else (lambda *a: None))
+            mp.setattr(pooled_rings, "keep_direction_cells", recording if keep else nothing)
             fresh = dataclasses.replace(vol, data=vol.data.copy(), mask=vol.mask.copy())
             return fit_pooled_rings(fresh, PooledRingConfig(), return_ring=True)
 
     without, kept = run(False), run(True)
-    assert made and made[0]._slabs                     # the stage kept cells and read them
+    assert made and made[0] is not None and made[0]._slabs   # the stage kept cells and read them
     assert kept.diagnostics.get("al_frame")            # the Al frame was measured
     for a, b in ((kept.cleaned.data, without.cleaned.data), (kept.ring, without.ring),
                  (kept.cleaned.mask, without.cleaned.mask)):
