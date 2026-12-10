@@ -468,6 +468,9 @@ Before treating the pipeline as a stable release candidate:
   highlights and context meter, the Bragg sensing before a run, and the
   corrected geometry on cells that are not orthogonal. The full list is in
   [CHANGELOG.md](CHANGELOG.md).
+- Done for `v0.6.0`: correlation lengths from the 3D-ΔPDF, the redesigned
+  Bragg profile page, a faster ring stage and flatten with the same bits, and
+  the same-bits gate in CI. The full list is in [CHANGELOG.md](CHANGELOG.md).
 - Still open: add CI coverage that specifically exercises the Bragg
   guard/exclusion behavior, not just import/type checks.
 
