@@ -107,6 +107,7 @@ from nebula3d.preprocessing.ring_isotropy import (
     GRID_TOO_COARSE,
     AlCluster,
     CellScales,
+    DirectionCells,
     IsotropyConfig,
     ShellIsotropy,
     al_cell_scales,
@@ -486,16 +487,20 @@ def _find_shells(
     the rings the Al lines leave (:func:`_phase_match`, with ``cfg.match_phases``):
     what the ring removal subtracts, and the pre-run ring survey reads
     (:mod:`nebula3d.preprocessing.ring_survey`)."""
+    # Every voxel's direction cell, kept across the passes that judge the
+    # shells (natively: one byte a voxel; low-memory mode keeps nothing).
+    directions = None if low_memory() else DirectionCells(vol, cfg.isotropy)
 
     def confirm(c: NDArray[np.float64], f: NDArray[np.float64], rings: list[tuple[float, float]],
                 others: list[tuple[float, float]]) -> list[ShellIsotropy]:
         return judge_shells(vol, list(zip(c.tolist(), f.tolist())), cfg.isotropy,
-                            rings=rings, others=others)
+                            rings=rings, others=others, directions=directions)
 
     al_test = _AlTest(
-        scales=lambda rings: al_cell_scales(vol, rings, cfg.isotropy),
+        scales=lambda rings: al_cell_scales(vol, rings, cfg.isotropy, directions=directions),
         judge=lambda clusters, scale, others: judge_al_lines(
-            vol, clusters, cfg.isotropy, cell_scale=scale, others=others),
+            vol, clusters, cfg.isotropy, cell_scale=scale, others=others,
+            directions=directions),
         width_ratio=cfg.isotropy.al_width_ratio)
     found = _detect_shells(q_grid, shell_prof, shell_cnt, q_step, cfg,
                            confirm if cfg.confirm_rings else None,

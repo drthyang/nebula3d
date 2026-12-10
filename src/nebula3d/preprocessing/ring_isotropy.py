@@ -396,6 +396,58 @@ class _CellMedians:
     offsets: NDArray[np.int_]     # each window's first bin
 
 
+def _direction_cell(qx: NDArray[np.float64], qy: NDArray[np.float64], qz: NDArray[np.float64],
+                    q: NDArray[np.float64], n_cos: int, n_phi: int) -> NDArray[np.int64]:
+    """Each voxel's direction cell from its Q = (Qx, Qy, Qz) and |Q|; every
+    operation elementwise, so a voxel's cell does not depend on the others."""
+    # Direction cell: cos θ = Qz / |Q| in n_cos equal bands, band = ⌊(cos θ + 1)/2 · n_cos⌋
+    # (equal steps in cos θ are equal solid angles); φ = atan2(Qy, Qx) in n_phi sectors,
+    # sector = ⌊(φ + π)/2π · n_phi⌋;  cell = band·n_phi + sector
+    cos = np.clip(np.divide(qz, q, out=np.zeros_like(q), where=q > 0), -1.0, 1.0)
+    band = np.minimum(((cos + 1.0) * 0.5 * n_cos).astype(np.int64), n_cos - 1)
+    phi = np.arctan2(qy, qx)
+    sector = np.minimum(((phi + np.pi) / (2.0 * np.pi) * n_phi).astype(np.int64), n_phi - 1)
+    return band * n_phi + sector
+
+
+class DirectionCells:
+    """Every voxel's direction cell, kept across the passes over one volume.
+
+    The ring stage judges its shells in several calls of :func:`_cell_medians`
+    on the same volume (:func:`judge_shells`, :func:`al_cell_scales`,
+    :func:`judge_al_lines`), and each call worked out the direction cell of
+    every voxel in its windows again. Handed to them, this keeps each slab's
+    cells from the first call that reads the slab, worked out over the whole
+    slab by the same elementwise arithmetic (:func:`_direction_cell`): one
+    byte a voxel for up to 256 cells. Ignored in low-memory mode (the
+    browser), where nothing is kept.
+    """
+
+    def __init__(self, vol: HKLVolume, config: IsotropyConfig) -> None:
+        self.vol = vol
+        self.n_cos, self.n_phi = config.n_cos, config.n_phi
+        n_cells = self.n_cos * self.n_phi
+        self.dtype = (np.uint8 if n_cells <= 1 << 8 else
+                      np.uint16 if n_cells <= 1 << 16 else np.int32)
+        self._slabs: dict[tuple[int, int], NDArray[np.integer]] = {}
+
+    def serves(self, vol: HKLVolume, config: IsotropyConfig) -> bool:
+        """Whether these are ``vol``'s cells for ``config``'s cells."""
+        return vol is self.vol and (config.n_cos, config.n_phi) == (self.n_cos, self.n_phi)
+
+    def of_slab(self, i0: int, qx: NDArray[np.float64], qy: NDArray[np.float64],
+                qz: NDArray[np.float64], q: NDArray[np.float64]) -> NDArray[np.integer]:
+        """The cells of the slab of ``q.shape[0]`` H planes from plane ``i0``,
+        from its Q, worked out on first use. A slab is read by one thread at a
+        time."""
+        key = (i0, int(q.shape[0]))
+        cells = self._slabs.get(key)
+        if cells is None:
+            cells = _direction_cell(qx, qy, qz, q, self.n_cos, self.n_phi).astype(self.dtype)
+            self._slabs[key] = cells
+        return cells
+
+
 #: The most threads :func:`_cell_medians` reads slabs on, natively
 #: (``NEBULA3D_RING_THREADS`` sets it; 1 reads them in turn).
 _MAX_SLAB_THREADS = 8
@@ -442,14 +494,19 @@ def _sorted_by_key(key: NDArray[np.int32], val: NDArray[np.float32], count: NDAr
 
 def _cell_medians(vol: HKLVolume, windows: Sequence[tuple[float, int, bool]],
                   cfg: IsotropyConfig, *, slab: int | None = None,
-                  cell_scale: NDArray[np.float64] | None = None) -> _CellMedians | None:
+                  cell_scale: NDArray[np.float64] | None = None,
+                  directions: DirectionCells | None = None) -> _CellMedians | None:
     """The median of every direction cell and |Q| bin of each ``(lo, n_bins,
     aligned)`` window, in one pass over the volume in slabs of ``slab`` H
     planes, reading only the voxels inside a window; masked and non-finite
     voxels are left out. An aligned window bins each voxel's |Q| in its cell's
     Al frame, |Q| / (1 + ``cell_scale[cell]``) (:func:`al_cell_scales`). None
-    when no window holds a measured voxel."""
+    when no window holds a measured voxel. ``directions`` keeps every voxel's
+    direction cell across the calls on one volume (:class:`DirectionCells`;
+    natively only)."""
     lean = low_memory()
+    if directions is not None and (lean or not directions.serves(vol, cfg)):
+        directions = None
     n_h = int(np.size(vol.h_axis))
     # Each slab's float64 |Q| arrays stay a small share of the volume.
     slab = slab or (1 if lean else max(1, min(16, n_h // 32)))
@@ -508,16 +565,14 @@ def _cell_medians(vol: HKLVolume, windows: Sequence[tuple[float, int, bool]],
             return out_keys, out_vals, None
         data = vol.data[i0:i0 + slab]
         ok = vol.mask[i0:i0 + slab] & np.isfinite(data) & window
-        q_w, qz_w = q[window], qz[window]
-        # Direction cell: cos θ = Qz / |Q| in n_cos equal bands, band = ⌊(cos θ + 1)/2 · n_cos⌋
-        # (equal steps in cos θ are equal solid angles); φ = atan2(Qy, Qx) in n_phi sectors,
-        # sector = ⌊(φ + π)/2π · n_phi⌋;  cell = band·n_phi + sector
-        cos = np.clip(np.divide(qz_w, q_w, out=np.zeros_like(q_w), where=q_w > 0), -1.0, 1.0)
-        band = np.minimum(((cos + 1.0) * 0.5 * cfg.n_cos).astype(np.int64), cfg.n_cos - 1)
-        phi = np.arctan2(qy[window], qx[window])
-        sector = np.minimum(((phi + np.pi) / (2.0 * np.pi) * cfg.n_phi).astype(np.int64),
-                            cfg.n_phi - 1)
-        cell_w = (band * cfg.n_phi + sector).astype(np.int32)
+        q_w = q[window]
+        # Each window voxel's direction cell (_direction_cell), kept from an
+        # earlier call on this volume where ``directions`` holds the slab's.
+        if directions is not None:
+            cell_w = directions.of_slab(i0, qx, qy, qz, q)[window].astype(np.int32)
+        else:
+            cell_w = _direction_cell(qx[window], qy[window], qz[window], q_w,
+                                     cfg.n_cos, cfg.n_phi).astype(np.int32)
         q_al = q_w / (1.0 + scale[cell_w]) if any_aligned else q_w
         measured = ok[window]
         read = bool(measured.any())
@@ -593,6 +648,7 @@ def shell_isotropy(
     others: Sequence[tuple[float, float]] = (),
     keep_apart: bool = True,
     slab: int | None = None,
+    directions: DirectionCells | None = None,
 ) -> list[ShellIsotropy]:
     """Judge each ``(q_center, fwhm)`` shell of ``vol`` (Å⁻¹): a powder ring or not.
 
@@ -605,7 +661,8 @@ def shell_isotropy(
     On a grid too coarse for the test (:func:`grid_too_coarse`) no shell is
     judged, and a shell is not judged where the grid fills too few of its
     direction cells (the module docstring, *Resolution*): ``not_judged`` says
-    why, starting "grid too coarse".
+    why, starting "grid too coarse". ``directions`` keeps the voxels' direction
+    cells across calls on one volume (:class:`DirectionCells`).
     """
     cfg = config or IsotropyConfig()
     if not shells:
@@ -619,18 +676,19 @@ def shell_isotropy(
     apart = [*shells, *others] if keep_apart else list(others)
     keep_out = [(float(q), _extent(f, cfg, q_step)) for q, f in apart]
     layouts = [_layout((float(q0),), f, cfg, q_step, keep_out, (float(q0),)) for q0, f in shells]
-    return _judge_layouts(vol, layouts, cfg, slab=slab)
+    return _judge_layouts(vol, layouts, cfg, slab=slab, directions=directions)
 
 
 def _judge_layouts(vol: HKLVolume, layouts: Sequence[_Layout], cfg: IsotropyConfig, *,
                    slab: int | None = None, cell_scale: NDArray[np.float64] | None = None,
-                   rule: str = "strict") -> list[ShellIsotropy]:
+                   rule: str = "strict",
+                   directions: DirectionCells | None = None) -> list[ShellIsotropy]:
     """Each layout's verdict, by the strict rule or the Al lines' (``rule="al"``:
     the noise floor ``al_min_snr``, and every line of a cluster rising on its
     own)."""
     q_step = profile_step(vol, cfg)
     cells = _cell_medians(vol, [(lay.lo, lay.n_bins, lay.aligned) for lay in layouts], cfg,
-                          slab=slab, cell_scale=cell_scale)
+                          slab=slab, cell_scale=cell_scale, directions=directions)
     if cells is None:
         return [ShellIsotropy(lay.q0, lay.fwhm, 0, np.nan, np.nan, np.nan, False,
                               "no measured voxels", rule=rule) for lay in layouts]
@@ -720,6 +778,7 @@ def judge_shells(
     *,
     rings: Sequence[tuple[float, float]] = (),
     others: Sequence[tuple[float, float]] = (),
+    directions: DirectionCells | None = None,
 ) -> list[ShellIsotropy]:
     """:func:`shell_isotropy` of every candidate, its flanks clear of the other
     candidates, of ``rings`` (shells already confirmed) and of ``others`` (more
@@ -729,13 +788,13 @@ def judge_shells(
     clear of the confirmed rings only, so a broad diffuse candidate beside a
     ring cannot keep the ring from being judged.
     """
-    first = shell_isotropy(vol, shells, config, others=[*rings, *others])
+    first = shell_isotropy(vol, shells, config, others=[*rings, *others], directions=directions)
     retry = [i for i, r in enumerate(first) if r.not_judged == "no clean flank on one side"]
     if not retry:
         return first
     confirmed = [*rings, *[(r.q_center, r.fwhm) for r in first if r.is_ring]]
     again = shell_isotropy(vol, [shells[i] for i in retry], config, others=confirmed,
-                           keep_apart=False)
+                           keep_apart=False, directions=directions)
     for i, r in zip(retry, again):
         first[i] = r
     return first
@@ -781,6 +840,7 @@ def al_cell_scales(
     *,
     max_scale: float = AL_MAX_SCALE,
     slab: int | None = None,
+    directions: DirectionCells | None = None,
 ) -> CellScales:
     """Where the confirmed Al rings ``(q_line, fwhm)`` peak in each direction
     cell, as one scale per cell: the lines there sit at q_line × (1 + scale).
@@ -810,7 +870,7 @@ def al_cell_scales(
         w = max(min(float(f), cfg.fwhm_cap), SAMPLES_PER_FWHM * q_step)
         half = max_scale * float(q) + 2.0 * w
         windows.append((float(q) - half, int(np.ceil(2.0 * half / q_step)), False))
-    cells = _cell_medians(vol, windows, cfg, slab=slab)
+    cells = _cell_medians(vol, windows, cfg, slab=slab, directions=directions)
     if cells is None:
         return CellScales(scale, 0, 0, 0.0)
     places = np.full((n_cells, len(rings)), np.nan)
@@ -917,6 +977,7 @@ def judge_al_lines(
     cell_scale: NDArray[np.float64] | None = None,
     others: Sequence[tuple[float, float]] = (),
     slab: int | None = None,
+    directions: DirectionCells | None = None,
 ) -> list[ShellIsotropy]:
     """Judge each cluster of Al lines as one shell, by the Al lines' rule (the
     module docstring, *Al lines*): in each direction cell's Al frame
@@ -938,7 +999,8 @@ def judge_al_lines(
     aligned = cell_scale is not None
     layouts = [_layout(c.lines, c.fwhm, cfg, q_step, keep_out, (*c.lines, *c.own),
                        aligned=aligned) for c in clusters]
-    return _judge_layouts(vol, layouts, cfg, slab=slab, cell_scale=cell_scale, rule="al")
+    return _judge_layouts(vol, layouts, cfg, slab=slab, cell_scale=cell_scale, rule="al",
+                          directions=directions)
 
 
 def _verdict(q0: float, fwhm: float, heights: NDArray[np.float64], levels: NDArray[np.float64],
