@@ -19,6 +19,8 @@ With no ``--input`` the runs are:
 - ``default``: the pipeline with the app's defaults;
 - ``low-memory``: the same in low-memory mode (``NEBULA3D_LOW_MEMORY=1``, the
   browser build's code path, run natively);
+- ``browser-float32``: low-memory mode in float32 storage precision, the
+  precision the browser build computes in (``webbridge._apply_browser_precision``);
 - ``second-settings``: the symmetry average, pooled rings, the ``profile``
   punch footprint and the ``model`` flatten with its Q² term;
 - ``preflight``: the records the server computes before a run (UB check, Laue
@@ -82,12 +84,16 @@ class Leg:
     settings: dict[str, Any] = field(default_factory=dict)
     env: dict[str, str] = field(default_factory=dict)
     floors_of: str | None = None  #: preflight: the pipeline run whose flattened output it reads
+    #: The storage precision, set after the console's settings are read, as the
+    #: browser sets it (precision is not one of the console's settings).
+    precision: str | None = None
 
 
 #: The demo's runs. A later mode (a thread count, say) is one more line here.
 DEMO_LEGS: tuple[Leg, ...] = (
     Leg("default", "pipeline"),
     Leg("low-memory", "pipeline", env={"NEBULA3D_LOW_MEMORY": "1"}),
+    Leg("browser-float32", "pipeline", env={"NEBULA3D_LOW_MEMORY": "1"}, precision="float32"),
     Leg("second-settings", "pipeline", settings=SECOND_SETTINGS),
     Leg("preflight", "preflight", floors_of="default"),
 )
@@ -150,6 +156,8 @@ def run_leg(leg: Leg, raw: Path, out: Path) -> None:
 
     print(f"[{leg.name}] nebula3d from {Path(nebula3d.__file__).parent}", flush=True)
     params = build_params(leg.settings)
+    if leg.precision is not None:
+        params.precision = leg.precision  # type: ignore[assignment]
     target = out / leg.name
     if leg.kind == "pipeline":
         run_pipeline(raw, params, proc_dir=target)

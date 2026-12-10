@@ -224,9 +224,11 @@ It makes a temporary worktree of the base under `/tmp`, runs
 (one interpreter, one numpy), compares the two folders, removes the worktree
 and prints each side's seconds. The runs are the demo (161³, simulated data)
 through the default pipeline, the same in low-memory mode
-(`NEBULA3D_LOW_MEMORY=1`, the browser build's path), a second set of settings
-(symmetry average, pooled rings, the `profile` punch footprint, the `model`
-flatten with its Q² term), and the preflight records. Both sides are run by
+(`NEBULA3D_LOW_MEMORY=1`, the browser build's path), low-memory mode in
+float32 storage precision (the precision the browser computes in), a second
+set of settings (symmetry average, pooled rings, the `profile` punch
+footprint, the `model` flatten with its Q² term), and the preflight records.
+Both sides are run by
 the head's runner and compared by the head's `same_bits`, so a base from
 before the gate works. A volume of your own is run as well, with the
 console's settings in a JSON file, when the environment names it; nothing of

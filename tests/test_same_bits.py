@@ -12,6 +12,7 @@ failure here is a finding about the pipeline, not a test to loosen.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import struct
@@ -269,6 +270,23 @@ def test_the_command_exits_1_on_a_difference(pair, capsys):
 def test_a_folder_that_is_not_there_is_an_error(tmp_path):
     with pytest.raises(NotADirectoryError):
         same_bits(_write(tmp_path / "a"), tmp_path / "missing")
+
+
+def test_the_runner_holds_every_mode_of_the_demo(monkeypatch):
+    # scripts/same_bits_run.py's demo runs: native, low-memory, and low-memory
+    # in float32, the browser's precision (webbridge._BROWSER_PRECISION).
+    script = Path(__file__).resolve().parents[1] / "scripts" / "same_bits_run.py"
+    spec = importlib.util.spec_from_file_location("same_bits_run", script)
+    runner = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, runner)  # its dataclasses look it up
+    spec.loader.exec_module(runner)
+    legs = {leg.name: leg for leg in runner.DEMO_LEGS}
+    assert set(legs) == {"default", "low-memory", "browser-float32", "second-settings",
+                         "preflight"}
+    browser = legs["browser-float32"]
+    assert browser.kind == "pipeline" and browser.precision == "float32"
+    assert browser.env == {"NEBULA3D_LOW_MEMORY": "1"} and not browser.settings
+    assert legs["low-memory"].precision is None and legs["default"].precision is None
 
 
 # ---------------------------------------------------------------------------
