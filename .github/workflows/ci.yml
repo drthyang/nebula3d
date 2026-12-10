@@ -118,6 +118,84 @@ jobs:
         continue-on-error: true
         run: node --experimental-wasm-jspi run_pytest.mjs ../.. --skip-env-only -q -rfE --tb=short
 
+  # The same-bits gate (docs/development.md, "Same-bits gate"): the pipeline
+  # and the preflight records on the demo, written from the base and from the
+  # head in ONE environment (the same Python, numpy, scipy and h5py on both
+  # sides, PYTHONPATH on each side's src), and the two folders compared bit for
+  # bit. A pull request is held against its merge base, a push to main against
+  # the commit before the push (every commit of it), else its first parent.
+  # Both sides are run by the head's runner and compared by
+  # the head's same_bits (scripts/same_bits_gate.sh), so a base from before the
+  # gate runs too; a base that cannot run the head's runner fails the job with
+  # a message. A change that moves the numerics on purpose fails here: the
+  # difference is then explained in the pull request, the gate not loosened.
+  same-bits:
+    name: same bits (head against base, demo)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # The pull request's own head, not its merge with the base, with the
+      # history the merge base is found in.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install one environment for both sides
+        run: pip install -e ".[dev,web]"
+
+      # A pull request: its merge base. A push: the commit before the push, so
+      # every commit of it is gated, when that is an ancestor of the head; the
+      # first parent for a new branch (all zeros), a force push, or a commit
+      # not in the history.
+      - name: Find the base
+        id: base
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            base="$(git merge-base HEAD "origin/$BASE_REF")"
+            echo "pull request: against its merge base $base"
+          elif [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
+              && git cat-file -e "$BEFORE^{commit}" 2>/dev/null \
+              && git merge-base --is-ancestor "$BEFORE" HEAD; then
+            base="$BEFORE"
+            echo "push of $(git rev-list --count "$base..HEAD") commits: against the commit before it, $base"
+          else
+            base="$(git rev-parse HEAD^1)"
+            echo "push: the commit before it (${BEFORE:-none}) is all zeros, unknown or not an ancestor of the head (a new branch or a force push); against the first parent, $base"
+          fi
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+
+      # The gate's own code (the comparer, its command, the runner, the gate
+      # script, the demo it builds, the make target, this workflow) comes from
+      # the head: a change to it beside other code under src/ could loosen
+      # the gate and move the numerics at once. A warning to read, not a
+      # failure.
+      - name: Warn when the gate changes with the code it gates
+        env:
+          BASE: ${{ steps.base.outputs.sha }}
+        run: |
+          changed="$(git diff --name-only "$BASE" HEAD)"
+          own='src/nebula3d/validation/same_bits\.py|src/nebula3d/validation/__main__\.py|scripts/same_bits_run\.py|scripts/same_bits_gate\.sh|scripts/demo/synthetic_volume\.py|Makefile|\.github/workflows/ci\.yml'
+          gate="$(printf '%s\n' "$changed" | grep -x -E "$own" || true)"
+          other="$(printf '%s\n' "$changed" | grep -E '^src/' | grep -v -x -E "$own" || true)"
+          if [ -n "$gate" ] && [ -n "$other" ]; then
+            echo "::warning title=same bits::This change edits the gate's own code ($(echo $gate)) together with other code under src/ ($(printf '%s\n' "$other" | wc -l | tr -d ' ') files). The gate runs the head's code on both sides, so read the gate's changes before trusting its result."
+          else
+            echo "the gate's own code and the rest of src/ do not change together"
+          fi
+
+      - name: Run both sides and compare
+        run: PY=python bash scripts/same_bits_gate.sh "${{ steps.base.outputs.sha }}"
+
   frontend:
     runs-on: ubuntu-latest
     defaults:

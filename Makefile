@@ -13,7 +13,7 @@ PY ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 
 .DEFAULT_GOAL := help
 
-.PHONY: help ui ui-pages web-install web-wheel check check-web
+.PHONY: help ui ui-pages web-install web-wheel check check-web same-bits
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
@@ -33,6 +33,10 @@ web-wheel: ## Build the data-free, content-addressed wheel + manifest for the Pa
 
 check: ## Run the backend test + lint + type suite
 	PY=$(PY) ./scripts/check.sh
+
+same-bits: ## Same-bits gate: this checkout against BASE, bit for bit (make same-bits BASE=<commit>)
+	@test -n "$(BASE)" || { echo "usage: make same-bits BASE=<commit>"; exit 2; }
+	$(if $(wildcard .venv/bin/python),PY=$(PY) ,)./scripts/same_bits_gate.sh "$(BASE)"
 
 check-web: ## Run the frontend lint + unit tests + type-check/build (both modes)
 	cd $(WEB) && $(NPM) run lint && $(NPM) test && $(NPM) run build && $(NPM) run build:pages
