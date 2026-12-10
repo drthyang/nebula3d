@@ -47,6 +47,7 @@ ln -s ../../scripts/check.sh .git/hooks/pre-push
 src/nebula3d/
 ├── core.py              HKLVolume: 3D array, HKL axes, mask, sigma, UB matrix
 ├── pipeline.py          the stage driver: rings → punch → backfill → flatten → 3D-ΔPDF → check
+├── stages.py            the stage table: each stage's order, switch, files and record
 ├── io/                  Mantid NeXus (read/write), legacy HDF5, ΔPDF files, ASCII HKL
 ├── preprocessing/       powder-ring models and their 3D confirmation, background, sampling
 ├── analysis/            Bragg punch/fill, 3D-ΔPDF, |Q| coverage, UB refinement

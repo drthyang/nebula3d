@@ -103,6 +103,11 @@ from nebula3d.preprocessing.radial_background import (
 from nebula3d.preprocessing.radial_background import (
     _offset_q_magnitude as _plane_offset_q_magnitude,
 )
+from nebula3d.stages import STAGE, STAGE_TABLE
+from nebula3d.stages import STAGES as _TABLE_STAGES
+from nebula3d.stages import file_names as _file_names
+from nebula3d.stages import stage_files as _stage_files
+from nebula3d.stages import switched_on as _switched_on
 from nebula3d.symmetry import (
     METRIC_TOLERANCE,
     GridSymmetry,
@@ -175,8 +180,8 @@ __all__ = [
 Status = Literal["start", "progress", "done", "skip", "error"]
 ProgressFn = Callable[[str, Status, float | None, str], None]
 
-STAGES: tuple[str, ...] = (
-    "symmetry_average", "rings", "punch", "backfill", "flatten", "pdf", "pdf_check")
+#: The stages, in the order a run takes them (:data:`nebula3d.stages.STAGE_TABLE`).
+STAGES: tuple[str, ...] = _TABLE_STAGES
 
 
 def _emit(progress: ProgressFn | None, stage: str, status: Status,
@@ -893,14 +898,10 @@ class PipelineParams:
     def stage_enabled(self, stage: str) -> bool:
         """Whether the run's settings switch *stage* on: a cleanup stage's
         switch (``symmetry_average_enabled``, ``rings_enabled`` …
-        ``flatten_enabled``), True for the others."""
-        return {
-            "symmetry_average": self.symmetry_average_enabled,
-            "rings": self.rings_enabled,
-            "punch": self.punch_enabled,
-            "backfill": self.backfill_enabled,
-            "flatten": self.flatten_enabled,
-        }.get(stage, True)
+        ``flatten_enabled``: :data:`nebula3d.stages.STAGE_TABLE`), True for
+        the others."""
+        own = STAGE.get(stage)
+        return _switched_on(stage, self) if own is not None and own.cleanup else True
 
 
 def input_symmetry(vol: HKLVolume, p: PipelineParams, input_path: str | Path, *,
@@ -3075,30 +3076,21 @@ def _write_consistency_figure(rows: list, out_png: Path) -> None:
 #: The cleanup stages, in order: each reads the output of the last one before
 #: it that the run's settings switch on (PipelineParams.stage_enabled).  The
 #: symmetry average comes first, and is off by default.
-_CLEANUP_STAGES: tuple[str, ...] = ("symmetry_average", "rings", "punch", "backfill", "flatten")
+_CLEANUP_STAGES: tuple[str, ...] = tuple(s.name for s in STAGE_TABLE if s.cleanup)
 
 #: Each stage's name in the run's log.
-_STAGE_NAMES: dict[str, str] = {
-    "symmetry_average": "symmetry average",
-    "rings": "ring removal",
-    "punch": "Bragg punch",
-    "backfill": "backfill",
-    "flatten": "flatten",
-    "pdf": "ΔPDF",
-}
+_STAGE_NAMES: dict[str, str] = {s.name: s.log_name for s in STAGE_TABLE}
 
 #: What a cleanup stage switched off leaves undone.
-_LEFT_UNDONE: dict[str, str] = {
-    "rings": "no powder rings removed",
-    "punch": "no Bragg peaks punched",
-    "backfill": "no punched voxels filled",
-    "flatten": "no background removed",
-}
+_LEFT_UNDONE: dict[str, str] = {s.name: s.left_undone for s in STAGE_TABLE
+                                if s.left_undone is not None}
 
 
 def _disabled_notice(stage: str) -> str:
-    """The "skip" line of a cleanup stage the run's settings switch off."""
-    return f"{_STAGE_NAMES[stage]} disabled ({_LEFT_UNDONE[stage]})"
+    """The "skip" line of a stage the run's settings switch off: what a
+    cleanup stage leaves undone, or the check's."""
+    undone = _LEFT_UNDONE.get(stage)
+    return f"{_STAGE_NAMES[stage]} disabled" + ("" if undone is None else f" ({undone})")
 
 
 def _stage_names(stages: Sequence[str]) -> str:
@@ -3116,7 +3108,7 @@ def _passed_through_notice(p: PipelineParams, stage: str, src: Path) -> str | No
     off: list[str] = []
     for prev in reversed(_CLEANUP_STAGES[:upto]):
         # The symmetry average is off by default: no news when it is.
-        if p.stage_enabled(prev) or prev == "symmetry_average":
+        if p.stage_enabled(prev) or STAGE[prev].optional:
             break
         off.insert(0, prev)
     if not off:
@@ -3229,25 +3221,30 @@ def pipeline_paths(input_path: str | Path, *, proc_dir: str | Path | None = None
     """
     inp = Path(input_path)
     proc = Path(proc_dir) if proc_dir is not None else Path("data/processed")
-    sym = proc / f"{inp.stem}_symmetrized.h5"
-    ring = proc / f"{inp.stem}_ringremoved.h5"
-    punch = proc / f"{ring.stem}_braggpunched.h5"
-    fill = proc / f"{punch.stem}_backfilled.h5"
-    flat = proc / f"{fill.stem}_flattened.h5"
-    pdf = proc / f"{fill.stem}_delta_pdf.h5"
-    switched_on = ((symmetry_average_enabled, sym), (rings_enabled, ring),
-                   (punch_enabled, punch), (backfill_enabled, fill),
-                   (flatten_enabled, flat))
+    # Each stage's files, named as the stage table says (nebula3d.stages).
+    files = {name: proc / file for name, file in _file_names(inp.stem).items()}
+    switched_on = {"symmetry_average": symmetry_average_enabled, "rings": rings_enabled,
+                   "punch": punch_enabled, "backfill": backfill_enabled,
+                   "flatten": flatten_enabled}
+    last_on = next((s for s in reversed(_CLEANUP_STAGES) if switched_on[s]), None)
     return PipelinePaths(
-        input=inp, symmetrized=sym, ringremoved=ring,
-        ring_diagnostics_json=proc / f"{ring.stem}_diagnostics.json",
-        braggpunched=punch,
-        bragg_profile_json=proc / f"{punch.stem}_profile.json",
-        backfilled=fill, flattened=flat, delta_pdf=pdf,
-        pdf_input=next((path for on, path in reversed(switched_on) if on), inp),
-        pdf_check_json=proc / f"{pdf.stem}_consistency.json",
-        pdf_check_png=proc / f"{pdf.stem}_consistency.png",
+        input=inp, **files,
+        pdf_input=inp if last_on is None else files[_output_field(last_on)],
     )
+
+
+def _output_field(stage: str) -> str:
+    """The :class:`PipelinePaths` field of the output *stage* writes (the
+    volume a cleanup stage hands on, the ΔPDF)."""
+    out = STAGE[stage].output
+    if out is None:
+        raise ValueError(f"the {stage} stage writes no output of its own")
+    return out.field
+
+
+def _output_of(stage: str, paths: PipelinePaths) -> Path:
+    """The output *stage* writes, in *paths*."""
+    return getattr(paths, _output_field(stage))
 
 
 def _run_paths(input_path: str | Path, p: PipelineParams, *,
@@ -3275,17 +3272,14 @@ def _stage_input(stage: str, p: PipelineParams, paths: PipelinePaths,
     its run's), or, when there is none, the walk goes on.  The raw input when
     nothing before *stage* gives a volume.
     """
-    outputs = {"symmetry_average": paths.symmetrized, "rings": paths.ringremoved,
-               "punch": paths.braggpunched, "backfill": paths.backfilled,
-               "flatten": paths.flattened}
     upto = (_CLEANUP_STAGES.index(stage)
             if stage in _CLEANUP_STAGES else len(_CLEANUP_STAGES))
     for prev in reversed(_CLEANUP_STAGES[:upto]):
         if not p.stage_enabled(prev):
             continue
         if prev in selected:
-            return outputs[prev]
-        out = outputs[prev] if inputs is None else inputs.get(prev)
+            return _output_of(prev, paths)
+        out = _output_of(prev, paths) if inputs is None else inputs.get(prev)
         if out is not None and out.exists():
             return out
     return paths.input
@@ -3341,10 +3335,7 @@ def resume_plan(
     p, _ = resolve_symmetry_average(p, input_path)
     selected = [s for s in STAGES if s in set(stages)]
     paths = _run_paths(input_path, p, proc_dir=proc_dir)
-    outputs = {"symmetry_average": paths.symmetrized, "rings": paths.ringremoved,
-               "punch": paths.braggpunched, "backfill": paths.backfilled,
-               "flatten": paths.flattened}
-    made_by = {path: stage for stage, path in outputs.items()}
+    made_by = {_output_of(stage, paths): stage for stage in _CLEANUP_STAGES}
     plan: dict[str, str] = {}
 
     def forced(stage: str) -> bool:
@@ -3361,7 +3352,7 @@ def resume_plan(
     for stage in _CLEANUP_STAGES:
         if stage not in selected or not p.stage_enabled(stage):
             continue
-        out = outputs[stage]
+        out = _output_of(stage, paths)
         if forced(stage):
             plan[stage] = FORCED_REASON
             continue
@@ -3372,7 +3363,8 @@ def resume_plan(
         reason = input_made_again(src)
         if reason is None:
             try:
-                reason = (_symmetrized_staleness(p, paths) if stage == "symmetry_average"
+                reason = (_symmetrized_staleness(p, paths)
+                          if STAGE[stage].record == "stage+average"
                           else stage_staleness(stage, p, src, out, paths))
             except SymmetryAverageError:
                 continue  # no Laue class to average over: the run refuses first
@@ -3396,8 +3388,7 @@ def resume_plan(
             plan["pdf_check"] = FORCED_REASON
         elif "pdf" in plan:
             plan["pdf_check"] = f"its input {paths.delta_pdf.name} is made again first"
-        elif not (paths.pdf_check_json.exists()
-                  and (paths.pdf_check_png.exists() or not p.pdf_check_figure)):
+        elif not all(getattr(paths, f).exists() for f in _stage_files("pdf_check", p)):
             plan["pdf_check"] = MISSING_REASON
     return plan
 
@@ -3424,6 +3415,231 @@ def ring_stage_pending(
         return False
     return "rings" in resume_plan(input_path, p, proc_dir=proc_dir, stages=stages,
                                   force=force, force_from=force_from, inputs=inputs)
+
+
+# ---------------------------------------------------------------------------
+# The stages' steps: what each one computes and writes when a run makes its
+# output again (run_pipeline decides which, from resume_plan, in the order of
+# the stage table)
+# ---------------------------------------------------------------------------
+@dataclass
+class _Run:
+    """One :func:`run_pipeline` call, as its stages' steps share it."""
+
+    p: PipelineParams
+    paths: PipelinePaths
+    selected: Sequence[str]
+    inputs: Mapping[str, Path] | None
+    progress: ProgressFn | None
+    #: The volume the ΔPDF transforms, and the check compares with.
+    pdf_input: Path
+    #: The closed group the symmetry average averages over.
+    group: LaueGroup | None = None
+    #: In-memory pass-through between consecutive stages (see run_pipeline).
+    carry: HKLVolume | None = None
+    carry_path: Path | None = None
+    #: The ΔPDF computed in this run and its input volume, for the check.
+    dpdf: DeltaPDF | None = None
+    pdf_vol: HKLVolume | None = None
+
+    def source(self, stage: str) -> Path:
+        """The stage's input, and a log line naming it when stages right
+        before it are switched off."""
+        src = _stage_input(stage, self.p, self.paths, self.selected, self.inputs)
+        notice = _passed_through_notice(self.p, stage, src)
+        if notice is not None:
+            _emit(self.progress, stage, "progress", None, notice)
+        return src
+
+    def load(self, src: Path, stage: str) -> HKLVolume:
+        """The volume *src*: the one the stage before handed on when it is
+        that one, else read from disk (the raw input with its coverage edge
+        trimmed)."""
+        vol = self.carry if (self.carry is not None and self.carry_path == src) else None
+        self.carry, self.carry_path = None, None  # consume (or drop a stale carry)
+        if vol is not None:
+            return vol
+        if src == self.paths.input:  # the raw input: trim its coverage edge
+            return load_input(src, self.p, progress=self.progress, stage=stage)
+        return nebula3d.load(src, dtype=self.p.np_dtype())
+
+    def hand_on(self, out: HKLVolume, path: Path) -> None:
+        """Hand the output *out*, saved to *path*, on to the next stage."""
+        self.carry, self.carry_path = out, path
+
+
+def _symmetry_average_step(run: _Run) -> None:
+    """Stage 0: the raw input averaged over its Laue class."""
+    p, paths, progress, group = run.p, run.paths, run.progress, run.group
+    if group is None:
+        raise RuntimeError("the symmetry average runs with no group to average over")
+    # The raw input's coverage edge is trimmed before the average, so
+    # its barely normalised voxels are pooled into no orbit.
+    vol = load_input(paths.input, p, progress=progress, stage="symmetry_average")
+    out = symmetrize(vol, p.symmetry_average, progress=progress, group=group)
+    averaged = dict(getattr(out, "_symmetry_average", {}),
+                    source_file=paths.input.name, edge_trim=int(p.edge_trim))
+    made_from = stage_record("symmetry_average", p, paths.input, paths)
+    nebula3d.save(out, paths.symmetrized, compression=working_compression())
+    _write_symmetry_average(paths.symmetrized, group, averaged)
+    _write_stage_record(paths.symmetrized, made_from)
+    run.hand_on(out, paths.symmetrized)
+
+
+def _rings_step(run: _Run) -> None:
+    """Stage 1: the powder rings removed."""
+    p, paths, progress = run.p, run.paths, run.progress
+    src = run.source("rings")
+    vol = run.load(src, "rings")
+    out = remove_rings(vol, p.rings, progress=progress, sample=paths.input.name)
+    finish_ring_stage(out, vol.mask, p, src, paths, progress=progress)
+    run.hand_on(out, paths.ringremoved)
+
+
+def _punch_step(run: _Run) -> None:
+    """Stage 2: the Bragg peaks punched."""
+    p, paths, progress = run.p, run.paths, run.progress
+    src = run.source("punch")
+    made_from = stage_record("punch", p, src, paths)
+    vol = run.load(src, "punch")
+    symmetry = input_symmetry(vol, p, src, fallback=paths.input,
+                              progress=progress, stage="punch")
+    # The sample's facts, beside the stage's settings: its symmetry
+    # and its modulation (each only when there is one).
+    facts: dict[str, Any] = {}
+    if symmetry is not None:
+        facts["symmetry"] = symmetry
+    modulation = Modulation.parse(p.modulation)
+    if modulation is not None:
+        facts["modulation"] = modulation
+    out = punch_bragg(vol, p.punch, progress=progress, **facts)
+    nebula3d.save(out, paths.braggpunched, compression=working_compression())
+    _declare_symmetry(paths.braggpunched, symmetry)
+    _write_stage_record(paths.braggpunched, made_from)
+    punch_record = getattr(out, "_punched", None)
+    if punch_record is not None:
+        _write_punched(paths.braggpunched, punch_record,
+                       getattr(out, "_punched_round2", None))
+    del punch_record
+    profile = getattr(out, "_bragg_profile", None)
+    if profile is not None:
+        write_bragg_profile_json(profile, paths.bragg_profile_json)
+    run.hand_on(out, paths.braggpunched)
+
+
+def _backfill_step(run: _Run) -> None:
+    """Stage 3: the punched voxels filled."""
+    p, paths, progress = run.p, run.paths, run.progress
+    src = run.source("backfill")
+    made_from = stage_record("backfill", p, src, paths)
+    vol = run.load(src, "backfill")
+    # A volume reloaded from disk lost the punch record punch_bragg
+    # attached; read it back from the punch artifact (by name: it may
+    # come from another directory, see `inputs`).
+    if getattr(vol, "_punched", None) is None and src.name == paths.braggpunched.name:
+        record = _read_punched(src)
+        if record is None:
+            _emit(progress, "backfill", "progress", None,
+                  f"{src.name} has no punch record (written by an older "
+                  f"version): holes that touch unmeasured coverage are "
+                  f"filled together with it — re-run the punch to "
+                  f"fill each hole from its own surroundings")
+        setattr(vol, "_punched", record)
+        del record
+    symmetry = input_symmetry(vol, p, src, fallback=paths.input,
+                              progress=progress, stage="backfill")
+    out = (backfill(vol, p.backfill, progress=progress) if symmetry is None
+           else backfill(vol, p.backfill, progress=progress, symmetry=symmetry))
+    nebula3d.save(out, paths.backfilled, compression=working_compression())
+    _declare_symmetry(paths.backfilled, symmetry)
+    _write_stage_record(paths.backfilled, made_from)
+    run.hand_on(out, paths.backfilled)
+
+
+def _flatten_step(run: _Run) -> None:
+    """Stage 4: the background flattened."""
+    p, paths, progress = run.p, run.paths, run.progress
+    src = run.source("flatten")
+    made_from = stage_record("flatten", p, src, paths)
+    vol = run.load(src, "flatten")
+    out = flatten(vol, p.flatten, progress=progress)
+    symmetry = input_symmetry(out, p, src, fallback=paths.input,
+                              progress=progress, stage="flatten")
+    if symmetry is not None:
+        # The pedestal is a function of |Q| from the refined UB, which
+        # is not exactly symmetric (|a*| and |b*| differ slightly, γ* ≠ 60°):
+        # equivalent voxels lost slightly different amounts.
+        n = symmetry.orbit_mean(out.data, out.mask & np.isfinite(out.data))
+        _emit(progress, "flatten", "progress", None,
+              f"flatten averaged over {symmetry.order} symmetry operations "
+              f"({n:,} voxels)")
+    nebula3d.save(out, paths.flattened, compression=working_compression())
+    _write_flatten_settings(paths.flattened, p.flatten)
+    _declare_symmetry(paths.flattened, symmetry)
+    _write_stage_record(paths.flattened, made_from)
+    run.hand_on(out, paths.flattened)
+
+
+def _pdf_step(run: _Run) -> None:
+    """Stage 5: the 3D-ΔPDF of the cleaned volume."""
+    p, paths, progress, pdf_input = run.p, run.paths, run.progress, run.pdf_input
+    source_record = _pdf_source_record(pdf_input, p, paths)
+    notice = _passed_through_notice(p, "pdf", pdf_input)
+    if notice is not None:
+        _emit(progress, "pdf", "progress", None, notice)
+    run.pdf_vol = run.load(pdf_input, "pdf")
+    run.dpdf = delta_pdf(run.pdf_vol, p.delta_pdf, progress=progress)
+    write_delta_pdf_h5(run.dpdf, run.pdf_vol, p.delta_pdf,
+                       pdf_input.name, paths.delta_pdf,
+                       source_record=source_record,
+                       edge_trim=(int(p.edge_trim) if pdf_input == paths.input
+                                  else None),
+                       compression=working_compression())
+    # sigma is unused by the ΔPDF and the back-FFT check that follow;
+    # free it so it does not sit under the check's inverse-FFT transient.
+    if _low_memory():
+        run.pdf_vol = _drop_sigma(run.pdf_vol)
+
+
+def _pdf_check_step(run: _Run) -> None:
+    """Stage 6: the back-FFT round-trip consistency check."""
+    p, paths, progress = run.p, run.paths, run.progress
+    _emit(progress, "pdf_check", "start", None,
+          "back-FFT round-trip consistency check")
+    if run.pdf_vol is None:
+        run.pdf_vol = run.load(run.pdf_input, "pdf_check")
+        if _low_memory():
+            run.pdf_vol = _drop_sigma(run.pdf_vol)
+    if run.dpdf is None:
+        run.dpdf = delta_pdf(run.pdf_vol, p.delta_pdf)
+    # consume_dpdf: the ΔPDF is already saved to disk (pdf stage), and
+    # nothing after the check reads it — releasing its padded
+    # volume during the inverse FFT lowers this stage's peak, which
+    # matters in the browser's capped WASM heap.
+    metrics = pdf_consistency_check(
+        run.pdf_vol, run.dpdf, p.delta_pdf,
+        figure_path=paths.pdf_check_png if p.pdf_check_figure else None,
+        consume_dpdf=True)
+    paths.pdf_check_json.parent.mkdir(parents=True, exist_ok=True)
+    paths.pdf_check_json.write_text(json.dumps(metrics, indent=2))
+    even = metrics.get("pearson_r_even")
+    _emit(progress, "pdf_check", "done", 1.0,
+          f"back-FFT vs data: r={metrics['pearson_r']:.5f}, "
+          f"normalised RMS={metrics['normalized_rms']:.3e}"
+          + (f"; vs the data's even part, which the transform keeps: r={even:.5f}"
+             if even is not None else ""))
+
+
+#: Each stage's step, by name (every stage of the table has one).
+_STAGE_STEPS: dict[str, Callable[[_Run], None]] = {
+    "symmetry_average": _symmetry_average_step,
+    "rings": _rings_step,
+    "punch": _punch_step,
+    "backfill": _backfill_step,
+    "flatten": _flatten_step,
+    "pdf": _pdf_step,
+    "pdf_check": _pdf_check_step,
+}
 
 
 def run_pipeline(
@@ -3496,10 +3712,8 @@ def run_pipeline(
     # Pass-through chaining: a stage switched off is not run and its input
     # flows to the next stage; a stage left out of `stages` hands on its
     # output on disk (a partial re-run).  See _stage_input.
-    def stage_input(stage: str) -> Path:
-        return _stage_input(stage, p, paths, selected, inputs)
-
-    pdf_input = stage_input("pdf")
+    run = _Run(p, paths, selected, inputs, progress,
+               pdf_input=_stage_input("pdf", p, paths, selected, inputs))
     # What this run computes, and why (resume_plan): forced, missing, or an
     # output that no longer follows from its input and settings.  The rest is
     # reused.
@@ -3521,21 +3735,17 @@ def run_pipeline(
             return STAGES.index(stage) >= STAGES.index(force_from)
         return False
 
-    def want(stage: str) -> bool:
-        return stage in selected
-
-    def runs(stage: str) -> bool:
-        # Selected and switched on: a stage switched off never runs.
-        return want(stage) and p.stage_enabled(stage)
-
-    def stage_source(stage: str) -> Path:
-        # The stage's input, and a log line naming it when stages right
-        # before it are switched off.
-        src = stage_input(stage)
-        notice = _passed_through_notice(p, stage, src)
-        if notice is not None:
-            _emit(progress, stage, "progress", None, notice)
-        return src
+    def pending(stage: str) -> bool:
+        # Whether the stage computes its output again (the rest are reused).
+        if stage == "pdf_check":
+            # Re-run if the ΔPDF was (re)computed this run, if outputs are
+            # missing, or if explicitly forced; otherwise the cached check is
+            # still valid.
+            outputs_exist = (paths.pdf_check_json.exists()
+                             and (paths.pdf_check_png.exists()
+                                  or not p.pdf_check_figure))
+            return not (run.dpdf is None and outputs_exist and not forced("pdf_check"))
+        return stage in plan
 
     # In-memory pass-through between consecutive stages: each stage's output is
     # still saved to disk (same artifacts, resume behaviour unchanged), but when
@@ -3544,227 +3754,32 @@ def run_pipeline(
     # same as the reload it replaces (one input volume alive during the stage),
     # so the browser memory gate is unaffected; the loaded copy would have been
     # bit-identical (lossless HDF5 round-trip), so results are unchanged.
-    carry: HKLVolume | None = None
-    carry_path: Path | None = None
     if carry_in is not None:
-        carry_path, carry = Path(carry_in[0]), carry_in[1]
+        run.hand_on(carry_in[1], Path(carry_in[0]))
 
-    def stage_load(src: Path, stage: str) -> HKLVolume:
-        nonlocal carry, carry_path
-        vol = carry if (carry is not None and carry_path == src) else None
-        carry, carry_path = None, None  # consume (or drop a stale carry)
-        if vol is not None:
-            return vol
-        if src == paths.input:  # the raw input: trim its coverage edge
-            return load_input(src, p, progress=progress, stage=stage)
-        return nebula3d.load(src, dtype=p.np_dtype())
+    # A symmetry average with no Laue class to average over refuses the run
+    # here, before any stage runs or is skipped.
+    if "symmetry_average" in selected and p.stage_enabled("symmetry_average"):
+        run.group = symmetry_average_group(p.symmetry_average)
 
-    # --- stage 0: symmetry average (optional) -------------------------------
-    if runs("symmetry_average"):
-        group = symmetry_average_group(p.symmetry_average)
-        if "symmetry_average" not in plan:
-            _emit(progress, "symmetry_average", "skip", None,
-                  f"{paths.symmetrized.name} exists")
-        else:
-            stale_notice("symmetry_average", paths.symmetrized)
-            # The raw input's coverage edge is trimmed before the average, so
-            # its barely normalised voxels are pooled into no orbit.
-            vol = load_input(paths.input, p, progress=progress,
-                             stage="symmetry_average")
-            out = symmetrize(vol, p.symmetry_average, progress=progress, group=group)
-            averaged = dict(getattr(out, "_symmetry_average", {}),
-                            source_file=paths.input.name, edge_trim=int(p.edge_trim))
-            made_from = stage_record("symmetry_average", p, paths.input, paths)
-            nebula3d.save(out, paths.symmetrized, compression=working_compression())
-            _write_symmetry_average(paths.symmetrized, group, averaged)
-            _write_stage_record(paths.symmetrized, made_from)
-            carry, carry_path = out, paths.symmetrized
-            del vol, out  # `carry` hands the output onward
-    elif want("symmetry_average") and symmetry_notice is not None:
-        # Off by default, so silent when off; an input symmetrized already
-        # passes through, and the log says so.
-        _emit(progress, "symmetry_average", "skip", None, symmetry_notice)
-
-    # --- stage 1: rings -----------------------------------------------------
-    if runs("rings"):
-        if "rings" not in plan:
-            _emit(progress, "rings", "skip", None,
-                  f"{paths.ringremoved.name} exists")
-        else:
-            stale_notice("rings", paths.ringremoved)
-            src = stage_source("rings")
-            vol = stage_load(src, "rings")
-            out = remove_rings(vol, p.rings, progress=progress, sample=paths.input.name)
-            finish_ring_stage(out, vol.mask, p, src, paths, progress=progress)
-            carry, carry_path = out, paths.ringremoved
-            del vol, out  # free the input; `carry` hands the output onward
-    elif want("rings"):
-        _emit(progress, "rings", "skip", None, _disabled_notice("rings"))
-
-    # --- stage 2: punch -----------------------------------------------------
-    if runs("punch"):
-        if "punch" not in plan:
-            _emit(progress, "punch", "skip", None,
-                  f"{paths.braggpunched.name} exists")
-        else:
-            stale_notice("punch", paths.braggpunched)
-            src = stage_source("punch")
-            made_from = stage_record("punch", p, src, paths)
-            vol = stage_load(src, "punch")
-            symmetry = input_symmetry(vol, p, src, fallback=paths.input,
-                                      progress=progress, stage="punch")
-            # The sample's facts, beside the stage's settings: its symmetry
-            # and its modulation (each only when there is one).
-            facts: dict[str, Any] = {}
-            if symmetry is not None:
-                facts["symmetry"] = symmetry
-            modulation = Modulation.parse(p.modulation)
-            if modulation is not None:
-                facts["modulation"] = modulation
-            out = punch_bragg(vol, p.punch, progress=progress, **facts)
-            nebula3d.save(out, paths.braggpunched, compression=working_compression())
-            _declare_symmetry(paths.braggpunched, symmetry)
-            _write_stage_record(paths.braggpunched, made_from)
-            punch_record = getattr(out, "_punched", None)
-            if punch_record is not None:
-                _write_punched(paths.braggpunched, punch_record,
-                               getattr(out, "_punched_round2", None))
-            del punch_record
-            profile = getattr(out, "_bragg_profile", None)
-            if profile is not None:
-                write_bragg_profile_json(profile, paths.bragg_profile_json)
-            carry, carry_path = out, paths.braggpunched
-            del vol, out  # free the input; `carry` hands the output onward
-    elif want("punch"):
-        _emit(progress, "punch", "skip", None, _disabled_notice("punch"))
-
-    # --- stage 3: backfill --------------------------------------------------
-    if runs("backfill"):
-        if "backfill" not in plan:
-            _emit(progress, "backfill", "skip", None,
-                  f"{paths.backfilled.name} exists")
-        else:
-            stale_notice("backfill", paths.backfilled)
-            src = stage_source("backfill")
-            made_from = stage_record("backfill", p, src, paths)
-            vol = stage_load(src, "backfill")
-            # A volume reloaded from disk lost the punch record punch_bragg
-            # attached; read it back from the punch artifact (by name: it may
-            # come from another directory, see `inputs`).
-            if getattr(vol, "_punched", None) is None and src.name == paths.braggpunched.name:
-                record = _read_punched(src)
-                if record is None:
-                    _emit(progress, "backfill", "progress", None,
-                          f"{src.name} has no punch record (written by an older "
-                          f"version): holes that touch unmeasured coverage are "
-                          f"filled together with it — re-run the punch to "
-                          f"fill each hole from its own surroundings")
-                setattr(vol, "_punched", record)
-                del record
-            symmetry = input_symmetry(vol, p, src, fallback=paths.input,
-                                      progress=progress, stage="backfill")
-            out = (backfill(vol, p.backfill, progress=progress) if symmetry is None
-                   else backfill(vol, p.backfill, progress=progress, symmetry=symmetry))
-            nebula3d.save(out, paths.backfilled, compression=working_compression())
-            _declare_symmetry(paths.backfilled, symmetry)
-            _write_stage_record(paths.backfilled, made_from)
-            carry, carry_path = out, paths.backfilled
-            del vol, out  # free the input; `carry` hands the output onward
-    elif want("backfill"):
-        _emit(progress, "backfill", "skip", None, _disabled_notice("backfill"))
-
-    # --- stage 4: flatten (optional) ---------------------------------------
-    if runs("flatten"):
-        if "flatten" not in plan:
-            _emit(progress, "flatten", "skip", None,
-                  f"{paths.flattened.name} exists")
-        else:
-            stale_notice("flatten", paths.flattened)
-            src = stage_source("flatten")
-            made_from = stage_record("flatten", p, src, paths)
-            vol = stage_load(src, "flatten")
-            out = flatten(vol, p.flatten, progress=progress)
-            symmetry = input_symmetry(out, p, src, fallback=paths.input,
-                                      progress=progress, stage="flatten")
-            if symmetry is not None:
-                # The pedestal is a function of |Q| from the refined UB, which
-                # is not exactly symmetric (|a*| and |b*| differ slightly, γ* ≠ 60°):
-                # equivalent voxels lost slightly different amounts.
-                n = symmetry.orbit_mean(out.data, out.mask & np.isfinite(out.data))
-                _emit(progress, "flatten", "progress", None,
-                      f"flatten averaged over {symmetry.order} symmetry operations "
-                      f"({n:,} voxels)")
-            nebula3d.save(out, paths.flattened, compression=working_compression())
-            _write_flatten_settings(paths.flattened, p.flatten)
-            _declare_symmetry(paths.flattened, symmetry)
-            _write_stage_record(paths.flattened, made_from)
-            carry, carry_path = out, paths.flattened
-            del vol, out  # free the input; `carry` hands the output onward
-    elif want("flatten"):
-        _emit(progress, "flatten", "skip", None, _disabled_notice("flatten"))
-
-    # --- stage 5: ΔPDF (with stale-cache guard) -----------------------------
-    dpdf_obj: DeltaPDF | None = None     # in-memory ΔPDF if (re)computed here
-    pdf_vol: HKLVolume | None = None     # its input volume, for the check stage
-    if want("pdf"):
-        if "pdf" not in plan:
-            _emit(progress, "pdf", "skip", None,
-                  f"{paths.delta_pdf.name} is current")
-        else:
-            stale_notice("pdf", paths.delta_pdf)
-            source_record = _pdf_source_record(pdf_input, p, paths)
-            notice = _passed_through_notice(p, "pdf", pdf_input)
+    # The stages in the table's order: each one selected is skipped when
+    # switched off, reused when its output follows, else computed.
+    for stage in STAGE_TABLE:
+        if stage.name not in selected:
+            continue
+        if not _switched_on(stage.name, p):
+            # A stage off by default says nothing when it is off (the
+            # symmetry average: only when the input is symmetrized already).
+            notice = symmetry_notice if stage.optional else _disabled_notice(stage.name)
             if notice is not None:
-                _emit(progress, "pdf", "progress", None, notice)
-            pdf_vol = stage_load(pdf_input, "pdf")
-            dpdf_obj = delta_pdf(pdf_vol, p.delta_pdf, progress=progress)
-            write_delta_pdf_h5(dpdf_obj, pdf_vol, p.delta_pdf,
-                               pdf_input.name, paths.delta_pdf,
-                               source_record=source_record,
-                               edge_trim=(int(p.edge_trim) if pdf_input == paths.input
-                                          else None),
-                               compression=working_compression())
-            # sigma is unused by the ΔPDF and the back-FFT check that follow;
-            # free it so it does not sit under the check's inverse-FFT transient.
-            if _low_memory():
-                pdf_vol = _drop_sigma(pdf_vol)
-
-    # --- stage 6: back-FFT round-trip consistency check ---------------------
-    if want("pdf_check") and p.pdf_check_enabled:
-        outputs_exist = (paths.pdf_check_json.exists()
-                         and (paths.pdf_check_png.exists()
-                              or not p.pdf_check_figure))
-        # Re-run if the ΔPDF was (re)computed this run, if outputs are missing,
-        # or if explicitly forced; otherwise the cached check is still valid.
-        if dpdf_obj is None and outputs_exist and not forced("pdf_check"):
-            _emit(progress, "pdf_check", "skip", None,
-                  f"{paths.pdf_check_json.name} exists")
-        else:
-            _emit(progress, "pdf_check", "start", None,
-                  "back-FFT round-trip consistency check")
-            if pdf_vol is None:
-                pdf_vol = stage_load(pdf_input, "pdf_check")
-                if _low_memory():
-                    pdf_vol = _drop_sigma(pdf_vol)
-            if dpdf_obj is None:
-                dpdf_obj = delta_pdf(pdf_vol, p.delta_pdf)
-            # consume_dpdf: the ΔPDF is already saved to disk (pdf stage), and
-            # nothing after the check reads dpdf_obj — releasing its padded
-            # volume during the inverse FFT lowers this stage's peak, which
-            # matters in the browser's capped WASM heap.
-            metrics = pdf_consistency_check(
-                pdf_vol, dpdf_obj, p.delta_pdf,
-                figure_path=paths.pdf_check_png if p.pdf_check_figure else None,
-                consume_dpdf=True)
-            paths.pdf_check_json.parent.mkdir(parents=True, exist_ok=True)
-            paths.pdf_check_json.write_text(json.dumps(metrics, indent=2))
-            even = metrics.get("pearson_r_even")
-            _emit(progress, "pdf_check", "done", 1.0,
-                  f"back-FFT vs data: r={metrics['pearson_r']:.5f}, "
-                  f"normalised RMS={metrics['normalized_rms']:.3e}"
-                  + (f"; vs the data's even part, which the transform keeps: r={even:.5f}"
-                     if even is not None else ""))
-    elif want("pdf_check"):
-        _emit(progress, "pdf_check", "skip", None, "consistency check disabled")
+                _emit(progress, stage.name, "skip", None, notice)
+            continue
+        if not pending(stage.name):
+            _emit(progress, stage.name, "skip", None,
+                  f"{getattr(paths, stage.main_file.field).name} {stage.reused}")
+            continue
+        if stage.output is not None:
+            stale_notice(stage.name, getattr(paths, stage.output.field))
+        _STAGE_STEPS[stage.name](run)
 
     return paths

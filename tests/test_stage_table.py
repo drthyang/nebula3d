@@ -103,6 +103,8 @@ def test_the_runners_lists_are_the_tables():
     assert pipeline._STAGE_NAMES == {k: STAGE[k].log_name for k in pipeline._STAGE_NAMES}
     assert pipeline._LEFT_UNDONE == {s.name: s.left_undone for s in STAGE_TABLE
                                      if s.left_undone is not None}
+    # The runner has a step for every stage, and none other.
+    assert list(pipeline._STAGE_STEPS) == list(STAGES)
 
 
 def test_a_stage_is_switched_on_as_the_table_says():
