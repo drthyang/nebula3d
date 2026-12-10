@@ -102,6 +102,7 @@ def test_folders_that_differ_in_their_clock_fields_only_are_identical(pair):
                              "json key timing_s": 1}
     assert found.not_compared == ["vol_consistency.png"]
     assert (found.files, found.json_files, found.datasets) == (4, 2, 4)
+    assert found.verdict == "identical" and found.exit_code == 0
     assert "IDENTICAL" in found.report() and "NOT IDENTICAL" not in found.report()
 
 
@@ -265,6 +266,95 @@ def test_the_command_exits_1_on_a_difference(pair, capsys):
     assert stop.value.code == 1
     out = capsys.readouterr().out
     assert "NOT IDENTICAL: 1 differences" in out and SIGNAL in out
+
+
+def _cli(a: Path, b: Path, capsys) -> tuple[int, str]:
+    """The command's exit code and output."""
+    try:
+        validation_main(["same-bits", str(a), str(b)])
+    except SystemExit as stop:
+        code = int(stop.code)
+    else:
+        code = 0
+    return code, capsys.readouterr().out
+
+
+def test_two_empty_folders_are_not_a_pass(tmp_path, capsys):
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir(), b.mkdir()
+    found = compare(a, b)
+    assert found.verdict == "nothing compared" and found.exit_code == 2
+    code, out = _cli(a, b, capsys)
+    assert code == 2 and "NOTHING COMPARED" in out and "IDENTICAL" not in out
+
+
+@pytest.mark.parametrize("kind", ["png", "json"])
+def test_folders_without_a_dataset_are_not_a_pass(tmp_path, capsys, kind):
+    # Figures whose bytes differ (not read), or JSON files alone: no dataset.
+    a, b = tmp_path / "a", tmp_path / "b"
+    for folder, text in ((a, "one"), (b, "two" if kind == "png" else "one")):
+        folder.mkdir()
+        (folder / f"f.{kind}").write_text(json.dumps({"x": text}))
+    assert compare(a, b).verdict == "nothing compared"
+    assert _cli(a, b, capsys)[0] == 2
+
+
+def test_an_empty_folder_and_a_dangling_link_are_reported(pair):
+    a, b = pair
+    (a / "empty").mkdir()
+    (a / "dangling.h5").symlink_to(a / "missing.h5")
+    found = {d.file: d.what for d in same_bits(a, b)}
+    assert found == {"empty": "the folder is only in A", "dangling.h5": "the file is only in A"}
+
+
+def test_a_dangling_link_on_both_sides_could_not_be_compared(pair, capsys):
+    a, b = pair
+    for folder in (a, b):
+        (folder / "dangling.json").symlink_to(folder / "missing.json")
+    found = compare(a, b)
+    assert found.verdict == "could not compare" and not found.differences
+    assert [(e.file, e.what) for e in found.errors] == [("dangling.json", "could not compare")]
+    assert _cli(a, b, capsys)[0] == 2
+
+
+def _vlen_numbers(folder: Path, values: list[list[float]]) -> None:
+    with _edit(folder) as fh:
+        ds = fh.create_dataset("vlen", (len(values),), dtype=h5py.vlen_dtype(np.float64))
+        for i, row in enumerate(values):
+            ds[i] = np.asarray(row)
+
+
+def _compound_with_text(folder: Path, text: str) -> None:
+    kind = np.dtype([("a", "<f8"), ("s", h5py.string_dtype())])
+    with _edit(folder) as fh:
+        fh.create_dataset("compound", data=np.array([(1.0, text)], dtype=kind))
+
+
+@pytest.mark.parametrize("make, values", [
+    (_vlen_numbers, ([[1.0, 2.0], [3.0]], [[1.0, 2.5], [3.0]])),
+    (_vlen_numbers, ([[1.0, 2.0], [3.0]], [[1.0, 2.0], [3.0]])),
+    (_compound_with_text, ("x", "y")),
+    (_compound_with_text, ("x", "x")),
+])
+def test_data_this_module_does_not_compare_is_never_a_pass(pair, capsys, make, values):
+    # Variable-length numbers, compounds with variable-length fields: "could
+    # not compare" (exit code 2) whether or not they differ, never "differ".
+    a, b = pair
+    make(a, values[0])
+    make(b, values[1])
+    found = compare(a, b)
+    assert found.verdict == "could not compare" and not found.differences, found.report()
+    assert found.errors[0].file == "vol_ringremoved.h5" and found.errors[0].where.startswith("/")
+    code, out = _cli(a, b, capsys)
+    assert code == 2 and "COULD NOT COMPARE" in out
+
+
+def test_a_file_that_is_not_json_could_not_be_compared(pair):
+    a, b = pair
+    (b / "vol_consistency.json").write_text("{not json")
+    found = compare(a, b)
+    assert found.verdict == "could not compare"
+    assert found.errors[0].file == "vol_consistency.json"
 
 
 def test_a_folder_that_is_not_there_is_an_error(tmp_path):

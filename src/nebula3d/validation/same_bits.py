@@ -7,7 +7,7 @@ A change that must not move the numerics (a refactor, a speed-up) is run on
 the same input before and after, in the same environment, and the two output
 folders are compared here (docs/development.md, "Same-bits gate"):
 
-    python -m nebula3d.validation same-bits BEFORE AFTER     # exit code 1 on any difference
+    python -m nebula3d.validation same-bits BEFORE AFTER     # exit code 0, 1 or 2 (below)
 
 - The two folders must hold the same files (sub-folders included).
 - HDF5 files (``.h5``, ``.nxs``): the same tree of groups and datasets; every
@@ -25,9 +25,21 @@ Not compared are the fields that hold a clock, and only those, each named in
 dataset is stored (chunks, compression) is not compared either: the values are
 the same bits with or without a filter.
 
-:func:`compare` returns a :class:`Comparison`: its ``differences`` (empty when
-identical), what was compared, and a readable ``report()``. :func:`same_bits`
-returns the differences alone.
+:func:`compare` returns a :class:`Comparison`: its ``differences``, the
+places it could not compare (``errors``), what was compared, a readable
+``report()`` and one ``verdict``:
+
+- ``identical``: something was compared (at least one file and one HDF5
+  dataset), and nothing differs;
+- ``different``: something differs (exit code 1 on the command line);
+- ``could not compare``: a file or an object could not be read or compared,
+  such as variable-length numbers (exit code 2); never reported as a
+  difference, never as identical;
+- ``nothing compared``: no file, or no HDF5 dataset, was compared (exit code
+  2): a gate that compared nothing has not passed.
+
+:func:`same_bits` returns the differences and the places not compared: an
+empty list is "nothing differs" (see ``verdict`` for "something was compared").
 
 The records the server computes before a run (UB check, Laue comparison, ring
 survey, Bragg sensing, shell floors) are written as JSON files by
@@ -103,7 +115,7 @@ class Difference:
     what: str  #: what differs, in a few words
     differing: int | None = None  #: how many elements differ
     total: int | None = None  #: out of how many
-    max_abs_diff: float | None = None  #: the largest |a - b| among them (numbers only)
+    max_abs_diff: float | int | None = None  #: the largest |a - b| among them (numbers only)
     detail: str = ""
 
     def line(self) -> str:
@@ -136,10 +148,37 @@ class Comparison:
     other_files: int = 0  #: files compared as bytes
     not_compared: list[str] = field(default_factory=list)  #: present on both sides, content unread
     skipped: dict[str, int] = field(default_factory=dict)  #: skipped field -> times met
+    #: Places that could not be compared (a file that cannot be read, a kind of
+    #: data this module does not compare): never a pass.
+    errors: list[Difference] = field(default_factory=list)
 
     @property
     def identical(self) -> bool:
-        return not self.differences
+        """Nothing differs and everything met was compared (see :attr:`verdict`
+        for whether anything was compared at all)."""
+        return not self.differences and not self.errors
+
+    @property
+    def compared_nothing(self) -> bool:
+        """No file, or no HDF5 dataset, was compared."""
+        return self.files == 0 or self.datasets == 0
+
+    @property
+    def verdict(self) -> str:
+        """``"could not compare"``, ``"different"``, ``"nothing compared"`` or
+        ``"identical"``, in that order of precedence."""
+        if self.errors:
+            return "could not compare"
+        if self.differences:
+            return "different"
+        if self.compared_nothing:
+            return "nothing compared"
+        return "identical"
+
+    @property
+    def exit_code(self) -> int:
+        """The command line's: 0 identical, 1 different, 2 otherwise."""
+        return {"identical": 0, "different": 1}.get(self.verdict, 2)
 
     def report(self, limit: int = 60) -> str:
         """A readable report: what was compared, what was skipped, and every
@@ -157,20 +196,29 @@ class Comparison:
         if self.skipped:
             met = ", ".join(f"{name} ({n})" for name, n in sorted(self.skipped.items()))
             lines.append(f"clock fields skipped: {met}")
-        if self.identical:
+        if self.errors:
+            lines.append(f"COULD NOT COMPARE: {len(self.errors)} places")
+            lines += [f"  - {d.line()}" for d in self.errors[:limit]]
+            if len(self.errors) > limit:
+                lines.append(f"  ... and {len(self.errors) - limit} more")
+        if self.differences:
+            lines.append(f"NOT IDENTICAL: {len(self.differences)} differences")
+            lines += [f"  - {d.line()}" for d in self.differences[:limit]]
+            if len(self.differences) > limit:
+                lines.append(f"  ... and {len(self.differences) - limit} more")
+        if self.verdict == "nothing compared":
+            lines.append("NOTHING COMPARED: no file, or no HDF5 dataset, was compared")
+        elif self.verdict == "identical":
             lines.append("IDENTICAL")
-            return "\n".join(lines)
-        lines.append(f"NOT IDENTICAL: {len(self.differences)} differences")
-        lines += [f"  - {d.line()}" for d in self.differences[:limit]]
-        if len(self.differences) > limit:
-            lines.append(f"  ... and {len(self.differences) - limit} more")
         return "\n".join(lines)
 
 
 def same_bits(a: str | Path, b: str | Path) -> list[Difference]:
-    """The differences between the output folders *a* and *b*: an empty list
-    when they are identical, bit for bit (this module's rules)."""
-    return compare(a, b).differences
+    """The differences between the output folders *a* and *b*, and the places
+    that could not be compared: an empty list when nothing differs, bit for
+    bit (this module's rules)."""
+    found = compare(a, b)
+    return found.differences + found.errors
 
 
 def compare(a: str | Path, b: str | Path) -> Comparison:
@@ -180,30 +228,54 @@ def compare(a: str | Path, b: str | Path) -> Comparison:
         if not folder.is_dir():
             raise NotADirectoryError(f"{folder} is not a folder")
     out = Comparison(a=a, b=b)
-    files_a, files_b = _files(a), _files(b)
+    (dirs_a, files_a), (dirs_b, files_b) = _entries(a), _entries(b)
+    for name in sorted(dirs_a - dirs_b):
+        out.differences.append(Difference(name, "", "the folder is only in A"))
+    for name in sorted(dirs_b - dirs_a):
+        out.differences.append(Difference(name, "", "the folder is only in B"))
     for name in sorted(files_a - files_b):
         out.differences.append(Difference(name, "", "the file is only in A"))
     for name in sorted(files_b - files_a):
         out.differences.append(Difference(name, "", "the file is only in B"))
     for name in sorted(files_a & files_b):
-        out.files += 1
         pa, pb = a / name, b / name
-        suffix = pa.suffix.lower()
-        if suffix in _HDF5_SUFFIXES:
-            _compare_hdf5(name, pa, pb, out)
-        elif suffix == ".json":
-            _compare_json_file(name, pa, pb, out)
-        elif suffix == ".png":
-            out.not_compared.append(name)
-        else:
-            out.other_files += 1
-            if pa.read_bytes() != pb.read_bytes():
-                out.differences.append(Difference(name, "", "the bytes differ"))
+        try:
+            _compare_file(name, pa, pb, out)
+        except Exception as err:  # a file that cannot be read is never a pass
+            out.errors.append(_error(name, "", err))
     return out
 
 
-def _files(root: Path) -> set[str]:
-    return {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+def _compare_file(name: str, pa: Path, pb: Path, out: Comparison) -> None:
+    for path in (pa, pb):
+        if not path.is_file():  # a dangling link, a socket, ...
+            raise OSError(f"{path} is not a readable file")
+    out.files += 1
+    suffix = pa.suffix.lower()
+    if suffix in _HDF5_SUFFIXES:
+        _compare_hdf5(name, pa, pb, out)
+    elif suffix == ".json":
+        _compare_json_file(name, pa, pb, out)
+    elif suffix == ".png":
+        out.not_compared.append(name)
+    else:
+        out.other_files += 1
+        if pa.read_bytes() != pb.read_bytes():
+            out.differences.append(Difference(name, "", "the bytes differ"))
+
+
+def _error(file: str, where: str, err: BaseException) -> Difference:
+    return Difference(file, where, "could not compare", detail=f"{type(err).__name__}: {err}")
+
+
+def _entries(root: Path) -> tuple[set[str], set[str]]:
+    """The folders and the other entries (files, and links that lead to no
+    folder, dangling ones included) under *root*, relative to it."""
+    dirs: set[str] = set()
+    files: set[str] = set()
+    for p in root.rglob("*"):
+        (dirs if p.is_dir() else files).add(p.relative_to(root).as_posix())
+    return dirs, files
 
 
 def _skip(out: Comparison, kind: str, name: str, file: str) -> bool:
@@ -226,7 +298,13 @@ def _count_differing(a: np.ndarray, b: np.ndarray) -> tuple[int, float | None]:
     differing elements are equal as numbers, or NaN on both sides)."""
     if a.dtype.kind == "O":
         flat_a, flat_b = a.reshape(-1).tolist(), b.reshape(-1).tolist()
+        for x in (*flat_a, *flat_b):
+            if not isinstance(x, (str, bytes, int, float)):
+                # Variable-length numbers, references: not compared here.
+                raise TypeError(f"variable-length data holding {type(x).__name__}")
         return sum(type(x) is not type(y) or x != y for x, y in zip(flat_a, flat_b)), None
+    if a.dtype.hasobject:
+        raise TypeError(f"a compound type with variable-length fields ({a.dtype})")
     size = a.dtype.itemsize
     if a.size == 0 or size == 0:
         return 0, None
@@ -291,9 +369,12 @@ def _compare_hdf5(name: str, pa: Path, pb: Path, out: Comparison) -> None:
                 out.differences.append(
                     Difference(name, path, f"a {_kind(oa)} in A, a {_kind(ob)} in B"))
                 continue
-            _compare_attributes(name, path, oa, ob, out)
-            if isinstance(oa, h5py.Dataset) and isinstance(ob, h5py.Dataset):
-                _compare_dataset(name, path, oa, ob, out)
+            try:
+                _compare_attributes(name, path, oa, ob, out)
+                if isinstance(oa, h5py.Dataset) and isinstance(ob, h5py.Dataset):
+                    _compare_dataset(name, path, oa, ob, out)
+            except Exception as err:  # never a pass, never a difference
+                out.errors.append(_error(name, path, err))
 
 
 def _compare_attributes(name: str, path: str, oa: h5py.Group | h5py.Dataset,
@@ -443,11 +524,7 @@ def _json_differences(a: object, b: object, path: str, found: list[_Leaf],
 
 def _compare_json_file(name: str, pa: Path, pb: Path, out: Comparison) -> None:
     out.json_files += 1
-    try:
-        ja, jb = json.loads(pa.read_text()), json.loads(pb.read_text())
-    except ValueError as err:
-        out.differences.append(Difference(name, "", "not JSON", detail=str(err)))
-        return
+    ja, jb = json.loads(pa.read_text()), json.loads(pb.read_text())  # unreadable: an error
     found: list[_Leaf] = []
     _json_differences(ja, jb, "", found, (out, name))
     if not found:

@@ -261,13 +261,14 @@ def cmd_arm_d(args: argparse.Namespace) -> None:
 
 def cmd_same_bits(args: argparse.Namespace) -> None:
     """The same-bits gate (:mod:`.same_bits`, docs/development.md): the report,
-    and exit code 1 when the two folders differ anywhere."""
+    and exit code 0 identical, 1 different, 2 when something could not be
+    compared or nothing was (no file, or no HDF5 dataset)."""
     from .same_bits import compare
 
     found = compare(args.a, args.b)
     print(found.report(limit=args.limit))
-    if not found.identical:
-        sys.exit(1)
+    if found.exit_code:
+        sys.exit(found.exit_code)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -324,7 +325,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     p = sub.add_parser(
         "same-bits",
-        help="compare two output folders bit for bit (exit code 1 on any difference)",
+        help="compare two output folders bit for bit (exit code 1 different, 2 not compared)",
     )
     p.set_defaults(fn=cmd_same_bits)
     p.add_argument("a", help="the output folder before the change")
