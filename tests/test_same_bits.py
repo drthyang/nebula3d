@@ -647,6 +647,9 @@ def test_the_output_check_reports_a_file_missing_or_not_stated(runner, tmp_path,
     stem = "synthetic_rocksalt_81x81x81"
     expected = runner.expected_files(runner.DEMO_LEGS, stem, shared_input=None)
     assert SIDE_RECORD in expected and len(expected) == 1 + 4 * 9 + 1 + 5
+    own = f"demo-input/raw/{stem}.nxs"
+    assert runner.expected_files(runner.DEMO_LEGS, stem, shared_input=None,
+                                 own_demo=own) == expected | {own}
     _touch(out, expected)
     args = ["--out", str(out), "--n", "81", "--demo-root", str(tmp_path / "input"),
             "--check-outputs"]
@@ -659,6 +662,31 @@ def test_the_output_check_reports_a_file_missing_or_not_stated(runner, tmp_path,
     assert "not stated: preflight/extra.json" in err
     assert runner.check_outputs(tmp_path / "nowhere", expected) == [
         f"{tmp_path / 'nowhere'} is not a folder"]
+
+
+def test_each_side_builds_its_own_demo_to_be_compared(runner, tmp_path):
+    # --own-demo: the side's package builds the demo into the runs' folder (a
+    # change to the demo is then compared), while the runs read the shared one.
+    out, shared = tmp_path / "out", tmp_path / "shared"
+    args = ["--out", str(out), "--n", "41", "--demo-root", str(shared), "--own-demo",
+            "--legs", "default"]
+    assert runner.main(args) == 0
+    name = "synthetic_rocksalt_41x41x41.nxs"
+    own, read = out / "demo-input" / "raw" / name, shared / "raw" / name
+    assert own.is_file() and read.is_file()
+    assert runner.main([*args, "--check-outputs"]) == 0
+    own.unlink()
+    assert runner.main([*args, "--check-outputs"]) == 2
+    # Two builds of the demo by one package are identical but for their clock
+    # fields: what makes the side's own build worth comparing.
+    for side in ("a", "b"):
+        (tmp_path / side).mkdir()
+        nebula3d.save(demo_volume(41), tmp_path / side / name)
+    found = compare(tmp_path / "a", tmp_path / "b")
+    assert found.verdict == "identical", found.report()
+    assert found.skipped == {"attribute file_time": 1, "dataset instrument_parameter_map/date": 1}
+    with pytest.raises(SystemExit):  # a volume of one's own has no demo to build
+        runner.main(["--out", str(out), "--input", str(read), "--own-demo"])
 
 
 def test_an_empty_run_folder_fails_the_output_check(runner, tmp_path):

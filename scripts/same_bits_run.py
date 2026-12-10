@@ -35,7 +35,10 @@ Both sides of a comparison must read the same raw file: a stage records the
 bytes of its input, and two builds of the demo differ in their time stamps. So
 the demo is built once, into ``--demo-root`` (by ``scripts/demo/synthetic_volume.py``),
 and reused when it is already there; without ``--demo-root`` it is built
-beside the runs, in ``DIR/input``.
+beside the runs, in ``DIR/input``. With ``--own-demo`` each side also builds
+the demo with its own package, into ``DIR/demo-input``, which is compared
+like any output (its time stamps are clock fields): a change to the demo
+itself is then seen, while the runs still read the one shared build.
 
 Each run is a process of its own, as a job of the server is, so that a mode
 set through the environment holds for that run alone. The seconds of each are
@@ -258,15 +261,20 @@ def check_precision(leg: Leg, target: Path) -> None:
             raise SystemExit(f"[{leg.name}] {path.name} records precision {got!r}, not {want!r}")
 
 
-def expected_files(legs: tuple[Leg, ...], stem: str, *, shared_input: str | None) -> set[str]:
+#: Where ``--own-demo`` builds the side's own demo, in the runs' folder.
+OWN_DEMO = "demo-input"
+
+
+def expected_files(legs: tuple[Leg, ...], stem: str, *, shared_input: str | None,
+                   own_demo: str | None = None) -> set[str]:
     """Every file a run of *legs* leaves in its folder: the side record, each
-    leg's :attr:`Leg.files` in its sub-folder, and the demo's raw volume when
-    it was built there (*shared_input*, relative)."""
+    leg's :attr:`Leg.files` in its sub-folder, the demo's raw volume when it
+    was built there (*shared_input*, relative), and the side's own build of
+    the demo (*own_demo*, relative)."""
     found = {_head_same_bits().SIDE_RECORD}
     for leg in legs:
         found |= {f"{leg.name}/{pattern.format(stem=stem)}" for pattern in leg.files}
-    if shared_input is not None:
-        found.add(shared_input)
+    found |= {name for name in (shared_input, own_demo) if name is not None}
     return found
 
 
@@ -318,6 +326,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="where the demo's raw volume is built, or found (default: OUT/input)")
     ap.add_argument("--n", type=int, default=161, help="the demo's grid points per axis (161)")
     ap.add_argument("--legs", help="only these runs, comma-separated (default: all)")
+    ap.add_argument("--own-demo", action="store_true",
+                    help="also build the demo with this side's package, into DIR/demo-input, "
+                         "to be compared")
     ap.add_argument("--check-outputs", action="store_true",
                     help="run nothing: check that DIR holds the files the runs state "
                          "(exit code 2 if not)")
@@ -327,6 +338,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.settings is not None and args.input is None:
         ap.error("--settings goes with --input")
+    if args.own_demo and args.input is not None:
+        ap.error("--own-demo goes with the demo, not with --input")
     settings: dict[str, Any] = {}
     if args.settings is not None:
         settings = json.loads(args.settings.read_text())
@@ -353,7 +366,9 @@ def main(argv: list[str] | None = None) -> int:
                 else Path(demo_name).stem)
         shared = (f"input/raw/{demo_name}"
                   if args.input is None and args.demo_root is None else None)
-        problems = check_outputs(out, expected_files(legs, stem, shared_input=shared))
+        own = f"{OWN_DEMO}/raw/{demo_name}" if args.own_demo else None
+        problems = check_outputs(out, expected_files(legs, stem, shared_input=shared,
+                                                     own_demo=own))
         for line in problems:
             print(f"[check-outputs] {line}", file=sys.stderr)
         if problems:
@@ -362,13 +377,15 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         print(f"[check-outputs] {out}: the files the runs state, no others", flush=True)
         return 0
-    for leg in legs:
-        target = out / leg.name
+    targets = [out / leg.name for leg in legs] + ([out / OWN_DEMO] if args.own_demo else [])
+    for target in targets:
         if target.exists() and any(target.iterdir()):
             raise SystemExit(f"{target} is not empty: give --out a new folder")
     out.mkdir(parents=True, exist_ok=True)
     (out / _head_same_bits().SIDE_RECORD).write_text(
         json.dumps(side_record(), indent=1, sort_keys=True) + "\n")
+    if args.own_demo:  # this side's build of the demo, to be compared
+        build_demo(out / OWN_DEMO, args.n)
     if args.input is not None:
         raw = args.input.resolve()
         if not raw.is_file():

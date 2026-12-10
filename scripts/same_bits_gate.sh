@@ -77,7 +77,10 @@ side() {  # side <name> <src>: this checkout's runner on the package in <src>
         echo "[same-bits] $name: nebula3d resolves to $found, not $src" >&2
         return 1
     fi
-    local demo=(--out "$WORK/$name/demo" --demo-root "$WORK/input" --n "${NEBULA3D_SAME_BITS_N:-161}")
+    # --own-demo: each side also builds the demo with its own package (into
+    # its demo folder, compared); the runs read the one shared build.
+    local demo=(--out "$WORK/$name/demo" --demo-root "$WORK/input" --own-demo
+                --n "${NEBULA3D_SAME_BITS_N:-161}")
     PYTHONPATH="$src" "$PY" "$REPO/scripts/same_bits_run.py" "${demo[@]}" || return 1
     # Each run's folder holds the files the runner states for it, no others:
     # a run that wrote nothing, or less, is not compared as if it had.
