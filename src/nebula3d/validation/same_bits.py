@@ -22,6 +22,15 @@ folders are compared here (docs/development.md, "Same-bits gate"):
 - PNG files must be present on both sides; their pixels are not compared.
 - Any other file: equal bytes.
 
+The package version every stage file records (:data:`VERSION_ATTRIBUTE`)
+changes with every release, while the numbers do not. Each side's runner
+records its own versions in a side record (:data:`SIDE_RECORD`, in the
+folder it writes); the attribute is then compared against the version
+recorded on its own side, and passes only when each side holds its own
+package's version. Without a side record on both sides it is compared like
+any other attribute. The side record itself is compared as JSON, all but
+its ``nebula3d_version``: both sides ran in one environment.
+
 Not compared are the fields that hold a clock, and only those, each named in
 :data:`SKIPPED`. A skipped field must still be present on both sides. How a
 dataset is stored (chunks, compression) is not compared either: the values are
@@ -67,7 +76,9 @@ if TYPE_CHECKING:
     from nebula3d.pipeline import PipelineParams
 
 __all__ = [
+    "SIDE_RECORD",
     "SKIPPED",
+    "VERSION_ATTRIBUTE",
     "Comparison",
     "Difference",
     "Skipped",
@@ -102,6 +113,14 @@ SKIPPED: tuple[Skipped, ...] = (
     Skipped("json key", "seconds", "bragg_sense.json", "a key of the top level",
             "the Bragg sensing's elapsed seconds (a preflight record)"),
 )
+
+#: The attribute that records the package version in every stage file (the
+#: group, the name): compared against each side's own package version.
+VERSION_ATTRIBUTE: tuple[str, str] = ("/MDHistoWorkspace/nebula3d", "version")
+#: The side record a runner writes into its output folder: the versions it
+#: ran with (``nebula3d_version``, and Python, numpy, scipy, h5py, HDF5). It
+#: covers every file below its folder.
+SIDE_RECORD = "same_bits_side.json"
 
 _HDF5_SUFFIXES = (".h5", ".hdf5", ".nxs")
 #: Bytes of one dataset read at a time from each side.
@@ -153,6 +172,9 @@ class Comparison:
     other_files: int = 0  #: files compared as bytes
     not_compared: list[str] = field(default_factory=list)  #: present on both sides, content unread
     skipped: dict[str, int] = field(default_factory=dict)  #: skipped field -> times met
+    #: The package versions of the two sides, as their side records hold them
+    #: (A's, B's), when they differ.
+    versions: set[tuple[str, str]] = field(default_factory=set)
     #: Places that could not be compared (a file that cannot be read, a kind of
     #: data this module does not compare): never a pass.
     errors: list[Difference] = field(default_factory=list)
@@ -201,6 +223,9 @@ class Comparison:
         if self.skipped:
             met = ", ".join(f"{name} ({n})" for name, n in sorted(self.skipped.items()))
             lines.append(f"clock fields skipped: {met}")
+        for ver_a, ver_b in sorted(self.versions):
+            lines.append(f"package versions differ: A {ver_a}, B {ver_b} (each stage file's "
+                         "version attribute compared against its own side's)")
         if self.errors:
             lines.append(f"COULD NOT COMPARE: {len(self.errors)} places")
             lines += [f"  - {d.line()}" for d in self.errors[:limit]]
@@ -242,23 +267,61 @@ def compare(a: str | Path, b: str | Path) -> Comparison:
         out.differences.append(Difference(name, "", "the file is only in A"))
     for name in sorted(files_b - files_a):
         out.differences.append(Difference(name, "", "the file is only in B"))
+    versions_a, versions_b = _side_versions(a, files_a, out), _side_versions(b, files_b, out)
     for name in sorted(files_a & files_b):
         pa, pb = a / name, b / name
+        own_a, own_b = _own_version(versions_a, name), _own_version(versions_b, name)
         try:
-            _compare_file(name, pa, pb, out)
+            _compare_file(name, pa, pb, out,
+                          None if own_a is None or own_b is None else (own_a, own_b))
         except Exception as err:  # a file that cannot be read is never a pass
             out.errors.append(_error(name, "", err))
     return out
 
 
-def _compare_file(name: str, pa: Path, pb: Path, out: Comparison) -> None:
+def _side_versions(root: Path, files: set[str], out: Comparison) -> dict[str, str]:
+    """The package version of each side record under *root*, by its folder
+    (relative, ``""`` for *root* itself); one that cannot be read is an error."""
+    found: dict[str, str] = {}
+    for name in files:
+        rel = Path(name)
+        if rel.name != SIDE_RECORD:
+            continue
+        try:
+            found[rel.parent.as_posix() if rel.parent != Path(".") else ""] = (
+                _read_side_record(root / rel)["nebula3d_version"])
+        except Exception as err:
+            out.errors.append(_error(name, "", err))
+    return found
+
+
+def _read_side_record(path: Path) -> dict[str, object]:
+    record = json.loads(path.read_text())
+    if not isinstance(record, dict) or not isinstance(record.get("nebula3d_version"), str):
+        raise ValueError(f"{path.name} holds no nebula3d_version")
+    return record
+
+
+def _own_version(versions: dict[str, str], name: str) -> str | None:
+    """The version of the nearest side record in a folder above the file *name*."""
+    for folder in Path(name).parents:
+        key = folder.as_posix() if folder != Path(".") else ""
+        if key in versions:
+            return versions[key]
+    return None
+
+
+def _compare_file(name: str, pa: Path, pb: Path, out: Comparison,
+                  own_versions: tuple[str, str] | None) -> None:
     for path in (pa, pb):
         if not path.is_file():  # a dangling link, a socket, ...
             raise OSError(f"{path} is not a readable file")
     out.files += 1
     suffix = pa.suffix.lower()
-    if suffix in _HDF5_SUFFIXES:
-        _compare_hdf5(name, pa, pb, out)
+    if pa.name == SIDE_RECORD:
+        _compare_side_record(name, pa, pb, out)
+    elif suffix in _HDF5_SUFFIXES:
+        _compare_hdf5(name, pa, pb, out, own_versions)
     elif suffix == ".json":
         _compare_json_file(name, pa, pb, out)
     elif suffix == ".png":
@@ -418,7 +481,8 @@ def _compare_links(name: str, links_a: dict[str, tuple[str, ...]],
                     detail=f"{':'.join(la[1:])} against {':'.join(lb[1:])}"))
 
 
-def _compare_hdf5(name: str, pa: Path, pb: Path, out: Comparison) -> None:
+def _compare_hdf5(name: str, pa: Path, pb: Path, out: Comparison,
+                  own_versions: tuple[str, str] | None = None) -> None:
     with h5py.File(pa, "r") as fa, h5py.File(pb, "r") as fb:
         (objs_a, links_a), (objs_b, links_b) = _walk(fa), _walk(fb)
         _compare_links(name, links_a, links_b, objs_a, objs_b, out)
@@ -429,7 +493,7 @@ def _compare_hdf5(name: str, pa: Path, pb: Path, out: Comparison) -> None:
                     Difference(name, path, f"a {_kind(oa)} in A, a {_kind(ob)} in B"))
                 continue
             try:
-                _compare_attributes(name, path, oa, ob, out)
+                _compare_attributes(name, path, oa, ob, out, own_versions)
                 if isinstance(oa, h5py.Dataset) and isinstance(ob, h5py.Dataset):
                     _compare_dataset(name, path, oa, ob, out)
             except Exception as err:  # never a pass, never a difference
@@ -437,7 +501,7 @@ def _compare_hdf5(name: str, pa: Path, pb: Path, out: Comparison) -> None:
 
 
 def _compare_attributes(name: str, path: str, oa: _Object, ob: _Object,
-                        out: Comparison) -> None:
+                        out: Comparison, own_versions: tuple[str, str] | None = None) -> None:
     names_a, names_b = set(oa.attrs), set(ob.attrs)
     for attr in sorted(names_a - names_b):
         out.differences.append(Difference(name, f"{path}@{attr}", "the attribute is only in A"))
@@ -461,11 +525,35 @@ def _compare_attributes(name: str, path: str, oa: _Object, ob: _Object,
             out.differences.append(Difference(name, where, "the attribute's shape differs",
                                               detail=f"{va.shape} against {vb.shape}"))
             continue
+        if (path, attr) == VERSION_ATTRIBUTE and own_versions is not None:
+            _compare_version(name, where, va, vb, own_versions, out)
+            continue
         n, gap = _count_differing(va, vb)
         if n:
             out.differences.append(Difference(
                 name, where, "the attribute's value differs", differing=n, total=int(va.size),
                 max_abs_diff=gap, detail=_value_detail(va, vb)))
+
+
+def _text(value: np.ndarray) -> str | None:
+    item = value[()] if value.ndim == 0 else None
+    if isinstance(item, bytes):
+        return item.decode("utf-8", errors="replace")
+    return item if isinstance(item, str) else None
+
+
+def _compare_version(name: str, where: str, va: np.ndarray, vb: np.ndarray,
+                     own: tuple[str, str], out: Comparison) -> None:
+    """:data:`VERSION_ATTRIBUTE`: each side must hold its own package's version."""
+    text_a, text_b = _text(va), _text(vb)
+    if (text_a, text_b) == own:
+        if own[0] != own[1]:
+            out.versions.add(own)
+        return
+    out.differences.append(Difference(
+        name, where, "the version attribute is not its own side's package version",
+        detail=f"A holds {text_a!r} (its package {own[0]}), "
+               f"B holds {text_b!r} (its package {own[1]})"))
 
 
 def _value_detail(va: np.ndarray, vb: np.ndarray) -> str:
@@ -582,6 +670,21 @@ def _json_differences(a: object, b: object, path: str, found: list[_Leaf],
             found.append(_Leaf(path, "the value differs", _gap(a, b)))
     elif a != b:
         found.append(_Leaf(path, "the value differs", _gap(a, b)))
+
+
+def _compare_side_record(name: str, pa: Path, pb: Path, out: Comparison) -> None:
+    """A side record (:data:`SIDE_RECORD`): equal, all but the package version."""
+    out.json_files += 1
+    ra, rb = _read_side_record(pa), _read_side_record(pb)
+    ra.pop("nebula3d_version")
+    rb.pop("nebula3d_version")
+    found: list[_Leaf] = []
+    _json_differences(ra, rb, "", found, None)
+    for leaf in found:
+        key = leaf.path.lstrip("/").split("/")[0]
+        out.differences.append(Difference(
+            name, leaf.path or "/", "the two sides ran in different environments",
+            detail=f"{key}: {ra.get(key)!r} against {rb.get(key)!r}"))
 
 
 def _compare_json_file(name: str, pa: Path, pb: Path, out: Comparison) -> None:

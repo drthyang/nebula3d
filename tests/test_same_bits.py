@@ -30,6 +30,7 @@ from nebula3d.preprocessing import ring_isotropy
 from nebula3d.validation.__main__ import main as validation_main
 from nebula3d.validation.same_bits import (
     PREFLIGHT_RECORDS,
+    SIDE_RECORD,
     SKIPPED,
     compare,
     same_bits,
@@ -215,6 +216,101 @@ def test_a_hard_link_against_a_copy_is_compared_by_value(pair):
             fh["alias"].attrs[key] = value
     d = _only(same_bits(a, b))
     assert (d.where, d.what) == ("/alias", "the dataset's values differ")
+
+
+def _versions(folder: Path, *, attribute: str | None, package: str | None,
+              numpy_version: str = "2.0.0") -> None:
+    """Give *folder*'s stage file the version attribute (where the writer puts
+    it) and the folder a side record of the package version it ran with."""
+    if attribute is not None:
+        with _edit(folder) as fh:
+            fh.require_group("MDHistoWorkspace/nebula3d").attrs["version"] = attribute
+    if package is not None:
+        (folder / SIDE_RECORD).write_text(json.dumps(
+            {"nebula3d_version": package, "python": "3.12.0", "numpy": numpy_version}))
+
+
+def test_a_version_bump_is_not_a_difference(pair):
+    a, b = pair
+    _versions(a, attribute="0.5.0", package="0.5.0")
+    _versions(b, attribute="0.5.1", package="0.5.1")
+    found = compare(a, b)
+    assert found.verdict == "identical", found.report()
+    assert found.versions == {("0.5.0", "0.5.1")} and "A 0.5.0, B 0.5.1" in found.report()
+
+
+@pytest.mark.parametrize("attribute_a, package_a, attribute_b, package_b", [
+    ("0.5.0", "0.5.0", "0.5.0", "0.5.1"),  # B's file does not hold B's version
+    ("0.5.1", "0.5.0", "0.5.1", "0.5.1"),  # A's file does not hold A's version
+    ("0.5.0", "0.5.0", "0.5.2", "0.5.1"),
+])
+def test_a_version_attribute_that_is_not_its_side_s_version_is_reported(
+        pair, attribute_a, package_a, attribute_b, package_b):
+    a, b = pair
+    _versions(a, attribute=attribute_a, package=package_a)
+    _versions(b, attribute=attribute_b, package=package_b)
+    d = _only(same_bits(a, b))
+    assert (d.where, d.what) == (
+        "/MDHistoWorkspace/nebula3d@version",
+        "the version attribute is not its own side's package version")
+    assert f"A holds {attribute_a!r} (its package {package_a})" in d.detail
+
+
+def test_without_side_records_the_version_attribute_is_compared_by_its_bits(pair):
+    a, b = pair
+    _versions(a, attribute="0.5.0", package=None)
+    _versions(b, attribute="0.5.1", package=None)
+    d = _only(same_bits(a, b))
+    assert (d.where, d.what) == ("/MDHistoWorkspace/nebula3d@version",
+                                 "the attribute's value differs")
+
+
+def test_only_the_stage_file_s_version_attribute_follows_the_side_records(pair):
+    # A "version" anywhere else is compared by its bits.
+    a, b = pair
+    for folder, version in ((a, "0.5.0"), (b, "0.5.1")):
+        _versions(folder, attribute=version, package=version)
+        with _edit(folder) as fh:
+            fh["NEBULA3D"].attrs["version"] = version
+            fh["MDHistoWorkspace/data/mask"].attrs["version"] = version
+    found = {d.where: d.what for d in same_bits(a, b)}
+    assert found == {"/NEBULA3D@version": "the attribute's value differs",
+                     "/MDHistoWorkspace/data/mask@version": "the attribute's value differs"}
+
+
+def test_the_side_records_must_agree_but_for_the_version(pair):
+    # Both sides run in one environment: another numpy is a difference.
+    a, b = pair
+    _versions(a, attribute="0.5.0", package="0.5.0", numpy_version="2.4.6")
+    _versions(b, attribute="0.5.1", package="0.5.1", numpy_version="2.5.3")
+    d = _only(same_bits(a, b))
+    assert (d.file, d.where) == (SIDE_RECORD, "/numpy")
+    assert d.what == "the two sides ran in different environments"
+    assert d.detail == "numpy: '2.4.6' against '2.5.3'"
+
+
+@pytest.mark.parametrize("record", [{"python": "3.12.0"}, {"nebula3d_version": 1}, []])
+def test_a_side_record_without_a_version_could_not_be_compared(pair, record):
+    a, b = pair
+    _versions(a, attribute="0.5.0", package=None)
+    _versions(b, attribute="0.5.0", package=None)
+    for folder in (a, b):
+        (folder / SIDE_RECORD).write_text(json.dumps(record))
+    found = compare(a, b)
+    assert found.verdict == "could not compare"
+    assert {e.file for e in found.errors} == {SIDE_RECORD}
+
+
+@pytest.mark.parametrize("record_in", ["", "demo"])
+def test_a_side_record_covers_the_folders_below_it(tmp_path, record_in):
+    # The gate compares side/ folders whose runner wrote side/demo/<leg>/...,
+    # with its record in side/demo/.
+    for side, version in (("a", "0.5.0"), ("b", "0.5.1")):
+        _versions(_write(tmp_path / side / "demo" / "leg"), attribute=version, package=None)
+        (tmp_path / side / record_in / SIDE_RECORD).write_text(
+            json.dumps({"nebula3d_version": version}))
+    found = compare(tmp_path / "a", tmp_path / "b")
+    assert found.verdict == "identical", found.report()
 
 
 def test_a_missing_dataset_group_or_attribute_is_reported(pair):
@@ -516,6 +612,11 @@ def test_the_runner_holds_every_mode_of_the_demo(monkeypatch):
     assert browser.kind == "pipeline" and browser.precision == "float32"
     assert browser.env == {"NEBULA3D_LOW_MEMORY": "1"} and not browser.settings
     assert legs["low-memory"].precision is None and legs["default"].precision is None
+    import nebula3d as package
+
+    record = runner.side_record()
+    assert record["nebula3d_version"] == package.__version__
+    assert {"python", "numpy", "scipy", "h5py", "hdf5"} <= set(record)
 
 
 # ---------------------------------------------------------------------------

@@ -39,7 +39,10 @@ beside the runs, in ``DIR/input``.
 
 Each run is a process of its own, as a job of the server is, so that a mode
 set through the environment holds for that run alone. The seconds of each are
-printed.
+printed. ``DIR`` also gets the side record (``same_bits_side.json``): the
+versions of the package and of Python, numpy, scipy and h5py this side ran
+with. The comparison holds each stage file's version attribute to its own
+side's version, and the rest of the record to the other side's.
 """
 
 from __future__ import annotations
@@ -48,6 +51,7 @@ import argparse
 import importlib.util
 import json
 import os
+import platform
 import subprocess
 import sys
 import time
@@ -172,6 +176,19 @@ def run_leg(leg: Leg, raw: Path, out: Path) -> None:
         raw, target, params, flattened=flattened, before_flatten=before)
 
 
+def side_record() -> dict[str, str]:
+    """The versions this side runs with (the package on ``PYTHONPATH``)."""
+    import h5py
+    import numpy
+    import scipy
+
+    import nebula3d
+
+    return {"nebula3d_version": nebula3d.__version__, "python": platform.python_version(),
+            "numpy": numpy.__version__, "scipy": scipy.__version__,
+            "h5py": h5py.__version__, "hdf5": h5py.version.hdf5_version}
+
+
 def build_demo(root: Path, n: int) -> Path:
     """The demo's raw volume (``n``³) under *root*, built unless it is there."""
     raw = root / "raw" / f"synthetic_rocksalt_{n}x{n}x{n}.nxs"
@@ -227,6 +244,8 @@ def main(argv: list[str] | None = None) -> int:
         if target.exists() and any(target.iterdir()):
             raise SystemExit(f"{target} is not empty: give --out a new folder")
     out.mkdir(parents=True, exist_ok=True)
+    (out / _head_same_bits().SIDE_RECORD).write_text(
+        json.dumps(side_record(), indent=1, sort_keys=True) + "\n")
     if args.input is not None:
         raw = args.input.resolve()
         if not raw.is_file():
