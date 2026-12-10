@@ -202,7 +202,6 @@ function measure(touch) {
   const offscreen = [];
   const taps = [];
   const titles = [];
-  const marks = { n: 0, min: Infinity };
   for (const el of controls) {
     if (el.matches(".visually-hidden, .sr-only") || (el.type === "file" && hidden(el))) continue;
     if (!visible(el) && !(el.tagName === "INPUT" && el.closest("label.switch, label") && visible(el.closest("label")))) continue;
@@ -217,12 +216,6 @@ function measure(touch) {
       return false;
     })();
     if (fixed && (r.bottom > vh + 1 || r.top < -1)) offscreen.push({ ...describe(t), top: r1(r.top), bottom: r1(r.bottom), fixed: true });
-    // the Bragg scatter's points: data marks, tapped through the peak table
-    if (el.matches(".bragg-dot")) {
-      marks.n++;
-      marks.min = Math.min(marks.min, w);
-      continue;
-    }
     if (touch && (w < 44 - 0.5 || h < 44 - 0.5) && !el.disabled) {
       taps.push({ ...describe(t), w: r1(w), h: r1(h) });
     }
@@ -255,7 +248,6 @@ function measure(touch) {
     offscreen,
     taps,
     titles,
-    marks: marks.n ? marks : null,
     // TouchTitles.tsx: a press held on a control (or a field's focus) shows its title
     titlePath: document.documentElement.hasAttribute("data-touch-titles"),
   };

@@ -1,9 +1,11 @@
 // Bragg profile · width diagnostics — a single-screen QC dashboard for the punch
-// peak widths of one dataset (see design_handoff_bragg_profile_Bragg/).  Reads the
-// BraggProfile and presents a stat strip, a width-vs-|Q| scatter, per-axis width
-// histograms, a sortable peak table, and a selected-peak detail with the real
-// intensity around the peak in three orthogonal slices + fit ellipses, zoomed
-// and panned together as one linked view about the peak (components/braggView.ts).
+// peak widths of one dataset.  Reads the BraggProfile and presents a summary
+// row whose class counts filter the page, the resolution function (measured
+// width against |Q|, a panel per width axis, components/BraggResolution.tsx), a
+// sortable, searchable peak table (components/BraggPeakTable.tsx), and the
+// selected peak: where it stands against the trend, and the real intensity
+// around it in three orthogonal slices + fit ellipses, zoomed and panned
+// together as one linked view about the peak (components/braggView.ts).
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
@@ -13,6 +15,29 @@ import { fetchSlice } from "../api/client";
 import { useBraggProfile, useDatasets, useMeta } from "../api/hooks";
 import type { BraggPeakWidth, Slice, TailSweepRecord, VolumeMeta } from "../api/types";
 import { BraggPeakSlice } from "../components/BraggPeakSlice";
+import { BraggPeakTable } from "../components/BraggPeakTable";
+import {
+  BROAD_FACTOR,
+  CLASS_LABEL,
+  defaultPeak,
+  fittedQ,
+  hklStr,
+  matchesHkl,
+  measurable,
+  measuredHkl,
+  measuredQ,
+  median,
+  orderPeaks,
+  PEAK_CLASSES,
+  peakStanding,
+  resLimited,
+  sameHkl,
+  widthTrend,
+  type PeakClass,
+  type PeakStanding,
+  type Sort,
+} from "../components/braggPopulation";
+import { BraggResolution, type ScatterMark, type WidthAxis } from "../components/BraggResolution";
 import {
   absoluteLevels,
   BRAGG_AUTO_PERCENTILE,
@@ -56,49 +81,14 @@ import { usePageHighlights } from "../llm/examine/store";
 // Axis colour-coding shared across the whole page (matches Configure / Reciprocal).
 // Labels are profile-driven: the spherical punch reports widths along (ρ, θ, φ),
 // the legacy frames along the reciprocal axes (a*, b*, c*).
-type Axis = { i: 0 | 1 | 2; label: string; color: string };
 const AXIS_COLORS = ["#f1a73a", "#74a8ff", "#34c98e"] as const;
 const DEFAULT_AXIS_LABELS = ["a*", "b*", "c*"] as const;
-function buildAxes(labels?: string[]): Axis[] {
+function buildAxes(labels?: string[]): WidthAxis[] {
   return [0, 1, 2].map((i) => ({
     i: i as 0 | 1 | 2,
     label: labels?.[i] ?? DEFAULT_AXIS_LABELS[i],
     color: AXIS_COLORS[i],
   }));
-}
-
-type SortKey = "q" | "width" | "intensity";
-const MAX_ROWS = 400; // cap rendered table rows; scatter + stats cover the full set
-
-// ---- width accessors (measured = pad-free; fall back to fitted for legacy) ----
-const fittedQ = (p: BraggPeakWidth, a: number) => p.width_q[a];
-const measuredQ = (p: BraggPeakWidth, a: number): number | null => {
-  const m = p.measured_width_q;
-  if (m === undefined) return p.width_q[a];
-  return m === null ? null : m[a];
-};
-// For display (scatter / table / medians) prefer the pad-free measured width, but
-// fall back to the fitted width when measured is absent (older profiles store only
-// the fitted widths) so the dataset still plots.
-const displayQ = (p: BraggPeakWidth, a: number): number | null => {
-  const m = measuredQ(p, a);
-  if (m != null && Number.isFinite(m)) return m;
-  return Number.isFinite(p.width_q[a]) ? p.width_q[a] : null;
-};
-const measuredHkl = (p: BraggPeakWidth, a: number): number | null => {
-  const m = p.measured_width_hkl;
-  if (m === undefined || m === null) return null;
-  return m[a];
-};
-const resLimited = (p: BraggPeakWidth, a: number) =>
-  Boolean(p.resolution_limited?.[a]);
-const measurable = (p: BraggPeakWidth) => p.measured_width_q !== null;
-
-function median(xs: (number | null | undefined)[]): number | null {
-  const v = xs.filter((x): x is number => x != null && Number.isFinite(x)).sort((a, b) => a - b);
-  if (!v.length) return null;
-  const m = Math.floor(v.length / 2);
-  return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2;
 }
 
 // Approximate the half-voxel pad floor (not in the payload) from the boundary
@@ -121,371 +111,41 @@ function fmt(v: number | null, d = 3): string {
   if (v == null || !Number.isFinite(v)) return "—";
   return v.toFixed(d);
 }
-function hklStr(c: [number, number, number]): string {
-  const r = (x: number) => (Math.abs(x - Math.round(x)) < 0.05 ? String(Math.round(x)) : x.toFixed(2));
-  return `${r(c[0])} ${r(c[1])} ${r(c[2])}`;
-}
-
-function ticks(min: number, max: number, n = 5): number[] {
-  if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return [min, max];
-  return Array.from({ length: n }, (_, i) => min + (i * (max - min)) / (n - 1));
-}
-
-// ---------------------------------------------------------------------------
-// Per-axis Gaussian fit of the width histogram (coarse grid → local refine).
-// ---------------------------------------------------------------------------
-type FitStats = { mean: number; sigma: number; fwhm: number; amplitude: number; error: number };
-
-function histCounts(values: number[], domain: [number, number], bins: number) {
-  const xs = values.filter(Number.isFinite);
-  const bw = (domain[1] - domain[0]) / bins;
-  const counts = Array.from({ length: bins }, () => 0);
-  for (const v of xs) {
-    if (v < domain[0] || v > domain[1]) continue;
-    const raw = Math.floor(((v - domain[0]) / (domain[1] - domain[0])) * bins);
-    counts[Math.max(0, Math.min(bins - 1, raw))] += 1;
-  }
-  const centers = counts.map((_c, i) => domain[0] + (i + 0.5) * bw);
-  return { counts, centers, bw };
-}
-
-function fitGaussian(values: number[], domain: [number, number], bins: number): FitStats | null {
-  const xs = values.filter(Number.isFinite);
-  if (xs.length < 3) return null;
-  const { counts, centers, bw } = histCounts(xs, domain, bins);
-  const maxCount = Math.max(...counts);
-  const total = counts.reduce((a, c) => a + c, 0);
-  if (maxCount <= 0 || total <= 0) return null;
-  // count-weighted moments of the histogram (bin centres xᵢ, counts cᵢ):
-  // μ_w = Σ cᵢ·xᵢ / Σ cᵢ,  σ_w = √(Σ cᵢ·(xᵢ − μ_w)² / Σ cᵢ)
-  const wMean = centers.reduce((a, c, i) => a + c * counts[i], 0) / total;
-  const wSigma = Math.sqrt(Math.max(centers.reduce((a, c, i) => a + counts[i] * (c - wMean) ** 2, 0) / total, 0));
-  const peakMean = centers[counts.indexOf(maxCount)];
-  const span = domain[1] - domain[0];
-  const minSigma = Math.max(bw * 0.35, span * 0.002);
-  const maxSigma = Math.max(minSigma * 1.1, span * 0.5);
-  const score = (mean: number, sigma: number): FitStats | null => {
-    if (!Number.isFinite(mean) || !Number.isFinite(sigma) || sigma <= 0) return null;
-    if (mean < domain[0] || mean > domain[1]) return null;
-    // Model A·gᵢ, gᵢ = exp(−½·((xᵢ − μ)/σ)²).  For a trial (μ, σ) the least-squares amplitude is
-    // A = Σ cᵢ·gᵢ / Σ gᵢ² (not below 0) and the error is Σ (cᵢ − A·gᵢ)².
-    // FWHM = 2·√(2·ln 2)·σ ≈ 2.3548·σ.
-    const g = centers.map((c) => Math.exp(-0.5 * ((c - mean) / sigma) ** 2));
-    const gg = g.reduce((a, v) => a + v * v, 0);
-    if (gg <= 0) return null;
-    const amp = Math.max(0, g.reduce((a, v, i) => a + counts[i] * v, 0) / gg);
-    const err = g.reduce((a, v, i) => a + (counts[i] - amp * v) ** 2, 0);
-    return { mean, sigma, fwhm: 2.354820045 * sigma, amplitude: amp, error: err };
-  };
-  const means = [wMean, peakMean, peakMean - bw, peakMean + bw, peakMean - 2 * bw, peakMean + 2 * bw];
-  const sigmas = [minSigma, bw * 0.5, bw, bw * 1.5, bw * 2.5, Math.max(minSigma, wSigma * 0.5), Math.max(minSigma, wSigma)]
-    .map((s) => Math.min(Math.max(s, minSigma), maxSigma));
-  let best: FitStats | null = null;
-  for (const m of means) for (const s of sigmas) {
-    const cand = score(m, s);
-    if (cand && (!best || cand.error < best.error)) best = cand;
-  }
-  if (!best) return null;
-  let stepM = Math.max(bw, best.sigma), stepS = Math.max(bw * 0.5, best.sigma * 0.5);
-  for (let it = 0; it < 24; it++) {
-    let improved = false;
-    const cands: [number, number][] = [
-      [best.mean - stepM, best.sigma], [best.mean + stepM, best.sigma],
-      [best.mean, best.sigma - stepS], [best.mean, best.sigma + stepS],
-      [best.mean - stepM, best.sigma - stepS], [best.mean - stepM, best.sigma + stepS],
-      [best.mean + stepM, best.sigma - stepS], [best.mean + stepM, best.sigma + stepS],
-    ];
-    for (const [m, sr] of cands) {
-      const cand = score(m, Math.min(Math.max(sr, minSigma), maxSigma));
-      if (cand && cand.error < best.error) { best = cand; improved = true; }
-    }
-    if (!improved) { stepM *= 0.55; stepS *= 0.55; }
-  }
-  return best;
-}
-
-// ---------------------------------------------------------------------------
-// Scatter — width vs |Q|, three axis series
-// ---------------------------------------------------------------------------
-/** A peak a Pilot check listed, ringed on the scatter (the Highlights). */
-interface ScatterMark {
-  hkl: number[];
-  cls: ClassId;
-  color: string;
-  dash: "solid" | "dashed" | "dotted";
-  label?: string;
-}
-// The Bragg peaks' classes (examine/overlays.ts): counted on the scatter.
+// The peaks' classes a Pilot check lists (examine/overlays.ts): counted on the plot.
 const FOOTPRINTS: ClassId[] = ["fpRes", "fpBroad", "fpNone"];
 
-// The page's peak for a listed hkl (bragg_peaks gives it to 4 significant figures).
-const sameHkl = (a: readonly number[], b: readonly number[]) => a.every((x, i) => Math.abs(x - b[i]) <= 1e-3 * Math.max(1, Math.abs(x)));
+const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const listOf = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}` : xs[0] ?? "");
 
-function Scatter({
-  peaks,
-  axes,
-  selected,
-  onSelect,
-  padFloorQ,
-  marks = [],
-}: {
-  peaks: BraggPeakWidth[];
-  axes: Axis[];
-  selected: number;
-  onSelect: (i: number) => void;
-  padFloorQ: number | null;
-  marks?: ScatterMark[];
-}) {
-  const qs = peaks.map((p) => p.q_abs).filter(Number.isFinite);
-  const ws: number[] = [];
-  peaks.forEach((p) => axes.forEach((a) => { const w = displayQ(p, a.i); if (w != null) ws.push(w); }));
-  const qMin = Math.min(...qs, 0), qMax = Math.max(...qs, 1);
-  const wMin = Math.max(0, Math.min(...ws) * 0.92), wMax = Math.max(...ws) * 1.05 || 1;
-  const X = (q: number) => ((q - qMin) / (qMax - qMin || 1)) * 100;
-  const Y = (w: number) => (1 - (w - wMin) / (wMax - wMin || 1)) * 100;
-
-  // Large profiles (thousands of peaks) would mint tens of thousands of DOM dots;
-  // sample evenly down to a sane count, always keeping the selected peak.
-  const MAX_DOTS = 1200;
-  const stride = Math.max(1, Math.ceil(peaks.length / MAX_DOTS));
-  const sample = peaks.map((_, i) => i).filter((i) => i % stride === 0 || i === selected);
-
-  const glow = useGlow("bragg", "punch");
-  return (
-    <div className={`bragg-panel bragg-scatter${glow ? " ai-glow" : ""}`}>
-      <div className="bragg-panel-head">
-        <span className="bragg-eyebrow">Resolution function · width vs |Q|</span>
-        <div className="bragg-legend">
-          {axes.map((a) => (
-            <span key={a.i} className="bragg-leg"><i style={{ background: a.color }} />{a.label}</span>
-          ))}
-          <span className="bragg-leg"><i className="bragg-leg-ring" />res-limited</span>
-        </div>
-      </div>
-      <div className="bragg-plot">
-        <div className="bragg-plot-grid" />
-        {ticks(wMin, wMax).map((t, i) => (
-          <span key={`y${i}`} className="bragg-ytick" style={{ top: `${Y(t)}%` }}>{t.toFixed(3)}</span>
-        ))}
-        {ticks(qMin, qMax).map((t, i) => (
-          <span key={`x${i}`} className="bragg-xtick" style={{ left: `${X(t)}%` }}>{t.toFixed(1)}</span>
-        ))}
-        {padFloorQ != null && (
-          <div className="bragg-padline" style={{ top: `${Y(padFloorQ)}%` }}>
-            <span>half-voxel pad {padFloorQ.toFixed(3)}</span>
-          </div>
-        )}
-        {sample.map((pi) =>
-          axes.map((a) => {
-            const p = peaks[pi];
-            const w = displayQ(p, a.i);
-            if (w == null || !Number.isFinite(p.q_abs)) return null;
-            const flagged = resLimited(p, a.i);
-            return (
-              <button
-                key={`${pi}-${a.i}`}
-                type="button"
-                className={`bragg-dot${flagged ? " flagged" : ""}${pi === selected ? " sel" : ""}`}
-                style={{
-                  left: `${X(p.q_abs)}%`,
-                  top: `${Y(w)}%`,
-                  // Semi-transparent fill so dense, overlapping points read as
-                  // density (and the grid shows through) instead of a solid blob.
-                  background: `${a.color}80`,
-                  boxShadow: flagged ? `0 0 0 2px #0d1014, 0 0 0 4px ${a.color}` : undefined,
-                }}
-                title={`${hklStr(p.center_hkl)} · ${a.label} ${w.toFixed(3)} Å⁻¹`}
-                onClick={() => onSelect(pi)}
-              />
-            );
-          }),
-        )}
-        {marks.map((m, mi) => {
-          // The listed peak's dots, one per axis, ringed; its name over the highest.
-          const p = peaks.find((x) => sameHkl(m.hkl, x.center_hkl));
-          if (!p || !Number.isFinite(p.q_abs)) return null;
-          const ws = axes.map((a) => displayQ(p, a.i)).filter((w): w is number => w != null);
-          return (
-            <span key={`m${mi}`} data-hl={m.cls}>
-              {ws.map((w, k) => (
-                <span key={k} className="bragg-hl-ring" style={{ left: `${X(p.q_abs)}%`, top: `${Y(w)}%`, borderColor: m.color, borderStyle: m.dash }} />
-              ))}
-              {m.label && ws.length > 0 && (
-                <span className="bragg-hl-label" style={{ left: `${X(p.q_abs)}%`, top: `${Y(Math.max(...ws))}%`, color: m.color }}>
-                  {m.label}
-                </span>
-              )}
-            </span>
-          );
-        })}
-      </div>
-    </div>
-  );
+/** A number to three significant figures, grouped above a hundred. */
+function fmtSig(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v)) return "—";
+  return Math.abs(v) >= 100 ? Math.round(v).toLocaleString() : String(Number(v.toPrecision(3)));
 }
 
-// ---------------------------------------------------------------------------
-// Histograms — per-axis width distribution
-// ---------------------------------------------------------------------------
-function Histograms({ peaks, axes, showMeasured }: { peaks: BraggPeakWidth[]; axes: Axis[]; showMeasured: boolean }) {
-  const all: number[] = [];
-  peaks.forEach((p) => axes.forEach((a) => { const w = displayQ(p, a.i); if (w != null) all.push(w); }));
-  all.sort((x, y) => x - y);
-  const q = (f: number) =>
-    all.length ? all[Math.max(0, Math.min(all.length - 1, Math.round(f * (all.length - 1))))] : 0;
-
-  // Per-axis values + a first Gaussian fit over a robust data range, used only to
-  // locate where each bell sits so we can widen the displayed range to show the
-  // *full* curve (both wings) — not just the right half where data happens to be.
-  const perAxisVals = axes.map((a) =>
-    peaks.map((p) => displayQ(p, a.i)).filter((v): v is number => v != null),
-  );
-  const fitDomain: [number, number] = [Math.max(0, q(0.005)), Math.max(q(0.98), q(0.005) + 1e-6)];
-  const preFits = perAxisVals.map((v) => fitGaussian(v, fitDomain, 30));
-  let lo = q(0.01);
-  let hi = q(0.9);
-  for (const f of preFits) {
-    if (!f) continue;
-    lo = Math.min(lo, f.mean - 4 * f.sigma);
-    hi = Math.max(hi, f.mean + 4 * f.sigma);
+/** In one sentence, where the peak's widths stand against the trend at its |Q|. */
+function reading(peak: BraggPeakWidth, s: PeakStanding, axes: WidthAxis[], factor: number): string {
+  const atFloor = axes.filter((a) => resLimited(peak, a.i)).map((a) => a.label);
+  // (no sentence opens with an axis's name: a capital θ or ρ is another letter)
+  const floorNote = atFloor.length ? `At the half-voxel floor along ${listOf(atFloor)}: the grid sets ${atFloor.length > 1 ? "those widths" : "that width"}, not the peak.` : "";
+  if (s.cls === "none") return "No width could be measured for this peak, so it has no place against the trend.";
+  if (s.cls === "broad") {
+    const wide = axes.filter((a) => s.broad[a.i]).map((a) => `${a.label} ${s.ratio[a.i]!.toFixed(1)}×`);
+    return `Broader than the trend at this |Q|: ${wide.join(", ")}. ${floorNote}`.trim();
   }
-  lo = Math.max(0, lo);
-  hi = Math.max(hi, lo + 1e-6);
-  const domain: [number, number] = [lo, hi];
-  const N = 40;
-  const glow = useGlow("bragg", "punch");
-  return (
-    <div className={`bragg-panel bragg-hist${glow ? " ai-glow" : ""}`}>
-      <div className="bragg-panel-head">
-        <span className="bragg-eyebrow">Width distribution / axis</span>
-        <div className="bragg-legend">
-          <span className="bragg-leg"><i className="bragg-leg-curve" />Gaussian fit</span>
-          {showMeasured && <span className="bragg-leg"><i className="bragg-tick-dash" />measured</span>}
-        </div>
-      </div>
-      {axes.map((a, ai) => {
-        const values = perAxisVals[ai];
-        const { counts } = histCounts(values, domain, N);
-        const fit = fitGaussian(values, domain, N);
-        const measMed = median(peaks.map((p) => measuredQ(p, a.i)));
-        const yMax = Math.max(1, ...counts, fit?.amplitude ?? 0) * 1.08;
-        const pos = (v: number | null) => (v == null ? null : ((v - lo) / (hi - lo)) * 100);
-        const curve = fit
-          ? Array.from({ length: 64 }, (_, i) => {
-              const x = lo + (i / 63) * (hi - lo);
-              // the fitted curve y = A·exp(−½·((x − μ)/σ)²)
-              const yv = fit.amplitude * Math.exp(-0.5 * ((x - fit.mean) / fit.sigma) ** 2);
-              return `${(i / 63) * 100},${Math.max(0, 100 - (yv / yMax) * 100)}`;
-            }).join(" ")
-          : "";
-        return (
-          <div key={a.i} className="bragg-hist-row">
-            <div className="bragg-hist-label">
-              <span style={{ color: a.color }}>{a.label}</span>
-              <span className="bragg-hist-med">
-                {fit ? `μ ${fmt(fit.mean)} · σ ${fmt(fit.sigma)} · FWHM ${fmt(fit.fwhm)} Å⁻¹` : "no Gaussian fit"}
-              </span>
-            </div>
-            <div className="bragg-bars">
-              {counts.map((c, i) => (
-                <span key={i} className="bragg-bar" style={{ height: `${(c / yMax) * 100}%`, background: c ? `${a.color}cc` : `${a.color}22` }} />
-              ))}
-              {fit && (
-                <svg className="bragg-hist-curve" viewBox="0 0 100 100" preserveAspectRatio="none">
-                  <polyline points={curve} fill="none" stroke={a.color} strokeWidth={1.4} vectorEffect="non-scaling-stroke" />
-                </svg>
-              )}
-              {pos(fit?.mean ?? null) != null && <i className="bragg-bar-fit" style={{ left: `${pos(fit!.mean)}%` }} />}
-              {showMeasured && pos(measMed) != null && <i className="bragg-bar-meas" style={{ left: `${pos(measMed)}%` }} />}
-            </div>
-          </div>
-        );
-      })}
-    </div>
-  );
+  if (s.cls === "res") return floorNote;
+  if (s.ratio.every((r) => r == null)) return "Too few measured peaks to draw a trend to compare with.";
+  return `Within ${factor}× the trend at this |Q| on every axis: ${axes.map((a) => `${a.label} ${s.ratio[a.i] != null ? `${s.ratio[a.i]!.toFixed(1)}×` : "—"}`).join(", ")}.`;
 }
 
 // ---------------------------------------------------------------------------
-// Peak table
+// Selected peak — where it stands, intensity slices + fit ellipses, widths
 // ---------------------------------------------------------------------------
-function PeakTable({
-  peaks,
-  axes,
-  order,
-  selected,
-  sortKey,
-  onSort,
-  onSelect,
-}: {
-  peaks: BraggPeakWidth[];
-  axes: Axis[];
-  order: number[];
-  selected: number;
-  sortKey: SortKey;
-  onSort: (k: SortKey) => void;
-  onSelect: (i: number) => void;
-}) {
-  const glow = useGlow("bragg", "punch");
-  return (
-    <div className={`bragg-panel bragg-table${glow ? " ai-glow" : ""}`}>
-      <div className="bragg-panel-head">
-        <span className="bragg-eyebrow">Peak table · {peaks.length} peaks</span>
-        <div className="bragg-sort">
-          {(["q", "width", "intensity"] as SortKey[]).map((k) => (
-            <button key={k} type="button" className={sortKey === k ? "on" : ""} onClick={() => onSort(k)}>
-              {k === "q" ? "|Q|" : k === "width" ? "width" : "I"}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="bragg-thead">
-        <span>hkl</span><span>|Q|</span><span>I</span>
-        {axes.map((a) => <span key={a.i} style={{ color: a.color }}>w {a.label}</span>)}
-        <span>fit</span>
-      </div>
-      <div className="bragg-tbody">
-        {order.slice(0, MAX_ROWS).map((pi) => {
-          const p = peaks[pi];
-          const anyFlag = axes.some((a) => resLimited(p, a.i));
-          return (
-            <button
-              key={pi}
-              type="button"
-              className={`bragg-trow${pi === selected ? " sel" : ""}`}
-              onClick={() => onSelect(pi)}
-            >
-              <span className="bragg-hkl">{anyFlag && <i className="bragg-flag-dot" />}{hklStr(p.center_hkl)}</span>
-              <span>{p.q_abs.toFixed(2)}</span>
-              <span>{p.intensity != null ? Math.round(p.intensity).toLocaleString() : "—"}</span>
-              {axes.map((a) => {
-                const w = displayQ(p, a.i);
-                return (
-                  <span key={a.i} style={{ color: resLimited(p, a.i) ? "#e8b454" : "#cdd4df" }}>
-                    {fmt(w)}
-                  </span>
-                );
-              })}
-              <span className="bragg-fit">{p.fit_kind?.slice(0, 3) || "—"}</span>
-            </button>
-          );
-        })}
-        {order.length > MAX_ROWS && (
-          <div className="bragg-trow-more">
-            showing {MAX_ROWS} of {order.length} — sort to surface peaks of interest
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Selected-peak detail — intensity slices + fit ellipses + readout
-// ---------------------------------------------------------------------------
-type Tile = TileAxes & { id: string; label: string; color: string; plane: string; xLabel: string; yLabel: string; fixedLabel: string };
+type Tile = TileAxes & { id: string; label: string; plane: string; xLabel: string; yLabel: string; fixedLabel: string };
 const TILES: Tile[] = [
-  { id: "hk0", label: "a*·b*", color: "#f1a73a", plane: "hk0", xa: 0, ya: 1, xLabel: "H", yLabel: "K", fixedLabel: "L" },
-  { id: "h0l", label: "a*·c*", color: "#34c98e", plane: "h0l", xa: 0, ya: 2, xLabel: "H", yLabel: "L", fixedLabel: "K" },
-  { id: "0kl", label: "b*·c*", color: "#74a8ff", plane: "0kl", xa: 1, ya: 2, xLabel: "K", yLabel: "L", fixedLabel: "H" },
+  { id: "hk0", label: "a*·b*", plane: "hk0", xa: 0, ya: 1, xLabel: "H", yLabel: "K", fixedLabel: "L" },
+  { id: "h0l", label: "a*·c*", plane: "h0l", xa: 0, ya: 2, xLabel: "H", yLabel: "L", fixedLabel: "K" },
+  { id: "0kl", label: "b*·c*", plane: "0kl", xa: 1, ya: 2, xLabel: "K", yLabel: "L", fixedLabel: "H" },
 ];
 const TILE_IDS = TILES.map((t) => t.id);
 const NO_OFFSET: Hkl = [0, 0, 0];
@@ -509,6 +169,8 @@ function usePeakSlices(volumeId: string | undefined, centre: Hkl | undefined) {
 
 function SelectedPeak({
   peak,
+  standing,
+  factor,
   peaks,
   axes,
   meta,
@@ -523,13 +185,16 @@ function SelectedPeak({
   overlay,
   outline,
   legend,
+  onStep,
 }: {
   overlay?: (i: number, viewport: Viewport) => ReactNode; // the Highlights over tile i, at its view
   legend?: (i: number) => ReactNode; // their legend inside tile i when it is the large one
   outline?: "primary" | "reading"; // the tiles a Pilot check reads
   peak: BraggPeakWidth;
+  standing: PeakStanding;
+  factor: number; // the multiple of the trend the page counts as broader
   peaks: BraggPeakWidth[];
-  axes: Axis[];
+  axes: WidthAxis[];
   meta: VolumeMeta | undefined;
   sweep?: TailSweepRecord | null;
   slices: { data?: Slice; isError: boolean; isFetching: boolean }[];
@@ -539,6 +204,7 @@ function SelectedPeak({
   levels: Levels;
   scale: ScaleKind;
   soft: number;
+  onStep: (by: -1 | 1) => void; // to the peak before or after in the table's order
 }) {
   const centre = peak.center_hkl;
   const gridlines = useDpdfStore((s) => s.gridlines);
@@ -577,16 +243,37 @@ function SelectedPeak({
     floorHkl[xa] != null && floorHkl[ya] != null ? { rx: floorHkl[xa]!, ry: floorHkl[ya]! } : null;
   const r = (x: number) => (Math.abs(x - Math.round(x)) < 0.05 ? String(Math.round(x)) : x.toFixed(2));
 
+  // The spherical punch's first width axis is along Q: an arrow on each tile
+  // shows that direction (the peak's own hkl, on the tile's two axes).
+  const qColor = axes[0].label === "ρ" ? axes[0].color : undefined;
+
+  const facts: [string, string][] = [
+    ["|Q|", `${peak.q_abs.toFixed(3)} Å⁻¹`],
+    ["Peak I", fmtSig(peak.intensity)],
+    ["Background", fmtSig(peak.local_background)],
+    ...(peak.significance != null ? [["Significance", `${fmtSig(peak.significance)} σ`] as [string, string]] : []),
+    ["Footprint", peak.fit_kind || "—"],
+    ...(peak.found_by ? [["Found by", peak.found_by === "integer" ? "node test" : peak.found_by] as [string, string]] : []),
+  ];
+
   const glow = useGlow("bragg", "punch");
   return (
-    <div className={`bragg-panel bragg-detail${glow ? " ai-glow" : ""}`}>
-      <div className="bragg-panel-head">
-        <span className="bragg-eyebrow">Selected peak · intensity slices + fit</span>
+    <div className={`bragg-panel bragg-detail${layout.mode === "grid" ? " bragg-detail--sticky" : ""}${glow ? " ai-glow" : ""}`}>
+      <div className="bragg-panel-head bragg-peak-head">
+        <span className="bragg-eyebrow">Peak</span>
         <span className="bragg-sel-hkl">{hklStr(peak.center_hkl)}</span>
+        <span className="bragg-tag"><i className={`bragg-g bragg-g--${standing.cls}`} />{CLASS_LABEL[standing.cls]}</span>
+        <span className="bragg-step">
+          <button type="button" title="The peak before this one in the table's order" aria-label="Previous peak" onClick={() => onStep(-1)}>‹</button>
+          <button type="button" title="The peak after this one in the table's order" aria-label="Next peak" onClick={() => onStep(1)}>›</button>
+        </span>
       </div>
-      <div className="bragg-sel-meta">
-        |Q| {peak.q_abs.toFixed(3)} Å⁻¹ · I {peak.intensity != null ? Math.round(peak.intensity).toLocaleString() : "—"} · {peak.fit_kind || "fit"}
+      <div className="bragg-facts">
+        {facts.map(([key, value]) => (
+          <div key={key} className="bragg-fact"><span className="bragg-stat-eyebrow">{key}</span><span className="bragg-fact-v">{value}</span></div>
+        ))}
       </div>
+      <p className={`bragg-reading${standing.cls === "broad" ? " bragg-reading--broad" : ""}`}>{reading(peak, standing, axes, factor)}</p>
 
       <Workspace
         className="bragg-ws"
@@ -598,7 +285,7 @@ function SelectedPeak({
             id: t.id,
             outline,
             legend: legend?.(i),
-            title: <span style={{ color: t.color }}>{t.label}</span>,
+            title: t.label,
             caption: `${t.fixedLabel} = ${r(fixedValue(centre, t))}`,
             onResetView: resetView,
             children: (
@@ -627,6 +314,7 @@ function SelectedPeak({
                   floor={floorEll(t.xa, t.ya)}
                   swept={sweptOn(t)}
                   sweptStep={steps ? [steps[t.xa], steps[t.ya]] : undefined}
+                  qColor={qColor}
                 >
                   {overlay?.(i, tileViewport(centre, offset, half, t))}
                 </BraggPeakSlice>
@@ -638,9 +326,14 @@ function SelectedPeak({
       />
 
       <div className="bragg-leg-row">
-        <span className="bragg-leg"><i className="bragg-ell-leg-fit" />fitted</span>
+        <span className="bragg-leg"><i className="bragg-ell-leg-fit" />punch</span>
         <span className="bragg-leg"><i className="bragg-ell-leg-meas" />measured</span>
         <span className="bragg-leg"><i className="bragg-ell-leg-floor" />|Q|-floor</span>
+        {qColor && (
+          <span className="bragg-leg" title="The direction of Q at this peak, on the slice's two axes: the ρ width is measured along it">
+            <i className="bragg-q-leg" style={{ color: qColor }}>→</i>Q
+          </span>
+        )}
         {anySwept && (
           <span className="bragg-leg" title="Voxels the tail sweep (round 2 of the punch) added beside this peak's hole, along ω × q̂">
             <i className="bragg-r2-leg" />tail sweep
@@ -651,14 +344,20 @@ function SelectedPeak({
         </span>
       </div>
 
-      <div className="bragg-readout">
-        <span />
-        {axes.map((a) => <span key={a.i} style={{ color: a.color }}>{a.label}</span>)}
-        <span className="bragg-readout-key">fitted</span>
+      <div className="bragg-widths" role="table" aria-label="Widths of the selected peak, Å⁻¹">
+        <span className="bragg-widths-key">Å⁻¹</span>
+        {axes.map((a) => <span key={a.i} className="bragg-widths-head" style={{ color: a.color }}>{a.label}</span>)}
+        <span className="bragg-widths-key" title="The half-width of the hole the punch cut along each axis, pad and floor included">Punch radius</span>
         {axes.map((a) => <span key={a.i}>{fmt(fittedQ(peak, a.i))}</span>)}
-        <span className="bragg-readout-key">meas.</span>
+        <span className="bragg-widths-key" title="The peak's own width on the same scale, without the pad or the floor">Measured</span>
         {axes.map((a) => (
-          <span key={a.i} style={{ color: resLimited(peak, a.i) ? "#e8b454" : "#cdd4df" }}>{fmt(measuredQ(peak, a.i))}</span>
+          <span key={a.i} className={resLimited(peak, a.i) ? "is-res" : standing.broad[a.i] ? "is-broad" : ""}>{fmt(measuredQ(peak, a.i))}</span>
+        ))}
+        <span className="bragg-widths-key" title="The trend of the measured widths (a line through the narrower peaks) at this peak's |Q|">Trend at this |Q|</span>
+        {axes.map((a) => <span key={a.i} className="is-dim">{fmt(standing.trend[a.i])}</span>)}
+        <span className="bragg-widths-key">Measured ÷ trend</span>
+        {axes.map((a) => (
+          <span key={a.i} className={standing.broad[a.i] ? "is-broad" : ""}>{standing.ratio[a.i] != null ? `${standing.ratio[a.i]!.toFixed(2)}×` : "—"}</span>
         ))}
       </div>
     </div>
@@ -668,6 +367,9 @@ function SelectedPeak({
 // ---------------------------------------------------------------------------
 // Page
 // ---------------------------------------------------------------------------
+type ClassFilter = PeakClass | "all";
+const CLASS_FILTERS: ClassFilter[] = ["all", ...PEAK_CLASSES];
+
 export function BraggProfileViewer() {
   const datasetsQ = useDatasets();
   const datasets = useMemo(() => datasetsQ.data ?? [], [datasetsQ.data]);
@@ -684,8 +386,13 @@ export function BraggProfileViewer() {
   const dataset = datasets.find((d) => d.id === datasetId);
   const profile = profileQ.data;
 
-  const [selected, setSelected] = useState(0);
-  const [sortKey, setSortKey] = useState<SortKey>("q");
+  // The selected peak, by the dataset it belongs to and its index in the
+  // record: it stays selected when a filter changes what is listed.
+  const [sel, setSel] = useState<{ dataset: string | null; index: number } | null>(null);
+  const [sort, setSort] = useState<Sort>({ key: "q", dir: 1 });
+  const [classFilter, setClassFilter] = useState<ClassFilter>("all");
+  const [query, setQuery] = useState("");
+  const [factor, setFactor] = useState<number>(BROAD_FACTOR);
   const [integerHklOnly, setIntegerHklOnly] = useState(true);
   const [layout, dispatchLayout] = useWorkspaceLayout("bragg", TILE_IDS, { mode: "grid", primary: "hk0", lastMulti: "grid" });
 
@@ -709,24 +416,46 @@ export function BraggProfileViewer() {
     dataset?.stages.find((s) => s.name === "raw" && s.exists)?.volume_id;
   const meta = useMeta(sliceVolumeId);
 
-  const order = useMemo(() => {
-    const idx = peaks.map((_, i) => i);
-    idx.sort((a, b) => {
-      const pa = peaks[a], pb = peaks[b];
-      if (sortKey === "q") return pa.q_abs - pb.q_abs;
-      if (sortKey === "intensity") return (pb.intensity ?? -Infinity) - (pa.intensity ?? -Infinity);
-      return (measuredQ(pb, 1) ?? -Infinity) - (measuredQ(pa, 1) ?? -Infinity); // width = b* desc
-    });
-    return idx;
-  }, [peaks, sortKey]);
+  // The widths' trend with |Q| per axis, each peak's standing against it, and
+  // what the class filter and the find box leave, in the table's order.
+  const trends = useMemo(() => axes.map((a) => widthTrend(peaks, a.i)), [peaks, axes]);
+  const standings = useMemo(() => peaks.map((p) => peakStanding(p, trends, factor)), [peaks, trends, factor]);
+  const counts = useMemo(() => {
+    const n: Record<PeakClass, number> = { clean: 0, res: 0, broad: 0, none: 0 };
+    for (const s of standings) n[s.cls] += 1;
+    return n;
+  }, [standings]);
+  const listed = useMemo(
+    () => peaks.map((_, i) => i).filter((i) => (classFilter === "all" || standings[i].cls === classFilter) && matchesHkl(peaks[i], query)),
+    [peaks, standings, classFilter, query],
+  );
+  const order = useMemo(() => orderPeaks(peaks, standings, listed, sort), [peaks, standings, listed, sort]);
+  const shown = useMemo(() => (listed.length === peaks.length ? null : new Set(listed)), [listed, peaks.length]);
 
-  // ---- derived stats ----
-  const meas = peaks.filter(measurable);
-  const flagged = meas.filter((p) => axes.some((a) => resLimited(p, a.i))).length;
-  const medQ = axes.map((a) => median(peaks.map((p) => displayQ(p, a.i))));
-  const floorQ = axes.map((a) => deriveFloor(peaks, a.i, false));
-  const padQ = median(floorQ);
-  const qs = peaks.map((p) => p.q_abs).filter(Number.isFinite);
+  const selected = useMemo(() => {
+    if (sel && sel.dataset === (datasetId ?? null)) {
+      const at = peaks.findIndex((p) => p.index === sel.index);
+      if (at >= 0) return at;
+    }
+    return defaultPeak(peaks);
+  }, [sel, datasetId, peaks]);
+  const select = (i: number) => setSel({ dataset: datasetId ?? null, index: peaks[i].index });
+  const stepPeak = (by: -1 | 1) => {
+    if (!order.length) return;
+    const at = order.indexOf(selected);
+    select(order[at < 0 ? 0 : Math.max(0, Math.min(order.length - 1, at + by))]);
+  };
+
+  // ---- the summary row's figures ----
+  const stats = useMemo(() => {
+    const qs = peaks.map((p) => p.q_abs).filter(Number.isFinite);
+    return {
+      measured: peaks.filter(measurable).length,
+      median: axes.map((a) => median(peaks.map((p) => measuredQ(p, a.i)))),
+      q: qs.length ? ([Math.min(...qs), Math.max(...qs)] as const) : null,
+    };
+  }, [peaks, axes]);
+  const floorQ = useMemo(() => axes.map((a) => deriveFloor(peaks, a.i, false)), [peaks, axes]);
 
   const lat = meta.data?.lattice;
   const grid = meta.data?.shape;
@@ -734,24 +463,25 @@ export function BraggProfileViewer() {
   const ubTurn = ubTurnText(profile?.misorientation, profile?.tail_sweep);
 
   // The assistant pointed at a peak: select the fitted peak nearest that HKL,
-  // showing fractional entries too when it is one of them, then clear the ask.
+  // showing fractional entries too when it is one of them and listing every
+  // peak again, then clear the ask.
   const peakFocus = useViewerStore((s) => s.peakFocus);
   useEffect(() => {
     if (!peakFocus || !rawPeaks.length) return;
     // |Δhkl| = √(Δh² + Δk² + Δl²): a distance between indices in r.l.u., not |ΔQ| in Å⁻¹
     const dist = (hkl: number[]) => Math.hypot(...hkl.map((v, i) => v - peakFocus[i]));
     const nearest = rawPeaks.reduce((best, p) => (dist(p.center_hkl) < dist(best.center_hkl) ? p : best));
-    const at = peaks.indexOf(nearest);
-    if (at < 0) {
+    if (!peaks.includes(nearest)) {
       setIntegerHklOnly(false); // the next pass finds it among all peaks
       return;
     }
-    setSelected(at);
+    setSel({ dataset: datasetId ?? null, index: nearest.index });
+    setClassFilter("all");
+    setQuery("");
     useViewerStore.getState().setPeakFocus(null);
-  }, [peakFocus, rawPeaks, peaks]);
+  }, [peakFocus, rawPeaks, peaks, datasetId]);
 
-  // Keep selection in range when the dataset / profile changes.
-  const selPeak = peaks[selected] ?? peaks[Math.floor(peaks.length / 2)];
+  const selPeak = selected >= 0 ? peaks[selected] : undefined;
 
   // The tiles' one colour scale: Auto from the three fit windows about the
   // peak (braggView.ts), the user's limits relative to it.
@@ -778,7 +508,7 @@ export function BraggProfileViewer() {
   const lut = COLORMAPS[colormap] ?? COLORMAPS.inferno;
 
   // The Highlights (llm/examine/): a Pilot check's overlays on the three tiles
-  // about the selected peak, and the peaks it listed ringed on the scatter.
+  // about the selected peak, and the peaks it listed ringed on the plot.
   const hl = usePageHighlights(dataset);
   const shape = meta.data?.shape;
   const ranges = meta.data ? [meta.data.h_range, meta.data.k_range, meta.data.l_range] : null;
@@ -804,7 +534,7 @@ export function BraggProfileViewer() {
       : [],
   );
   const hlLegend = hl.shown ? legend(hl.shown.set, tileDraws.map((draw) => ({ stage: BRAGG, draw }))) : { counts: {}, notes: {} };
-  // The listed peaks are counted on the scatter, where every one of them is.
+  // The listed peaks are counted on the plot, where every one of them is.
   const listedOn = (cls: ClassId) => (hl.shown?.set.items ?? []).filter((it) => (it.kind === "footprint" || it.kind === "spot") && it.cls === cls && peaks.some((p) => sameHkl(it.at, p.center_hkl))).length;
   const hlCounts = { ...hlLegend.counts, ...Object.fromEntries(FOOTPRINTS.map((c) => [c, listedOn(c)])) };
 
@@ -821,6 +551,13 @@ export function BraggProfileViewer() {
     return null;
   })();
 
+  const punchSettings = [
+    profile?.punch_footprint && `${profile.punch_footprint} footprint`,
+    `${profile?.punch_frame ?? "unknown"} frame`,
+    profile?.fit_covariance ? "covariance fit" : "moment fit",
+  ].filter(Boolean).join(" · ");
+  const cell = (v: number) => String(Number(v.toFixed(4)));
+
   return (
     <div className="page-body qr-page bragg-page">
       {/* ── Workspace header (shared order): Box zoom (?) · unit cells │ peak filter ··· tile layout, then the display bar ── */}
@@ -832,7 +569,7 @@ export function BraggProfileViewer() {
             title="Hide fractional-hkl entries (satellites, diffuse)"
             checked={integerHklOnly}
             disabled={!profile?.has_profile}
-            onChange={(v) => { setIntegerHklOnly(v); setSelected(0); }}
+            onChange={setIntegerHklOnly}
           />
         }
         end={<LayoutControl state={layout} dispatch={dispatchLayout} />}
@@ -858,32 +595,53 @@ export function BraggProfileViewer() {
       <div className="bragg-card">
         {empty ?? (
           <>
-            <div className="bragg-stats">
-              <div className="bragg-stat">
-                <span className="bragg-stat-eyebrow">Peaks profiled</span>
-                <span className="bragg-stat-row"><span className="bragg-stat-v">{peaks.length}</span><span className="bragg-stat-desc">{meas.length === peaks.length ? "all measurable" : `${meas.length} measurable`}</span></span>
+            {/* the population in one row: how many peaks, by class (the counts filter the plot and the table), and the typical widths */}
+            <div className="bragg-summary">
+              <div className="bragg-sum-count">
+                <span className="bragg-stat-v">{peaks.length.toLocaleString()}</span>
+                <span className="bragg-sum-unit">peaks</span>
+                <span className="bragg-stat-desc">{stats.measured === peaks.length ? "all measured" : `${stats.measured.toLocaleString()} measured`}</span>
               </div>
-              <div className="bragg-stat">
+              <div className="bragg-chips" role="group" aria-label="List peaks by class">
+                {CLASS_FILTERS.map((c) => {
+                  const n = c === "all" ? peaks.length : counts[c];
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      className={`bragg-chip${classFilter === c ? " on" : ""}`}
+                      aria-pressed={classFilter === c}
+                      disabled={c !== "all" && n === 0}
+                      onClick={() => setClassFilter(c)}
+                    >
+                      {c !== "all" && <i className={`bragg-g bragg-g--${c}`} />}
+                      {c === "all" ? "All" : sentence(CLASS_LABEL[c])}
+                      <b>{n.toLocaleString()}</b>
+                    </button>
+                  );
+                })}
+                <HelpTip>
+                  Each peak has one class. <b>Not measured</b>: no width could be measured. <b>Broader than trend</b>: a measured
+                  width over {factor}× the trend at the peak's |Q| (the multiple is set on the plot). <b>Resolution-limited</b>: a
+                  width at the half-voxel floor, and none broader than trend. <b>As the trend</b>: the rest. The trend, one per
+                  axis, is a straight line through the lower quartile of the measured widths in bins of |Q|, so it follows the
+                  narrower peaks where a sample holds broader ones too. A class dims the other peaks on the plot and lists only
+                  its own in the table.
+                </HelpTip>
+              </div>
+              <div className="bragg-sum-kv">
                 <span className="bragg-stat-eyebrow">Median width · Å⁻¹</span>
-                <span className="bragg-stat-row bragg-stat-medrow">
+                <span className="bragg-stat-medrow">
                   {axes.map((a) => (
                     <span key={a.i} className="bragg-stat-med">
-                      <span style={{ color: a.color }}>{a.label}</span> {fmt(medQ[a.i])}
+                      <span style={{ color: a.color }}>{a.label}</span> {fmt(stats.median[a.i])}
                     </span>
                   ))}
                 </span>
               </div>
-              <div className="bragg-stat">
-                <span className="bragg-stat-eyebrow">Resolution-limited</span>
-                <span className="bragg-stat-row"><span className="bragg-stat-v">{meas.length ? Math.round((flagged / meas.length) * 100) : 0}%</span><span className="bragg-stat-desc">{flagged} of {meas.length} peaks</span></span>
-              </div>
-              <div className="bragg-stat">
+              <div className="bragg-sum-kv">
                 <span className="bragg-stat-eyebrow">|Q| range</span>
-                <span className="bragg-stat-row"><span className="bragg-stat-v">{qs.length ? `${Math.min(...qs).toFixed(1)}–${Math.max(...qs).toFixed(1)}` : "—"}</span><span className="bragg-stat-desc">Å⁻¹{padQ != null ? ` · floor ${padQ.toFixed(3)}` : ""}</span></span>
-              </div>
-              <div className="bragg-stat">
-                <span className="bragg-stat-eyebrow">Fit kind</span>
-                <span className="bragg-stat-row"><span className="bragg-stat-v bragg-stat-fit">{profile?.fit_covariance ? "covariance" : "moment"}</span><span className="bragg-stat-desc">{padQ != null ? `pad ${padQ.toFixed(3)} Å⁻¹` : ""}</span></span>
+                <span className="bragg-stat-med">{stats.q ? `${stats.q[0].toFixed(1)}–${stats.q[1].toFixed(1)} Å⁻¹` : "—"}</span>
               </div>
             </div>
 
@@ -895,13 +653,26 @@ export function BraggProfileViewer() {
               </p>
             )}
 
-            {/* the slices get the wide column: scatter and peak table on the left,
-                the selected peak and the width histograms on the right */}
+            {/* the population on the left (the plot, then the table); the selected peak on the right, in view while the left scrolls */}
             <div className="bragg-main">
-              <Scatter peaks={peaks} axes={axes} selected={selected} onSelect={setSelected} padFloorQ={padQ} marks={hl.enabled ? scatterMarks : []} />
+              <BraggResolution
+                peaks={peaks}
+                axes={axes}
+                trends={trends}
+                standings={standings}
+                factor={factor}
+                onFactor={setFactor}
+                floors={floorQ}
+                shown={shown}
+                selected={selected}
+                onSelect={select}
+                marks={hl.enabled ? scatterMarks : []}
+              />
               {selPeak && (
                 <SelectedPeak
                   peak={selPeak}
+                  standing={standings[selected]}
+                  factor={factor}
                   peaks={peaks}
                   axes={axes}
                   meta={meta.data}
@@ -913,6 +684,7 @@ export function BraggProfileViewer() {
                   scale={scale}
                   soft={lv.soft}
                   sweep={profile?.tail_sweep}
+                  onStep={stepPeak}
                   outline={hl.outlined[BRAGG]}
                   legend={(i) => tileDraws[i] && <ViewLegend shown={hl.shown} stage={BRAGG} counts={tileDraws[i]!.counts} notes={tileDraws[i]!.notes} />}
                   overlay={(i, viewport) => {
@@ -935,16 +707,26 @@ export function BraggProfileViewer() {
                   }}
                 />
               )}
-              <PeakTable peaks={peaks} axes={axes} order={order} selected={selected} sortKey={sortKey} onSort={setSortKey} onSelect={setSelected} />
-              <Histograms peaks={peaks} axes={axes} showMeasured />
+              <BraggPeakTable
+                peaks={peaks}
+                axes={axes}
+                standings={standings}
+                order={order}
+                selected={selected}
+                onSelect={select}
+                sort={sort}
+                onSort={setSort}
+                query={query}
+                onQuery={setQuery}
+              />
             </div>
 
             <div className="bragg-meta">
               {([
                 ["Source", dataset?.raw_name ?? "—"],
-                ["Punch frame", profile?.punch_frame ?? "unknown"],
-                ["Floor r", floorQ.every((f) => f != null) ? `(${floorQ.map((f) => f!.toFixed(3)).join(", ")})` : "—"],
-                ...(lat && lat.a != null ? [["Lattice", `a=${lat.a}${lat.b != null ? `, b=${lat.b}` : ""}${lat.c != null ? `, c=${lat.c} Å` : ""}`] as [string, string]] : []),
+                ["Punch", punchSettings],
+                ["Floor", floorQ.every((f) => f != null) ? `${axes.map((a) => `${a.label} ${floorQ[a.i]!.toFixed(3)}`).join(", ")} Å⁻¹` : "—"],
+                ...(lat && lat.a != null ? [["Lattice", `a ${cell(lat.a)}${lat.b != null ? `, b ${cell(lat.b)}` : ""}${lat.c != null ? `, c ${cell(lat.c)} Å` : ""}`] as [string, string]] : []),
                 ...(grid ? [["Grid", grid.join(" × ")] as [string, string]] : []),
               ] as [string, string][]).map(([key, value]) => (
                 <div key={key} className="bragg-meta-item"><span className="bragg-meta-key">{key}</span><span className="bragg-meta-val">{value}</span></div>
