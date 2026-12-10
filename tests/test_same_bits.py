@@ -423,6 +423,23 @@ def test_a_string_s_encoding_is_compared(pair):
                      "/label@text": "the attribute's type differs"}
 
 
+def test_an_attribute_s_stored_type_is_compared(pair):
+    # A scalar of array type (3,)f8 reads back as a plain (3,) float64 array:
+    # only the type as stored tells them apart.
+    a, b = pair
+    with _edit(a) as fh:
+        kind = h5py.h5t.array_create(h5py.h5t.IEEE_F64LE, (3,))
+        attr = h5py.h5a.create(fh.id, b"triple", kind, h5py.h5s.create(h5py.h5s.SCALAR))
+        attr.write(np.array([1.0, 2.0, 3.0]), mtype=kind)
+    with _edit(b) as fh:
+        fh.attrs.create("triple", np.array([1.0, 2.0, 3.0]), dtype="f8")
+    for folder in (a, b):  # the same values, the same dtype as read
+        with h5py.File(folder / "vol_ringremoved.h5", "r") as fh:
+            assert np.asarray(fh.attrs["triple"]).dtype == np.float64
+    d = _only(same_bits(a, b))
+    assert (d.where, d.what) == ("/@triple", "the attribute's type differs")
+
+
 def test_text_and_numbers_of_another_type_differ_even_when_equal():
     # Variable-length values arrive as Python objects: 1 == 1.0 == True, but
     # their types differ.
