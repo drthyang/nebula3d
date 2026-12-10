@@ -167,6 +167,56 @@ def test_an_attribute_or_dataset_of_another_type_or_shape_is_reported(pair):
                     "low": "the dataset's dtype differs", "mask": "the dataset's shape differs"}
 
 
+def _links(folder: Path, **links) -> None:
+    with _edit(folder) as fh:
+        for path, link in links.items():
+            fh[path] = link
+
+
+def test_a_link_only_in_one_side_is_reported(pair):
+    a, b = pair
+    _links(a, soft=h5py.SoftLink("/" + SIGNAL),
+           external=h5py.ExternalLink("other.h5", "/data"),
+           dangling=h5py.SoftLink("/nowhere"))
+    found = {d.where: d.what for d in same_bits(a, b)}
+    assert found == {"/soft": "the soft link is only in A",
+                     "/external": "the external link is only in A",
+                     "/dangling": "the soft link is only in A"}
+
+
+def test_a_link_s_target_and_class_are_compared(pair):
+    a, b = pair
+    _links(a, soft=h5py.SoftLink("/" + SIGNAL), external=h5py.ExternalLink("other.h5", "/x"),
+           dangling=h5py.SoftLink("/nowhere"), same=h5py.SoftLink("/MDHistoWorkspace"),
+           kind=h5py.SoftLink("/MDHistoWorkspace"))
+    _links(b, soft=h5py.SoftLink("/MDHistoWorkspace/data/low"),
+           external=h5py.ExternalLink("another.h5", "/x"),
+           dangling=h5py.SoftLink("/elsewhere"), same=h5py.SoftLink("/MDHistoWorkspace"),
+           kind=h5py.ExternalLink("other.h5", "/MDHistoWorkspace"))
+    found = {d.where: (d.what, d.detail) for d in same_bits(a, b)}
+    assert found == {
+        "/soft": ("the soft link's target differs",
+                  f"/{SIGNAL} against /MDHistoWorkspace/data/low"),
+        "/external": ("the external link's target differs", "other.h5:/x against another.h5:/x"),
+        "/dangling": ("the soft link's target differs", "/nowhere against /elsewhere"),
+        "/kind": ("a soft link in A, a external link in B", ""),
+    }
+    assert compare(a, b).links == 4  # the four soft or external links on both sides
+
+
+def test_a_hard_link_against_a_copy_is_compared_by_value(pair):
+    # A hard link is the object itself: the copy behind it is compared.
+    a, b = pair
+    with _edit(a) as fh:
+        fh["alias"] = fh[SIGNAL]
+    with _edit(b) as fh:
+        fh["alias"] = fh[SIGNAL][()] * 2
+        for key, value in fh[SIGNAL].attrs.items():  # a hard link shares them
+            fh["alias"].attrs[key] = value
+    d = _only(same_bits(a, b))
+    assert (d.where, d.what) == ("/alias", "the dataset's values differ")
+
+
 def test_a_missing_dataset_group_or_attribute_is_reported(pair):
     a, b = pair
     with _edit(b) as fh:

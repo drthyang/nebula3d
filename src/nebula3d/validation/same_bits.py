@@ -10,10 +10,12 @@ folders are compared here (docs/development.md, "Same-bits gate"):
     python -m nebula3d.validation same-bits BEFORE AFTER     # exit code 0, 1 or 2 (below)
 
 - The two folders must hold the same files (sub-folders included).
-- HDF5 files (``.h5``, ``.nxs``): the same tree of groups and datasets; every
-  dataset equal in dtype, shape and raw bytes, so ``-0.0`` against ``+0.0``
-  and a NaN with another payload count; every attribute of every group and
-  dataset equal the same way (the stage record is one of them).
+- HDF5 files (``.h5``, ``.nxs``): the same tree of groups and datasets, and
+  the same links: a soft or external link is compared by its class and its
+  target, not followed; every dataset equal in dtype, shape and raw bytes,
+  so ``-0.0`` against ``+0.0`` and a NaN with another payload count; every
+  attribute of every group and dataset equal the same way (the stage record
+  is one of them).
 - JSON files: equal as parsed values. The key sets are equal, a float equals
   a float with the same 64 bits only, and ``1`` is not ``1.0``. Key order and
   white space are not compared.
@@ -146,6 +148,7 @@ class Comparison:
     files: int = 0  #: files present on both sides
     datasets: int = 0  #: HDF5 datasets compared
     attributes: int = 0  #: HDF5 attributes compared
+    links: int = 0  #: HDF5 soft and external links compared
     json_files: int = 0  #: JSON files compared
     other_files: int = 0  #: files compared as bytes
     not_compared: list[str] = field(default_factory=list)  #: present on both sides, content unread
@@ -188,9 +191,9 @@ class Comparison:
         lines = [
             f"same-bits: A = {self.a}",
             f"           B = {self.b}",
-            f"compared {self.files} files: {self.datasets} datasets and {self.attributes} "
-            f"attributes in HDF5 files, {self.json_files} JSON files, "
-            f"{self.other_files} other files by their bytes",
+            f"compared {self.files} files: {self.datasets} datasets, {self.attributes} "
+            f"attributes and {self.links} soft or external links in HDF5 files, "
+            f"{self.json_files} JSON files, {self.other_files} other files by their bytes",
         ]
         if self.not_compared:
             lines.append(f"present on both sides, content not compared: {len(self.not_compared)} "
@@ -349,25 +352,76 @@ def _blocks(ds: h5py.Dataset) -> Iterator[tuple[slice, ...] | tuple[()]]:
 # ---------------------------------------------------------------------------
 # HDF5
 # ---------------------------------------------------------------------------
-def _objects(fh: h5py.File) -> dict[str, h5py.Group | h5py.Dataset]:
-    found: dict[str, h5py.Group | h5py.Dataset] = {"/": fh}
-    fh.visititems(lambda name, obj: found.__setitem__("/" + name, obj))
-    return found
+_Object = h5py.Group | h5py.Dataset | h5py.Datatype
 
 
-def _kind(obj: h5py.Group | h5py.Dataset) -> str:
-    return "dataset" if isinstance(obj, h5py.Dataset) else "group"
+def _walk(fh: h5py.File) -> tuple[dict[str, _Object], dict[str, tuple[str, ...]]]:
+    """Every object of *fh* reached by hard links, by path, and every link
+    of every group, by path: ``("hard",)``, ``("soft", target)`` or
+    ``("external", file, target)``. Soft and external links are not
+    followed (a dangling one is listed all the same); a group reached a
+    second time (a hard link to a group seen) is listed, not walked again."""
+    objects: dict[str, _Object] = {"/": fh}
+    links: dict[str, tuple[str, ...]] = {}
+    walked = {fh.id}
+
+    def visit(group: h5py.Group, prefix: str) -> None:
+        for key in group:
+            path = f"{prefix}/{key}" if prefix != "/" else f"/{key}"
+            link = group.get(key, getlink=True)
+            if isinstance(link, h5py.SoftLink):
+                links[path] = ("soft", str(link.path))
+            elif isinstance(link, h5py.ExternalLink):
+                links[path] = ("external", str(link.filename), str(link.path))
+            else:
+                links[path] = ("hard",)
+                obj = group[key]
+                objects[path] = obj
+                if isinstance(obj, h5py.Group) and obj.id not in walked:
+                    walked.add(obj.id)
+                    visit(obj, path)
+
+    visit(fh, "/")
+    return objects, links
+
+
+def _kind(obj: _Object) -> str:
+    if isinstance(obj, h5py.Dataset):
+        return "dataset"
+    return "named datatype" if isinstance(obj, h5py.Datatype) else "group"
+
+
+def _link_kind(link: tuple[str, ...], obj: _Object | None) -> str:
+    return _kind(obj) if link[0] == "hard" and obj is not None else f"{link[0]} link"
+
+
+def _compare_links(name: str, links_a: dict[str, tuple[str, ...]],
+                   links_b: dict[str, tuple[str, ...]], objs_a: dict[str, _Object],
+                   objs_b: dict[str, _Object], out: Comparison) -> None:
+    for path in sorted(set(links_a) - set(links_b)):
+        kind = _link_kind(links_a[path], objs_a.get(path))
+        out.differences.append(Difference(name, path, f"the {kind} is only in A"))
+    for path in sorted(set(links_b) - set(links_a)):
+        kind = _link_kind(links_b[path], objs_b.get(path))
+        out.differences.append(Difference(name, path, f"the {kind} is only in B"))
+    for path in sorted(set(links_a) & set(links_b)):
+        la, lb = links_a[path], links_b[path]
+        if la[0] != lb[0]:
+            out.differences.append(Difference(
+                name, path, f"a {_link_kind(la, objs_a.get(path))} in A, "
+                            f"a {_link_kind(lb, objs_b.get(path))} in B"))
+        elif la[0] != "hard":
+            out.links += 1
+            if la != lb:
+                out.differences.append(Difference(
+                    name, path, f"the {la[0]} link's target differs",
+                    detail=f"{':'.join(la[1:])} against {':'.join(lb[1:])}"))
 
 
 def _compare_hdf5(name: str, pa: Path, pb: Path, out: Comparison) -> None:
     with h5py.File(pa, "r") as fa, h5py.File(pb, "r") as fb:
-        objs_a, objs_b = _objects(fa), _objects(fb)
-        for path in sorted(set(objs_a) - set(objs_b)):
-            what = f"the {_kind(objs_a[path])} is only in A"
-            out.differences.append(Difference(name, path, what))
-        for path in sorted(set(objs_b) - set(objs_a)):
-            what = f"the {_kind(objs_b[path])} is only in B"
-            out.differences.append(Difference(name, path, what))
+        (objs_a, links_a), (objs_b, links_b) = _walk(fa), _walk(fb)
+        _compare_links(name, links_a, links_b, objs_a, objs_b, out)
         for path in sorted(set(objs_a) & set(objs_b)):
             oa, ob = objs_a[path], objs_b[path]
             if _kind(oa) != _kind(ob):
@@ -382,8 +436,8 @@ def _compare_hdf5(name: str, pa: Path, pb: Path, out: Comparison) -> None:
                 out.errors.append(_error(name, path, err))
 
 
-def _compare_attributes(name: str, path: str, oa: h5py.Group | h5py.Dataset,
-                        ob: h5py.Group | h5py.Dataset, out: Comparison) -> None:
+def _compare_attributes(name: str, path: str, oa: _Object, ob: _Object,
+                        out: Comparison) -> None:
     names_a, names_b = set(oa.attrs), set(ob.attrs)
     for attr in sorted(names_a - names_b):
         out.differences.append(Difference(name, f"{path}@{attr}", "the attribute is only in A"))
