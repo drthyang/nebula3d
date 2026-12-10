@@ -26,6 +26,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from nebula3d import pipeline
 from nebula3d.analysis.bragg import BraggRemover, PunchResult, bragg_mask
 from nebula3d.core import HKLVolume
 from nebula3d.demo import demo_volume
@@ -86,6 +87,23 @@ def punches(monkeypatch: pytest.MonkeyPatch) -> list[PunchResult]:
     return results
 
 
+@pytest.fixture
+def profiles(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The console's record of the punched peaks
+    (:func:`~nebula3d.pipeline.bragg_profile_from_records`), counted as each
+    build starts: the slow step after the sweep, which is not one of the
+    punch's own."""
+    started: list[int] = []
+    real = pipeline.bragg_profile_from_records
+
+    def build(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        started.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(pipeline, "bragg_profile_from_records", build)
+    return started
+
+
 @dataclasses.dataclass(frozen=True)
 class _Case:
     vol: HKLVolume
@@ -139,27 +157,29 @@ def _reports(result: PunchResult, vol: HKLVolume) -> dict[str, Any]:
     }
 
 
-def _heads(events: list[tuple[Any, ...]]) -> list[tuple[str, int]]:
+def _heads(events: list[tuple[Any, ...]]) -> list[tuple[str, int, int]]:
     """The punch's log lines by their first words, each with the number of
-    the sequence's steps that had ended when it was written."""
+    the sequence's steps that had ended when it was written and the number
+    of profile builds that had started."""
     heads = ("Bragg punch", "integer nodes", "search floors", "own-width punch",
              "punch shared", "UB check", "UB turned", "rotation-aware round 1", "tail sweep",
              "detected")
     out = []
-    for *ev, ended in events:
+    for *ev, ended, built in events:
         found = [h for h in heads if str(ev[3]).startswith(h)]
-        out.append((found[0] if found else str(ev[3]), ended))
+        out.append((found[0] if found else str(ev[3]), ended, built))
     return out
 
 
 @pytest.mark.parametrize("name", CASES)
 def test_both_entry_points_run_the_five_steps_in_order_and_find_the_same(name, steps,
-                                                                         punches):
+                                                                         punches, profiles):
     case = _case(name)
     vol, p, gs = case.vol, case.params, case.symmetry
     events: list[tuple[Any, ...]] = []
     facts: dict[str, Any] = {} if gs is None else {"symmetry": gs}
-    out = punch_bragg(vol, p, progress=lambda *a: events.append((*a, len(steps))), **facts)
+    out = punch_bragg(vol, p, progress=lambda *a: events.append((*a, len(steps), len(profiles))),
+                      **facts)
     console = list(steps)
     steps.clear()
     remover = bragg_remover(p)
@@ -202,7 +222,8 @@ def test_both_entry_points_run_the_five_steps_in_order_and_find_the_same(name, s
 
     # What each case finds, and the log in the steps' order, each line
     # written as the step it tells of ends: the detection's before any punch,
-    # round 1's (the sharing, the turn) before the sweep, the sweep's after it.
+    # round 1's (the sharing, the turn) before the sweep, the sweep's after it
+    # and before the record of the peaks is built, the last after that.
     assert reports["node"]["examined"] == 728 and reports["node"]["left_to_search"] is True
     assert {"diffuse_scatter", "min_intensity", "min_prominence"} <= set(reports["search"])
     round1 = len(console) - 1
@@ -210,10 +231,11 @@ def test_both_entry_points_run_the_five_steps_in_order_and_find_the_same(name, s
     aware = ["rotation-aware round 1"] if p.rotation_aware else []
     swept = ["tail sweep"] if json.loads(reports["sweep"])["ran"] else []
     assert _heads(events) == [
-        ("Bragg punch", 0),
-        *[(h, 1) for h in ("integer nodes", "search floors", "own-width punch")],
-        *[(h, round1) for h in (*shared, *aware)],
-        *[(h, len(console)) for h in (*swept, "detected")]]
+        ("Bragg punch", 0, 0),
+        *[(h, 1, 0) for h in ("integer nodes", "search floors", "own-width punch")],
+        *[(h, round1, 0) for h in (*shared, *aware)],
+        *[(h, len(console), 0) for h in swept],
+        ("detected", len(console), 1)]
     if gs is not None:
         assert turn.status == "symmetrised" and not turn.fitted
         assert json.loads(reports["sweep"])["ran"] is False
@@ -229,3 +251,19 @@ def test_the_convenience_wrapper_runs_the_same_steps(steps):
     keep = bragg_mask(vol)
     _check_sequence(steps, vol, shared=False)
     assert steps[-1].out[0] is keep or np.array_equal(steps[-1].out[0], keep)
+
+
+def test_a_detection_reports_only_its_own_passes():
+    """A remover whose mode is changed in place reports what its last
+    detection did, nothing of the one before: no search floors without a
+    search pass, no node test without an integer pass."""
+    vol = _case("demo-mmm").vol
+    remover = bragg_remover(PunchParams())
+    found = remover.detect(vol)
+    assert found.node_report and found.search_report
+    remover.mode = "integer"
+    found = remover.detect(vol)
+    assert found.node_report and found.search_report == {}
+    remover.mode = "search"
+    found = remover.detect(vol)
+    assert found.node_report == {} and found.search_report

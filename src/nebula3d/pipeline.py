@@ -2084,8 +2084,8 @@ def node_test_notice(count: int, examined: int, voxel: float, needs: float, *,
 
 def _node_test_record(report: dict[str, Any]) -> dict[str, Any] | None:
     """The punch's record of the nodes its node test could not judge (the
-    remover's ``_node_report``), or None when it judged every node it
-    examined. The ⚠ notice (:func:`node_test_notice`) where the grid is too
+    detection's ``Detection.node_report``), or None when it judged every
+    node it examined. The ⚠ notice (:func:`node_test_notice`) where the grid is too
     coarse for the background shell (a voxel over the limit); else ``notice``
     is None, the nodes being few, at the edge of the measured volume or in the
     directions the grid samples thinnest just under the limit."""
@@ -2305,7 +2305,7 @@ class _PunchLog(PunchLog):
             self._say(sweep.describe())
 
 
-@dataclasses.dataclass(frozen=True)
+@dataclasses.dataclass(frozen=True, eq=False)
 class PunchOutput:
     """What the punch stage hands on (:func:`punch_bragg_output`).
 

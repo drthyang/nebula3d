@@ -348,7 +348,7 @@ _FWHM_REACH = 5
 _SHELL_MIN_VOXELS = 8
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class Detection:
     """What the punch's first step found (:meth:`BraggRemover.detect`).
 
@@ -402,7 +402,7 @@ class ProfileInputs:
                 remover._search_excluded_h_mask, vol))  # noqa: SLF001
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)
 class PunchResult:
     """The punch (:meth:`BraggRemover.punch`): the keep-mask (True = valid,
     False = punched) and what it found. ``round1`` is the keep-mask before
@@ -1762,6 +1762,9 @@ class BraggRemover:
         # cannot measure, so it learns the profile too.
         learn = self.punch_footprint in {"profile", "own"}
         profile: _BraggProfile | None = None
+        # This detection's reports only: a pass it does not run reports nothing.
+        self._node_report.clear()
+        self._search_report.clear()
         self._rotation_report.clear()
         if self.mode == "integer":
             peaks = self._detect_integer(vol, rejected)
