@@ -444,8 +444,16 @@ class DirectionCells:
     def of_slab(self, i0: int, qx: NDArray[np.float64], qy: NDArray[np.float64],
                 qz: NDArray[np.float64], q: NDArray[np.float64]) -> NDArray[np.integer]:
         """The cells of the slab of ``q.shape[0]`` H planes from plane ``i0``,
-        from its Q, worked out on first use. A slab is read by one thread at a
-        time."""
+        from its Q, worked out on first use.
+
+        Nothing locks a slab. Within one :func:`_cell_medians` call each slab
+        belongs to one thread, and the calls run one after another. But two
+        threads that both hold this object (copied contexts allow it) could
+        write the same slab's view at once: they would write the same bytes,
+        so the cells would stand, but it would be a data race.
+        """
+        # TODO(THY-118): when the ring work goes on threads, lock each slab or
+        # work the cells out before the threads start.
         key = (i0, int(q.shape[0]))
         cells = self._slabs.get(key)
         if cells is None:
