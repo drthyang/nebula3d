@@ -2,20 +2,42 @@
 
 ## Unreleased
 
-Since 0.5.0. The full entries are in `changes/unreleased/`.
+Nothing yet. Full entries go in `changes/unreleased/`.
 
-- Console: the **Bragg profile** page shows the widths against |Q| one panel
-  per axis with a trend that follows the narrower peaks, classes each peak
-  against it, lists every peak in a table that sorts, finds and steps by key,
-  and keeps the selected peak in view beside them
-  ([bragg-profile-page](changes/unreleased/bragg-profile-page.md)).
-- Docs: the user manual (PDF and docx) brought up to 0.5.0 and rebuilt
-  ([manual-0.5.0](changes/unreleased/manual-0.5.0.md)).
+## 0.6.0 — 2026-12-10
+
+Since 0.5.0. The full entries are in `changes/0.6.0/`.
+
 - 3D-ΔPDF: **correlation lengths** from the decay of the features with
   distance, along three principal directions, with the part that does not
   decay and the longest length the data can show; fitted from a panel on the
   3D-ΔPDF page
-  ([correlation-lengths](changes/unreleased/correlation-lengths.md)).
+  ([correlation-lengths](changes/0.6.0/correlation-lengths.md)).
+- Console: the **Bragg profile** page shows the widths against |Q| one panel
+  per axis with a trend that follows the narrower peaks, classes each peak
+  against it, lists every peak in a table that sorts, finds and steps by key,
+  and keeps the selected peak in view beside them
+  ([bragg-profile-page](changes/0.6.0/bragg-profile-page.md)).
+- Fix: a tuning run started in the same second as another no longer fails
+  ([tuning-run-id-collision](changes/0.6.0/tuning-run-id-collision.md)).
+- Speed and memory, the same bits: the pooled ring stage bins and sorts each
+  plane once for both of its profiles, and the flatten sorts its shell index
+  as 16-bit integers; on the demo a full run with the app's defaults takes
+  4.97 s instead of 6.38 s
+  ([rings-flatten-faster](changes/0.6.0/rings-flatten-faster.md)).
+- Tests: a **same-bits gate** runs the pipeline and the preflight records on
+  the demo before and after a change and compares the outputs bit for bit, in
+  CI on every pull request and push to `main`
+  ([same-bits-gate](changes/0.6.0/same-bits-gate.md)).
+- Tests: known answers through the symmetry average, the backfill and the
+  flatten, each with a negative control
+  ([stage-known-answers](changes/0.6.0/stage-known-answers.md)).
+- Tidy-up: one table of the pipeline's stages (`nebula3d.stages`) that the
+  runner, tuning, the set-aside before an auto-mode fix, the listing and the
+  same-bits gate read; nothing computed or written changes
+  ([stage-table](changes/0.6.0/stage-table.md)).
+- Docs: the user manual (PDF and docx) brought up to 0.5.0 and rebuilt
+  ([manual-0.5.0](changes/0.6.0/manual-0.5.0.md)).
 
 ## 0.5.0 — 2026-12-07
 
