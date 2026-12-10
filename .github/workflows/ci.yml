@@ -175,15 +175,16 @@ jobs:
           echo "sha=$base" >> "$GITHUB_OUTPUT"
 
       # The gate's own code (the comparer, its command, the runner, the gate
-      # script) comes from the head: a change to it beside other code under
-      # src/ could loosen the gate and move the numerics at once. A warning
-      # to read, not a failure.
+      # script, the demo it builds, the make target, this workflow) comes from
+      # the head: a change to it beside other code under src/ could loosen
+      # the gate and move the numerics at once. A warning to read, not a
+      # failure.
       - name: Warn when the gate changes with the code it gates
         env:
           BASE: ${{ steps.base.outputs.sha }}
         run: |
           changed="$(git diff --name-only "$BASE" HEAD)"
-          own='src/nebula3d/validation/same_bits\.py|src/nebula3d/validation/__main__\.py|scripts/same_bits_run\.py|scripts/same_bits_gate\.sh'
+          own='src/nebula3d/validation/same_bits\.py|src/nebula3d/validation/__main__\.py|scripts/same_bits_run\.py|scripts/same_bits_gate\.sh|scripts/demo/synthetic_volume\.py|Makefile|\.github/workflows/ci\.yml'
           gate="$(printf '%s\n' "$changed" | grep -x -E "$own" || true)"
           other="$(printf '%s\n' "$changed" | grep -E '^src/' | grep -v -x -E "$own" || true)"
           if [ -n "$gate" ] && [ -n "$other" ]; then
