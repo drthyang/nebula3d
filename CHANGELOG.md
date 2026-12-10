@@ -4,6 +4,11 @@
 
 Since 0.5.0. The full entries are in `changes/unreleased/`.
 
+- Console: the **Bragg profile** page shows the widths against |Q| one panel
+  per axis with a trend that follows the narrower peaks, classes each peak
+  against it, lists every peak in a table that sorts, finds and steps by key,
+  and keeps the selected peak in view beside them
+  ([bragg-profile-page](changes/unreleased/bragg-profile-page.md)).
 - Docs: the user manual (PDF and docx) brought up to 0.5.0 and rebuilt
   ([manual-0.5.0](changes/unreleased/manual-0.5.0.md)).
 - 3D-ΔPDF: **correlation lengths** from the decay of the features with

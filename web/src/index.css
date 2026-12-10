@@ -1174,9 +1174,11 @@ input[type="range"]::-moz-range-track {
 }
 
 /* ---------------------------------------------------------------------------
-   Bragg profile · width diagnostics (Cockpit redesign — see
-   design_handoff_bragg_profile_Bragg/).  Axis colours: a* (H) #f1a73a,
-   b* (K) #74a8ff, c* (L) #34c98e.  (Star-slash inside a comment ends it.)
+   Bragg profile · width diagnostics.  The three axis colours are the width
+   axes' alone: ρ / a* #f1a73a, θ / b* #74a8ff, φ / c* #34c98e.  A peak's class
+   has its own marks (.bragg-g): as the trend a grey dot, resolution-limited an
+   amber ring, broader than trend a red dot, not measured a tick.
+   (Star-slash inside a comment ends it.)
    --------------------------------------------------------------------------- */
 .bragg-page { min-width: 0; }
 .bragg-card {
@@ -1192,51 +1194,78 @@ input[type="range"]::-moz-range-track {
   gap: 14px;
 }
 
-/* stat strip */
-.bragg-stats {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  grid-auto-flow: dense;
-  gap: 1px;
-  background: #232a33;
+/* a peak's class, as a mark */
+.bragg-g { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 50%; }
+.bragg-g--clean { background: #9aa4b2; }
+.bragg-g--res { border: 1.6px solid var(--amber); }
+.bragg-g--broad { background: var(--red); }
+.bragg-g--none,
+.bragg-leg > i.bragg-g--none { width: 2px; height: 10px; border-radius: 0; background: #8b94a3; }
+
+/* summary row: the count, the classes (they filter the page), the typical widths */
+.bragg-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 22px;
+  padding: 12px 16px;
+  background: #15191f;
   border: 1px solid #252c36;
   border-radius: 11px;
-  overflow: hidden;
 }
-.bragg-stat { padding: 14px 17px; display: flex; flex-direction: column; gap: 6px; min-width: 0; background: #15191f; }
+.bragg-sum-count { display: flex; align-items: baseline; gap: 7px; }
+.bragg-sum-unit { font: 600 13px system-ui; color: #cdd4df; }
+.bragg-sum-kv { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .bragg-stat-eyebrow { font: 600 9px/1 system-ui; letter-spacing: 0.07em; text-transform: uppercase; color: #6c7686; white-space: nowrap; }
-/* the unit or description goes under the value, whole, when it does not fit beside it */
-.bragg-stat-row { min-height: 24px; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 5px 8px; }
 .bragg-stat-v { font: 700 21px/1 ui-monospace, monospace; color: #e8ebf0; letter-spacing: -0.01em; white-space: nowrap; }
-.bragg-stat-row { min-width: 0; }
-.bragg-stat-fit { font-size: 19px; }
-.bragg-stat-desc { font: 500 10px/1.3 ui-monospace, monospace; color: #7e8a9c; padding-bottom: 1px; min-width: 0; overflow-wrap: anywhere; }
-.bragg-stat-medrow { gap: 15px; }
-.bragg-stat-med { font: 700 15px/1 ui-monospace, monospace; color: #e8ebf0; }
-.bragg-stat-med span { font: 700 9px/1 system-ui; margin-right: 3px; }
+.bragg-stat-desc { font: 500 10px/1.3 ui-monospace, monospace; color: #7e8a9c; }
+.bragg-stat-medrow { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.bragg-stat-med { font: 700 13px/1 ui-monospace, monospace; color: #e8ebf0; white-space: nowrap; }
+.bragg-stat-med span { font: 700 10px/1 system-ui; margin-right: 3px; }
+.bragg-chips { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.bragg-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border: 1px solid #252c36;
+  border-radius: 999px;
+  background: #11161d;
+  color: #cdd4df;
+  font: 500 12px system-ui;
+  cursor: pointer;
+}
+.bragg-chip b { font: 600 11.5px ui-monospace, monospace; color: #e8ebf0; }
+.bragg-chip:hover:not(:disabled) { border-color: #3a4658; }
+.bragg-chip.on { background: #16202e; border-color: #3a5a94; color: #fff; }
+.bragg-chip:disabled { opacity: 0.45; cursor: default; }
+.bragg-chips .helptip { position: static; }
+.bragg-chips .helptip-bubble { top: calc(100% + 6px); bottom: auto; left: 0; right: auto; width: min(460px, 100%); max-width: none; transform: none; }
+.bragg-chips .helptip-bubble::after { display: none; }
 
-/* shared panels */
-/* The dashboard under the shared header: scatter and peak table on the left,
-   the selected peak's slices (the wide column) and the width histograms on the
-   right; one column, slices second, when the page is narrow. */
+/* The dashboard under the summary: the population on the left (the plot, then
+   the table), the selected peak on the right, in view while the left scrolls;
+   one column, the peak second, when the page is narrow. */
 .bragg-main {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
   grid-template-areas:
     "scatter detail"
-    "table hist";
+    "table detail";
+  grid-template-rows: auto 1fr;
   gap: 12px;
-  align-items: stretch;
+  align-items: start;
 }
 .bragg-main > .bragg-scatter { grid-area: scatter; }
 .bragg-main > .bragg-detail { grid-area: detail; }
 .bragg-main > .bragg-table { grid-area: table; }
-.bragg-main > .bragg-hist { grid-area: hist; }
-@container main (max-width: 860px) {
+.bragg-detail--sticky { position: sticky; top: 12px; }
+@container main (max-width: 900px) {
   .bragg-main {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "scatter" "detail" "table" "hist";
+    grid-template-areas: "scatter" "detail" "table";
   }
+  .bragg-detail--sticky { position: static; }
 }
 .bragg-panel {
   background: #15191f;
@@ -1250,75 +1279,132 @@ input[type="range"]::-moz-range-track {
 }
 .bragg-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .bragg-eyebrow { font: 600 10px/1 system-ui; letter-spacing: 0.06em; text-transform: uppercase; color: #a8b1bf; }
-.bragg-legend { display: flex; align-items: center; gap: 11px; }
+.bragg-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 12px; }
 .bragg-leg { display: inline-flex; align-items: center; gap: 5px; font: 500 10px system-ui; color: #8b94a3; }
 .bragg-leg > i { width: 8px; height: 8px; border-radius: 50%; flex: none; }
-.bragg-leg-ring { background: transparent !important; border: 1.5px solid #e8b454; }
-.bragg-tick-solid { width: 2px !important; height: 10px !important; border-radius: 0 !important; background: #e8ebf0; }
-.bragg-tick-dash { width: 2px !important; height: 10px !important; border-radius: 0 !important; background: repeating-linear-gradient(#8b94a3 0 2px, transparent 2px 4px); }
+.bragg-leg > i.bragg-leg-trend { width: 14px; height: 0; border-radius: 0; border-top: 2px solid #e8ebf0; }
+.bragg-leg > i.bragg-leg-over { width: 14px; height: 0; border-radius: 0; border-top: 1.5px dashed var(--red); }
+.bragg-leg > i.bragg-leg-floor { width: 14px; height: 0; border-radius: 0; border-top: 1.5px dashed #6c7686; }
 
-/* scatter */
-.bragg-scatter { background: #0d1014; }
-.bragg-plot {
-  position: relative;
-  flex: 1;
-  min-height: 272px;
-  margin: 4px 0 18px 36px;
-  border-left: 1px solid #2a323d;
-  border-bottom: 1px solid #2a323d;
-}
-.bragg-plot-grid {
+/* the resolution plot: a canvas, with the selection, Pilot's rings and the
+   pointer's readout as elements over it */
+.bragg-scatter > .bragg-panel-head { flex-wrap: wrap; }
+.bragg-res-tools { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 12px; margin-left: auto; }
+.bragg-res-tool { display: inline-flex; align-items: center; gap: 7px; font: 500 11px system-ui; color: #8b94a3; white-space: nowrap; }
+.bragg-res { position: relative; min-height: 220px; cursor: crosshair; touch-action: pan-y; }
+.bragg-res-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.bragg-res-guide { position: absolute; width: 0; border-left: 1px solid rgba(255, 255, 255, 0.35); pointer-events: none; }
+.bragg-res-sel {
   position: absolute;
-  inset: 0;
-  background-image:
-    repeating-linear-gradient(#1a212b 0 1px, transparent 1px 25%),
-    repeating-linear-gradient(90deg, #1a212b 0 1px, transparent 1px 16.666%);
-  opacity: 0.6;
+  width: 14px;
+  height: 14px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 1px rgba(8, 10, 14, 0.72), inset 0 0 0 1px rgba(8, 10, 14, 0.72);
+  pointer-events: none;
+  z-index: 2;
 }
-.bragg-ytick { position: absolute; left: -8px; transform: translate(-100%, -50%); font: 500 9px ui-monospace, monospace; color: #56627a; white-space: nowrap; }
-.bragg-xtick { position: absolute; bottom: -15px; transform: translateX(-50%); font: 500 9px ui-monospace, monospace; color: #56627a; }
-.bragg-padline { position: absolute; left: 0; right: 0; border-top: 1.5px dashed #56627a; }
-.bragg-padline span { position: absolute; right: 2px; top: -13px; font: 500 9px ui-monospace, monospace; color: #7e8a9c; }
-.bragg-dot { position: absolute; width: 7px; height: 7px; border-radius: 50%; transform: translate(-50%, -50%); border: none; padding: 0; cursor: pointer; }
-.bragg-dot.sel { outline: 2px solid #fff; outline-offset: 1px; z-index: 2; }
+.bragg-res-tip {
+  position: absolute;
+  transform: translate(14px, 12px);
+  padding: 6px 9px;
+  border: 1px solid #3a4658;
+  border-radius: 7px;
+  background: #0b0d10;
+  font: 500 11px/1.5 ui-monospace, monospace;
+  color: #cdd4df;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 4;
+}
+.bragg-res-tip b { color: #fff; }
+.bragg-res-tip-w { margin-right: 10px; }
+.bragg-res-tip--left { transform: translate(calc(-100% - 14px), 12px); }
+.bragg-res-tip--up { transform: translate(14px, calc(-100% - 12px)); }
+.bragg-res-tip--left.bragg-res-tip--up { transform: translate(calc(-100% - 14px), calc(-100% - 12px)); }
 
-/* histograms */
-.bragg-hist { gap: 11px; }
-.bragg-hist-row { display: flex; flex-direction: column; gap: 5px; flex: 1; }
-.bragg-hist-label { display: flex; align-items: baseline; justify-content: space-between; }
-.bragg-hist-label > span:first-child { font: 700 11px system-ui; }
-.bragg-hist-med { font: 500 10px ui-monospace, monospace; color: #7e8a9c; }
-.bragg-bars { position: relative; flex: 1; min-height: 54px; display: flex; align-items: flex-end; gap: 1.5px; border-bottom: 1px solid #2a323d; }
-.bragg-bar { flex: 1; min-height: 1px; border-radius: 1px 1px 0 0; }
-.bragg-bar-fit { position: absolute; top: 0; bottom: 0; width: 1.5px; background: rgba(232, 235, 240, 0.55); transform: translateX(-50%); }
-.bragg-bar-meas { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1.5px dashed #8b94a3; transform: translateX(-50%); }
-.bragg-hist-curve { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
-.bragg-leg-curve { width: 12px !important; height: 0 !important; border-radius: 0 !important; border-top: 1.4px solid #a8b1bf; }
-
-/* peak table */
-.bragg-table { padding: 0; gap: 0; overflow: hidden; }
-.bragg-table > .bragg-panel-head { padding: 14px 15px; }
-.bragg-sort { display: inline-flex; gap: 4px; }
-.bragg-sort button { font: 600 10px ui-monospace, monospace; padding: 4px 10px; border-radius: 6px; cursor: pointer; background: #11161d; border: 1px solid #252c36; color: #8b94a3; }
-.bragg-sort button.on { background: #1f2937; border-color: #3a4658; color: #cfe0ff; }
+/* peak table: rows of fixed-width cells (.c-*), so a column can be left out */
+.bragg-table { padding: 0; gap: 0; overflow: hidden; container: braggtable / inline-size; }
+.bragg-table > .bragg-panel-head { padding: 11px 15px; }
+.bragg-find {
+  width: 132px;
+  padding: 5px 9px;
+  border: 1px solid #252c36;
+  border-radius: 7px;
+  background: #0d1014;
+  color: var(--text);
+  font: 500 12px ui-monospace, monospace;
+}
+.bragg-find::placeholder { color: #56627a; }
 .bragg-thead,
-.bragg-trow { display: grid; grid-template-columns: 84px 58px 64px 1fr 1fr 1fr 56px; align-items: center; gap: 6px; padding: 0 15px; }
-.bragg-thead { background: #101317; border-top: 1px solid #252c36; border-bottom: 1px solid #252c36; height: 30px; font: 600 9px system-ui; letter-spacing: 0.04em; text-transform: uppercase; color: #6c7686; }
-.bragg-thead > span { white-space: nowrap; }
+.bragg-trow { display: flex; align-items: center; gap: 6px; padding: 0 15px; }
+.bragg-thead > *,
+.bragg-trow > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+.bragg-table .c-g { flex: 0 0 12px; display: inline-flex; align-items: center; overflow: visible; }
+.bragg-table .c-hkl { flex: 1.3 1 76px; text-align: left; }
+.bragg-table .c-q { flex: 0 0 44px; }
+.bragg-table .c-i { flex: 0 0 58px; }
+.bragg-table .c-sig { flex: 0 0 52px; }
+.bragg-table .c-w { flex: 1 1 46px; }
+.bragg-table .c-r { flex: 0 0 54px; }
+.bragg-table .c-f { flex: 0 0 58px; text-align: left; color: #7e8a9c; }
+.bragg-thead { background: #101317; border-top: 1px solid #252c36; border-bottom: 1px solid #252c36; height: 30px; }
+.bragg-th {
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: 600 9px system-ui;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #6c7686;
+  cursor: pointer;
+}
+/* an axis name keeps its case: a capital ρ reads as P */
+.bragg-th.c-w { font-size: 11px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+.bragg-th:hover { color: #a8b1bf; }
+.bragg-th.on { color: #cfe0ff; }
+.bragg-th.c-w.on { text-decoration: underline; text-underline-offset: 3px; }
+.bragg-th-dir { margin-left: 3px; }
 .bragg-tbody { max-height: 296px; overflow-y: auto; }
+.bragg-tbody:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 .bragg-trow { width: 100%; text-align: left; border: none; border-bottom: 1px solid #1a2029; background: transparent; cursor: pointer; height: 30px; font: 500 11px ui-monospace, monospace; color: #cdd4df; }
 .bragg-trow:hover { background: #11161d; }
 .bragg-trow.sel { background: #16202e; box-shadow: inset 2px 0 0 #4f8ff7; }
-.bragg-trow.sel .bragg-hkl { color: #cfe0ff; }
-.bragg-hkl { display: inline-flex; align-items: center; gap: 5px; overflow: hidden; text-overflow: ellipsis; }
-.bragg-flag-dot { width: 5px; height: 5px; border-radius: 50%; background: #e8b454; flex: none; }
-.bragg-fit { color: #7e8a9c; }
+.bragg-trow.sel .c-hkl { color: #cfe0ff; }
+.bragg-trow .is-res,
+.bragg-widths .is-res { color: var(--amber); }
+.bragg-trow .is-broad,
+.bragg-widths .is-broad { color: var(--red); }
+.bragg-trow .is-none { color: #56627a; }
 .bragg-trow-more { padding: 9px 15px; font: 500 10px system-ui; color: #56627a; text-align: center; }
+@container braggtable (max-width: 520px) {
+  .bragg-table .c-i,
+  .bragg-table .c-f { display: none; }
+}
+@container braggtable (max-width: 430px) {
+  .bragg-table .c-sig { display: none; }
+  .bragg-thead,
+  .bragg-trow { gap: 4px; }
+  .bragg-trow { font-size: 10.5px; }
+  .bragg-table .c-q { flex-basis: 34px; }
+  .bragg-table .c-r { flex-basis: 46px; }
+}
 
-/* selected-peak detail */
+/* selected peak */
 .bragg-detail { gap: 11px; }
-.bragg-sel-hkl { font: 600 12px ui-monospace, monospace; color: #cfe0ff; }
-.bragg-sel-meta { font: 500 11px ui-monospace, monospace; color: #8b94a3; margin-top: -6px; }
+.bragg-peak-head { justify-content: flex-start; flex-wrap: wrap; gap: 8px 11px; }
+.bragg-sel-hkl { font: 700 19px/1 ui-monospace, monospace; color: #fff; letter-spacing: -0.01em; }
+.bragg-tag { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border: 1px solid #252c36; border-radius: 999px; background: #11161d; font: 500 11.5px system-ui; color: #cdd4df; }
+.bragg-step { margin-left: auto; display: inline-flex; gap: 4px; }
+.bragg-step button { width: 26px; height: 26px; padding: 0; border: 1px solid #252c36; border-radius: 7px; background: #11161d; color: #cdd4df; font-size: 15px; line-height: 1; cursor: pointer; }
+.bragg-step button:hover { border-color: #3a4658; color: #fff; }
+.bragg-facts { display: flex; flex-wrap: wrap; gap: 1px; background: #232a33; border: 1px solid #252c36; border-radius: 9px; overflow: hidden; }
+.bragg-fact { flex: 1 1 92px; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding: 9px 11px; background: #101317; }
+.bragg-fact-v { font: 600 12.5px ui-monospace, monospace; color: #e8ebf0; overflow-wrap: anywhere; }
+.bragg-reading { margin: 0; padding: 8px 11px; border: 1px solid #252c36; border-radius: 9px; background: #101317; font-size: 12.5px; line-height: 1.45; color: #cdd4df; }
+.bragg-reading--broad { border-color: rgba(239, 106, 106, 0.4); background: var(--red-soft); }
 
 /* The three slices: a workspace (grid · focus with thumbnails · single, as on
    the other viewer pages) sized to the panel instead of the window. */
@@ -1334,10 +1420,14 @@ input[type="range"]::-moz-range-track {
 .bragg-ell-fit { fill: none; stroke: #7fd4ff; stroke-width: 2.2; }
 .bragg-ell-meas { fill: none; stroke: rgba(255, 255, 255, 0.85); stroke-width: 1.6; stroke-dasharray: 5 4; }
 .bragg-ell-floor { fill: none; stroke: rgba(205, 212, 223, 0.55); stroke-width: 1.4; stroke-dasharray: 4 4; }
+/* the direction of Q at the peak (the ρ axis), dark-edged so it reads on a bright slice */
+.bragg-q-arrow { stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.9)); }
+.bragg-q-arrow path { stroke-width: 1; }
+.bragg-leg > i.bragg-q-leg { width: auto; height: auto; border-radius: 0; font: 700 12px/1 system-ui; font-style: normal; }
 /* the tail sweep's voxels (round 2 of the punch, THY-60) */
 .bragg-r2 { fill: rgba(255, 79, 216, 0.38); stroke: #ff4fd8; stroke-width: 0.8; }
 .bragg-r2-leg { width: 9px !important; height: 9px !important; border-radius: 2px !important; background: rgba(255, 79, 216, 0.38); border: 1px solid #ff4fd8; }
-/* the UB turn the punch read off its peaks: one line under the stats, the
+/* the UB turn the punch read off its peaks: one line under the summary, the
    details behind ?, in a bubble below the line and as wide as it allows (the
    line sits near the top of the page, where a bubble above would leave it) */
 .bragg-ub-line { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; padding: 9px 14px; background: #101317; border: 1px solid #252c36; border-radius: 10px; font-size: 12px; line-height: 1.45; color: #cdd4df; }
@@ -1352,16 +1442,17 @@ input[type="range"]::-moz-range-track {
 .bragg-ell-leg-meas { width: 11px !important; height: 0 !important; border-radius: 0 !important; border-top: 1.6px dashed #fff; }
 .bragg-ell-leg-floor { width: 11px !important; height: 0 !important; border-radius: 0 !important; border-top: 1.4px dashed #cdd4df; }
 
-.bragg-readout { display: grid; grid-template-columns: auto 1fr 1fr 1fr; gap: 6px 12px; align-items: center; padding-top: 8px; border-top: 1px solid #232a33; }
-.bragg-readout > span { font: 600 11px ui-monospace, monospace; color: #cdd4df; text-align: right; }
-.bragg-readout > span:nth-child(4n + 1) { text-align: left; }
-.bragg-readout-key { color: #8b94a3 !important; font: 500 9px system-ui !important; letter-spacing: 0.06em; text-transform: uppercase; }
+/* the selected peak's widths: the punch, the data, the trend, their ratio */
+.bragg-widths { display: grid; grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr)); gap: 1px; background: #1a2029; border: 1px solid #252c36; border-radius: 9px; overflow: hidden; }
+.bragg-widths > span { padding: 6px 10px; background: #101317; font: 600 11.5px ui-monospace, monospace; color: #cdd4df; text-align: right; }
+.bragg-widths > .bragg-widths-key { text-align: left; font: 500 11px system-ui; color: #8b94a3; }
+.bragg-widths > .bragg-widths-head { background: #0d1014; font: 700 11px system-ui; }
+.bragg-widths .is-dim { color: #8b94a3; }
 
-/* meta strip */
 .bragg-meta { display: flex; flex-wrap: wrap; gap: 8px 20px; background: #101317; border: 1px solid #252c36; border-radius: 10px; padding: 11px 15px; }
-.bragg-meta-item { display: flex; gap: 7px; align-items: baseline; }
+.bragg-meta-item { display: flex; gap: 7px; align-items: baseline; min-width: 0; }
 .bragg-meta-key { font: 600 9px system-ui; letter-spacing: 0.06em; text-transform: uppercase; color: #6c7686; }
-.bragg-meta-val { font: 500 11px ui-monospace, monospace; color: #cdd4df; }
+.bragg-meta-val { font: 500 11px ui-monospace, monospace; color: #cdd4df; min-width: 0; overflow-wrap: anywhere; }
 
 /* ---------------------------------------------------------------------------
    pipeline runner
@@ -5989,17 +6080,6 @@ h6.md-h {
   }
 }
 
-/* Bragg stat strip wraps to 3 columns (median width spans two) until there is
-   room for all five side by side. */
-@container main (max-width: 1180px) {
-  .bragg-stats {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .bragg-stat:nth-child(2) {
-    grid-column: span 2;
-  }
-}
-
 /* — short laptop screens (MacBook Pro 14″, iPad landscape): trim vertical
      chrome so the viewer panels start higher on the screen — */
 @media (min-width: 1100px) and (max-height: 920px) {
@@ -6031,9 +6111,6 @@ h6.md-h {
     --main-pad-top: 26px;
     --main-pad-x: 36px;
   }
-  .bragg-plot {
-    min-height: 340px;
-  }
   .bragg-tbody {
     max-height: 380px;
   }
@@ -6064,9 +6141,6 @@ h6.md-h {
   .config-page > .cfg-preview {
     position: sticky;
     top: 0;
-  }
-  .bragg-plot {
-    min-height: 420px;
   }
   .bragg-tbody {
     max-height: 480px;
@@ -6387,23 +6461,13 @@ h6.md-h {
   .bragg-legend {
     flex-wrap: wrap;
   }
-  .bragg-stats {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .bragg-stat {
+  .bragg-summary {
     padding: 12px 13px;
-  }
-  .bragg-plot {
-    min-height: 220px;
+    gap: 10px 16px;
   }
   .bragg-thead,
   .bragg-trow {
-    grid-template-columns: 64px 38px 44px repeat(3, minmax(0, 1fr));
     padding: 0 12px;
-  }
-  .bragg-thead > :nth-child(7),
-  .bragg-trow > :nth-child(7) {
-    display: none; /* fit kind — the stat strip already names it */
   }
 
   /* NEBULA Pilot */
@@ -8004,11 +8068,14 @@ html.kb-open .ai-side {
 
   /* buttons, chips, pills: a 44 px row */
   :is(.btn, .exec-btn, .nav button, .ws-tool, .ai-chip, .ai-vision-chip, .ai-provider-tab,
-    .ai-clear, .ai-sheetbar button, .bragg-sort button, .qr-save-btn) {
+    .ai-clear, .ai-sheetbar button, .bragg-chip, .bragg-step button, .qr-save-btn) {
     min-height: 44px;
   }
-  .bragg-sort button {
+  .bragg-step button {
     min-width: 44px;
+  }
+  .bragg-thead {
+    height: 44px;
   }
   /* a small button that is one glyph (the session note's ×, the structure
      panel's close): 44 px wide too */
