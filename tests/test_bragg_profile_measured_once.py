@@ -1,0 +1,127 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Tsung-han Yang
+
+"""The Bragg profile record measures each peak's core once.
+
+``pipeline.bragg_profile_from_records`` took a peak's measured widths from
+``BraggRemover.measure_peak_sigmas`` and, in the spherical frame, its measured
+covariance from ``measure_peak_covariance``: the same core measured twice
+(``_measure_core``). It now measures the covariance once and takes the widths
+from it by ``bragg.axis_sigmas``, which is what ``measure_peak_sigmas`` returns.
+Held here: one measurement per peak, and every row's measured widths, Q widths
+and resolution flags bit for bit what the two calls give, in the spherical and
+the Q frame, on the demo and on the dev case with a turned UB.
+"""
+
+from __future__ import annotations
+
+import struct
+from typing import Any
+
+import numpy as np
+import pytest
+
+from nebula3d import pipeline
+from nebula3d.analysis import bragg
+from nebula3d.analysis.bragg import BraggRemover
+from nebula3d.core import HKLVolume
+from nebula3d.demo import demo_volume
+from nebula3d.pipeline import PunchParams, bragg_remover
+from nebula3d.validation import build, case_named
+
+_VOLUMES: dict[str, HKLVolume] = {}
+
+
+def _volume(name: str) -> HKLVolume:
+    if name not in _VOLUMES:
+        _VOLUMES[name] = demo_volume(61) if name == "demo" else build(case_named("dev-ub"), 81).raw
+    return _VOLUMES[name]
+
+
+def _bits(x: Any) -> Any:
+    """Floats by their bit patterns (so -0.0 and NaN payloads count), recursively."""
+    if isinstance(x, float):
+        return struct.pack("<d", x)
+    if isinstance(x, (list, tuple)):
+        return [_bits(v) for v in x]
+    return x
+
+
+def _as_it_was(vol: HKLVolume, remover: BraggRemover, center: tuple[float, float, float],
+               frame: Any) -> dict[str, Any]:
+    """A row's measured fields from the two calls the record made before."""
+    ub = vol.ub_matrix
+    n_sigma = max(float(remover.integer_fit_radius_n_sigma), 0.0)
+    steps = tuple(abs(s) for s in BraggRemover._steps(vol))
+    pad_hkl = tuple(0.5 * s for s in steps)
+    voxel_q = [ub[:, j] * steps[j] for j in range(3)]
+    sigmas = remover.measure_peak_sigmas(vol, center)
+    out: dict[str, Any] = {"measured_width_hkl": None, "measured_width_q": None,
+                           "resolution_limited": None}
+    if sigmas is not None:
+        mw = [n_sigma * s for s in sigmas]
+        radii = (max(mw[0], 1e-9), max(mw[1], 1e-9), max(mw[2], 1e-9))
+        _, mq = pipeline._axis_widths_from_shape(vol, pipeline._shape_from_radii(radii))
+        out = {"measured_width_hkl": mw, "measured_width_q": mq,
+               "resolution_limited": [bool(m < p) for m, p in zip(mw, pad_hkl)]}
+    if frame is not None:
+        dirs = list(frame)
+        cov = remover.measure_peak_covariance(vol, center)
+        if cov is not None:
+            mq = [n_sigma * w for w in pipeline._widths_along_dirs(ub @ cov @ ub.T, dirs)]
+            pad_q = [0.5 * float(np.sqrt(sum((u @ vq) ** 2 for vq in voxel_q))) for u in dirs]
+            out["measured_width_q"] = mq
+            out["resolution_limited"] = [bool(m < p) for m, p in zip(mq, pad_q)]
+        else:
+            out["measured_width_q"] = None
+            out["resolution_limited"] = None
+    return out
+
+
+@pytest.mark.parametrize("case", ["demo", "dev-ub"])
+@pytest.mark.parametrize("frame", ["spherical", "q"])
+def test_each_peak_is_measured_once_and_the_record_is_the_two_calls(
+        case: str, frame: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    vol = _volume(case)
+    params = PunchParams(punch_frame=frame,
+                         **({"punch_q_radius": 0.1} if frame == "q" else {}))
+    remover = bragg_remover(params)
+    found = remover.detect(vol)
+    peaks = found.peaks
+    assert len(peaks) > 10
+    measured: list[tuple[float, float, float]] = []
+    real = BraggRemover._measure_core
+
+    def spy(self: BraggRemover, v: HKLVolume, center: tuple[float, float, float]) -> Any:
+        measured.append(tuple(center))
+        return real(self, v, center)
+
+    monkeypatch.setattr(BraggRemover, "_measure_core", spy)
+    record = pipeline.bragg_profile_from_records(vol, remover, peaks, found.footprint)
+    assert measured == [tuple(p.center_hkl) for p in peaks]   # once a peak, in order
+    monkeypatch.setattr(BraggRemover, "_measure_core", real)
+
+    spherical = frame == "spherical"
+    some_measured = 0
+    for peak, row in zip(peaks, record["peaks"], strict=True):
+        center = tuple(peak.center_hkl)
+        want = _as_it_was(vol, remover, center,
+                          BraggRemover._spherical_frame(vol, center) if spherical else None)
+        for name, value in want.items():
+            assert _bits(row[name]) == _bits(value), (center, name)
+        some_measured += row["measured_width_hkl"] is not None
+    assert some_measured > 10
+
+
+def test_axis_sigmas_are_measure_peak_sigmas() -> None:
+    vol = _volume("demo")
+    remover = bragg_remover(PunchParams())
+    peaks = remover.detect(vol).peaks
+    for peak in peaks[:40]:
+        c = tuple(peak.center_hkl)
+        assert (_bits(bragg.axis_sigmas(remover.measure_peak_covariance(vol, c)))
+                == _bits(remover.measure_peak_sigmas(vol, c)))
+    assert bragg.axis_sigmas(None) is None
+    # as measure_peak_sigmas always did: max(-0.0, 0.0) is -0.0, and √-0.0 is -0.0
+    neg = np.diag([-0.0, -1e-30, 4.0])
+    assert _bits(bragg.axis_sigmas(neg)) == _bits((-0.0, 0.0, 2.0))

@@ -3250,12 +3250,7 @@ class BraggRemover:
         it is the data width, so a histogram of it shows the true spread instead
         of piling resolution-limited peaks onto the pad constant.
         """
-        cov = self.measure_peak_covariance(vol, center_hkl)
-        if cov is None:
-            return None
-        return (float(np.sqrt(max(cov[0, 0], 0.0))),
-                float(np.sqrt(max(cov[1, 1], 0.0))),
-                float(np.sqrt(max(cov[2, 2], 0.0))))
+        return axis_sigmas(self.measure_peak_covariance(vol, center_hkl))
 
     def measure_peak_covariance(
         self, vol: HKLVolume, center_hkl: tuple[float, float, float],
@@ -3276,6 +3271,19 @@ class BraggRemover:
         """Return a new volume with detected Bragg peaks masked out."""
         keep = self.build_mask(vol)
         return dataclasses.replace(vol, mask=vol.mask & keep)
+
+
+def axis_sigmas(cov: NDArray[np.float64] | None) -> tuple[float, float, float] | None:
+    """Per-axis RMS widths (r.l.u.) of a peak's measured covariance
+    (:meth:`BraggRemover.measure_peak_covariance`): the square roots of its
+    diagonal, a negative variance read as 0.  ``None`` for an unmeasured peak
+    (``None``).  What :meth:`BraggRemover.measure_peak_sigmas` returns, for a
+    caller that holds the covariance already."""
+    if cov is None:
+        return None
+    return (float(np.sqrt(max(cov[0, 0], 0.0))),
+            float(np.sqrt(max(cov[1, 1], 0.0))),
+            float(np.sqrt(max(cov[2, 2], 0.0))))
 
 
 def bragg_mask(
