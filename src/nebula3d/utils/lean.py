@@ -14,6 +14,7 @@ outside their narrow case they call the numpy routine itself.
 
 from __future__ import annotations
 
+from math import isfinite as _finite
 from typing import Any
 
 import numpy as np
@@ -26,9 +27,16 @@ def cross3(a: NDArray[Any], b: NDArray[Any]) -> NDArray[Any]:
     numpy computes each component as two products, each rounded, then their
     difference (``a1·b2 − a2·b1``, ``a2·b0 − a0·b2``, ``a0·b1 − a1·b0``, by
     separate ufunc calls, so nothing is fused); the same three expressions in
-    Python floats round the same way.  Any other input goes to ``np.cross``.
-    Where numpy would warn (an overflow, ∞ − ∞) the values are the same and
-    no warning is raised.
+    Python floats round the same way.
+
+    When a component is not finite (a NaN or an infinity among the inputs, or
+    a product that overflows) the result is ``np.cross``'s own: which NaN's
+    bits a product carries depends on the order in which the compiled code
+    takes its operands (a C compiler may swap them, the product of two numbers
+    being the same either way), so only numpy's loop gives numpy's NaN.  With
+    every component finite, every product and difference was of finite
+    numbers, which do not depend on that order.  Any other input goes to
+    ``np.cross`` too.
     """
     if not (type(a) is np.ndarray and type(b) is np.ndarray
             and a.dtype == np.float64 and b.dtype == np.float64
@@ -36,7 +44,10 @@ def cross3(a: NDArray[Any], b: NDArray[Any]) -> NDArray[Any]:
         return np.cross(a, b)
     a0, a1, a2 = float(a[0]), float(a[1]), float(a[2])
     b0, b1, b2 = float(b[0]), float(b[1]), float(b[2])
-    return np.array([a1 * b2 - a2 * b1, a2 * b0 - a0 * b2, a0 * b1 - a1 * b0])
+    c0, c1, c2 = a1 * b2 - a2 * b1, a2 * b0 - a0 * b2, a0 * b1 - a1 * b0
+    if not (_finite(c0) and _finite(c1) and _finite(c2)):
+        return np.cross(a, b)
+    return np.array([c0, c1, c2])
 
 
 #: The sum ``np.mean`` takes (``numpy._core._methods.umr_sum``).

@@ -5,14 +5,20 @@
 bit for bit (the dtype, the shape and every byte of the result) on adversarial
 inputs: signed zeros, NaNs of either sign and other payloads, infinities,
 subnormals, the largest and smallest numbers, ties, in float64 and float32.
-numpy warns where its arithmetic overflows or is invalid (∞ − ∞); Python's
-float arithmetic gives the same values without the warning, so the warnings
-are switched off here."""
+numpy warns where its arithmetic overflows or is invalid (∞ − ∞); the
+references here are numpy's own calls, so the warnings are switched off.
+
+Which NaN's bits a product carries can depend on the order in which compiled
+code takes its operands; on Linux x86 CPython's and numpy's differ for some
+NaN inputs.  So ``cross3`` hands every case with a component that is not
+finite to ``np.cross``, which is checked here, and the comparisons on special
+vectors hold on every platform."""
 
 from __future__ import annotations
 
 import itertools
 from collections.abc import Iterator
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -84,6 +90,53 @@ def test_cross3_hands_anything_else_to_numpy() -> None:
     assert cross3(a32, b32).dtype == np.float32
     with pytest.raises(ValueError):
         cross3(np.ones(4), np.ones(3))
+
+
+def test_cross3_leaves_every_non_finite_result_to_numpy(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = np.cross
+    calls: list[int] = []
+
+    def spy(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+        calls.append(1)
+        return real(a, b)
+
+    monkeypatch.setattr(np, "cross", spy)
+    rng = np.random.default_rng(6)
+    seen = {True: 0, False: 0}
+    for x, y in zip(_vectors(rng, 5000), _vectors(rng, 5000)):
+        x, y = np.ascontiguousarray(x), np.ascontiguousarray(y)
+        with np.errstate(all="ignore"):
+            finite = bool(np.isfinite(real(x, y)).all())
+        calls.clear()
+        got = cross3(x, y)
+        assert len(calls) == (0 if finite else 1), (x, y)
+        with np.errstate(all="ignore"):
+            assert _same(got, real(x, y))
+        seen[finite] += 1
+    assert seen[True] > 500 and seen[False] > 500
+    # finite inputs whose product overflows (to ∞, and ∞ − ∞ = NaN), and NaN and ∞ inputs
+    for x, y in (([1e300, 1.0, 0.0], [0.0, 1e300, 1.0]), ([1e300, 1e300, 0.0], [1e300, 1e300, 0.0]),
+                 ([np.nan, 1.0, 2.0], [1.0, 2.0, 3.0]), ([np.inf, 0.0, 0.0], [0.0, 0.0, 1.0])):
+        calls.clear()
+        cross3(np.array(x), np.array(y))
+        assert calls == [1]
+
+
+def test_cross3_rounds_each_product_apart() -> None:
+    """No fused multiply-add on either side: with x = 1 + 2⁻²⁷, x·x needs 54
+    bits, so x·x − x·x is exactly 0 when each product is rounded apart (two
+    roundings, then the difference), and the rounding error of x·x (2⁻⁵⁴,
+    not 0) when the first product is fused into the difference.  cross3's
+    products are Python floats, each rounded by its own bytecode (two
+    multiplications, then a subtraction: no expression is compiled), and
+    np.cross's are separate ufunc calls."""
+    x = 1.0 + 2.0 ** -27
+    a = np.array([0.0, x, x])
+    got, want = cross3(a, a.copy()), np.cross(a, a.copy())
+    assert _same(got, want)
+    assert got.tolist() == [0.0, 0.0, 0.0] and not np.signbit(got).any()
+    # and the fused value, x·x exact minus x·x rounded, is not 0: the test tells the two apart
+    assert Fraction(x) * Fraction(x) - Fraction(x * x) == Fraction(1, 2 ** 54)
 
 
 def test_cross3_returns_a_new_array() -> None:

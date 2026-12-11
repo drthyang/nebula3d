@@ -117,7 +117,9 @@ def _window_axes(
     window-sized copies.  Every use of them in the punch is elementwise (+, −,
     ×, ÷, powers, comparisons, clip), so each voxel's result has the same
     operands in the same order: the same bits, and the arrays they end in have
-    the window's shape.
+    the window's shape.  Every value there is finite (axes, offsets, shape
+    matrices, the excess over the background), so which loop numpy picks for
+    broadcast operands cannot change a NaN's bits either.
     """
     return h[:, None, None], k[None, :, None], l[None, None, :]
 
