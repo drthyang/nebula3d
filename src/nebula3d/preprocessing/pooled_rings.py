@@ -98,7 +98,6 @@ from nebula3d.preprocessing.radial_background import (
     _confirm_shells_from_plane_profiles,
     _fill_nan_1d,
     _measured_noise,
-    _robust_radial_profile,
     _snip_baseline,
     _stack_plane_q_magnitude,
 )
@@ -473,11 +472,14 @@ def _shell_profile(
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]] | None:
     """One plane's all-azimuth median profile on the |Q| bins ``edges`` and
     its voxel counts, the shells' detection reads across the stack; None for a
-    plane with fewer than :data:`_MIN_PLANE_VOXELS` valid voxels."""
+    plane with fewer than :data:`_MIN_PLANE_VOXELS` valid voxels. Read from
+    the plane's bin index and value order (:func:`_plane_order`), as pass 1
+    reads it: the medians of ``_robust_radial_profile``'s lexsort, to the bit
+    (tests/test_pooled_rings_one_sort.py)."""
     if int(valid2.sum()) < _MIN_PLANE_VOXELS:
         return None
-    return _robust_radial_profile(
-        q2[valid2], data2[valid2], edges, (10.0, 80.0), _MIN_VOXELS_PER_BIN, "median")
+    qi, by_value = _plane_order(q2, data2, edges)
+    return _shell_profile_sorted(qi, data2, valid2, by_value, edges.size - 1)
 
 
 def _find_shells(
