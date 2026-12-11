@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -2885,6 +2885,8 @@ class BraggRemover:
 
         ref = (reference if reference is not None else self._scaling_reference(peaks)
                ) if self.intensity_scale else None
+        # The H forms the guard applies to: the group's, the same at every peak.
+        h_forms = self._h_forms(vol)
 
         for peak_rec in peaks:
             a, radii, phi_tail = self._final_punch(vol, peak_rec, ref, r_base)
@@ -2893,7 +2895,7 @@ class BraggRemover:
                 center_hkl=peak_rec.center_hkl,
                 h_guard=self._h_guard_for(peak_rec), shape_matrix=a,
                 protect=protect if peak_rec.found_by == "search" else None,
-                stretch_hkl=peak_rec.stretch_hkl)
+                stretch_hkl=peak_rec.stretch_hkl, h_forms=h_forms)
         return keep
 
     def _final_punch(
@@ -3122,6 +3124,7 @@ class BraggRemover:
         shape_matrix: NDArray[np.float64] | None = None,
         protect: NDArray[np.bool_] | None = None,
         stretch_hkl: tuple[float, float, float] | None = None,
+        h_forms: Sequence[NDArray[np.int64]] | None = None,
     ) -> NDArray[np.bool_]:
         """Punch one ellipsoid, optionally stretched along the local K-L tangent.
 
@@ -3132,7 +3135,8 @@ class BraggRemover:
         the punch leaves alone.  ``stretch_hkl`` (with ``shape_matrix``) sweeps
         the ellipsoid along ±that HKL vector
         (:func:`~nebula3d.analysis.misorientation.capsule_inside`): the
-        rotation-aware round 1.
+        rotation-aware round 1.  ``h_forms`` are :meth:`_h_forms`'s, for a
+        caller that punches many peaks (computed here when not given).
         """
         dh, dk, dl = self._steps(vol)
         nh, nk, nl = vol.shape
@@ -3189,7 +3193,7 @@ class BraggRemover:
             punch |= phi_ell <= 1.0
         if h_guard is not None:
             node, half_width = h_guard
-            for form in self._h_forms(vol):
+            for form in self._h_forms(vol) if h_forms is None else h_forms:
                 offset: NDArray[np.float64] | float = 0.0
                 # offset = f·(hkl − node), f = the H form (an integer row: H, or its image
                 # under the symmetry); the punch keeps to |offset| ≤ half_width (r.l.u.)
