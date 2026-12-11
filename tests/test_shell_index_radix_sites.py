@@ -6,11 +6,13 @@ gather of the values it collects (``flatten_floors._pass``) and the backfill's
 ``q_shell`` lookup (``bragg_fill._radial_background_lookup``).
 
 Each calls ``utils.sorting.stable_argsort_small`` where it called
-``np.argsort(key, kind="stable")``; a stable sort's permutation is unique, so
-the results must be the numpy call's to the bit. Held here against the numpy
-call patched back in, on values with ties and signed zeros, in float64 and
-float32, natively and in low-memory mode; and the keys are checked to fit the
-radix sort, so the faster path is the one taken.
+``np.argsort(key, kind="stable")`` (the ``q_shell`` lookup natively only: in
+low-memory mode, the browser's, it keeps numpy's sort, whose scratch is
+smaller); a stable sort's permutation is unique, so the results must be the
+numpy call's to the bit. Held here against the numpy call patched back in, on
+values with ties and signed zeros, in float64 and float32, natively and in
+low-memory mode; and the keys are checked to fit the radix sort, so the faster
+path is the one taken.
 """
 
 from __future__ import annotations
@@ -115,7 +117,10 @@ def test_the_q_shell_lookup_is_numpys_sort(dtype: type, lean: bool, q_step: floa
     valid = vol.mask & np.isfinite(vol.data)
     keys = _spy_keys(monkeypatch, bragg_fill)
     got = bragg_fill._radial_background_lookup(vol, valid, q_step, 20)
-    assert len(keys) == 1 and as_uint16_key(keys[0]).dtype == np.uint16
+    if lean:
+        assert keys == []   # numpy's own sort in low-memory mode
+    else:
+        assert len(keys) == 1 and as_uint16_key(keys[0]).dtype == np.uint16
     monkeypatch.setattr(bragg_fill, "stable_argsort_small", _numpys)
     want = bragg_fill._radial_background_lookup(vol, valid, q_step, 20)
     for name in ("bin_idx", "levels", "sigmas", "counts"):

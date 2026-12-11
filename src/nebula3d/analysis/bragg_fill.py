@@ -41,7 +41,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy import ndimage, sparse
 
-from nebula3d.core import HKLVolume, q_magnitude_from_axes
+from nebula3d.core import HKLVolume, low_memory, q_magnitude_from_axes
 from nebula3d.utils.counting import bincount
 from nebula3d.utils.sorting import stable_argsort_small
 
@@ -712,6 +712,7 @@ def _radial_background_lookup(
     qs = max(float(q_step), 1e-12)
     qv = q[valid]
     edges = np.arange(float(qv.min()), float(qv.max()) + qs, qs)
+    del qv  # only its range was needed
     nb = max(len(edges) - 1, 1)
     # int32 indices: the shell count is tiny, and the full-volume index array
     # is half the size of numpy's default int64.
@@ -723,7 +724,10 @@ def _radial_background_lookup(
     # the volume each, so dropping each one as soon as it is consumed keeps the
     # peak at ~2 simultaneous copies instead of 5.
     flat_b = bin_idx[valid]
-    order = stable_argsort_small(flat_b)  # np.argsort(flat_b, kind="stable"), by radix
+    # np.argsort(flat_b, kind="stable"): natively by radix (the same order);
+    # low-memory mode (the browser) keeps numpy's sort, whose scratch is smaller
+    order = (np.argsort(flat_b, kind="stable") if low_memory()
+             else stable_argsort_small(flat_b))
     sb = flat_b[order]
     del flat_b
     si = vol.data[valid][order]
