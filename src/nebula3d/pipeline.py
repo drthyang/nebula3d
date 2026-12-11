@@ -1567,13 +1567,14 @@ def _resolve_ring_workers(
     ``spawn`` (macOS/Windows) each worker re-imports scipy and receives a pickled
     copy of the whole volume — measured to cost *more* than the compute saved
     even for large volumes — so auto stays serial there.  An explicit count
-    (the ``max_workers`` arg) is always honoured, on any platform, for callers
-    who know their volume/RAM justify it.  The auto path also skips volumes
+    (the ``max_workers`` arg) is honoured on any platform, for callers who
+    know their volume/RAM justify it, up to ``NEBULA3D_THREADS`` when that
+    (or one of its old names, ``NEBULA3D_RING_THREADS`` and
+    ``NEBULA3D_RING_WORKERS``) is set.  The auto path also skips volumes
     below *parallel_floor* voxels and caps workers so the per-worker volume
     copies (~5 volume-sized arrays: data, sigma, mask, |Q|, φ) stay within a
-    memory budget.  ``NEBULA3D_THREADS`` (the policy's thread setting, which
-    ``NEBULA3D_RING_WORKERS`` is an old name of) caps the count either way;
-    unset, the count is this rule's own.
+    memory budget.  ``NEBULA3D_THREADS`` caps the count either way; unset,
+    the count is this rule's own.
     """
     policy = current_policy() if policy is None else policy
     if not policy.processes:          # Pyodide: no processes, no real threads
@@ -1929,7 +1930,8 @@ def remove_rings(vol: HKLVolume, params: RingParams | None = None, *,
 
     Planes are independent, so they are fitted in parallel across a process pool
     on native CPython (``max_workers`` sets the count; ``None`` auto-scales to
-    the CPU count within a memory budget; ``NEBULA3D_THREADS`` caps either).  The
+    the CPU count within a memory budget; ``NEBULA3D_THREADS``, or one of its
+    old names, caps either, the explicit count included).  The
     run degrades to a serial in-process loop where processes are unavailable
     (Pyodide/WASM) or a pool cannot start — the per-plane result is identical
     either way.

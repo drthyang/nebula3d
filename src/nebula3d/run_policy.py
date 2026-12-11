@@ -45,13 +45,21 @@ _R = TypeVar("_R")
 
 #: The low-memory mode, natively: lean memory and the thinner sample.
 LOW_MEMORY_ENV = "NEBULA3D_LOW_MEMORY"
-#: The most threads (or worker processes) a routine runs at once.
+#: The most threads a routine it covers runs at once, and a cap on the ring
+#: stage's worker processes (:data:`COVERED`).
 THREADS_ENV = "NEBULA3D_THREADS"
 #: The thread setting's old names, read when it is unset (the smaller one when both are),
 #: each with its old meaning (:func:`_thread_setting`).
 THREADS_ALIASES = ("NEBULA3D_RING_THREADS", "NEBULA3D_RING_WORKERS")
 #: The thread budget when no setting names one: ``min(8, cores)``.
 DEFAULT_MAX_THREADS = 8
+#: The routines the thread setting covers.  Not covered: the 3D FFTs
+#: (``scipy.fft``, ``workers=-1``) and BLAS, which use every core.
+COVERED = (
+    "the ring test's slab threads (ring_isotropy._slab_workers) and its sort's",
+    "the ring survey's profile threads (ring_survey._profile_workers)",
+    "the ring stage's worker processes (pipeline._resolve_ring_workers)",
+)
 
 
 def _cores() -> int:
@@ -140,8 +148,9 @@ class RunPolicy:
     figures: bool = True
     #: The compression of a run's working files (its stage outputs and ΔPDF).
     compression: Literal["gzip"] | None = None
-    #: The most threads or worker processes a routine runs at once
-    #: (``NEBULA3D_THREADS``); None: each routine's own count, at most
+    #: The most threads a covered routine runs at once, and a cap on the
+    #: ring stage's worker processes (``NEBULA3D_THREADS``, :data:`COVERED`;
+    #: not the FFTs or BLAS); None: each routine's own count, at most
     #: :data:`DEFAULT_MAX_THREADS` threads.
     threads: int | None = None
     #: Whether a routine may start worker processes.
@@ -156,8 +165,10 @@ class RunPolicy:
         """The native adapter: the environment's policy, read now.
 
         ``NEBULA3D_LOW_MEMORY=1`` turns on lean memory and the thinner sample
-        (the browser's path); ``NEBULA3D_THREADS`` caps the threads and worker
-        processes (unset: each routine's own count); the platform decides
+        (the browser's path); ``NEBULA3D_THREADS`` sets the threads of the
+        routines it covers and caps the ring stage's worker processes
+        (:data:`COVERED`; unset: each routine's own count), and its old
+        names stand for it in every one of them; the platform decides
         the working files' compression and whether processes exist (Pyodide
         has none)."""
         low = os.environ.get(LOW_MEMORY_ENV) == "1"

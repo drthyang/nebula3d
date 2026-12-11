@@ -226,7 +226,8 @@ def test_the_browser_bridge_surveys_as_the_server_does(tmp_path, monkeypatch):
 def test_the_slab_threads_keep_to_their_memory_budget(monkeypatch):
     # One thread in low-memory mode (the browser); natively as many as the
     # CPUs, the cap and the budget allow: a big slab gets fewer.
-    monkeypatch.delenv("NEBULA3D_RING_THREADS", raising=False)
+    for name in ("NEBULA3D_THREADS", "NEBULA3D_RING_THREADS", "NEBULA3D_RING_WORKERS"):
+        monkeypatch.delenv(name, raising=False)
     assert ring_isotropy._slab_workers(40, True, 1000) == 1
     assert ring_isotropy._slab_workers(1, False, 1000) == 1
     cpus = os.cpu_count() or 1

@@ -7,8 +7,8 @@ Standard library only (psutil is not a dependency).  What is measured is the
 memory of nebula3d's own processes: the server and each pipeline run's worker
 process (``server.jobs`` runs every job in a process of its own, so the server
 alone would miss the run).  The ring stage's helper processes, which a run
-starts on Linux for large volumes or when ``NEBULA3D_RING_WORKERS`` asks for
-them, are not counted.
+starts on Linux for large volumes (or when ``remove_rings`` is given
+``max_workers``), are not counted.
 
 - **Linux**: resident set size and its high-water mark, from
   ``/proc/<pid>/status`` (``VmRSS``, ``VmHWM``).

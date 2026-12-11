@@ -791,9 +791,10 @@ def test_the_runner_holds_every_mode_of_the_demo(runner):
 #: slabs run on threads and the UB check finds its peaks.
 N = 81
 
-#: The thread counts held against the default run. Today's switches are the
-#: ring stage's (NEBULA3D_RING_THREADS, NEBULA3D_RING_WORKERS); a task that
-#: puts more of the pipeline on threads extends this to 1, 2, 4, 8, 12.
+#: The thread counts held against the default run. The switch is
+#: NEBULA3D_THREADS, set here through its old names (NEBULA3D_RING_THREADS,
+#: NEBULA3D_RING_WORKERS); a task that puts more of the pipeline on threads
+#: extends this to 1, 2, 4, 8, 12.
 THREAD_COUNTS = (1,)
 
 

@@ -75,18 +75,36 @@ one for the whole run; the stages and helpers read the one in effect,
 
   | variable | default | what it does |
   |---|---|---|
-  | `NEBULA3D_THREADS` | `min(8, cores)` | the most threads a routine runs on at once, and a cap on the ring stage's worker processes; `1` runs every routine serially; a value that is not a whole number of at least 1 stops the run |
+  | `NEBULA3D_THREADS` | `min(8, cores)` | the threads of the routines it covers (below), and a cap on the ring stage's worker processes; `1` runs those routines serially; a value that is not a whole number of at least 1 stops the run |
   | `NEBULA3D_RING_THREADS`, `NEBULA3D_RING_WORKERS` | unset | old names of `NEBULA3D_THREADS`, read when it is unset (the smaller one when both are), with their old values: `NEBULA3D_RING_WORKERS` at 0 or below is the serial run, as 1; a value of either that is no count is ignored, with a warning saying what is used instead |
   | `NEBULA3D_LOW_MEMORY` | `0` | `1`: lean memory and the thinner sample, the browser's path |
+
+  The routines it covers: the ring test's slab threads and its sort's
+  threads (`ring_isotropy`), the ring survey's profile threads
+  (`ring_survey`), and the ring stage's worker processes (`pipeline`). It
+  does not cover the 3D FFTs (`scipy.fft` with `workers=-1`) or BLAS: they
+  use every core whatever it says, so `NEBULA3D_THREADS=1` is not a
+  single-core run.
 
   Unset, `NEBULA3D_THREADS` leaves each routine at its own count: the ring
   test's slab threads and the ring survey's profile threads up to 8 and the
   cores, the ring stage's worker processes by their own rule (Linux, large
-  volumes, within 8 GB). A routine with fewer units uses fewer. Before the
-  setting, `NEBULA3D_RING_WORKERS` was an explicit process count that started
-  a spawn pool on macOS and went past the 8 GB budget; as an old name of
-  `NEBULA3D_THREADS` it only caps (`remove_rings(max_workers=)` still asks
-  for an explicit count). There is no control for these in the console.
+  volumes, within 8 GB). A routine with fewer units uses fewer.
+
+  **The old names now mean `NEBULA3D_THREADS`, for every routine it
+  covers.** Before it, `NEBULA3D_RING_THREADS` set only the ring test's slab
+  threads and `NEBULA3D_RING_WORKERS` only the ring stage's processes. Now
+  either sets them all, so it can raise a routine above its old count
+  (`NEBULA3D_RING_THREADS=16` gives the survey up to 16 threads where it
+  had 8; `NEBULA3D_RING_WORKERS=12` gives the slabs and the survey up to
+  12) and lowers them all (`NEBULA3D_RING_WORKERS=0` or `1` runs every
+  covered routine serially). It also caps an explicit
+  `remove_rings(max_workers=)`. And `NEBULA3D_RING_WORKERS` was an explicit
+  process count that started a spawn pool on macOS and went past the 8 GB
+  budget; it now only caps the count the ring stage chooses
+  (`remove_rings(max_workers=)` still asks for an explicit count). The
+  outputs are the same at any count. There is no control for these in the
+  console.
 - `RunPolicy.browser()`, the browser build's, which `nebula3d.webbridge`
   hands to every call: lean memory, the thinner sample, float32, no figure,
   one thread, no processes, and the working files gzipped where they live in
