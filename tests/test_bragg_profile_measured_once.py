@@ -9,8 +9,9 @@ covariance from ``measure_peak_covariance``: the same core measured twice
 (``_measure_core``). It now measures the covariance once and takes the widths
 from it by ``bragg.axis_sigmas``, which is what ``measure_peak_sigmas`` returns.
 Held here: one measurement per peak, and every row's measured widths, Q widths
-and resolution flags bit for bit what the two calls give, in the spherical and
-the Q frame, on the demo and on the dev case with a turned UB.
+and resolution flags bit for bit what the two calls give (the widths by
+``measure_peak_sigmas``' body as main wrote it, copied into the test), in the
+spherical and the Q frame, on the demo and on the dev case with a turned UB.
 """
 
 from __future__ import annotations
@@ -47,6 +48,17 @@ def _bits(x: Any) -> Any:
     return x
 
 
+def _old_sigmas(remover: BraggRemover, vol: HKLVolume,
+                center: tuple[float, float, float]) -> tuple[float, float, float] | None:
+    """``measure_peak_sigmas`` as main wrote it before this change (its body, verbatim)."""
+    cov = remover.measure_peak_covariance(vol, center)
+    if cov is None:
+        return None
+    return (float(np.sqrt(max(cov[0, 0], 0.0))),
+            float(np.sqrt(max(cov[1, 1], 0.0))),
+            float(np.sqrt(max(cov[2, 2], 0.0))))
+
+
 def _as_it_was(vol: HKLVolume, remover: BraggRemover, center: tuple[float, float, float],
                frame: Any) -> dict[str, Any]:
     """A row's measured fields from the two calls the record made before."""
@@ -55,7 +67,7 @@ def _as_it_was(vol: HKLVolume, remover: BraggRemover, center: tuple[float, float
     steps = tuple(abs(s) for s in BraggRemover._steps(vol))
     pad_hkl = tuple(0.5 * s for s in steps)
     voxel_q = [ub[:, j] * steps[j] for j in range(3)]
-    sigmas = remover.measure_peak_sigmas(vol, center)
+    sigmas = _old_sigmas(remover, vol, center)
     out: dict[str, Any] = {"measured_width_hkl": None, "measured_width_q": None,
                            "resolution_limited": None}
     if sigmas is not None:
@@ -113,14 +125,15 @@ def test_each_peak_is_measured_once_and_the_record_is_the_two_calls(
     assert some_measured > 10
 
 
-def test_axis_sigmas_are_measure_peak_sigmas() -> None:
+def test_axis_sigmas_are_mains_measure_peak_sigmas() -> None:
     vol = _volume("demo")
     remover = bragg_remover(PunchParams())
     peaks = remover.detect(vol).peaks
     for peak in peaks[:40]:
         c = tuple(peak.center_hkl)
-        assert (_bits(bragg.axis_sigmas(remover.measure_peak_covariance(vol, c)))
-                == _bits(remover.measure_peak_sigmas(vol, c)))
+        old = _bits(_old_sigmas(remover, vol, c))
+        assert _bits(bragg.axis_sigmas(remover.measure_peak_covariance(vol, c))) == old
+        assert _bits(remover.measure_peak_sigmas(vol, c)) == old
     assert bragg.axis_sigmas(None) is None
     # as measure_peak_sigmas always did: max(-0.0, 0.0) is -0.0, and √-0.0 is -0.0
     neg = np.diag([-0.0, -1e-30, 4.0])
