@@ -620,12 +620,14 @@ def _make_request(params_json: str, flatten_enabled: bool) -> PipelineRunRequest
     return cast("PipelineRunRequest", req)
 
 
-def _browser_settings(params: object, params_json: str) -> None:
-    """The browser policy's part of a run's settings, in one place: its
+def _browser_settings(params: object, params_json: str, *, run: bool = False) -> None:
+    """The browser policy's part of a call's settings, in one place: its
     storage precision (float32), unless the caller explicitly pinned
     ``"precision"`` in *params_json* (the debug/validation lever used to
-    compare the two modes on the same session), and no figure (no
-    matplotlib here, and nothing reads the PNG)."""
+    compare the two modes on the same session); and, for a *run* (a run, or
+    a restore of a run's outputs, which asks what a run would make), no
+    figure: no matplotlib here, and nothing reads the PNG.  The pre-run
+    checks keep the settings' figure, as they always did; they draw none."""
     policy = RunPolicy.browser()
     explicit = None
     try:
@@ -634,7 +636,7 @@ def _browser_settings(params: object, params_json: str) -> None:
         explicit = None
     params.precision = (  # type: ignore[attr-defined]
         explicit if explicit in ("float64", "float32") else policy.precision)
-    if not policy.figures:
+    if run and not policy.figures:
         params.pdf_check_figure = False  # type: ignore[attr-defined]
 
 
@@ -695,7 +697,7 @@ def run(
     stages = tuple(s for s in (stages_csv.split(",") if stages_csv else [])
                    if s) or STAGES
     params = build_params(_make_request(params_json, flatten_enabled))
-    _browser_settings(params, params_json)
+    _browser_settings(params, params_json, run=True)
     proc_dir, inputs, force = _run_target(stages, bool(force), tuning_run, tuning_trial,
                                           params)
 
@@ -876,7 +878,7 @@ async def run_async(
     stages = tuple(s for s in (stages_csv.split(",") if stages_csv else [])
                    if s) or STAGES
     params = build_params(_make_request(params_json, flatten_enabled))
-    _browser_settings(params, params_json)
+    _browser_settings(params, params_json, run=True)
 
     cb = None
     if progress is not None:
@@ -1322,7 +1324,7 @@ def set_aside_restore_json(dataset_id: str, params_json: str, flatten_enabled: b
     except ValueError:
         _aside.discard(cfg, ds.id)
         raise
-    _browser_settings(params, params_json)
+    _browser_settings(params, params_json, run=True)
     cpu = delta_pdf_transform_config(params.delta_pdf)
     out = _aside.restore(cfg, ds.id, ds.raw_path, params,
                          pdf_configs=(cpu, cpu + _GPU_FFT_TOKEN))

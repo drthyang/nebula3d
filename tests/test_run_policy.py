@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import json
 import os
 import sys
 import threading
@@ -390,18 +391,71 @@ def test_an_async_bridge_call_holds_the_policy_across_its_awaits(clean_env):
     assert seen == [RunPolicy.browser()] * 2
 
 
+@pytest.mark.parametrize("run", [True, False])
 @pytest.mark.parametrize(("params_json", "precision"), [
     ("{}", "float32"), ("", "float32"), ('{"precision": "float64"}', "float64"),
     ('{"precision": "float16"}', "float32"), ("not json", "float32"),
 ])
-def test_the_browser_settings_of_a_run(params_json, precision):
+def test_the_browser_settings_of_a_call(params_json, precision, run):
     from types import SimpleNamespace
 
     from nebula3d import webbridge
 
     params = SimpleNamespace(precision="float64", pdf_check_figure=True)
-    webbridge._browser_settings(params, params_json)
-    assert (params.precision, params.pdf_check_figure) == (precision, False)
+    webbridge._browser_settings(params, params_json, run=run)
+    assert (params.precision, params.pdf_check_figure) == (precision, not run)
+
+
+#: The settings main's bridge handed each call that builds them (precision,
+#: the check's figure), as a run's call reaches the pipeline, the restore its
+#: reuse rule, the pre-run checks the server's functions.
+_MAIN_SETTINGS = {
+    "run": ("float32", False),
+    "run_async": ("float32", False),
+    "set_aside_restore_json": ("float32", False),
+    "volume_laue_compare_json": ("float32", True),
+    "volume_bragg_sense_json": ("float32", True),
+}
+
+
+@pytest.mark.parametrize("pinned", [None, "float64"])
+def test_each_bridge_call_gets_mains_settings(clean_env, tmp_path, pinned):
+    import asyncio
+    from types import SimpleNamespace
+
+    from nebula3d import webbridge as wb
+    from nebula3d.server import bragg as bragg_mod
+
+    seen: dict[str, tuple[str, bool]] = {}
+
+    def spy(module, name, call, out):
+        def recorded(*args, **kwargs):
+            params = next(x for x in (*args, *kwargs.values()) if hasattr(x, "pdf_check_figure"))
+            seen[call] = (params.precision, params.pdf_check_figure)
+            return out
+        clean_env.setattr(module, name, recorded)
+
+    wb.setup(str(tmp_path / "work"))
+    wb.make_demo_input(17)
+    clean_env.setattr(wb, "_gpu_js", lambda: None)
+    clean_env.setattr(wb, "_ring_pool_js", lambda: None)
+    clean_env.setattr(wb, "_resolve", lambda volume_id, kind: SimpleNamespace(path=wb._S.input))
+    clean_env.setattr(wb, "_own_dataset", lambda dataset_id: SimpleNamespace(
+        id=dataset_id, raw_path=wb._S.input))
+    params_json = "{}" if pinned is None else json.dumps({"precision": pinned})
+    spy(wb, "run_pipeline", "run", None)
+    wb.run("", params_json, True)
+    spy(wb, "run_pipeline", "run_async", None)
+    asyncio.run(wb.run_async("", params_json, True))
+    spy(wb._aside, "restore", "set_aside_restore_json", SimpleNamespace(as_dict=lambda: {}))
+    wb.set_aside_restore_json("d", params_json, True)
+    spy(wb._laue, "laue_compare", "volume_laue_compare_json", {})
+    wb.volume_laue_compare_json("v.raw", params_json)
+    spy(bragg_mod, "volume_bragg_sense", "volume_bragg_sense_json", {})
+    wb.volume_bragg_sense_json("v.raw", params_json)
+    want = {call: (pinned or precision, figure)
+            for call, (precision, figure) in _MAIN_SETTINGS.items()}
+    assert seen == want
 
 
 # ---------------------------------------------------------------------------
