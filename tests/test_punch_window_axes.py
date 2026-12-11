@@ -9,11 +9,14 @@ node, peak and punch: ``_core_moments``, ``_peak_significance``,
 ``_punch_origin_ellipsoid``.  They take them from ``bragg._window_axes``,
 three arrays that broadcast to the window instead of ``np.meshgrid``'s three
 window-sized copies; every use is elementwise, so each voxel gets the same
-operands in the same order.  Held here, against ``np.meshgrid`` patched back
-in: the coordinates; the quadratic forms (plain, stretched into a capsule, and
-the axis-aligned radii with their φ-tail) as floats, bit for bit, on windows
-whose offsets hold signed zeros and whose matrices are tilted, diagonal or
-have zeros; each of the six functions' results; and the punch's output on the
+operands in the same order, except ``_core_moments``' sums of products with
+its weights, which it makes C-ordered first, as meshgrid's products were.
+Held here, against ``np.meshgrid`` patched back in: the coordinates; the
+quadratic forms (plain, stretched into a capsule, and the axis-aligned radii
+with their φ-tail) as floats, bit for bit, on windows whose offsets hold signed
+zeros and whose matrices are tilted, diagonal or have zeros; each of the six
+functions' results; the moments with Fortran-ordered weights; and the punch's
+output on the
 demo, on the dev case with a turned UB with the rotation-aware round 1 (the
 capsule and the tail sweep), in the Q frame and with the direct beam punched
 as an HKL ellipsoid and as the legacy φ-tailed box.
@@ -197,6 +200,36 @@ def test_each_window_function_is_the_same_with_meshgrid(
             monkeypatch.undo()
             for i, (g, w) in enumerate(zip(got, want, strict=True)):
                 assert _same(g, w), (idx, i)
+
+
+def test_the_moments_are_meshgrids_whatever_the_weights_order(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """With Fortran-ordered weights a broadcast product is Fortran-ordered and
+    meshgrid's was C-ordered; the sums follow the memory order, so
+    ``_core_moments`` makes its weights C-ordered.  Every 3-D ``np.where``
+    (the excess and the weights) is made Fortran-ordered here."""
+    vol = _volume("demo")
+    rem = bragg_remover(PunchParams())
+    voxels = _peak_voxels(vol, rem)
+    stats = [rem._window_stats(vol, idx) for idx in voxels]
+    real_where = np.where
+
+    def fortran_where(*args: Any) -> Any:
+        out = real_where(*args)
+        return np.asfortranarray(out) if len(args) == 3 and np.ndim(out) == 3 else out
+
+    measured = 0
+    for idx, st in zip(voxels, stats):
+        bg = 0.0 if st is None else st[0]
+        box = rem._box(vol, idx, (3, 3, 3))
+        monkeypatch.setattr(np, "where", fortran_where)
+        got = rem._core_moments(vol, idx, bg, box)
+        monkeypatch.setattr(bragg, "_window_axes", _meshgrid)
+        want = rem._core_moments(vol, idx, bg, box)
+        monkeypatch.undo()
+        assert _same(got, want), idx
+        measured += got is not None
+    assert measured > 10
 
 
 def _punch(case: str, params: PunchParams) -> tuple[bytes, str]:

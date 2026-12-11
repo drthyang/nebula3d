@@ -114,12 +114,17 @@ def _window_axes(
     (1, m, 1) and (1, 1, p), which broadcast to the window's (n, m, p).
 
     ``np.meshgrid(h, k, l, indexing="ij")``'s values without its three
-    window-sized copies.  Every use of them in the punch is elementwise (+, −,
-    ×, ÷, powers, comparisons, clip), so each voxel's result has the same
-    operands in the same order: the same bits, and the arrays they end in have
-    the window's shape.  Every value there is finite (axes, offsets, shape
-    matrices, the excess over the background), so which loop numpy picks for
-    broadcast operands cannot change a NaN's bits either.
+    window-sized copies.  Their uses in the punch are elementwise (+, −, ×, ÷,
+    powers, comparisons, clip), so each voxel's result has the same operands in
+    the same order: the same bits, and the arrays they end in have the window's
+    shape.  One use is not elementwise: :meth:`BraggRemover._core_moments` sums
+    products of the axes with its weights, a sum in the product's memory
+    order; meshgrid's products were C-ordered whatever the weights' order, and
+    a broadcast product takes the weights' order, so the weights are made
+    C-ordered there.  Boolean selections (``win[mask]``) take C order anyway.
+    Every value there is finite (axes, offsets, shape matrices, the excess over
+    the background), so which loop numpy picks for broadcast operands cannot
+    change a NaN's bits either.
     """
     return h[:, None, None], k[None, :, None], l[None, None, :]
 
@@ -1318,6 +1323,11 @@ class BraggRemover:
         if wsum <= 0:
             return None
         coords = _window_axes(vol.h_axis[sh], vol.k_axis[sk], vol.l_axis[sl])
+        # The products below are summed in their memory order. With meshgrid's
+        # C-ordered copies they came out C-ordered whatever the weights' order;
+        # with broadcast axes they take the weights' order, so the weights are
+        # made C-ordered (no copy when they are, as now).
+        weights = np.ascontiguousarray(weights)
         # centroid = Σw·x / Σw and Cᵢⱼ = Σw·dᵢ·dⱼ / Σw over the core, w = the excess over the
         # background, x = (h, k, l), d = x − origin (r.l.u.); C is then divided by κ, the core cut's
         # share of a Gaussian's variance
