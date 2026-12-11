@@ -131,3 +131,121 @@ def test_none_fixes_the_policy_in_effect_for_the_block(clean_env):
         clean_env.setenv(LOW_MEMORY_ENV, "1")  # read once, when the block began
         assert current_policy() is fixed and not low_memory()
     assert low_memory()
+
+
+# ---------------------------------------------------------------------------
+# A policy handed to a run reaches the units it hands to threads and processes
+# ---------------------------------------------------------------------------
+def _spy(monkeypatch, module, name, seen):
+    """Wrap ``module.name`` to note the thread it ran on and the lean memory
+    of the policy in effect there."""
+    fn = getattr(module, name)
+
+    def spied(*args, **kwargs):
+        seen.append((threading.current_thread() is threading.main_thread(),
+                     current_policy().lean_memory))
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, spied)
+
+
+def _same_bits(a, b):
+    return a.dtype == b.dtype and a.shape == b.shape and a.tobytes() == b.tobytes()
+
+
+def _ring_stage(monkeypatch, *, env_low: bool, policy: RunPolicy | None):
+    """The default ring stage (pooled: its 3-D ring test reads its slabs on
+    threads) on a fresh demo volume, with every slab unit's policy noted."""
+    from nebula3d.demo import demo_volume
+    from nebula3d.pipeline import RingParams, remove_rings
+    from nebula3d.preprocessing import ring_isotropy
+
+    seen: list[tuple[bool, bool]] = []
+    with monkeypatch.context() as mp:
+        if env_low:
+            mp.setenv(LOW_MEMORY_ENV, "1")
+        else:
+            mp.delenv(LOW_MEMORY_ENV, raising=False)
+        _spy(mp, ring_isotropy, "bincount", seen)  # called in every slab unit
+        vol = demo_volume(81)
+        with use_policy(policy):
+            out = remove_rings(vol, RingParams())
+    return out, seen
+
+
+@pytest.mark.skipif((os.cpu_count() or 1) < 2, reason="one core: no slab threads")
+def test_the_ring_stage_threads_run_under_the_policy_handed_to_the_run(monkeypatch):
+    for name in _ALL:
+        monkeypatch.delenv(name, raising=False)
+    native, seen_native = _ring_stage(monkeypatch, env_low=False, policy=None)
+    # The native policy handed over while the environment asks for low memory:
+    # the slab threads read the handed policy, and the bits are the native run's.
+    handed, seen_handed = _ring_stage(monkeypatch, env_low=True, policy=RunPolicy())
+    assert any(not main for main, _ in seen_handed), "no slab ran on a thread"
+    assert all(lean is False for _, lean in seen_handed)
+    assert len(seen_handed) == len(seen_native)
+    # The browser's policy handed over natively: the bits of low-memory mode.
+    low, seen_low = _ring_stage(monkeypatch, env_low=True, policy=None)
+    browser, seen_browser = _ring_stage(monkeypatch, env_low=False, policy=RunPolicy.browser())
+    assert all(lean for _, lean in seen_browser) and all(main for main, _ in seen_browser)
+    for name in ("data", "sigma", "mask"):
+        assert _same_bits(getattr(handed, name), getattr(native, name)), name
+        assert _same_bits(getattr(browser, name), getattr(low, name)), name
+
+
+@pytest.mark.skipif((os.cpu_count() or 1) < 2, reason="one core: no profile threads")
+def test_the_ring_survey_threads_run_under_the_policy_handed_to_it(monkeypatch):
+    from nebula3d.demo import demo_volume
+    from nebula3d.preprocessing import ring_survey
+
+    for name in _ALL:
+        monkeypatch.delenv(name, raising=False)
+    vol = demo_volume(41)
+    want = ring_survey.survey_rings(vol)
+    monkeypatch.setenv(LOW_MEMORY_ENV, "1")
+    seen: list[tuple[bool, bool]] = []
+    _spy(monkeypatch, ring_survey, "_shell_profile", seen)
+    with use_policy(RunPolicy()):
+        got = ring_survey.survey_rings(vol)
+    assert any(not main for main, _ in seen) and all(lean is False for _, lean in seen)
+    for rec in (want, got):
+        rec.pop("timing_s")
+    assert got == want
+
+
+def test_a_ring_worker_process_runs_under_the_policy_sent_with_its_work(monkeypatch):
+    # What a worker process does with its init arguments, in a thread of this
+    # process (which, like a spawned process, starts from the environment's).
+    from nebula3d import pipeline
+
+    monkeypatch.setenv(LOW_MEMORY_ENV, "1")
+    seen: list[RunPolicy] = []
+    monkeypatch.setattr(pipeline, "_process_ring_plane",
+                        lambda ip, *rest: seen.append(current_policy()))
+    sent = RunPolicy(threads=3)
+    monkeypatch.setattr(pipeline, "_RING_CTX", {})
+    pipeline._ring_worker_init(*([None] * 10), sent)
+    t = threading.Thread(target=pipeline._ring_worker_run, args=(0,))
+    t.start()
+    t.join()
+    assert seen == [sent]
+
+
+def test_the_server_sends_its_policy_with_a_job(monkeypatch):
+    from nebula3d.server import jobs
+
+    sent: list[tuple] = []
+
+    class _Proc:
+        def __init__(self, target, args, daemon):
+            sent.append(args)
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(jobs._ctx, "Process", _Proc)
+    monkeypatch.setattr(jobs.threading, "Thread",
+                        lambda **kw: type("T", (), {"start": lambda self: None})())
+    with use_policy(RunPolicy(threads=2)):
+        jobs.JobManager().start("in.nxs", jobs.PipelineParams())
+    assert sent and sent[0][-1] == RunPolicy(threads=2)

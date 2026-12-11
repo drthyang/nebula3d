@@ -132,7 +132,8 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from nebula3d.core import HKLVolume, low_memory
+from nebula3d.core import HKLVolume
+from nebula3d.run_policy import current_policy, with_policy
 from nebula3d.utils.counting import bincount
 from nebula3d.utils.sorting import stable_argsort_float64, stable_argsort_small
 
@@ -482,7 +483,7 @@ def keep_direction_cells(vol: HKLVolume, config: IsotropyConfig) -> Iterator[Dir
     cells go through this context, not their arguments. Natively only:
     low-memory mode (the browser) keeps nothing and yields None.
     """
-    kept = None if low_memory() else DirectionCells(vol, config)
+    kept = None if current_policy().lean_memory else DirectionCells(vol, config)
     token = _KEPT_CELLS.set(kept)
     try:
         yield kept
@@ -520,9 +521,9 @@ def _by_key_then_value(key: NDArray[np.int32], val: NDArray[np.float32]) -> NDAr
     stably by the keys in that order; natively the same two stable sorts are
     done by radix (:mod:`nebula3d.utils.sorting`: the values as float64, which
     keeps each float32 value and its order, then the keys), so the order is
-    lexsort's. Low-memory mode (the browser) keeps the lexsort, which holds
+    lexsort's. Lean memory (the browser) keeps the lexsort, which holds
     less (12 B a value against 42)."""
-    if low_memory():
+    if current_policy().lean_memory:
         return val[np.lexsort((val, key))]
     by_value = stable_argsort_float64(val.astype(np.float64))
     return val[by_value[stable_argsort_small(key[by_value])]]
@@ -544,7 +545,7 @@ def _sorted_by_key(key: NDArray[np.int32], val: NDArray[np.float32], count: NDAr
         return _by_key_then_value(key[sel], val[sel])
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        return np.concatenate(list(pool.map(part, range(len(edges) - 1))))
+        return np.concatenate(list(pool.map(with_policy(part), range(len(edges) - 1))))
 
 
 def _cell_medians(vol: HKLVolume, windows: Sequence[tuple[float, int, bool]],
@@ -557,14 +558,20 @@ def _cell_medians(vol: HKLVolume, windows: Sequence[tuple[float, int, bool]],
     Al frame, |Q| / (1 + ``cell_scale[cell]``) (:func:`al_cell_scales`). None
     when no window holds a measured voxel. Inside :func:`keep_direction_cells`
     on this volume, each voxel's direction cell is kept for the next call."""
-    lean = low_memory()
+    policy = current_policy()
+    lean = policy.lean_memory
     directions = _KEPT_CELLS.get()
     if directions is not None and (lean or not directions.serves(vol, cfg)):
         directions = None
     n_h = int(np.size(vol.h_axis))
-    # Each slab's float64 |Q| arrays stay a small share of the volume.
-    slab = slab or (1 if lean else max(1, min(16, n_h // 32)))
-    max_voxels = min(cfg.max_voxels, vol.data.size // 8) if lean else cfg.max_voxels
+    # Each slab's float64 |Q| arrays stay a small share of the volume.  The
+    # thinner sample (the browser's) reads slabs of one plane and at most an
+    # eighth of the voxels: each slab seeds its own draws, so the slab size
+    # decides which voxels are read, and goes with the sample, not with lean
+    # memory (which gives the same values).
+    thin = policy.thin_sample
+    slab = slab or (1 if thin else max(1, min(16, n_h // 32)))
+    max_voxels = min(cfg.max_voxels, vol.data.size // 8) if thin else cfg.max_voxels
     q_step = profile_step(vol, cfg)
     n_cells = cfg.n_cos * cfg.n_phi
     offsets = np.cumsum([0] + [w[1] for w in windows])
@@ -664,10 +671,11 @@ def _cell_medians(vol: HKLVolume, windows: Sequence[tuple[float, int, bool]],
     # A batch of slabs at a time (one in turn), each added as it ends, so no
     # more than a batch's grid counts wait: the serial loop's memory.
     pool = ThreadPoolExecutor(max_workers=workers) if workers > 1 else None
+    slab_unit = with_policy(one_slab, policy)
     try:
         for b0 in range(0, len(starts_h), workers):
             batch = starts_h[b0:b0 + workers]
-            parts = pool.map(one_slab, batch) if pool is not None else map(one_slab, batch)
+            parts = pool.map(slab_unit, batch) if pool is not None else map(one_slab, batch)
             for part_keys, part_vals, part_grid in parts:
                 keys.extend(part_keys)
                 vals.extend(part_vals)

@@ -41,7 +41,8 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy import ndimage, sparse
 
-from nebula3d.core import HKLVolume, low_memory, q_magnitude_from_axes
+from nebula3d.core import HKLVolume, q_magnitude_from_axes
+from nebula3d.run_policy import current_policy
 from nebula3d.utils.counting import bincount
 from nebula3d.utils.sorting import stable_argsort_small
 
@@ -726,7 +727,7 @@ def _radial_background_lookup(
     flat_b = bin_idx[valid]
     # np.argsort(flat_b, kind="stable"): natively by radix (the same order);
     # low-memory mode (the browser) keeps numpy's sort, whose scratch is smaller
-    order = (np.argsort(flat_b, kind="stable") if low_memory()
+    order = (np.argsort(flat_b, kind="stable") if current_policy().lean_memory
              else stable_argsort_small(flat_b))
     sb = flat_b[order]
     del flat_b

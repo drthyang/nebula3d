@@ -79,7 +79,6 @@ from nebula3d.analysis.delta_pdf import (
 )
 from nebula3d.analysis.tail_sweep import TailSweep
 from nebula3d.core import HKLVolume, sigma_note
-from nebula3d.core import low_memory as _low_memory
 from nebula3d.io.delta_pdf_file import load_delta_pdf, save_delta_pdf
 from nebula3d.io.mantid_nxs import NEBULA3D_GROUP, Compression, working_compression
 from nebula3d.modulation import (
@@ -109,6 +108,7 @@ from nebula3d.preprocessing.radial_background import (
 from nebula3d.preprocessing.radial_background import (
     _offset_q_magnitude as _plane_offset_q_magnitude,
 )
+from nebula3d.run_policy import RunPolicy, current_policy, use_policy
 from nebula3d.stages import STAGE, STAGE_TABLE
 from nebula3d.stages import STAGES as _TABLE_STAGES
 from nebula3d.stages import file_names as _file_names
@@ -1518,18 +1518,21 @@ _RING_CTX: dict[str, object] = {}
 
 def _ring_worker_init(*ctx: object) -> None:
     keys = ("vol", "cfg", "p", "min_voxels", "q_range", "ring_centers",
-            "ring_halfwidths", "ring_ceilings", "q_full", "phi_full")
+            "ring_halfwidths", "ring_ceilings", "q_full", "phi_full", "policy")
     _RING_CTX.clear()
     _RING_CTX.update(zip(keys, ctx))
 
 
 def _ring_worker_run(ip: int) -> _PlaneResult:
+    # A worker process runs under the run's policy, sent with its work: a
+    # spawned one would start from the environment's.
     c = _RING_CTX
-    return _process_ring_plane(
-        ip, c["vol"], c["cfg"], c["p"], c["min_voxels"], c["q_range"],  # type: ignore[arg-type]
-        c["ring_centers"], c["ring_halfwidths"], c["ring_ceilings"],  # type: ignore[arg-type]
-        c["q_full"], c["phi_full"],  # type: ignore[arg-type]
-    )
+    with use_policy(c["policy"]):  # type: ignore[arg-type]
+        return _process_ring_plane(
+            ip, c["vol"], c["cfg"], c["p"], c["min_voxels"], c["q_range"],  # type: ignore[arg-type]
+            c["ring_centers"], c["ring_halfwidths"], c["ring_ceilings"],  # type: ignore[arg-type]
+            c["q_full"], c["phi_full"],  # type: ignore[arg-type]
+        )
 
 
 def _ring_pool_context() -> tuple[Any, bool]:
@@ -1983,7 +1986,8 @@ def remove_rings(vol: HKLVolume, params: RingParams | None = None, *,
     # In low-memory mode (the Pyodide heap) that is ~2 volumes we cannot afford,
     # so we skip them and let each plane recompute its own (2-D) coordinates —
     # identical values, a little more CPU, ~2 volumes less peak.
-    low_mem = _low_memory()
+    policy = current_policy()
+    low_mem = policy.lean_memory
     if low_mem:
         q_full = phi_full = None
     else:
@@ -2020,13 +2024,13 @@ def remove_rings(vol: HKLVolume, params: RingParams | None = None, *,
         # over through the pickled ``initargs`` initializer instead.
         try:
             if is_fork:
-                _ring_worker_init(*worker_args)
+                _ring_worker_init(*worker_args, policy)
                 pool = concurrent.futures.ProcessPoolExecutor(
                     max_workers=n_workers, mp_context=mp_context)
             else:
                 pool = concurrent.futures.ProcessPoolExecutor(
                     max_workers=n_workers, mp_context=mp_context,
-                    initializer=_ring_worker_init, initargs=worker_args)
+                    initializer=_ring_worker_init, initargs=(*worker_args, policy))
             with pool as executor:
                 futures = {executor.submit(_ring_worker_run, ip): ip
                            for ip in range(n)}
@@ -3039,7 +3043,7 @@ def consistency_reconstruction(
     # sigma is never read on this path (the round trip uses data + mask only, and
     # the returned "data" panel gets a broadcast-zero sigma below), so drop it —
     # one fewer volume-sized array resident through the forward+inverse FFT.
-    if _low_memory():
+    if current_policy().lean_memory:
         vol_c = _drop_sigma(vol_c)
     in_band = np.ones(vol_c.data.shape, dtype=bool)
     # The full per-voxel |Q| grid is only needed to build the band mask.  When no
@@ -3702,7 +3706,7 @@ def _pdf_step(run: _Run) -> None:
     write_pdf_stage(run.dpdf, run.pdf_vol, p, pdf_input, paths, source_record=source_record)
     # sigma is unused by the ΔPDF and the back-FFT check that follow;
     # free it so it does not sit under the check's inverse-FFT transient.
-    if _low_memory():
+    if current_policy().lean_memory:
         run.pdf_vol = _drop_sigma(run.pdf_vol)
 
 
@@ -3713,7 +3717,7 @@ def _pdf_check_step(run: _Run) -> None:
           "back-FFT round-trip consistency check")
     if run.pdf_vol is None:
         run.pdf_vol = run.load(run.pdf_input, "pdf_check")
-        if _low_memory():
+        if current_policy().lean_memory:
             run.pdf_vol = _drop_sigma(run.pdf_vol)
     if run.dpdf is None:
         run.dpdf = delta_pdf(run.pdf_vol, p.delta_pdf)
@@ -3757,6 +3761,7 @@ def run_pipeline(
     progress: ProgressFn | None = None,
     carry_in: tuple[Path, HKLVolume] | None = None,
     inputs: Mapping[str, Path] | None = None,
+    policy: RunPolicy | None = None,
 ) -> PipelinePaths:
     """Run the full pipeline, resuming from existing outputs.
 
@@ -3797,74 +3802,82 @@ def run_pipeline(
         directory while reading its inputs from others — a tuning trial
         writes into its own folder and never touches the processed outputs it
         builds on.
+    policy:
+        How the run trades memory, sampling, file size and cores
+        (:class:`~nebula3d.run_policy.RunPolicy`), held for the whole run:
+        every stage reads this one.  Default: the one in effect where the run
+        is called (:func:`~nebula3d.run_policy.use_policy`), else the
+        environment's (:meth:`~nebula3d.run_policy.RunPolicy.from_environment`),
+        read once, when the run starts.
 
     Returns
     -------
     PipelinePaths
         The resolved artifact paths (whether freshly computed or pre-existing).
     """
-    p = params or PipelineParams()
-    if force_from is not None and force_from not in STAGES:
-        raise ValueError(f"force_from={force_from!r}; choose one of {STAGES}")
-    # An input symmetrized already passes the symmetry average through.
-    p, symmetry_notice = resolve_symmetry_average(p, input_path)
+    with use_policy(policy):
+        p = params or PipelineParams()
+        if force_from is not None and force_from not in STAGES:
+            raise ValueError(f"force_from={force_from!r}; choose one of {STAGES}")
+        # An input symmetrized already passes the symmetry average through.
+        p, symmetry_notice = resolve_symmetry_average(p, input_path)
 
-    selected = [s for s in STAGES if s in set(stages)]
-    paths = _run_paths(input_path, p, proc_dir=proc_dir)
-    paths.delta_pdf.parent.mkdir(parents=True, exist_ok=True)
+        selected = [s for s in STAGES if s in set(stages)]
+        paths = _run_paths(input_path, p, proc_dir=proc_dir)
+        paths.delta_pdf.parent.mkdir(parents=True, exist_ok=True)
 
-    # Pass-through chaining: a stage switched off is not run and its input
-    # flows to the next stage; a stage left out of `stages` hands on its
-    # output on disk (a partial re-run).  See _stage_input.
-    run = _Run(p, paths, selected, inputs, progress,
-               pdf_input=_stage_input("pdf", p, paths, selected, inputs))
-    # What this run computes, and why (resume_plan): forced, missing, or an
-    # output that no longer follows from its input and settings; the check
-    # also when the ΔPDF is made again.  The rest is reused.
-    plan = resume_plan(input_path, p, proc_dir=proc_dir, stages=stages,
-                       force=force, force_from=force_from, inputs=inputs)
+        # Pass-through chaining: a stage switched off is not run and its input
+        # flows to the next stage; a stage left out of `stages` hands on its
+        # output on disk (a partial re-run).  See _stage_input.
+        run = _Run(p, paths, selected, inputs, progress,
+                   pdf_input=_stage_input("pdf", p, paths, selected, inputs))
+        # What this run computes, and why (resume_plan): forced, missing, or an
+        # output that no longer follows from its input and settings; the check
+        # also when the ΔPDF is made again.  The rest is reused.
+        plan = resume_plan(input_path, p, proc_dir=proc_dir, stages=stages,
+                           force=force, force_from=force_from, inputs=inputs)
 
-    def stale_notice(stage: str, path: Path) -> None:
-        # The log line of an output computed again because it is stale, as the
-        # ΔPDF's has read since before the validation froze (docs/evals.md,
-        # "The freeze"); why it is stale is on the Configure page's stage track.
-        reason = plan.get(stage)
-        if reason is not None and reason not in (FORCED_REASON, MISSING_REASON):
-            _emit(progress, stage, "progress", None, f"{path.name} stale — recomputing")
+        def stale_notice(stage: str, path: Path) -> None:
+            # The log line of an output computed again because it is stale, as the
+            # ΔPDF's has read since before the validation froze (docs/evals.md,
+            # "The freeze"); why it is stale is on the Configure page's stage track.
+            reason = plan.get(stage)
+            if reason is not None and reason not in (FORCED_REASON, MISSING_REASON):
+                _emit(progress, stage, "progress", None, f"{path.name} stale — recomputing")
 
-    # In-memory pass-through between consecutive stages: each stage's output is
-    # still saved to disk (same artifacts, resume behaviour unchanged), but when
-    # the next stage's input is exactly the volume just computed, hand it over
-    # in memory instead of re-reading the compressed HDF5.  Residency is the
-    # same as the reload it replaces (one input volume alive during the stage),
-    # so the browser memory gate is unaffected; the loaded copy would have been
-    # bit-identical (lossless HDF5 round-trip), so results are unchanged.
-    if carry_in is not None:
-        run.hand_on(carry_in[1], Path(carry_in[0]))
+        # In-memory pass-through between consecutive stages: each stage's output is
+        # still saved to disk (same artifacts, resume behaviour unchanged), but when
+        # the next stage's input is exactly the volume just computed, hand it over
+        # in memory instead of re-reading the compressed HDF5.  Residency is the
+        # same as the reload it replaces (one input volume alive during the stage),
+        # so the browser memory gate is unaffected; the loaded copy would have been
+        # bit-identical (lossless HDF5 round-trip), so results are unchanged.
+        if carry_in is not None:
+            run.hand_on(carry_in[1], Path(carry_in[0]))
 
-    # A symmetry average with no Laue class to average over refuses the run
-    # here, before any stage runs or is skipped.
-    if "symmetry_average" in selected and p.stage_enabled("symmetry_average"):
-        run.group = symmetry_average_group(p.symmetry_average)
+        # A symmetry average with no Laue class to average over refuses the run
+        # here, before any stage runs or is skipped.
+        if "symmetry_average" in selected and p.stage_enabled("symmetry_average"):
+            run.group = symmetry_average_group(p.symmetry_average)
 
-    # The stages in the table's order: each one selected is skipped when
-    # switched off, reused when its output follows, else computed.
-    for stage in STAGE_TABLE:
-        if stage.name not in selected:
-            continue
-        if not _switched_on(stage.name, p):
-            # A stage off by default says nothing when it is off (the
-            # symmetry average: only when the input is symmetrized already).
-            notice = symmetry_notice if stage.optional else _disabled_notice(stage.name)
-            if notice is not None:
-                _emit(progress, stage.name, "skip", None, notice)
-            continue
-        if stage.name not in plan:
-            _emit(progress, stage.name, "skip", None,
-                  f"{getattr(paths, stage.main_file.field).name} {stage.reused}")
-            continue
-        if stage.output is not None:
-            stale_notice(stage.name, getattr(paths, stage.output.field))
-        _STAGE_STEPS[stage.name](run)
+        # The stages in the table's order: each one selected is skipped when
+        # switched off, reused when its output follows, else computed.
+        for stage in STAGE_TABLE:
+            if stage.name not in selected:
+                continue
+            if not _switched_on(stage.name, p):
+                # A stage off by default says nothing when it is off (the
+                # symmetry average: only when the input is symmetrized already).
+                notice = symmetry_notice if stage.optional else _disabled_notice(stage.name)
+                if notice is not None:
+                    _emit(progress, stage.name, "skip", None, notice)
+                continue
+            if stage.name not in plan:
+                _emit(progress, stage.name, "skip", None,
+                      f"{getattr(paths, stage.main_file.field).name} {stage.reused}")
+                continue
+            if stage.output is not None:
+                stale_notice(stage.name, getattr(paths, stage.output.field))
+            _STAGE_STEPS[stage.name](run)
 
-    return paths
+        return paths

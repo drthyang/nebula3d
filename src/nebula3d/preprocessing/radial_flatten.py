@@ -83,9 +83,10 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.ndimage import gaussian_filter1d
 
-from nebula3d.core import HKLVolume, low_memory, q_bin_indices, q_magnitude_from_axes
+from nebula3d.core import HKLVolume, q_bin_indices, q_magnitude_from_axes
 from nebula3d.preprocessing.form_factor import ion_key, magnetic_form_factor
 from nebula3d.preprocessing.radial_background import _estimate_baseline, _fill_nan_1d
+from nebula3d.run_policy import current_policy
 from nebula3d.utils.sorting import as_uint16_key
 
 #: H planes per |Q| slab (one float64 slab is the only |Q| ever resident).
@@ -297,7 +298,7 @@ def flatten_radial_background(
     # volume and discards it afterwards.  Same arithmetic, bit-identical output.
     # The model is evaluated exactly at each |Q| (no clamp outside the swept
     # range); the free-form curves are interpolated.
-    data_out = data if low_memory() else data.copy()
+    data_out = data if current_policy().lean_memory else data.copy()
     for lo in range(0, data.shape[0], _SLAB):
         sl = slice(lo, lo + _SLAB)
         bg_at = (

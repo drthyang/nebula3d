@@ -69,6 +69,7 @@ from nebula3d.pipeline import (
     run_pipeline,
 )
 from nebula3d.pipeline import load_input as _load_run_input
+from nebula3d.run_policy import current_policy
 from nebula3d.server import consistency as _cons
 from nebula3d.server import datasets as _ds
 from nebula3d.server import deltapdf as _dpdf
@@ -1094,7 +1095,6 @@ async def _run_pdf_stages_gpu(
         _finish_forward,
         _prepare_forward,
     )
-    from nebula3d.core import low_memory  # noqa: PLC0415
     from nebula3d.pipeline import (  # noqa: PLC0415
         FORCED_REASON,
         _drop_sigma,
@@ -1177,7 +1177,7 @@ async def _run_pdf_stages_gpu(
             _cb_emit(cb, "pdf", "done", 1.0,
                      f"ΔPDF complete (|Q|max {dpdf.q_max:.2f} Å⁻¹, "
                      f"shape {dpdf.data.shape}) [WebGPU]")
-            if low_memory():
+            if current_policy().lean_memory:
                 pdf_vol = _drop_sigma(pdf_vol)
 
     if "pdf_check" in stages and run_params.pdf_check_enabled:
@@ -1189,7 +1189,7 @@ async def _run_pdf_stages_gpu(
                  "back-FFT round-trip consistency check [WebGPU]")
         if pdf_vol is None:
             pdf_vol = nebula3d.load(pdf_input, dtype=run_params.np_dtype())
-            if low_memory():
+            if current_policy().lean_memory:
                 pdf_vol = _drop_sigma(pdf_vol)
         if dpdf is None:
             dpdf = await forward_dpdf(pdf_vol)

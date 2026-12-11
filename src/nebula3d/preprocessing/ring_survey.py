@@ -69,6 +69,7 @@ from nebula3d.preprocessing.pooled_rings import (
 from nebula3d.preprocessing.powder_phases import summary as phase_summary
 from nebula3d.preprocessing.radial_background import _stack_plane_q_magnitude
 from nebula3d.preprocessing.ring_isotropy import grid_too_coarse
+from nebula3d.run_policy import with_policy
 
 ProgressFn = Callable[[float, str], None]
 
@@ -139,7 +140,7 @@ def survey_rings(vol: HKLVolume, config: PooledRingConfig | None = None, *,
     workers = _profile_workers(n_planes)
     if workers > 1:
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            list(pool.map(plane_profile, range(n_planes)))
+            list(pool.map(with_policy(plane_profile), range(n_planes)))
     else:
         for i in range(n_planes):
             plane_profile(i)

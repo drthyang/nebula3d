@@ -37,7 +37,8 @@ from pathlib import Path
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from nebula3d.core import HKLVolume, low_memory
+from nebula3d.core import HKLVolume
+from nebula3d.run_policy import current_policy
 
 _TERM = re.compile(r"([+-]?)(\d*)([hkl])")
 
@@ -274,7 +275,7 @@ class GridSymmetry:
         if where.shape != self.shape or values.shape != self.shape:
             raise ValueError(f"shapes {values.shape}, {where.shape} != grid shape {self.shape}")
         if all(_l_separate(r) for r, _t in self.index_ops):
-            self._orbit_mean_rows(values, where, in_place=low_memory())
+            self._orbit_mean_rows(values, where, in_place=current_policy().lean_memory)
             return int(where.sum())
         idx_all = np.argwhere(where)
         shape = np.asarray(self.shape)

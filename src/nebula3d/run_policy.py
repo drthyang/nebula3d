@@ -32,11 +32,15 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import functools
 import os
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, ParamSpec, TypeVar
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
 
 #: The low-memory mode, natively: lean memory and the thinner sample.
 LOW_MEMORY_ENV = "NEBULA3D_LOW_MEMORY"
@@ -171,8 +175,9 @@ def current_policy() -> RunPolicy:
     (:func:`use_policy`), else the environment's, read now
     (:meth:`RunPolicy.from_environment`).
 
-    A thread a routine starts does not inherit it: a routine reads what it
-    needs before it starts its threads and hands that on."""
+    A thread a routine starts does not inherit it: a unit of work handed to
+    a thread goes through :func:`with_policy`, and a worker process is sent
+    the policy with its work."""
     policy = _POLICY.get()
     return policy if policy is not None else RunPolicy.from_environment()
 
@@ -188,3 +193,17 @@ def use_policy(policy: RunPolicy | None = None) -> Iterator[RunPolicy]:
         yield policy
     finally:
         _POLICY.reset(token)
+
+
+def with_policy(fn: Callable[_P, _R], policy: RunPolicy | None = None) -> Callable[_P, _R]:
+    """*fn*, run under *policy* (default: the one in effect now, where the
+    unit is made): the form in which a routine hands a unit of work to a
+    thread, which does not inherit the caller's policy."""
+    held = current_policy() if policy is None else policy
+
+    @functools.wraps(fn)
+    def run(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        with use_policy(held):
+            return fn(*args, **kwargs)
+
+    return run
