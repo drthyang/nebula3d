@@ -135,7 +135,7 @@ hosted — the privacy-preserving path to a public, fully-functional app.
 - **Memory ceiling.** Pyodide's 32-bit-WASM heap tops out at 4 GB (Pyodide
   ≥ 0.27; there is no wasm64 Pyodide build), so the whole reduction has to fit
   in that heap. The browser bridge turns on a **low-memory mode**
-  (`NEBULA3D_LOW_MEMORY`, see `nebula3d.core.low_memory`) that trades a little
+  (`RunPolicy.browser()`, see `nebula3d.run_policy`) that trades a little
   recompute for a smaller peak (broadcast |Q| grids, per-plane ring
   coordinates, in-place flatten, dropped sigma before the FFTs), plus streaming
   consistency metrics and per-plane deapodization that replaced the old

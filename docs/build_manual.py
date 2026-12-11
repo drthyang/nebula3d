@@ -1874,7 +1874,8 @@ def build_manual(output_path: str) -> None:
         "Sections 7.1 to 7.5 list the environment variables of the scripts in "
         "<tt>examples/</tt>, with the defaults <tt>examples/run_pipeline.py</tt> "
         "runs them with. Section 7.6 lists the settings of the Python pipeline, "
-        "which the console's Configure page sets too."
+        "which the console's Configure page sets too, and Section 7.7 the "
+        "environment's settings of memory and threads."
     ))
 
     story.append(H2("7.1  Ring Removal Parameters"))
@@ -1962,6 +1963,19 @@ def build_manual(output_path: str) -> None:
         ["delta_pdf.q_band", "tuple", "None", "(q_min, q_max) in Å⁻¹: transform this |Q| band only"],
         ["delta_pdf.window_support", "bool", "True", "Taper the window to the measured coverage"],
         ["pdf_check_enabled", "bool", "True", "Run the back-FFT consistency check"],
+    ]))
+
+    story.append(H2("7.7  Run Settings: Memory and Threads"))
+    story.append(P(
+        "How a run of the command line, the server or a script uses memory and cores "
+        "(<tt>nebula3d.run_policy.RunPolicy</tt>) is set in the environment; the console "
+        "has no control for it. The browser build sets its own: lean memory, the thinner "
+        "sample, float32, one thread."
+    ))
+    story.append(_ptable([
+        ["NEBULA3D_THREADS", "int", "min(8, cores)", "The most threads a routine runs on at once (the ring test's slabs, the ring survey's planes) and a cap on the ring stage's worker processes; 1 runs every routine serially. The results are the same at any count"],
+        ["NEBULA3D_RING_THREADS, NEBULA3D_RING_WORKERS", "int", "unset", "Old names of NEBULA3D_THREADS, read when it is unset (the smaller one when both are). NEBULA3D_RING_WORKERS no longer starts worker processes where the ring stage would not (macOS, Windows, small volumes)"],
+        ["NEBULA3D_LOW_MEMORY", "0/1", "0", "The browser's path: lean memory (the same values with a smaller peak, on one thread) and the ring test's thinner sample (at most an eighth of the voxels, so a ring near the test's threshold can be judged otherwise)"],
     ]))
 
     # -----------------------------------------------------------------------

@@ -1,0 +1,28 @@
+- **Tidy-up: one run policy, and one thread setting, `NEBULA3D_THREADS`.**
+  How a run trades memory, sampling, precision, file size and cores was
+  decided at about twenty places: the `NEBULA3D_LOW_MEMORY` switch, read
+  process-wide at fifteen; platform checks for the working files'
+  compression and the ring stage's processes; three worker rules under two
+  settings; and the browser's precision and "no figure" patched by hand at
+  each bridge entry. One `RunPolicy` (`nebula3d.run_policy`) holds it now,
+  made by two adapters: `RunPolicy.from_environment()` natively, the one
+  place the environment is read, and `RunPolicy.browser()`, which the
+  browser bridge hands to every call. `run_pipeline(policy=)` holds one for
+  the whole run, and the stages read it, naming which part: lean memory
+  (the same values with less memory) or the ring test's thinner sample (the
+  one choice that reads other voxels). A thread or worker process a routine
+  starts runs under the run's policy. A test runs the browser's policy
+  natively by passing it, with no process-wide switch.
+  - `NEBULA3D_THREADS` sets the most threads a routine runs on (default
+    `min(8, cores)`) and caps the ring stage's worker processes;
+    `NEBULA3D_THREADS=1` is the serial run. Unset, every routine runs on the
+    count it ran on before. Environment only: the console has no control.
+  - `NEBULA3D_RING_THREADS` and `NEBULA3D_RING_WORKERS` are read as
+    `NEBULA3D_THREADS` when it is unset. **Changed meaning:**
+    `NEBULA3D_RING_WORKERS` was an explicit count of ring worker processes,
+    which started a spawn pool on macOS and Windows and went past the 8 GB
+    budget; it now only caps the count the ring stage chooses. The outputs
+    are the same either way; `remove_rings(max_workers=)` still asks for an
+    explicit count.
+  - Nothing computed, written, recorded or logged changes: the same-bits gate
+    is identical after each step, in every mode.

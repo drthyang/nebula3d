@@ -1010,6 +1010,13 @@ function sec7() {
       ["delta_pdf.window_support", "bool", "True", "Taper the window to the measured coverage"],
       ["pdf_check_enabled", "bool", "True", "Run the back-FFT consistency check"],
     ]),
+    h2("7.7", "Run Settings: Memory and Threads"),
+    p("How a run of the command line, the server or a script uses memory and cores (nebula3d.run_policy.RunPolicy) is set in the environment; the console has no control for it. The browser build sets its own: lean memory, the thinner sample, float32, one thread."),
+    ...cfg([
+      ["NEBULA3D_THREADS", "int", "min(8, cores)", "The most threads a routine runs on at once (the ring test's slabs, the ring survey's planes) and a cap on the ring stage's worker processes; 1 runs every routine serially. The results are the same at any count"],
+      ["NEBULA3D_RING_THREADS, NEBULA3D_RING_WORKERS", "int", "unset", "Old names of NEBULA3D_THREADS, read when it is unset (the smaller one when both are). NEBULA3D_RING_WORKERS no longer starts worker processes where the ring stage would not (macOS, Windows, small volumes)"],
+      ["NEBULA3D_LOW_MEMORY", "0/1", "0", "The browser's path: lean memory (the same values with a smaller peak, on one thread) and the ring test's thinner sample (at most an eighth of the voxels, so a ring near the test's threshold can be judged otherwise)"],
+    ]),
   ];
 }
 

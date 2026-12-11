@@ -48,6 +48,7 @@ src/nebula3d/
 ├── core.py              HKLVolume: 3D array, HKL axes, mask, sigma, UB matrix
 ├── pipeline.py          the stage driver: rings → punch → backfill → flatten → 3D-ΔPDF → check
 ├── stages.py            the stage table: each stage's order, switch, files and record
+├── run_policy.py        how a run trades memory, sampling, file size and cores
 ├── io/                  Mantid NeXus (read/write), legacy HDF5, ΔPDF files, ASCII HKL
 ├── preprocessing/       powder-ring models and their 3D confirmation, background, sampling
 ├── analysis/            Bragg punch/fill, 3D-ΔPDF, |Q| coverage, UB refinement
@@ -61,6 +62,51 @@ src/nebula3d/
 
 web/                     the React console; NEBULA Pilot lives in web/src/llm
 ```
+
+## How a run uses memory and cores
+
+One `RunPolicy` (`nebula3d.run_policy`) says how a run trades memory,
+sampling, precision, file size and cores. `run_pipeline(..., policy=)` holds
+one for the whole run; the stages and helpers read the one in effect,
+`current_policy()`, and never the environment. Two adapters make one:
+
+- `RunPolicy.from_environment()`, natively (the command line, the server,
+  scripts), is the one place these settings are read:
+
+  | variable | default | what it does |
+  |---|---|---|
+  | `NEBULA3D_THREADS` | `min(8, cores)` | the most threads a routine runs on at once, and a cap on the ring stage's worker processes; `1` runs every routine serially |
+  | `NEBULA3D_RING_THREADS`, `NEBULA3D_RING_WORKERS` | unset | old names of `NEBULA3D_THREADS`, read when it is unset (the smaller one when both are) |
+  | `NEBULA3D_LOW_MEMORY` | `0` | `1`: lean memory and the thinner sample, the browser's path |
+
+  Unset, `NEBULA3D_THREADS` leaves each routine at its own count: the ring
+  test's slab threads and the ring survey's profile threads up to 8 and the
+  cores, the ring stage's worker processes by their own rule (Linux, large
+  volumes, within 8 GB). A routine with fewer units uses fewer. Before the
+  setting, `NEBULA3D_RING_WORKERS` was an explicit process count that started
+  a spawn pool on macOS and went past the 8 GB budget; as an old name of
+  `NEBULA3D_THREADS` it only caps (`remove_rings(max_workers=)` still asks
+  for an explicit count). There is no control for these in the console.
+- `RunPolicy.browser()`, the browser build's, which `nebula3d.webbridge`
+  hands to every call: lean memory, the thinner sample, float32, no figure,
+  one thread, no processes, and the working files gzipped where they live in
+  memory. A test runs it natively by passing it
+  (`with use_policy(RunPolicy.browser()): ...`), with no process-wide switch.
+
+Two of its parts are easy to confuse. **Lean memory** gives the same values
+with less memory: a cache dropped and recomputed, an output written over its
+input, the sort whose scratch is smaller, smaller slabs, one thread. **The
+thinner sample** is the one choice that reads other voxels: the ring test's
+slabs of one plane and its cap of an eighth of the voxels, so a ring near
+the test's threshold can be judged otherwise (docs/web.md, "Native and
+browser parity"). New code that trades memory for speed does it only without
+lean memory, and gives the same bits either way.
+
+A thread or a worker process does not inherit the policy in effect: hand a
+unit of work to a thread as `with_policy(unit)`, and send the policy to a
+worker process with its work (the ring stage's workers get it in their init
+arguments; the server's job process gets the server's). Read the policy in
+the routine, not at import, so a policy handed to a call is the one used.
 
 ## Tests and CI
 
