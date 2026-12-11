@@ -54,6 +54,7 @@ from nebula3d.analysis.tail_sweep import (
 from nebula3d.core import HKLVolume, low_memory, q_bin_indices, q_magnitude_from_axes
 from nebula3d.modulation import Modulation, h_planes, protected_mask
 from nebula3d.symmetry import GridSymmetry
+from nebula3d.utils.lean import cross3
 from nebula3d.utils.reciprocal_space import reciprocal_axes_orthogonal
 from nebula3d.utils.sorting import stable_argsort_small
 
@@ -398,7 +399,7 @@ class ProfileInputs:
             steps=remover._steps(vol),  # noqa: SLF001
             spherical_shape_matrix=functools.partial(
                 remover._spherical_shape_matrix, vol),  # noqa: SLF001
-            spherical_frame=functools.partial(remover._spherical_frame, vol),  # noqa: SLF001
+            spherical_frame=functools.partial(remover._spherical_frame_at, vol),  # noqa: SLF001
             search_excluded_h=functools.partial(
                 remover._search_excluded_h_mask, vol))  # noqa: SLF001
 
@@ -839,6 +840,10 @@ class BraggRemover:
     symmetry_ops: tuple[NDArray[np.int64], ...] | None = None
     _symmetry_cache: dict[tuple[object, ...], GridSymmetry] = dataclasses.field(
         default_factory=dict, init=False, repr=False, compare=False)
+    # The last spherical frame computed (``_spherical_frame_at``): the UB
+    # array, its bytes, the centre's bytes and the frame.
+    _last_frame: tuple[Any, bytes, bytes, Any] | None = dataclasses.field(
+        default=None, init=False, repr=False, compare=False)
     # The voxels the search leaves alone on a grid (``_search_protected``).
     _protected_cache: dict[tuple[object, ...], NDArray[np.bool_] | None] = dataclasses.field(
         default_factory=dict, init=False, repr=False, compare=False)
@@ -999,20 +1004,47 @@ class BraggRemover:
             return None
         rho_hat = q / nq
         z = ub[:, 2] / max(float(np.linalg.norm(ub[:, 2])), 1e-300)  # unit c*
-        phi = np.cross(z, rho_hat)
+        # cross3 = np.cross for two float64 3-vectors, without its wrapper
+        phi = cross3(z, rho_hat)
         if float(np.linalg.norm(phi)) < 1e-8:  # Q̂ ∥ c* → azimuth degenerate
             a = ub[:, 0] / max(float(np.linalg.norm(ub[:, 0])), 1e-300)  # unit a*
-            phi = np.cross(a, rho_hat)
+            phi = cross3(a, rho_hat)
         npn = float(np.linalg.norm(phi))
         if npn < 1e-12:  # pathological: pick any perpendicular
-            phi = np.cross(np.array([1.0, 0.0, 0.0]), rho_hat)
+            phi = cross3(np.array([1.0, 0.0, 0.0]), rho_hat)
             npn = float(np.linalg.norm(phi))
             if npn < 1e-12:
-                phi = np.cross(np.array([0.0, 1.0, 0.0]), rho_hat)
+                phi = cross3(np.array([0.0, 1.0, 0.0]), rho_hat)
                 npn = float(np.linalg.norm(phi))
         phi_hat = phi / npn
-        theta_hat = np.cross(phi_hat, rho_hat)
+        theta_hat = cross3(phi_hat, rho_hat)
         return rho_hat, theta_hat, phi_hat
+
+    def _spherical_frame_at(
+        self,
+        vol: HKLVolume,
+        center_hkl: tuple[float, float, float],
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]] | None:
+        """:meth:`_spherical_frame`, kept for the last centre asked.
+
+        The node test asks for the frame at a node's voxel up to four times in
+        a row (the background shell, the significance, the width test, the
+        fit), and the record twice at a peak's centre.  The frame depends on
+        the UB matrix and the centre alone; it is computed again unless both
+        are the last call's: the same UB array (kept, so it cannot be another
+        array at the same address) holding the same bytes, and a centre of the
+        same bits (−0.0 is not 0.0 here).  The arrays returned are the kept
+        ones: callers only read them.
+        """
+        ub = vol.ub_matrix
+        c = np.asarray(center_hkl, dtype=float).tobytes()
+        u = np.asarray(ub).tobytes()
+        last = self._last_frame
+        if last is not None and last[0] is ub and last[1] == u and last[2] == c:
+            return last[3]
+        frame = self._spherical_frame(vol, center_hkl)
+        self._last_frame = (ub, u, c, frame)
+        return frame
 
     def _spherical_shape_matrix(
         self,
@@ -1041,7 +1073,7 @@ class BraggRemover:
         radii = tuple(float(r) * scale + margin_q for r in self.punch_spherical_radii)
         if min(radii) <= 0:
             raise ValueError("spherical radii must be positive")
-        frame = self._spherical_frame(vol, center_hkl)
+        frame = self._spherical_frame_at(vol, center_hkl)
         if frame is None:
             return None
         r_mat = np.column_stack(frame)  # columns ρ̂, θ̂, φ̂
