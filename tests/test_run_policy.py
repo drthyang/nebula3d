@@ -12,7 +12,6 @@ import threading
 
 import pytest
 
-from nebula3d.core import low_memory
 from nebula3d.run_policy import (
     DEFAULT_MAX_THREADS,
     LOW_MEMORY_ENV,
@@ -24,6 +23,10 @@ from nebula3d.run_policy import (
 )
 
 _ALL = (LOW_MEMORY_ENV, THREADS_ENV, *THREADS_ALIASES)
+
+
+def low_memory() -> bool:
+    return current_policy().lean_memory
 
 
 @pytest.fixture
@@ -249,3 +252,83 @@ def test_the_server_sends_its_policy_with_a_job(monkeypatch):
     with use_policy(RunPolicy(threads=2)):
         jobs.JobManager().start("in.nxs", jobs.PipelineParams())
     assert sent and sent[0][-1] == RunPolicy(threads=2)
+
+
+# ---------------------------------------------------------------------------
+# Unset, the thread setting leaves every routine's count as it was
+# ---------------------------------------------------------------------------
+def _main_slab_workers(n_slabs, lean, slab_voxels, ring_threads=None):
+    """ring_isotropy._slab_workers as main had it (55c62947)."""
+    from nebula3d.preprocessing import ring_isotropy as ri
+
+    if lean or n_slabs < 2:
+        return 1
+    cap = ring_threads if ring_threads else 8
+    budget = ri._SLAB_BUDGET // max(1, slab_voxels * ri._SLAB_BYTES_PER_VOXEL)
+    return max(1, min(cap, budget, os.cpu_count() or 1, n_slabs))
+
+
+def _main_profile_workers(n_planes, lean):
+    """ring_survey._profile_workers as main had it."""
+    if lean or n_planes < 2:
+        return 1
+    return max(1, min(8, os.cpu_count() or 1, n_planes))
+
+
+def _main_ring_workers(requested, n_planes, n_voxels, floor, is_fork, emscripten=False):
+    """pipeline._resolve_ring_workers as main had it, NEBULA3D_RING_WORKERS unset."""
+    if emscripten or n_planes < 4:
+        return 1
+    explicit = requested is not None
+    workers = max(1, int(requested if explicit else (os.cpu_count() or 1)))
+    if not explicit:
+        if not is_fork or n_voxels < floor:
+            return 1
+        workers = min(workers, max(1, 8_000_000_000 // max(n_voxels * 33, 1)))
+    return min(workers, n_planes)
+
+
+_SLABS = [0, 1, 2, 3, 7, 8, 9, 40, 401]
+_VOXELS = [0, 1_000, 160_801, 2_500_000, 20_000_000]
+
+
+@pytest.mark.parametrize("lean", [False, True])
+def test_unset_each_routine_keeps_its_count(clean_env, lean):
+    from nebula3d import pipeline
+    from nebula3d.preprocessing import ring_isotropy, ring_survey
+
+    if lean:
+        clean_env.setenv(LOW_MEMORY_ENV, "1")
+    for n in _SLABS:
+        assert ring_survey._profile_workers(n) == _main_profile_workers(n, lean), n
+        for v in _VOXELS:
+            assert ring_isotropy._slab_workers(n, lean, v) == _main_slab_workers(n, lean, v)
+            for fork in (False, True):
+                for requested in (None, 1, 2, 16):
+                    got = pipeline._resolve_ring_workers(requested, n, v * 10, 2_000_000, fork)
+                    assert got == _main_ring_workers(requested, n, v * 10, 2_000_000, fork), (
+                        n, v, fork, requested)
+    clean_env.setattr(sys, "platform", "emscripten")
+    assert pipeline._resolve_ring_workers(16, 401, 10**8, 2_000_000, True) == 1
+
+
+@pytest.mark.parametrize("name", [THREADS_ENV, *THREADS_ALIASES])
+@pytest.mark.parametrize("threads", [1, 2, 3, 12])
+def test_the_setting_caps_every_routine(clean_env, name, threads):
+    from nebula3d import pipeline
+    from nebula3d.preprocessing import ring_isotropy, ring_survey
+
+    clean_env.setenv(name, str(threads))
+    for n in _SLABS:
+        # the setting is the budget in place of 8, as NEBULA3D_RING_THREADS was the slabs'
+        assert ring_survey._profile_workers(n) == (
+            1 if n < 2 else min(threads, os.cpu_count() or 1, n))
+        for v in _VOXELS:
+            # NEBULA3D_RING_THREADS meant this cap already
+            assert ring_isotropy._slab_workers(n, False, v) == _main_slab_workers(
+                n, False, v, ring_threads=threads)
+            for fork in (False, True):
+                for requested in (None, 2, 16):
+                    want = min(_main_ring_workers(requested, n, v * 10, 2_000_000, fork), threads)
+                    assert pipeline._resolve_ring_workers(
+                        requested, n, v * 10, 2_000_000, fork) == want

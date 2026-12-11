@@ -59,7 +59,7 @@ passes are typical.  What stays resident is the histograms and tables (a few
 MB), the voxels collected (capped per pass) and one slab's temporaries.  On
 a 401×401×301 float32 volume and its flatten input, a third of it measured,
 the traced peak is 29 MiB in low-memory mode
-(:func:`~nebula3d.core.low_memory`, the browser: slabs of a quarter of a
+(:attr:`~nebula3d.run_policy.RunPolicy.lean_memory`, the browser: slabs of a quarter of a
 million voxels), 0.16 of one volume, and 74 MiB natively, in 3 s; measured
 throughout, 41 and 88 MiB in 6 s.  The flatten's own sort holds several
 volumes.  Both modes give the same numbers.

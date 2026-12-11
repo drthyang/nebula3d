@@ -124,7 +124,6 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
-import os
 from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -491,9 +490,6 @@ def keep_direction_cells(vol: HKLVolume, config: IsotropyConfig) -> Iterator[Dir
         _KEPT_CELLS.reset(token)
 
 
-#: The most threads :func:`_cell_medians` reads slabs on, natively
-#: (``NEBULA3D_RING_THREADS`` sets it; 1 reads them in turn).
-_MAX_SLAB_THREADS = 8
 #: What a slab in flight holds, per voxel of it: its float64 |Q| arrays and
 #: the window's (measured: about 190 MB a thread on a 12-plane slab of 401²).
 _SLAB_BYTES_PER_VOXEL = 100
@@ -503,16 +499,15 @@ _SLAB_BUDGET = 2_000_000_000
 
 
 def _slab_workers(n_slabs: int, lean: bool, slab_voxels: int = 0) -> int:
-    """How many threads read the slabs: one in low-memory mode (the browser,
-    where Pyodide has no threads and the heap is the limit), else up to
-    :data:`_MAX_SLAB_THREADS`, the CPUs, and as many slabs of ``slab_voxels``
-    as :data:`_SLAB_BUDGET` holds."""
+    """How many threads read the slabs: one with lean memory (the browser,
+    where Pyodide has no threads and the heap is the limit), else as the run
+    policy gives a routine of ``n_slabs`` units (``NEBULA3D_THREADS``, default
+    up to 8, and the CPUs: :meth:`~nebula3d.run_policy.RunPolicy.threads_for`),
+    at most as many slabs of ``slab_voxels`` as :data:`_SLAB_BUDGET` holds."""
     if lean or n_slabs < 2:
         return 1
-    env = os.environ.get("NEBULA3D_RING_THREADS", "").strip()
-    cap = int(env) if env.isdigit() and int(env) > 0 else _MAX_SLAB_THREADS
     budget = _SLAB_BUDGET // max(1, slab_voxels * _SLAB_BYTES_PER_VOXEL)
-    return max(1, min(cap, budget, os.cpu_count() or 1, n_slabs))
+    return current_policy().threads_for(n_slabs, cap=budget)
 
 
 def _by_key_then_value(key: NDArray[np.int32], val: NDArray[np.float32]) -> NDArray[np.float32]:

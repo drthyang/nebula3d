@@ -132,8 +132,8 @@ __all__ = [
 # Pyodide build), so the whole float64 reduction must fit inside it (see the
 # memory-ceiling notes in docs/web.md, "In-browser run").
 #
-# Low-memory mode (``NEBULA3D_LOW_MEMORY`` — always on here; see
-# ``nebula3d.core.low_memory``) trades a little recompute for a smaller peak,
+# Lean memory (``RunPolicy.lean_memory``, always on here; see
+# ``nebula3d.run_policy``) trades a little recompute for a smaller peak,
 # every part of it verified byte-for-byte identical to the exact path on real
 # data: the ring stage drops the full-3-D |Q|/φ caches (per-plane 2-D
 # recompute), the flatten stage subtracts in place, and the unused per-voxel
@@ -303,7 +303,7 @@ def setup(workdir: str = "/work", mobile: bool = False) -> str:
     # memory for a little recompute (the full-3D ring-coordinate grids and the
     # unused sigma under the ΔPDF/back-FFT transforms).  In the 4 GB WASM heap
     # the peak, not the CPU, is what caps the volume size — so this is always on
-    # in the browser bridge.  See nebula3d.pipeline._low_memory / _drop_sigma.
+    # in the browser bridge.  See nebula3d.run_policy and nebula3d.pipeline._drop_sigma.
     os.environ["NEBULA3D_LOW_MEMORY"] = "1"
 
     _S.mobile = bool(mobile)

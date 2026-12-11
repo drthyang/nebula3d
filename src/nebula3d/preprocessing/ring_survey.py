@@ -46,14 +46,13 @@ settings: the same shells, verdicts, Al lattice and phase record.
 
 from __future__ import annotations
 
-import os
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from nebula3d.core import HKLVolume, low_memory
+from nebula3d.core import HKLVolume
 from nebula3d.preprocessing import powder_phases
 from nebula3d.preprocessing.pooled_rings import (
     _PLANES,
@@ -69,7 +68,7 @@ from nebula3d.preprocessing.pooled_rings import (
 from nebula3d.preprocessing.powder_phases import summary as phase_summary
 from nebula3d.preprocessing.radial_background import _stack_plane_q_magnitude
 from nebula3d.preprocessing.ring_isotropy import grid_too_coarse
-from nebula3d.run_policy import with_policy
+from nebula3d.run_policy import current_policy, with_policy
 
 ProgressFn = Callable[[float, str], None]
 
@@ -84,20 +83,16 @@ SUMMARY_ITEMS = 4
 CODES = ("AL", "XTAL", "PH", "UNK", "GRID", "NJ", "NR")
 
 
-#: The most threads the profiles are read on, natively.
-_MAX_PROFILE_THREADS = 8
-
-
 def _round(x: float, n: int = 4) -> float:
     return float(round(float(x), n))
 
 
 def _profile_workers(n_planes: int) -> int:
-    """Threads for the planes' profiles: one in low-memory mode (the browser,
-    whose Pyodide has none), else up to :data:`_MAX_PROFILE_THREADS`."""
-    if low_memory() or n_planes < 2:
-        return 1
-    return max(1, min(_MAX_PROFILE_THREADS, os.cpu_count() or 1, n_planes))
+    """Threads for the planes' profiles, as the run policy gives a routine of
+    ``n_planes`` units: one with lean memory (the browser, whose Pyodide has
+    none), else up to ``NEBULA3D_THREADS`` (default 8) and the CPUs
+    (:meth:`~nebula3d.run_policy.RunPolicy.threads_for`)."""
+    return current_policy().threads_for(n_planes)
 
 
 def survey_rings(vol: HKLVolume, config: PooledRingConfig | None = None, *,

@@ -236,7 +236,7 @@ def fit_pooled_rings(
     mask additionally drops the azimuthally under-sampled voxels.  Planes with
     too few valid voxels are left as they are.  ``return_ring=True`` also
     returns the subtracted ring intensity (one more volume of memory).  In
-    low-memory mode (:func:`nebula3d.core.low_memory`) the cleaned data is
+    lean memory (:attr:`nebula3d.run_policy.RunPolicy.lean_memory`) the cleaned data is
     written over ``vol.data``.  ``sample``, the input's file name, gives the
     phase match the sample's composition and temperature where it names them
     (:func:`_phase_match`).

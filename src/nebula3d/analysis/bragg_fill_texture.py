@@ -140,7 +140,7 @@ index sums.  Each hole is then measured inside its bounding box grown by the
 rim: the hole masks there are labelled again and the hole is the component
 that holds its voxel, so a box crossed by another hole is no trouble.  What
 stays resident is a slab's labels and masks (a quarter of a million voxels in
-low-memory mode, :func:`~nebula3d.core.low_memory`, the browser; four million
+lean memory, :attr:`~nebula3d.run_policy.RunPolicy.lean_memory`, the browser; four million
 natively), one hole's box and the per-hole facts.  Both modes give the same
 numbers: the holes, their order (by their first voxel in C order) and every
 value are independent of the slab.  On a 401×401×301 float32 pair with 6000

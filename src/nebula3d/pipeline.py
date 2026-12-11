@@ -1556,35 +1556,34 @@ def _ring_pool_context() -> tuple[Any, bool]:
 
 def _resolve_ring_workers(
     requested: int | None, n_planes: int, n_voxels: int, parallel_floor: int,
-    is_fork: bool,
+    is_fork: bool, policy: RunPolicy | None = None,
 ) -> int:
     """Choose the ring-removal worker-process count (1 = serial in-process).
 
-    Serial when the platform has no processes (Pyodide/WASM ``emscripten``) or
+    Serial when the run policy allows no processes (Pyodide/WASM has none) or
     when there are too few planes to bother.  In the **auto** case the pool is
     used only under a ``fork`` start method (Linux): fork shares the volume with
     workers copy-on-write, so startup is near-free and the win is real.  Under
     ``spawn`` (macOS/Windows) each worker re-imports scipy and receives a pickled
     copy of the whole volume — measured to cost *more* than the compute saved
     even for large volumes — so auto stays serial there.  An explicit count
-    (``max_workers`` arg or ``NEBULA3D_RING_WORKERS`` env) is always honoured, on
-    any platform, for callers who know their volume/RAM justify it.  The auto
-    path also skips volumes below *parallel_floor* voxels and caps workers so the
-    per-worker volume copies (~5 volume-sized arrays: data, sigma, mask, |Q|, φ)
-    stay within a memory budget.
+    (the ``max_workers`` arg) is always honoured, on any platform, for callers
+    who know their volume/RAM justify it.  The auto path also skips volumes
+    below *parallel_floor* voxels and caps workers so the per-worker volume
+    copies (~5 volume-sized arrays: data, sigma, mask, |Q|, φ) stay within a
+    memory budget.  ``NEBULA3D_THREADS`` (the policy's thread setting, which
+    ``NEBULA3D_RING_WORKERS`` is an old name of) caps the count either way;
+    unset, the count is this rule's own.
     """
-    if sys.platform == "emscripten":  # Pyodide: no processes, no real threads
+    policy = current_policy() if policy is None else policy
+    if not policy.processes:          # Pyodide: no processes, no real threads
         return 1
     if n_planes < 4:                  # pool startup not worth it
         return 1
 
     explicit = requested is not None
     if requested is None:
-        env = os.environ.get("NEBULA3D_RING_WORKERS", "").strip()
-        if env:
-            requested, explicit = int(env), True
-        else:
-            requested = os.cpu_count() or 1
+        requested = os.cpu_count() or 1
     workers = max(1, int(requested))
 
     if not explicit:
@@ -1595,7 +1594,7 @@ def _resolve_ring_workers(
         mem_cap = max(1, budget // max(bytes_per_worker, 1))
         workers = min(workers, mem_cap)
 
-    return min(workers, n_planes)
+    return policy.cap_workers(min(workers, n_planes))
 
 
 @dataclass
@@ -1929,8 +1928,8 @@ def remove_rings(vol: HKLVolume, params: RingParams | None = None, *,
     amplitude, then fit and subtract ``PatchedRadialRingModel`` per plane.
 
     Planes are independent, so they are fitted in parallel across a process pool
-    on native CPython (``max_workers`` / ``NEBULA3D_RING_WORKERS`` control the
-    count; ``None`` auto-scales to the CPU count within a memory budget).  The
+    on native CPython (``max_workers`` sets the count; ``None`` auto-scales to
+    the CPU count within a memory budget; ``NEBULA3D_THREADS`` caps either).  The
     run degrades to a serial in-process loop where processes are unavailable
     (Pyodide/WASM) or a pool cannot start — the per-plane result is identical
     either way.
@@ -2009,7 +2008,7 @@ def remove_rings(vol: HKLVolume, params: RingParams | None = None, *,
     # a net loss, so it stays serial there unless explicitly overridden.
     parallel_floor = 2_000_000
     n_workers = 1 if low_mem else _resolve_ring_workers(
-        max_workers, n, int(vol.data.size), parallel_floor, is_fork)
+        max_workers, n, int(vol.data.size), parallel_floor, is_fork, policy)
 
     counters = {"skipped": 0, "done": 0}
     _apply = _make_apply(
