@@ -56,6 +56,7 @@ from scipy.optimize import minimize, nnls
 
 from nebula3d.core import HKLVolume
 from nebula3d.utils.counting import bincount
+from nebula3d.utils.sorting import stable_argsort_small
 
 
 class _RingTemplateLike(Protocol):
@@ -1081,7 +1082,10 @@ def _robust_radial_profile(
     # bin's values in original order, so the slice handed to _robust_bin_stat is
     # identical to the old boolean mask `I[bin_idx == b]`.
     counts = np.zeros(n_bins)
-    order = np.argsort(bi, kind="stable")
+    # np.argsort(bi, kind="stable"), by radix (the same order): bi is the
+    # int64 index of digitize, whose stable sort's scratch is larger than the
+    # radix sort's, so this holds in low-memory mode (the browser) too
+    order = stable_argsort_small(bi)
     bi_sorted = bi[order]
     I_sorted = Iv[order]
     segment_starts = np.searchsorted(bi_sorted, np.arange(n_bins), side="left")

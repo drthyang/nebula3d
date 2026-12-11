@@ -64,7 +64,13 @@ from nebula3d.analysis import (
     compute_delta_pdf,
     invert_delta_pdf,
 )
-from nebula3d.analysis.bragg import _WIDTH_REFERENCE_MIN, Detection, ProfileInputs, PunchLog
+from nebula3d.analysis.bragg import (
+    _WIDTH_REFERENCE_MIN,
+    Detection,
+    ProfileInputs,
+    PunchLog,
+    axis_sigmas,
+)
 from nebula3d.analysis.delta_pdf import (
     Window,
     WindowShape,
@@ -333,7 +339,10 @@ def bragg_profile_from_records(
         # This is the *data* width that the width histogram should plot; the
         # ``width_*`` above are punch radii and pile resolution-limited peaks onto
         # the half-voxel pad / base floor.  ``None`` when the peak is unmeasurable.
-        sigmas = remover.measure_peak_sigmas(vol, tuple(peak.center_hkl))
+        # The core is measured once: these widths are the covariance's
+        # (measure_peak_sigmas), and the spherical frame below projects it.
+        cov_hkl_meas = remover.measure_peak_covariance(vol, tuple(peak.center_hkl))
+        sigmas = axis_sigmas(cov_hkl_meas)
         if sigmas is not None:
             measured_width_hkl = [n_sigma * s for s in sigmas]
             measured_radii: tuple[float, float, float] = (
@@ -365,8 +374,6 @@ def bragg_profile_from_records(
                 dirs = list(frame)  # ρ̂, θ̂, φ̂
                 cov_q_fit = ub @ np.linalg.pinv(shape) @ ub.T
                 widths_q = _widths_along_dirs(cov_q_fit, dirs)
-                cov_hkl_meas = remover.measure_peak_covariance(
-                    vol, tuple(peak.center_hkl))
                 if cov_hkl_meas is not None:
                     cov_q_meas = ub @ cov_hkl_meas @ ub.T
                     measured_width_q = [

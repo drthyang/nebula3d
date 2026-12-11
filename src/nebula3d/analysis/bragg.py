@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -51,10 +51,12 @@ from nebula3d.analysis.tail_sweep import (
     not_run,
     sweep_tails,
 )
-from nebula3d.core import HKLVolume, q_bin_indices, q_magnitude_from_axes
+from nebula3d.core import HKLVolume, low_memory, q_bin_indices, q_magnitude_from_axes
 from nebula3d.modulation import Modulation, h_planes, protected_mask
 from nebula3d.symmetry import GridSymmetry
+from nebula3d.utils.lean import cross3, median_1d
 from nebula3d.utils.reciprocal_space import reciprocal_axes_orthogonal
+from nebula3d.utils.sorting import stable_argsort_small
 
 
 @dataclass(frozen=True)
@@ -103,6 +105,28 @@ class _PeakPunch:
 
     def as_tuple(self) -> tuple[int, int, int, float]:
         return self.ih, self.ik, self.il, self.intensity
+
+
+def _window_axes(
+    h: NDArray[np.float64], k: NDArray[np.float64], l: NDArray[np.float64],
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+    """A window's H, K and L coordinates as arrays of shapes (n, 1, 1),
+    (1, m, 1) and (1, 1, p), which broadcast to the window's (n, m, p).
+
+    ``np.meshgrid(h, k, l, indexing="ij")``'s values without its three
+    window-sized copies.  Their uses in the punch are elementwise (+, −, ×, ÷,
+    powers, comparisons, clip), so each voxel's result has the same operands in
+    the same order: the same bits, and the arrays they end in have the window's
+    shape.  One use is not elementwise: :meth:`BraggRemover._core_moments` sums
+    products of the axes with its weights, a sum in the product's memory
+    order; meshgrid's products were C-ordered whatever the weights' order, and
+    a broadcast product takes the weights' order, so the weights are made
+    C-ordered there.  Boolean selections (``win[mask]``) take C order anyway.
+    Every value there is finite (axes, offsets, shape matrices, the excess over
+    the background), so which loop numpy picks for broadcast operands cannot
+    change a NaN's bits either.
+    """
+    return h[:, None, None], k[None, :, None], l[None, None, :]
 
 
 def _ellipsoid_inside(
@@ -397,7 +421,7 @@ class ProfileInputs:
             steps=remover._steps(vol),  # noqa: SLF001
             spherical_shape_matrix=functools.partial(
                 remover._spherical_shape_matrix, vol),  # noqa: SLF001
-            spherical_frame=functools.partial(remover._spherical_frame, vol),  # noqa: SLF001
+            spherical_frame=functools.partial(remover._spherical_frame_at, vol),  # noqa: SLF001
             search_excluded_h=functools.partial(
                 remover._search_excluded_h_mask, vol))  # noqa: SLF001
 
@@ -838,6 +862,10 @@ class BraggRemover:
     symmetry_ops: tuple[NDArray[np.int64], ...] | None = None
     _symmetry_cache: dict[tuple[object, ...], GridSymmetry] = dataclasses.field(
         default_factory=dict, init=False, repr=False, compare=False)
+    # The last spherical frame computed (``_spherical_frame_at``): the UB
+    # array, its bytes, the centre's bytes and the frame.
+    _last_frame: tuple[Any, bytes, bytes, Any] | None = dataclasses.field(
+        default=None, init=False, repr=False, compare=False)
     # The voxels the search leaves alone on a grid (``_search_protected``).
     _protected_cache: dict[tuple[object, ...], NDArray[np.bool_] | None] = dataclasses.field(
         default_factory=dict, init=False, repr=False, compare=False)
@@ -998,20 +1026,51 @@ class BraggRemover:
             return None
         rho_hat = q / nq
         z = ub[:, 2] / max(float(np.linalg.norm(ub[:, 2])), 1e-300)  # unit c*
-        phi = np.cross(z, rho_hat)
+        # cross3 = np.cross for two float64 3-vectors, without its wrapper
+        phi = cross3(z, rho_hat)
         if float(np.linalg.norm(phi)) < 1e-8:  # Q̂ ∥ c* → azimuth degenerate
             a = ub[:, 0] / max(float(np.linalg.norm(ub[:, 0])), 1e-300)  # unit a*
-            phi = np.cross(a, rho_hat)
+            phi = cross3(a, rho_hat)
         npn = float(np.linalg.norm(phi))
         if npn < 1e-12:  # pathological: pick any perpendicular
-            phi = np.cross(np.array([1.0, 0.0, 0.0]), rho_hat)
+            phi = cross3(np.array([1.0, 0.0, 0.0]), rho_hat)
             npn = float(np.linalg.norm(phi))
             if npn < 1e-12:
-                phi = np.cross(np.array([0.0, 1.0, 0.0]), rho_hat)
+                phi = cross3(np.array([0.0, 1.0, 0.0]), rho_hat)
                 npn = float(np.linalg.norm(phi))
         phi_hat = phi / npn
-        theta_hat = np.cross(phi_hat, rho_hat)
+        theta_hat = cross3(phi_hat, rho_hat)
         return rho_hat, theta_hat, phi_hat
+
+    def _spherical_frame_at(
+        self,
+        vol: HKLVolume,
+        center_hkl: tuple[float, float, float],
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]] | None:
+        """:meth:`_spherical_frame`, kept for the last centre asked.
+
+        The node test asks for the frame at a node's voxel up to four times in
+        a row (the background shell, the significance, the width test, the
+        fit), and the record twice at a peak's centre.  The frame depends on
+        the UB matrix and the centre alone; it is computed again unless both
+        are the last call's: the same UB array (kept, so it cannot be another
+        array at the same address) holding the same bytes, and a centre of the
+        same bits (−0.0 is not 0.0 here).  The arrays returned are the kept
+        ones, shared by every caller, so they are read-only: a write raises
+        instead of changing every later frame at that centre.
+        """
+        ub = vol.ub_matrix
+        c = np.asarray(center_hkl, dtype=float).tobytes()
+        u = np.asarray(ub).tobytes()
+        last = self._last_frame
+        if last is not None and last[0] is ub and last[1] == u and last[2] == c:
+            return last[3]
+        frame = self._spherical_frame(vol, center_hkl)
+        if frame is not None:
+            for v in frame:
+                v.flags.writeable = False
+        self._last_frame = (ub, u, c, frame)
+        return frame
 
     def _spherical_shape_matrix(
         self,
@@ -1040,7 +1099,7 @@ class BraggRemover:
         radii = tuple(float(r) * scale + margin_q for r in self.punch_spherical_radii)
         if min(radii) <= 0:
             raise ValueError("spherical radii must be positive")
-        frame = self._spherical_frame(vol, center_hkl)
+        frame = self._spherical_frame_at(vol, center_hkl)
         if frame is None:
             return None
         r_mat = np.column_stack(frame)  # columns ρ̂, θ̂, φ̂
@@ -1249,7 +1308,7 @@ class BraggRemover:
         # and the core spreads along whatever it touches (on real data, ring
         # residue on the |Q| sphere), not the peak.
         vals = win[valid]
-        noise = 1.4826 * float(np.median(np.abs(vals - np.median(vals))))
+        noise = 1.4826 * float(median_1d(np.abs(vals - median_1d(vals))))
         frac = max(0.0, float(self.integer_fit_threshold_frac))
         cut = frac * peak_excess
         if cut < max(0.0, float(self.integer_fit_noise_n_mad)) * noise:
@@ -1263,8 +1322,12 @@ class BraggRemover:
         wsum = float(weights.sum())
         if wsum <= 0:
             return None
-        coords = np.meshgrid(vol.h_axis[sh], vol.k_axis[sk], vol.l_axis[sl],
-                             indexing="ij")
+        coords = _window_axes(vol.h_axis[sh], vol.k_axis[sk], vol.l_axis[sl])
+        # The products below are summed in their memory order. With meshgrid's
+        # C-ordered copies they came out C-ordered whatever the weights' order;
+        # with broadcast axes they take the weights' order, so the weights are
+        # made C-ordered (no copy when they are, as now).
+        weights = np.ascontiguousarray(weights)
         # centroid = Σw·x / Σw and Cᵢⱼ = Σw·dᵢ·dⱼ / Σw over the core, w = the excess over the
         # background, x = (h, k, l), d = x − origin (r.l.u.); C is then divided by κ, the core cut's
         # share of a Gaussian's variance
@@ -1416,9 +1479,9 @@ class BraggRemover:
         ext = self._ellipsoid_bounding_radii(a)
         half = tuple(int(np.floor(e / s + 1e-9)) for e, s in zip(ext, steps))
         sl = self._box(vol, idx, half)  # type: ignore[arg-type]
-        hh, kk, ll = np.meshgrid(vol.h_axis[sl[0]] - center[0],
-                                 vol.k_axis[sl[1]] - center[1],
-                                 vol.l_axis[sl[2]] - center[2], indexing="ij")
+        hh, kk, ll = _window_axes(vol.h_axis[sl[0]] - center[0],
+                                  vol.k_axis[sl[1]] - center[1],
+                                  vol.l_axis[sl[2]] - center[2])
         inside = _ellipsoid_inside(hh, kk, ll, shape_matrix=a)
         inside[idx[0] - sl[0].start, idx[1] - sl[1].start, idx[2] - sl[2].start] = True
         win = vol.data[sl]
@@ -1446,8 +1509,8 @@ class BraggRemover:
         vals = win[vol.mask[sl] & np.isfinite(win)].astype(np.float64)
         if vals.size < 3:
             return None
-        med = float(np.median(vals))
-        return med, 1.4826 * float(np.median(np.abs(vals - med)))
+        med = float(median_1d(vals))
+        return med, 1.4826 * float(median_1d(np.abs(vals - med)))
 
     def _window_noise(self, vol: HKLVolume, idx: tuple[int, int, int]) -> float:
         """Typical per-voxel error in the detection window at ``idx``.
@@ -1463,7 +1526,7 @@ class BraggRemover:
             s = vol.sigma[sl][ok].astype(np.float64)
             s = s[np.isfinite(s) & (s > 0)]
             if s.size >= 3:
-                return float(np.median(s))
+                return float(median_1d(s))
         stats = self._window_stats(vol, idx)
         return float("nan") if stats is None else stats[1]
 
@@ -1544,7 +1607,7 @@ class BraggRemover:
             if int(far.sum()) < 30:
                 continue
             vals = win.ravel()
-            bg = float(np.median(vals[far]))
+            bg = float(median_1d(vals[far]))
             amp = float(p.intensity) - bg
             if not amp > 0:
                 continue
@@ -1588,7 +1651,7 @@ class BraggRemover:
                 for d in range(n_d):
                     seg = val[bounds[k * n_d + d]:bounds[k * n_d + d + 1]]
                     if seg.size >= 5:
-                        med[d] = float(np.median(seg))
+                        med[d] = float(median_1d(seg))
                 raw[b, k] = _monotone_profile(dist, np.concatenate([[1.0], med]))
         profiles = np.stack([_bragg_template(dist, raw[b]) for b in range(n_bins)])
         return _BraggProfile(q_centers=q_centers, distances=dist, profiles=profiles,
@@ -2242,7 +2305,7 @@ class BraggRemover:
                 shell_bg = None
                 if shell is not None:  # None only at the origin (no frame)
                     if shell.size >= _SHELL_MIN_VOXELS:
-                        shell_bg = float(np.median(shell))
+                        shell_bg = float(median_1d(shell))
                     else:
                         # Under the floor: the test cannot judge this node
                         # (the docstring, Resolution). Left to the search pass,
@@ -2324,9 +2387,9 @@ class BraggRemover:
         ext = self._ellipsoid_bounding_radii(a / 4.0)
         half = tuple(int(np.floor(e / s + 1e-9)) for e, s in zip(ext, steps))
         sl = self._box(vol, idx, half)  # type: ignore[arg-type]
-        hh, kk, ll = np.meshgrid(vol.h_axis[sl[0]] - center[0],
-                                 vol.k_axis[sl[1]] - center[1],
-                                 vol.l_axis[sl[2]] - center[2], indexing="ij")
+        hh, kk, ll = _window_axes(vol.h_axis[sl[0]] - center[0],
+                                  vol.k_axis[sl[1]] - center[1],
+                                  vol.l_axis[sl[2]] - center[2])
         quad = (a[0, 0] * hh * hh + a[1, 1] * kk * kk + a[2, 2] * ll * ll
                 + 2.0 * a[0, 1] * hh * kk + 2.0 * a[0, 2] * hh * ll
                 + 2.0 * a[1, 2] * kk * ll)
@@ -2393,9 +2456,9 @@ class BraggRemover:
         ext = self._ellipsoid_bounding_radii(a / 16.0)
         half = tuple(int(np.floor(e / s + 1e-9)) for e, s in zip(ext, steps))
         sl = self._box(vol, idx, half)  # type: ignore[arg-type]
-        hh, kk, ll = np.meshgrid(vol.h_axis[sl[0]] - center[0],
-                                 vol.k_axis[sl[1]] - center[1],
-                                 vol.l_axis[sl[2]] - center[2], indexing="ij")
+        hh, kk, ll = _window_axes(vol.h_axis[sl[0]] - center[0],
+                                  vol.k_axis[sl[1]] - center[1],
+                                  vol.l_axis[sl[2]] - center[2])
         quad = (a[0, 0] * hh * hh + a[1, 1] * kk * kk + a[2, 2] * ll * ll
                 + 2.0 * a[0, 1] * hh * kk + 2.0 * a[0, 2] * hh * ll
                 + 2.0 * a[1, 2] * kk * ll)
@@ -2416,8 +2479,8 @@ class BraggRemover:
             if n < _SHELL_MIN_VOXELS:
                 return None
             # Standard error of a median: √(π/2) σ/√n.
-            return (float(np.median(win[m])),
-                    1.2533 * float(np.median(sig[m])) / np.sqrt(n))
+            return (float(median_1d(win[m])),
+                    1.2533 * float(median_1d(sig[m])) / np.sqrt(n))
 
         near, far = shell(1.0, 2.0), shell(3.0, 4.0)
         n_core = int(core.sum())
@@ -2597,7 +2660,10 @@ class BraggRemover:
         # frees: each flattened array covers most of the volume, so dropping
         # each as soon as it is consumed keeps the peak low.
         flat_b = bin_idx[valid]
-        order = np.argsort(flat_b, kind="stable")
+        # np.argsort(flat_b, kind="stable"): natively by radix (the same order);
+        # low-memory mode (the browser) keeps numpy's sort, whose scratch is smaller
+        order = (np.argsort(flat_b, kind="stable") if low_memory()
+                 else stable_argsort_small(flat_b))
         sb = flat_b[order]
         del flat_b
         sI = vol.data[valid][order]
@@ -2693,7 +2759,7 @@ class BraggRemover:
                 if int(m.sum()) < 3:
                     keep_peak.append(False)
                     continue
-                local_bg = float(np.median(w[m]))
+                local_bg = float(median_1d(w[m]))
                 keep_peak.append(
                     float(vol.data[ih, ik, il]) - local_bg >= min_prominence
                 )
@@ -2849,6 +2915,8 @@ class BraggRemover:
 
         ref = (reference if reference is not None else self._scaling_reference(peaks)
                ) if self.intensity_scale else None
+        # The H forms the guard applies to: the group's, the same at every peak.
+        h_forms = self._h_forms(vol)
 
         for peak_rec in peaks:
             a, radii, phi_tail = self._final_punch(vol, peak_rec, ref, r_base)
@@ -2857,7 +2925,7 @@ class BraggRemover:
                 center_hkl=peak_rec.center_hkl,
                 h_guard=self._h_guard_for(peak_rec), shape_matrix=a,
                 protect=protect if peak_rec.found_by == "search" else None,
-                stretch_hkl=peak_rec.stretch_hkl)
+                stretch_hkl=peak_rec.stretch_hkl, h_forms=h_forms)
         return keep
 
     def _final_punch(
@@ -3068,8 +3136,7 @@ class BraggRemover:
         hs, he = max(0, ih - wh), min(nh, ih + wh + 1)
         ks, ke = max(0, ik - wk), min(nk, ik + wk + 1)
         ls, le = max(0, il - wl), min(nl, il + wl + 1)
-        HH, KK, LL = np.meshgrid(vol.h_axis[hs:he], vol.k_axis[ks:ke],
-                                  vol.l_axis[ls:le], indexing="ij")
+        HH, KK, LL = _window_axes(vol.h_axis[hs:he], vol.k_axis[ks:ke], vol.l_axis[ls:le])
         ellipsoid = _ellipsoid_inside(HH, KK, LL, radii=(rh, rk, rl))
         keep[hs:he, ks:ke, ls:le] &= ~ellipsoid
         return keep
@@ -3086,6 +3153,7 @@ class BraggRemover:
         shape_matrix: NDArray[np.float64] | None = None,
         protect: NDArray[np.bool_] | None = None,
         stretch_hkl: tuple[float, float, float] | None = None,
+        h_forms: Sequence[NDArray[np.int64]] | None = None,
     ) -> NDArray[np.bool_]:
         """Punch one ellipsoid, optionally stretched along the local K-L tangent.
 
@@ -3096,7 +3164,8 @@ class BraggRemover:
         the punch leaves alone.  ``stretch_hkl`` (with ``shape_matrix``) sweeps
         the ellipsoid along ±that HKL vector
         (:func:`~nebula3d.analysis.misorientation.capsule_inside`): the
-        rotation-aware round 1.
+        rotation-aware round 1.  ``h_forms`` are :meth:`_h_forms`'s, for a
+        caller that punches many peaks (computed here when not given).
         """
         dh, dk, dl = self._steps(vol)
         nh, nk, nl = vol.shape
@@ -3125,8 +3194,7 @@ class BraggRemover:
         hs, he = max(0, ih - wh), min(nh, ih + wh + 1)
         ks, ke = max(0, ik - wk), min(nk, ik + wk + 1)
         ls, le = max(0, il - wl), min(nl, il + wl + 1)
-        HH, KK, LL = np.meshgrid(vol.h_axis[hs:he], vol.k_axis[ks:ke],
-                                 vol.l_axis[ls:le], indexing="ij")
+        HH, KK, LL = _window_axes(vol.h_axis[hs:he], vol.k_axis[ks:ke], vol.l_axis[ls:le])
         dH, dK, dL = HH - ch, KK - ck, LL - cl
         if stretch is not None and shape_matrix is not None:
             punch = capsule_inside(dH, dK, dL, shape_matrix, stretch)
@@ -3153,7 +3221,7 @@ class BraggRemover:
             punch |= phi_ell <= 1.0
         if h_guard is not None:
             node, half_width = h_guard
-            for form in self._h_forms(vol):
+            for form in self._h_forms(vol) if h_forms is None else h_forms:
                 offset: NDArray[np.float64] | float = 0.0
                 # offset = f·(hkl − node), f = the H form (an integer row: H, or its image
                 # under the symmetry); the punch keeps to |offset| ≤ half_width (r.l.u.)
@@ -3218,7 +3286,7 @@ class BraggRemover:
         wval = vol.mask[hs:he, ks:ke, ls:le] & np.isfinite(win)
         if int(wval.sum()) < 3:
             return None
-        local_bg = float(np.median(win[wval]))
+        local_bg = float(median_1d(win[wval]))
         loc = np.unravel_index(int(np.argmax(np.where(wval, win, -np.inf))),
                                win.shape)
         idx = (hs + int(loc[0]), ks + int(loc[1]), ls + int(loc[2]))
@@ -3246,12 +3314,7 @@ class BraggRemover:
         it is the data width, so a histogram of it shows the true spread instead
         of piling resolution-limited peaks onto the pad constant.
         """
-        cov = self.measure_peak_covariance(vol, center_hkl)
-        if cov is None:
-            return None
-        return (float(np.sqrt(max(cov[0, 0], 0.0))),
-                float(np.sqrt(max(cov[1, 1], 0.0))),
-                float(np.sqrt(max(cov[2, 2], 0.0))))
+        return axis_sigmas(self.measure_peak_covariance(vol, center_hkl))
 
     def measure_peak_covariance(
         self, vol: HKLVolume, center_hkl: tuple[float, float, float],
@@ -3272,6 +3335,19 @@ class BraggRemover:
         """Return a new volume with detected Bragg peaks masked out."""
         keep = self.build_mask(vol)
         return dataclasses.replace(vol, mask=vol.mask & keep)
+
+
+def axis_sigmas(cov: NDArray[np.float64] | None) -> tuple[float, float, float] | None:
+    """Per-axis RMS widths (r.l.u.) of a peak's measured covariance
+    (:meth:`BraggRemover.measure_peak_covariance`): the square roots of its
+    diagonal, a negative variance read as 0.  ``None`` for an unmeasured peak
+    (``None``).  What :meth:`BraggRemover.measure_peak_sigmas` returns, for a
+    caller that holds the covariance already."""
+    if cov is None:
+        return None
+    return (float(np.sqrt(max(cov[0, 0], 0.0))),
+            float(np.sqrt(max(cov[1, 1], 0.0))),
+            float(np.sqrt(max(cov[2, 2], 0.0))))
 
 
 def bragg_mask(
