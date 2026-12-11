@@ -6,6 +6,7 @@ passed to a call without a process-wide switch."""
 
 from __future__ import annotations
 
+import contextvars
 import os
 import sys
 import threading
@@ -20,6 +21,7 @@ from nebula3d.run_policy import (
     RunPolicy,
     current_policy,
     use_policy,
+    with_policy,
 )
 
 _ALL = (LOW_MEMORY_ENV, THREADS_ENV, *THREADS_ALIASES)
@@ -119,14 +121,20 @@ def test_a_policy_handed_to_a_call_holds_for_that_call_only(clean_env):
         with use_policy(RunPolicy()):
             assert not low_memory()
         assert current_policy() is browser
-        # Another thread does not inherit it: it reads the environment's.
-        seen = []
-        t = threading.Thread(target=lambda: seen.append(current_policy()))
-        t.start()
-        t.join()
-        assert seen == [RunPolicy.from_environment()]
     assert current_policy() == RunPolicy.from_environment()
     assert LOW_MEMORY_ENV not in os.environ  # no process-wide switch
+
+
+def test_a_thread_does_not_inherit_the_policy(clean_env):
+    # Why a unit handed to a thread goes through with_policy.
+    seen = []
+    with use_policy(RunPolicy.browser()):
+        bare = threading.Thread(target=lambda: seen.append(current_policy()))
+        carried = threading.Thread(target=with_policy(lambda: seen.append(current_policy())))
+        for t in (bare, carried):
+            t.start()
+            t.join()
+    assert seen == [RunPolicy.from_environment(), RunPolicy.browser()]
 
 
 def test_none_fixes_the_policy_in_effect_for_the_block(clean_env):
@@ -217,8 +225,8 @@ def test_the_ring_survey_threads_run_under_the_policy_handed_to_it(monkeypatch):
 
 
 def test_a_ring_worker_process_runs_under_the_policy_sent_with_its_work(monkeypatch):
-    # What a worker process does with its init arguments, in a thread of this
-    # process (which, like a spawned process, starts from the environment's).
+    # What a worker process does with its init arguments, in an empty context
+    # (which, like a spawned process, starts from the environment's policy).
     from nebula3d import pipeline
 
     monkeypatch.setenv(LOW_MEMORY_ENV, "1")
@@ -228,9 +236,7 @@ def test_a_ring_worker_process_runs_under_the_policy_sent_with_its_work(monkeypa
     sent = RunPolicy(threads=3)
     monkeypatch.setattr(pipeline, "_RING_CTX", {})
     pipeline._ring_worker_init(*([None] * 10), sent)
-    t = threading.Thread(target=pipeline._ring_worker_run, args=(0,))
-    t.start()
-    t.join()
+    contextvars.Context().run(pipeline._ring_worker_run, 0)  # nothing handed down
     assert seen == [sent]
 
 
@@ -275,9 +281,9 @@ def _main_profile_workers(n_planes, lean):
     return max(1, min(8, os.cpu_count() or 1, n_planes))
 
 
-def _main_ring_workers(requested, n_planes, n_voxels, floor, is_fork, emscripten=False):
+def _main_ring_workers(requested, n_planes, n_voxels, floor, is_fork):
     """pipeline._resolve_ring_workers as main had it, NEBULA3D_RING_WORKERS unset."""
-    if emscripten or n_planes < 4:
+    if sys.platform == "emscripten" or n_planes < 4:
         return 1
     explicit = requested is not None
     workers = max(1, int(requested if explicit else (os.cpu_count() or 1)))

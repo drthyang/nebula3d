@@ -22,6 +22,7 @@ tests/test_consistency_band.py::test_saving_what_the_page_shows_gives_the_runs_f
 tests/test_misorientation_punch.py::test_the_run_writes_the_record_and_the_api_serves_it
 tests/test_record_staleness.py::test_the_server_and_the_browser_list_a_stale_average
 tests/test_record_staleness.py::test_the_server_lists_the_outputs_a_run_would_make_again
+tests/test_run_policy.py::test_the_server_sends_its_policy_with_a_job
 tests/test_symmetry_average_stage.py::test_the_server_runs_the_stage_and_refuses_a_bad_laue_class
 tests/test_webbridge_read_once.py::test_no_stale_slice_after_a_regrid
 tests/test_webbridge.py::test_bragg_profile_json_is_the_servers_response
@@ -54,6 +55,7 @@ tests/test_server_cache_versions.py::test_two_versions_loading_at_once_end_with_
 tests/test_ring_isotropy_sorted_by_key.py::test_threads_join_the_same_order[2]
 tests/test_ring_isotropy_sorted_by_key.py::test_threads_join_the_same_order[3]
 tests/test_ring_isotropy_sorted_by_key.py::test_threads_join_the_same_order[8]
+tests/test_run_policy.py::test_a_thread_does_not_inherit_the_policy
 
 # File times: Node's file system as Pyodide mounts it keeps whole seconds, so
 # a file rewritten within the second reads as unchanged.
