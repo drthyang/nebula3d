@@ -6,12 +6,12 @@ passed to a call without a process-wide switch."""
 
 from __future__ import annotations
 
-import contextlib
 import contextvars
 import json
 import os
 import sys
 import threading
+import warnings
 
 import pytest
 
@@ -35,8 +35,11 @@ def low_memory() -> bool:
 
 @pytest.fixture
 def clean_env(monkeypatch):
+    from nebula3d import run_policy
+
     for name in _ALL:
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(run_policy, "_WARNED", set())  # each test sees its own warnings
     return monkeypatch
 
 
@@ -81,7 +84,7 @@ def test_one_thread_setting_and_its_old_names(clean_env, env, threads):
     assert RunPolicy.from_environment().threads == threads
 
 
-@pytest.mark.parametrize("value", ["0", "-2", "two", "1.5"])
+@pytest.mark.parametrize("value", ["0", "-2", "two", "1.5", "+3", "³", "3_0"])
 def test_a_thread_setting_that_is_no_count_is_refused(clean_env, value):
     clean_env.setenv(THREADS_ENV, value)
     with pytest.raises(ValueError, match=THREADS_ENV):
@@ -480,14 +483,23 @@ def test_a_ring_threads_value_main_ignored_is_ignored_with_a_warning(clean_env, 
 
     clean_env.setenv("NEBULA3D_RING_THREADS", text)
     assert _main_ring_threads_cap(text) == 8  # main ignored it
-    if text.strip():
-        with pytest.warns(RuntimeWarning, match=r"NEBULA3D_RING_THREADS=.*ignored; using each "
-                                                 r"routine's own count"):
-            assert RunPolicy.from_environment().threads is None
-    else:
+    with warnings.catch_warnings(record=True) as said:
+        warnings.simplefilter("always")
         assert RunPolicy.from_environment().threads is None
-    with pytest.warns(RuntimeWarning) if text.strip() else contextlib.nullcontext():
         assert ring_isotropy._slab_workers(40, False, 1000) == _main_slab_workers(40, False, 1000)
+        assert RunPolicy.from_environment().threads is None
+    # said once a process, however often the policy is read
+    assert [str(w.message) for w in said] == ([
+        f"NEBULA3D_RING_THREADS={text.strip()!r} is not a thread count: ignored; using each "
+        f"routine's own count, at most {min(DEFAULT_MAX_THREADS, os.cpu_count() or 1)} threads"]
+        if text.strip() else [])
+
+
+def test_a_value_main_could_not_read_is_ignored_too(clean_env):
+    # main's isdigit() took "³" and its int() then raised; ignored now
+    clean_env.setenv("NEBULA3D_RING_THREADS", "³")
+    with pytest.warns(RuntimeWarning, match="NEBULA3D_RING_THREADS='³'"):
+        assert RunPolicy.from_environment().threads is None
 
 
 @pytest.mark.parametrize("text", ["1", "3", "12", " 4 "])
@@ -502,7 +514,7 @@ def test_a_ring_threads_count_caps_the_slab_threads_as_on_main(clean_env, text):
                 n, False, v, ring_threads=_main_ring_threads_cap(text))
 
 
-@pytest.mark.parametrize("text", ["0", "-3", "1"])
+@pytest.mark.parametrize("text", ["0", "-3", " -3 ", "1", "+1"])
 def test_ring_workers_zero_or_below_is_the_serial_run_as_on_main(clean_env, text):
     from nebula3d import pipeline
 
@@ -513,7 +525,7 @@ def test_ring_workers_zero_or_below_is_the_serial_run_as_on_main(clean_env, text
         assert pipeline._resolve_ring_workers(None, 401, 10**8, 2_000_000, fork) == 1
 
 
-@pytest.mark.parametrize("text", ["two", "1.5", "x3"])
+@pytest.mark.parametrize("text", ["two", "1.5", "x3", "³"])
 def test_a_ring_workers_value_that_is_no_integer_is_ignored_with_a_warning(clean_env, text):
     # main's int() refused it, on the per-plane ring path only; read on every
     # run now, it is ignored with a warning rather than stopping the run
@@ -522,9 +534,19 @@ def test_a_ring_workers_value_that_is_no_integer_is_ignored_with_a_warning(clean
     clean_env.setenv("NEBULA3D_RING_WORKERS", text)
     with pytest.warns(RuntimeWarning, match="NEBULA3D_RING_WORKERS=.*ignored"):
         assert RunPolicy.from_environment().threads is None
+
+
+def test_the_warning_says_what_the_other_old_name_gives(clean_env):
+    clean_env.setenv("NEBULA3D_RING_WORKERS", "two")
     clean_env.setenv("NEBULA3D_RING_THREADS", "3")  # the other old name still counts
     with pytest.warns(RuntimeWarning, match="ignored; using 3 threads"):
         assert RunPolicy.from_environment().threads == 3
+
+
+@pytest.mark.parametrize("text", ["2", "+5", " 16 "])
+def test_a_ring_workers_count_is_read_as_main_read_it(clean_env, text):
+    clean_env.setenv("NEBULA3D_RING_WORKERS", text)
+    assert RunPolicy.from_environment().threads == _main_ring_workers_count(text)
 
 
 def test_the_new_name_refuses_what_the_old_names_ignore(clean_env):
