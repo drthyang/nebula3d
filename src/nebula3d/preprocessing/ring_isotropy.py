@@ -134,6 +134,7 @@ from numpy.typing import NDArray
 
 from nebula3d.core import HKLVolume, low_memory
 from nebula3d.utils.counting import bincount
+from nebula3d.utils.sorting import stable_argsort_float64, stable_argsort_small
 
 #: The |Q| bins across a ring's FWHM the test needs: two samples across a
 #: peak, the Nyquist rate (the module docstring, *Resolution*). The narrowest
@@ -513,21 +514,34 @@ def _slab_workers(n_slabs: int, lean: bool, slab_voxels: int = 0) -> int:
     return max(1, min(cap, budget, os.cpu_count() or 1, n_slabs))
 
 
+def _by_key_then_value(key: NDArray[np.int32], val: NDArray[np.float32]) -> NDArray[np.float32]:
+    """``val[np.lexsort((val, key))]``: the values sorted by key, then by
+    value, ties in their order. lexsort sorts stably by the values, then
+    stably by the keys in that order; natively the same two stable sorts are
+    done by radix (:mod:`nebula3d.utils.sorting`: the values as float64, which
+    keeps each float32 value and its order, then the keys), so the order is
+    lexsort's. Low-memory mode (the browser) keeps the lexsort, which holds
+    less (12 B a value against 42)."""
+    if low_memory():
+        return val[np.lexsort((val, key))]
+    by_value = stable_argsort_float64(val.astype(np.float64))
+    return val[by_value[stable_argsort_small(key[by_value])]]
+
+
 def _sorted_by_key(key: NDArray[np.int32], val: NDArray[np.float32], count: NDArray[np.int64],
                    workers: int) -> NDArray[np.float32]:
-    """``val`` sorted by ``key``, then by value: ``val[np.lexsort((val, key))]``.
-    With threads, by contiguous ranges of keys holding about as many values
-    each, each sorted on its own and joined in key order: the same values in
-    the same order."""
+    """``val`` sorted by ``key``, then by value: ``val[np.lexsort((val, key))]``
+    (:func:`_by_key_then_value`). With threads, by contiguous ranges of keys
+    holding about as many values each, each sorted on its own and joined in
+    key order: the same values in the same order."""
     if workers <= 1 or val.size < 1_000_000:
-        return val[np.lexsort((val, key))]
+        return _by_key_then_value(key, val)
     bounds = np.searchsorted(np.cumsum(count), np.linspace(0, val.size, workers + 1)[1:-1])
     edges = [0, *sorted({int(b) + 1 for b in bounds if 0 <= int(b) + 1 < count.size}), count.size]
 
     def part(r: int) -> NDArray[np.float32]:
         sel = (key >= edges[r]) & (key < edges[r + 1])
-        vv = val[sel]
-        return vv[np.lexsort((vv, key[sel]))]
+        return _by_key_then_value(key[sel], val[sel])
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         return np.concatenate(list(pool.map(part, range(len(edges) - 1))))

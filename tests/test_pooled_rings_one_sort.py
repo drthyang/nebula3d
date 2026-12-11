@@ -107,8 +107,8 @@ def _check(q2, phi2, data2, valid2, fit2, edges, n_sec):
     assert _bits_equal(got_prof, want_prof)
     assert _bits_equal(got_cnt, want_cnt)
     whole = _shell_profile(q2, data2, valid2, edges)
-    if whole is not None:   # the stage's own routine, where the plane has enough voxels
-        assert _bits_equal(got_prof, whole[0]) and _bits_equal(got_cnt, whole[1])
+    if whole is not None:   # the survey's routine, where the plane has enough voxels
+        assert _bits_equal(whole[0], want_prof) and _bits_equal(whole[1], want_cnt)
     got_med, got_n = _sector_profiles_sorted(qi, phi2, data2, fit2, by_value, n_bins, n_sec)
     want_med, want_n = _sector_profiles_reference(
         q2[fit2], phi2[fit2], data2[fit2], edges, n_sec)

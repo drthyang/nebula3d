@@ -51,6 +51,9 @@ tests/test_webbridge.py::test_webbridge_imports_without_fastapi
 # Threads ("can't start new thread").
 tests/test_server_cache_versions.py::test_many_requests_across_a_rewrite_end_with_one_version_cached
 tests/test_server_cache_versions.py::test_two_versions_loading_at_once_end_with_the_current_one_cached
+tests/test_ring_isotropy_sorted_by_key.py::test_threads_join_the_same_order[2]
+tests/test_ring_isotropy_sorted_by_key.py::test_threads_join_the_same_order[3]
+tests/test_ring_isotropy_sorted_by_key.py::test_threads_join_the_same_order[8]
 
 # File times: Node's file system as Pyodide mounts it keeps whole seconds, so
 # a file rewritten within the second reads as unchanged.
