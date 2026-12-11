@@ -332,3 +332,66 @@ def test_the_setting_caps_every_routine(clean_env, name, threads):
                     want = min(_main_ring_workers(requested, n, v * 10, 2_000_000, fork), threads)
                     assert pipeline._resolve_ring_workers(
                         requested, n, v * 10, 2_000_000, fork) == want
+
+
+# ---------------------------------------------------------------------------
+# The browser adapter: every bridge call runs under the browser's policy
+# ---------------------------------------------------------------------------
+def test_every_bridge_call_runs_under_the_browser_policy():
+    import inspect
+
+    from nebula3d import webbridge
+
+    calls = {name: fn for name, fn in vars(webbridge).items()
+             if inspect.isfunction(fn) and not name.startswith("_")
+             and fn.__module__ == webbridge.__name__}
+    assert len(calls) > 30
+    assert {n for n, fn in calls.items() if not getattr(fn, "browser_policy", False)} == {"setup"}
+    assert inspect.iscoroutinefunction(webbridge.run_async)
+    assert getattr(webbridge.run, "writes_files", False)  # the mark is kept
+
+
+def test_a_bridge_call_computes_under_the_browser_policy_whatever_the_environment(
+        clean_env, tmp_path):
+    from types import SimpleNamespace
+
+    from nebula3d import webbridge
+
+    seen: list[RunPolicy] = []
+    clean_env.setattr(webbridge, "_resolve", lambda vid, kind: SimpleNamespace(path=tmp_path))
+    clean_env.setattr(webbridge, "_require_cfg", lambda: None)
+    clean_env.setattr(webbridge._ds, "flatten_input_of", lambda cfg, vid: None)
+    clean_env.setattr(webbridge._vol, "volume_shell_floors",
+                      lambda *a, **k: seen.append(current_policy()) or {})
+    webbridge.volume_shell_floors_json("v.raw")
+    assert seen == [RunPolicy.browser()]
+    assert current_policy() == RunPolicy.from_environment()  # and only there
+
+
+def test_an_async_bridge_call_holds_the_policy_across_its_awaits(clean_env):
+    import asyncio
+
+    from nebula3d import webbridge
+
+    async def call() -> list[RunPolicy]:
+        seen = [current_policy()]
+        await asyncio.sleep(0)
+        seen.append(current_policy())
+        return seen
+
+    seen = asyncio.run(webbridge._under_browser_policy(call)())
+    assert seen == [RunPolicy.browser()] * 2
+
+
+@pytest.mark.parametrize(("params_json", "precision"), [
+    ("{}", "float32"), ("", "float32"), ('{"precision": "float64"}', "float64"),
+    ('{"precision": "float16"}', "float32"), ("not json", "float32"),
+])
+def test_the_browser_settings_of_a_run(params_json, precision):
+    from types import SimpleNamespace
+
+    from nebula3d import webbridge
+
+    params = SimpleNamespace(precision="float64", pdf_check_figure=True)
+    webbridge._browser_settings(params, params_json)
+    assert (params.precision, params.pdf_check_figure) == (precision, False)

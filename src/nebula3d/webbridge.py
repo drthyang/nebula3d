@@ -69,7 +69,7 @@ from nebula3d.pipeline import (
     run_pipeline,
 )
 from nebula3d.pipeline import load_input as _load_run_input
-from nebula3d.run_policy import current_policy
+from nebula3d.run_policy import RunPolicy, current_policy, use_policy
 from nebula3d.server import consistency as _cons
 from nebula3d.server import datasets as _ds
 from nebula3d.server import deltapdf as _dpdf
@@ -202,9 +202,10 @@ _PHONE_BYTES_PER_VOXEL = 150
 # On a phone or tablet nothing is set aside: there the whole tab is budgeted
 # (_PHONE_TAB_BUDGET_BYTES), and the outputs twice over do not fit in it.
 _SET_ASIDE_MAX_BYTES = 512_000_000
-#: Storage precision every browser run uses (overridable per-run via a
-#: ``"precision"`` key in ``params_json`` — a debugging/validation lever).
-_BROWSER_PRECISION = "float32"
+#: Storage precision every browser run uses: the browser policy's
+#: (overridable per-run via a ``"precision"`` key in ``params_json``, a
+#: debugging/validation lever).
+_BROWSER_PRECISION: str = RunPolicy.browser().precision or "float32"
 
 
 # ---------------------------------------------------------------------------
@@ -619,17 +620,22 @@ def _make_request(params_json: str, flatten_enabled: bool) -> PipelineRunRequest
     return cast("PipelineRunRequest", req)
 
 
-def _apply_browser_precision(params: object, params_json: str) -> None:
-    """Browser storage-precision policy: always float32, unless the caller
-    explicitly pinned ``"precision"`` in *params_json* (the debug/validation
-    lever used to compare the two modes on the same session)."""
+def _browser_settings(params: object, params_json: str) -> None:
+    """The browser policy's part of a run's settings, in one place: its
+    storage precision (float32), unless the caller explicitly pinned
+    ``"precision"`` in *params_json* (the debug/validation lever used to
+    compare the two modes on the same session), and no figure (no
+    matplotlib here, and nothing reads the PNG)."""
+    policy = RunPolicy.browser()
     explicit = None
     try:
         explicit = (json.loads(params_json) if params_json else {}).get("precision")
     except (ValueError, AttributeError):
         explicit = None
     params.precision = (  # type: ignore[attr-defined]
-        explicit if explicit in ("float64", "float32") else _BROWSER_PRECISION)
+        explicit if explicit in ("float64", "float32") else policy.precision)
+    if not policy.figures:
+        params.pdf_check_figure = False  # type: ignore[attr-defined]
 
 
 def _run_target(
@@ -689,8 +695,7 @@ def run(
     stages = tuple(s for s in (stages_csv.split(",") if stages_csv else [])
                    if s) or STAGES
     params = build_params(_make_request(params_json, flatten_enabled))
-    params.pdf_check_figure = False  # browser: no matplotlib, nothing reads the PNG
-    _apply_browser_precision(params, params_json)
+    _browser_settings(params, params_json)
     proc_dir, inputs, force = _run_target(stages, bool(force), tuning_run, tuning_trial,
                                           params)
 
@@ -871,8 +876,7 @@ async def run_async(
     stages = tuple(s for s in (stages_csv.split(",") if stages_csv else [])
                    if s) or STAGES
     params = build_params(_make_request(params_json, flatten_enabled))
-    params.pdf_check_figure = False  # browser: no matplotlib, nothing reads the PNG
-    _apply_browser_precision(params, params_json)
+    _browser_settings(params, params_json)
 
     cb = None
     if progress is not None:
@@ -1318,8 +1322,7 @@ def set_aside_restore_json(dataset_id: str, params_json: str, flatten_enabled: b
     except ValueError:
         _aside.discard(cfg, ds.id)
         raise
-    params.pdf_check_figure = False  # as a browser run: it writes no PNG
-    _apply_browser_precision(params, params_json)
+    _browser_settings(params, params_json)
     cpu = delta_pdf_transform_config(params.delta_pdf)
     out = _aside.restore(cfg, ds.id, ds.raw_path, params,
                          pdf_configs=(cpu, cpu + _GPU_FFT_TOKEN))
@@ -1550,7 +1553,7 @@ def volume_laue_compare_json(volume_id: str, params_json: str = "{}", extra_json
     """
     stage = _resolve(volume_id, "hkl")
     params = build_params(_make_request(params_json, True))
-    _apply_browser_precision(params, params_json)
+    _browser_settings(params, params_json)
     extra = json.loads(extra_json) if extra_json else []
     _clear_caches()
 
@@ -1629,7 +1632,7 @@ def volume_bragg_sense_json(volume_id: str, params_json: str = "{}") -> str:
 
     stage = _resolve(volume_id, "hkl")
     params = build_params(_make_request(params_json, True))
-    _apply_browser_precision(params, params_json)
+    _browser_settings(params, params_json)
     _clear_caches()
     return _json({**volume_bragg_sense(stage.path, params), "id": volume_id})
 
@@ -1839,3 +1842,37 @@ def save_dpdf(
     out.unlink()
     header = json.dumps({"filename": out.name}).encode("utf-8")
     return struct.pack("<I", len(header)) + header + payload
+
+
+# ---------------------------------------------------------------------------
+# The browser adapter of the run policy
+# ---------------------------------------------------------------------------
+def _under_browser_policy(fn: _F) -> _F:
+    """*fn*, run under the browser's policy (:meth:`RunPolicy.browser`):
+    every run it starts and everything it computes reads that one, whatever
+    the process's environment says."""
+    if inspect.iscoroutinefunction(fn):
+        @functools.wraps(fn)
+        async def held_async(*args: object, **kwargs: object) -> object:
+            with use_policy(RunPolicy.browser()):
+                return await fn(*args, **kwargs)
+
+        held: Callable[..., Any] = held_async
+    else:
+        @functools.wraps(fn)
+        def held_sync(*args: object, **kwargs: object) -> object:
+            with use_policy(RunPolicy.browser()):
+                return fn(*args, **kwargs)
+
+        held = held_sync
+    held.browser_policy = True  # type: ignore[attr-defined]
+    return cast(_F, held)
+
+
+#: The bridge's public calls, as the worker calls them: each under the
+#: browser's policy (setup() makes the workspace and computes nothing).
+for _name, _fn in list(vars().items()):
+    if (inspect.isfunction(_fn) and not _name.startswith("_") and _name != "setup"
+            and _fn.__module__ == __name__):
+        globals()[_name] = _under_browser_policy(_fn)
+del _name, _fn
