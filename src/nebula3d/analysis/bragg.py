@@ -51,10 +51,11 @@ from nebula3d.analysis.tail_sweep import (
     not_run,
     sweep_tails,
 )
-from nebula3d.core import HKLVolume, q_bin_indices, q_magnitude_from_axes
+from nebula3d.core import HKLVolume, low_memory, q_bin_indices, q_magnitude_from_axes
 from nebula3d.modulation import Modulation, h_planes, protected_mask
 from nebula3d.symmetry import GridSymmetry
 from nebula3d.utils.reciprocal_space import reciprocal_axes_orthogonal
+from nebula3d.utils.sorting import stable_argsort_small
 
 
 @dataclass(frozen=True)
@@ -2597,7 +2598,10 @@ class BraggRemover:
         # frees: each flattened array covers most of the volume, so dropping
         # each as soon as it is consumed keeps the peak low.
         flat_b = bin_idx[valid]
-        order = np.argsort(flat_b, kind="stable")
+        # np.argsort(flat_b, kind="stable"): natively by radix (the same order);
+        # low-memory mode (the browser) keeps numpy's sort, whose scratch is smaller
+        order = (np.argsort(flat_b, kind="stable") if low_memory()
+                 else stable_argsort_small(flat_b))
         sb = flat_b[order]
         del flat_b
         sI = vol.data[valid][order]

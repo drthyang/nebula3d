@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Tsung-han Yang
 
-"""Two stable sorts of a |Q| shell index done by radix: the shell floors'
-gather of the values it collects (``flatten_floors._pass``) and the backfill's
-``q_shell`` lookup (``bragg_fill._radial_background_lookup``).
+"""Three stable sorts of a |Q| shell index done by radix: the shell floors'
+gather of the values it collects (``flatten_floors._pass``), the backfill's
+``q_shell`` lookup (``bragg_fill._radial_background_lookup``) and the punch's
+shell statistics (``BraggRemover._q_shell_stats``, the search's thresholds).
 
 Each calls ``utils.sorting.stable_argsort_small`` where it called
-``np.argsort(key, kind="stable")`` (the ``q_shell`` lookup natively only: in
-low-memory mode, the browser's, it keeps numpy's sort, whose scratch is
-smaller); a stable sort's permutation is unique, so the results must be the
+``np.argsort(key, kind="stable")`` (the ``q_shell`` lookup and the shell
+statistics natively only: in low-memory mode, the browser's, they keep numpy's
+sort, whose scratch is smaller); a stable sort's permutation is unique, so the results must be the
 numpy call's to the bit. Held here against the numpy call patched back in, on
 values with ties and signed zeros, in float64 and float32, natively and in
 low-memory mode; and the keys are checked to fit the radix sort, so the faster
@@ -23,7 +24,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from nebula3d.analysis import bragg_fill
+from nebula3d.analysis import bragg, bragg_fill
 from nebula3d.core import HKLVolume
 from nebula3d.preprocessing import flatten_floors as ff
 from nebula3d.utils.sorting import as_uint16_key
@@ -138,3 +139,38 @@ def test_the_q_shell_fill_is_numpys_sort(monkeypatch: pytest.MonkeyPatch) -> Non
                                      report=lambda _m: None)
     for name in ("data", "sigma", "mask"):
         assert _same(getattr(got, name), getattr(want, name)), name
+
+
+@MODES
+@DTYPES
+@pytest.mark.parametrize("q_step", [0.05, 0.2])
+@pytest.mark.parametrize("coarse", [False, True], ids=["fine", "coarse"])
+def test_the_punch_shell_statistics_are_numpys_sort(dtype: type, lean: bool, q_step: float,
+                                                     coarse: bool,
+                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    """Coarse values (whole numbers) leave most shells with a zero MAD, so their
+    scatter is the standard deviation of the shell's values in sorted order, a
+    sum whose last bits follow that order."""
+    _mode(monkeypatch, lean)
+    vol = _volume(34, dtype)
+    if coarse:
+        vol.data[...] = np.round(vol.data)
+    keys = _spy_keys(monkeypatch, bragg)
+    got = bragg.BraggRemover._q_shell_stats(vol, q_step, 20)
+    got_thr = bragg.BraggRemover._q_shell_thresholds(vol, q_step, 3.0, 0.0)
+    if lean:
+        assert keys == []   # numpy's own sort in low-memory mode
+    else:
+        assert len(keys) == 2 and all(as_uint16_key(k).dtype == np.uint16 for k in keys)
+    monkeypatch.setattr(bragg, "stable_argsort_small", _numpys)
+    want = bragg.BraggRemover._q_shell_stats(vol, q_step, 20)
+    want_thr = bragg.BraggRemover._q_shell_thresholds(vol, q_step, 3.0, 0.0)
+    assert len(got) == len(want) == 4
+    for name, g, w in zip(("bin_idx", "median", "scale", "count"), got, want):
+        assert _same(g, w), name
+    assert all(_same(g, w) for g, w in zip(got_thr, want_thr))
+    if coarse:  # some shells have a zero MAD: their scatter is the standard deviation
+        b, med = got[0], got[1]
+        valid = vol.mask & np.isfinite(vol.data)
+        assert any(np.median(np.abs(vol.data[valid & (b == k)].astype(np.float64) - med[k])) == 0
+                   for k in np.flatnonzero(np.isfinite(med)))
