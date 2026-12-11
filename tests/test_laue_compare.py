@@ -50,6 +50,7 @@ from nebula3d.analysis.laue_compare import (
 from nebula3d.core import HKLVolume
 from nebula3d.demo import DemoModel, demo_volume
 from nebula3d.pipeline import PunchParams
+from nebula3d.run_policy import RunPolicy, use_policy
 from nebula3d.symmetry import GridSymmetry, laue_group, symmetry_average
 from nebula3d.utils import ub_from_lattice
 from tests.test_symmetry_average import viewer_case
@@ -657,5 +658,8 @@ def test_the_comparison_holds_no_volume_sized_temporary_beyond_its_masks():
             tracemalloc.stop()
 
     small, big = case(65), case(97)
-    grown = peak(big) - peak(small)
+    # The browser's bound, measured under the browser's policy, as the
+    # browser runs: a native run may trade memory for speed.
+    with use_policy(RunPolicy.browser()):
+        grown = peak(big) - peak(small)
     assert grown < 3.0 * (big.data.size - small.data.size)

@@ -24,5 +24,10 @@
     budget; it now only caps the count the ring stage chooses. The outputs
     are the same either way; `remove_rings(max_workers=)` still asks for an
     explicit count.
+  - The two memory tests that hold the browser's memory bound
+    (`test_open_region_test_keeps_the_browser_memory_bound`,
+    `test_the_comparison_holds_no_volume_sized_temporary_beyond_its_masks`)
+    measure it under the browser's policy, as the browser runs; their bounds
+    and assertions are as before.
   - Nothing computed, written, recorded or logged changes: the same-bits gate
     is identical after each step, in every mode.
