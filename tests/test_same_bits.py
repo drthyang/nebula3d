@@ -5,9 +5,9 @@
 
 First the gate against itself: every kind of difference it must report, each
 planted in a small folder, and the clock fields it must not report. Then the
-pipeline against itself on the demo: run twice, on one thread against the
-default, and in low-memory mode twice. These hold on today's numerics; a
-failure here is a finding about the pipeline, not a test to loosen.
+pipeline against itself on the demo: run twice, at 1, 2, 4, 8 and 12 threads
+against the default, and in low-memory mode twice. These hold on today's
+numerics; a failure here is a finding about the pipeline, not a test to loosen.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ import pytest
 import nebula3d
 from nebula3d.demo import demo_volume
 from nebula3d.pipeline import PipelineParams, run_pipeline
-from nebula3d.preprocessing import ring_isotropy
+from nebula3d.preprocessing import pooled_rings, ring_isotropy
 from nebula3d.validation.__main__ import main as validation_main
 from nebula3d.validation.same_bits import (
     PREFLIGHT_RECORDS,
@@ -791,11 +791,11 @@ def test_the_runner_holds_every_mode_of_the_demo(runner):
 #: slabs run on threads and the UB check finds its peaks.
 N = 81
 
-#: The thread counts held against the default run. The switch is
-#: NEBULA3D_THREADS, set here through its old names (NEBULA3D_RING_THREADS,
-#: NEBULA3D_RING_WORKERS); a task that puts more of the pipeline on threads
-#: extends this to 1, 2, 4, 8, 12.
-THREAD_COUNTS = (1,)
+#: The thread counts held against the default run: the ring test's slabs and
+#: the ring stage's planes (both passes) run on up to that many. The switch
+#: is NEBULA3D_THREADS, set here through its old names (NEBULA3D_RING_THREADS,
+#: NEBULA3D_RING_WORKERS).
+THREAD_COUNTS = (1, 2, 4, 8, 12)
 
 
 def _thread_env(threads: int) -> dict[str, str]:
@@ -814,9 +814,10 @@ def _run(raw: Path, out: Path) -> Path:
     return out
 
 
-def _counting_slab_workers(used: list[int]):
-    """``ring_isotropy._slab_workers``, noting in *used* each count it gives."""
-    slab_workers = ring_isotropy._slab_workers
+def _counting_slab_workers(used: list[int], workers=None):
+    """``ring_isotropy._slab_workers`` (or *workers*), noting in *used* each
+    count it gives."""
+    slab_workers = workers or ring_isotropy._slab_workers
 
     def counted(*args, **kwargs):
         used.append(slab_workers(*args, **kwargs))
@@ -827,6 +828,8 @@ def _counting_slab_workers(used: list[int]):
 
 #: The thread counts the default run's ring stage read its slabs on.
 _DEFAULT_RUN_THREADS: list[int] = []
+#: The thread counts the default run's ring stage ran its planes on.
+_DEFAULT_RUN_PLANE_THREADS: list[int] = []
 
 
 @pytest.fixture(scope="module")
@@ -834,6 +837,8 @@ def default_run(demo_raw, tmp_path_factory) -> Path:
     """The pipeline with its defaults and the default thread count."""
     patch = pytest.MonkeyPatch()
     patch.setattr(ring_isotropy, "_slab_workers", _counting_slab_workers(_DEFAULT_RUN_THREADS))
+    patch.setattr(pooled_rings, "_plane_workers", _counting_slab_workers(
+        _DEFAULT_RUN_PLANE_THREADS, pooled_rings._plane_workers))
     try:
         return _run(demo_raw, tmp_path_factory.mktemp("same-bits-default"))
     finally:
@@ -856,10 +861,15 @@ def test_a_thread_count_is_identical_to_the_default(demo_raw, default_run, tmp_p
     for name, value in _thread_env(threads).items():
         monkeypatch.setenv(name, value)
     used: list[int] = []
+    planes: list[int] = []
     monkeypatch.setattr(ring_isotropy, "_slab_workers", _counting_slab_workers(used))
+    monkeypatch.setattr(pooled_rings, "_plane_workers",
+                        _counting_slab_workers(planes, pooled_rings._plane_workers))
     _assert_identical(default_run, _run(demo_raw, tmp_path / f"threads-{threads}"))
-    # The setting was read: the ring stage's slabs ran on no more threads.
+    # The setting was read: the ring stage's slabs ran on no more threads, and
+    # its planes on that many, as far as the cores go (N planes a pass).
     assert used and max(used) <= threads
+    assert planes == [min(threads, os.cpu_count() or 1)]
 
 
 @pytest.mark.skipif(sys.platform == "emscripten" or (os.cpu_count() or 1) < 2,
@@ -867,6 +877,7 @@ def test_a_thread_count_is_identical_to_the_default(demo_raw, default_run, tmp_p
 def test_the_default_run_uses_more_than_one_thread(default_run):
     # Else the comparison above would hold one thread against one thread.
     assert _DEFAULT_RUN_THREADS and max(_DEFAULT_RUN_THREADS) > 1
+    assert _DEFAULT_RUN_PLANE_THREADS and min(_DEFAULT_RUN_PLANE_THREADS) > 1
 
 
 def test_the_float32_run_computes_in_float32(runner, demo_raw, tmp_path, monkeypatch):

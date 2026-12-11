@@ -11,6 +11,7 @@ import json
 import os
 import sys
 import threading
+import time
 import warnings
 
 import pytest
@@ -22,6 +23,7 @@ from nebula3d.run_policy import (
     THREADS_ENV,
     RunPolicy,
     current_policy,
+    units_in_order,
     use_policy,
     with_policy,
 )
@@ -209,6 +211,45 @@ def test_the_ring_stage_threads_run_under_the_policy_handed_to_the_run(monkeypat
         assert _same_bits(getattr(browser, name), getattr(low, name)), name
 
 
+@pytest.mark.skipif((os.cpu_count() or 1) < 2, reason="one core: no plane threads")
+def test_the_ring_planes_run_under_the_policy_handed_to_the_run(monkeypatch):
+    from nebula3d.preprocessing import pooled_rings
+
+    for name in _ALL:
+        monkeypatch.delenv(name, raising=False)
+    # The native policy handed over while the environment asks for low memory:
+    # the planes of both passes run on threads, under the handed policy.
+    handed, seen = _ring_stage_spied(monkeypatch, pooled_rings, "_plane_inputs", env_low=True,
+                                     policy=RunPolicy())
+    assert any(not main for main, _ in seen) and all(lean is False for _, lean in seen)
+    native, _ = _ring_stage_spied(monkeypatch, pooled_rings, "_plane_inputs", env_low=False,
+                                  policy=None)
+    # The browser's policy handed over natively: the serial loop, in lean memory.
+    _, seen_browser = _ring_stage_spied(monkeypatch, pooled_rings, "_plane_inputs",
+                                        env_low=False, policy=RunPolicy.browser())
+    assert all(main and lean for main, lean in seen_browser)
+    for name in ("data", "sigma", "mask"):
+        assert _same_bits(getattr(handed, name), getattr(native, name)), name
+
+
+def _ring_stage_spied(monkeypatch, module, fn, *, env_low: bool, policy: RunPolicy | None):
+    """:func:`_ring_stage` with ``module.fn`` spied instead of the slabs' bincount."""
+    from nebula3d.demo import demo_volume
+    from nebula3d.pipeline import RingParams, remove_rings
+
+    seen: list[tuple[bool, bool]] = []
+    with monkeypatch.context() as mp:
+        if env_low:
+            mp.setenv(LOW_MEMORY_ENV, "1")
+        else:
+            mp.delenv(LOW_MEMORY_ENV, raising=False)
+        _spy(mp, module, fn, seen)
+        vol = demo_volume(81)
+        with use_policy(policy):
+            out = remove_rings(vol, RingParams())
+    return out, seen
+
+
 @pytest.mark.skipif((os.cpu_count() or 1) < 2, reason="one core: no profile threads")
 def test_the_ring_survey_threads_run_under_the_policy_handed_to_it(monkeypatch):
     from nebula3d.demo import demo_volume
@@ -327,12 +368,14 @@ def test_unset_each_routine_keeps_its_count(clean_env, lean):
 @pytest.mark.parametrize("threads", [1, 2, 3, 12])
 def test_the_setting_caps_every_routine(clean_env, name, threads):
     from nebula3d import pipeline
-    from nebula3d.preprocessing import ring_isotropy, ring_survey
+    from nebula3d.preprocessing import pooled_rings, ring_isotropy, ring_survey
 
     clean_env.setenv(name, str(threads))
     for n in _SLABS:
         # the setting is the budget in place of 8, as NEBULA3D_RING_THREADS was the slabs'
         assert ring_survey._profile_workers(n) == (
+            1 if n < 2 else min(threads, os.cpu_count() or 1, n))
+        assert pooled_rings._plane_workers(n) == (
             1 if n < 2 else min(threads, os.cpu_count() or 1, n))
         for v in _VOXELS:
             # NEBULA3D_RING_THREADS meant this cap already
@@ -554,3 +597,114 @@ def test_the_new_name_refuses_what_the_old_names_ignore(clean_env):
     clean_env.setenv(THREADS_ENV, "0")
     with pytest.raises(ValueError, match=THREADS_ENV):
         RunPolicy.from_environment()
+
+
+# ---------------------------------------------------------------------------
+# Units on threads, combined in their order (units_in_order)
+# ---------------------------------------------------------------------------
+def _log_units(threads: int, n: int = 40, *, delay=lambda i: 0.0, fail=(), stop_at=None):
+    """``units_in_order`` over ``range(n)``: each unit sleeps ``delay(i)`` and
+    returns ``i * i`` (or raises for an item in ``fail``); the loop stops at
+    ``stop_at``. The log: ``("unit", i, thread)`` as a unit starts and
+    ``("loop", i)`` as the loop takes its result; the most units started and
+    not yet taken; the units still running when the call has ended."""
+    log: list[tuple] = []
+    lock = threading.Lock()
+    state = {"started": 0, "taken": 0, "ahead": 0, "running": 0}
+
+    def unit(i: int) -> int:
+        with lock:
+            log.append(("unit", i, threading.current_thread().name))
+            state["started"] += 1
+            state["running"] += 1
+            state["ahead"] = max(state["ahead"], state["started"] - state["taken"])
+        try:
+            time.sleep(delay(i))
+            if i in fail:
+                raise KeyError(i)
+            return i * i
+        finally:
+            with lock:
+                state["running"] -= 1
+
+    results: list[tuple[int, int]] = []
+    error: BaseException | None = None
+    try:
+        with units_in_order(unit, range(n), threads) as done:
+            for i, r in done:
+                with lock:
+                    state["taken"] += 1
+                    log.append(("loop", i))
+                if i == stop_at:
+                    raise RuntimeError("stopped")
+                results.append((i, r))
+    except (KeyError, RuntimeError) as exc:
+        error = exc
+    return results, log, state, error
+
+
+def test_one_thread_is_the_serial_loop_with_no_pool(monkeypatch):
+    from nebula3d import run_policy
+
+    def no_pool(*args, **kwargs):
+        raise AssertionError("a pool was made")
+
+    monkeypatch.setattr(run_policy, "ThreadPoolExecutor", no_pool)
+    for threads in (1, 0):
+        results, log, _, _ = _log_units(threads, n=5)
+        assert results == [(i, i * i) for i in range(5)]
+        here = threading.current_thread().name
+        # each unit run on this thread as the loop asks for it: unit, loop, unit, loop, …
+        assert log == [e for i in range(5) for e in (("unit", i, here), ("loop", i))]
+    results, log, _, _ = _log_units(8, n=1)   # one item: no pool either
+    assert results == [(0, 0)]
+
+
+@pytest.mark.parametrize("threads", [2, 4, 8, 12])
+def test_the_results_come_in_the_items_order(threads):
+    # later items finish first: the loop still takes them in order
+    results, log, state, error = _log_units(threads, delay=lambda i: 0.002 * ((7 * i) % 5))
+    assert error is None and results == [(i, i * i) for i in range(40)]
+    assert [e[1] for e in log if e[0] == "loop"] == list(range(40))
+    names = {e[2] for e in log if e[0] == "unit"}
+    assert all(n.startswith("nebula3d-unit") for n in names) and len(names) <= threads
+    assert state["ahead"] <= 2 * threads
+
+
+def test_a_unit_runs_under_the_policy_in_effect_where_the_units_are_made(clean_env):
+    seen: list[RunPolicy] = []
+    lock = threading.Lock()
+
+    def unit(i: int) -> int:
+        with lock:
+            seen.append(current_policy())
+        return i
+
+    handed = RunPolicy(threads=3, precision="float32")
+    with use_policy(handed), units_in_order(unit, range(12), 3) as done:
+        assert [r for _, r in done] == list(range(12))
+    assert seen == [handed] * 12
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_a_units_exception_comes_at_its_item_first_in_order(threads):
+    # item 9 fails at once, item 5 later: the loop takes 0-4, then item 5's
+    results, log, state, error = _log_units(
+        threads, delay=lambda i: 0.02 if i == 5 else 0.0, fail=(5, 9))
+    assert isinstance(error, KeyError) and error.args == (5,)
+    assert results == [(i, i * i) for i in range(5)]
+    assert state["running"] == 0
+
+
+@pytest.mark.parametrize("threads", [1, 2, 4, 8])
+def test_leaving_the_loop_stops_the_units_promptly(threads):
+    # the loop stops at item 10 of 200 (a progress callback that stops the
+    # run): the units not started are cancelled, the running ones waited for
+    results, log, state, error = _log_units(threads, n=200, delay=lambda i: 0.002, stop_at=10)
+    assert isinstance(error, RuntimeError)
+    assert results == [(i, i * i) for i in range(10)]
+    assert state["running"] == 0                     # none still running
+    started = state["started"]
+    assert 11 <= started <= 11 + (2 * threads if threads > 1 else 0)
+    time.sleep(0.05)
+    assert state["started"] == started               # and none starts after

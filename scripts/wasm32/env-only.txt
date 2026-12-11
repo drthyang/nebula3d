@@ -56,6 +56,15 @@ tests/test_ring_isotropy_sorted_by_key.py::test_threads_join_the_same_order[2]
 tests/test_ring_isotropy_sorted_by_key.py::test_threads_join_the_same_order[3]
 tests/test_ring_isotropy_sorted_by_key.py::test_threads_join_the_same_order[8]
 tests/test_run_policy.py::test_a_thread_does_not_inherit_the_policy
+tests/test_run_policy.py::test_the_results_come_in_the_items_order[2]
+tests/test_run_policy.py::test_the_results_come_in_the_items_order[4]
+tests/test_run_policy.py::test_the_results_come_in_the_items_order[8]
+tests/test_run_policy.py::test_the_results_come_in_the_items_order[12]
+tests/test_run_policy.py::test_a_unit_runs_under_the_policy_in_effect_where_the_units_are_made
+tests/test_run_policy.py::test_a_units_exception_comes_at_its_item_first_in_order[4]
+tests/test_run_policy.py::test_leaving_the_loop_stops_the_units_promptly[2]
+tests/test_run_policy.py::test_leaving_the_loop_stops_the_units_promptly[4]
+tests/test_run_policy.py::test_leaving_the_loop_stops_the_units_promptly[8]
 
 # File times: Node's file system as Pyodide mounts it keeps whole seconds, so
 # a file rewritten within the second reads as unchanged.

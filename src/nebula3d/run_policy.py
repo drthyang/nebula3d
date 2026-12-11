@@ -284,8 +284,8 @@ def units_in_order(unit: Callable[[_T], _R], items: Iterable[_T],
     items: the serial loop itself, each unit run on this thread when the loop
     asks for its result, with no pool. More: the units run on a pool of
     *threads* threads, each under the policy in effect here
-    (:func:`with_policy`), at most ``2 · threads`` of them started ahead of
-    the one the loop waits for (so at most that many results wait).
+    (:func:`with_policy`), at most ``2 · threads`` of them submitted and not
+    yet taken by the loop (so at most that many results wait).
 
     An exception ends the loop where the serial loop would end: a unit's when
     the loop reaches its item (the first in the items' order), or the loop's
@@ -308,10 +308,10 @@ def units_in_order(unit: Callable[[_T], _R], items: Iterable[_T],
 def _results_in_order(pool: ThreadPoolExecutor, run: Callable[[_T], _R], items: list[_T],
                       ahead: int) -> Iterator[tuple[_T, _R]]:
     """*items* with their results from *pool*, in order, at most *ahead* units
-    submitted and not yet handed to the loop."""
+    submitted and not yet handed to the loop (the next is submitted once the
+    loop has taken a result and asks for the following one)."""
     started: deque[Future[_R]] = deque(pool.submit(run, item) for item in items[:ahead])
     for n, item in enumerate(items):
-        result = started.popleft().result()
+        yield item, started.popleft().result()
         if n + ahead < len(items):
             started.append(pool.submit(run, items[n + ahead]))
-        yield item, result

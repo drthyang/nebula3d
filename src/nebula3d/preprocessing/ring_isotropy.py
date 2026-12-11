@@ -453,8 +453,11 @@ class DirectionCells:
         write the same slab's view at once: they would write the same bytes,
         so the cells would stand, but it would be a data race.
         """
-        # TODO(THY-118): when the ring work goes on threads, lock each slab or
-        # work the cells out before the threads start.
+        # The ring stage's planes, on threads of their own, never reach these
+        # cells: the judging runs between its two passes, with no plane
+        # running (tests/test_pooled_rings_threads.py).
+        # TODO(THY-118): if the judging calls themselves go on threads, lock
+        # each slab or work the cells out before the threads start.
         key = (i0, int(q.shape[0]))
         cells = self._slabs.get(key)
         if cells is None:
