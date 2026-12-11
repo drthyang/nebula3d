@@ -23,7 +23,7 @@ import numpy as np
 import pytest
 
 from nebula3d.preprocessing import fit_pooled_rings, pooled_rings, ring_isotropy
-from nebula3d.run_policy import RunPolicy, use_policy
+from nebula3d.run_policy import RunPolicy, units_in_order, use_policy
 from tests.test_pooled_rings import _config, _volume
 
 #: Thread counts held against the serial loop.
@@ -138,39 +138,67 @@ def test_the_environment_sets_the_plane_threads(monkeypatch):
     assert pooled_rings._plane_workers(161) == 1
 
 
+class _UnitLog:
+    """``units_in_order`` for pooled_rings with each unit's start and end
+    noted (the pass it belongs to, the order of its call), on its own thread;
+    and the units running at any time."""
+
+    def __init__(self) -> None:
+        self.events: list[str] = []
+        self.started = {"pass1": 0, "pass2": 0}
+        self.running = 0
+        self._lock = threading.Lock()
+        self._calls = 0
+
+    def note(self, what: str) -> None:
+        with self._lock:
+            self.events.append(what)
+
+    def units_in_order(self, unit, items, threads):
+        self._calls += 1
+        name = f"pass{self._calls}"
+
+        def marked(i):
+            with self._lock:
+                self.events.append(name + " start")
+                self.started[name] += 1
+                self.running += 1
+            try:
+                return unit(i)
+            finally:
+                with self._lock:
+                    self.events.append(name + " end")
+                    self.running -= 1
+
+        return units_in_order(marked, items, threads)
+
+
 def test_no_plane_runs_while_the_direction_cells_are_kept(monkeypatch):
     # The ring test keeps every voxel's direction cell across its passes
     # (ring_isotropy.DirectionCells, which nothing locks): it runs between
-    # the two passes, after pass 1's planes have all ended and before any of
+    # the two passes, after pass 1's units have all ended and before any of
     # pass 2's starts.
-    events: list[tuple[str, float]] = []
-    lock = threading.Lock()
+    log = _UnitLog()
+    of_slab = ring_isotropy.DirectionCells.of_slab
 
-    def note(what: str, fn):
-        def spy(*args, **kwargs):
-            with lock:
-                events.append((what + " start", time.perf_counter()))
-            try:
-                return fn(*args, **kwargs)
-            finally:
-                with lock:
-                    events.append((what + " end", time.perf_counter()))
-        return spy
+    def cells(*args, **kwargs):
+        log.note("cells start")
+        try:
+            return of_slab(*args, **kwargs)
+        finally:
+            log.note("cells end")
 
-    monkeypatch.setattr(pooled_rings, "_sampling_keep", note("pass1", pooled_rings._sampling_keep))
-    monkeypatch.setattr(pooled_rings, "_evaluate", note("pass2", pooled_rings._evaluate))
-    monkeypatch.setattr(ring_isotropy.DirectionCells, "of_slab",
-                        note("cells", ring_isotropy.DirectionCells.of_slab))
+    monkeypatch.setattr(pooled_rings, "units_in_order", log.units_in_order)
+    monkeypatch.setattr(ring_isotropy.DirectionCells, "of_slab", cells)
     vol, *_ = _volume(seed=5)
     with use_policy(RunPolicy(threads=4)):
         res = fit_pooled_rings(vol, _config(plane="hk0", pool_deg=12.0))
     assert res.diagnostics["status"] == "fitted"
-    names = [name for name, _ in events]
-    cells = [k for k, name in enumerate(names) if name.startswith("cells")]
-    assert cells, "the ring test kept no direction cells"
-    last_pass1 = max(k for k, name in enumerate(names) if name.startswith("pass1"))
-    first_pass2 = min(k for k, name in enumerate(names) if name.startswith("pass2"))
-    assert last_pass1 < min(cells) and max(cells) < first_pass2
+    names = log.events
+    at = {what: [k for k, name in enumerate(names) if name.startswith(what)]
+          for what in ("pass1", "cells", "pass2")}
+    assert all(at.values()), {k: len(v) for k, v in at.items()}
+    assert max(at["pass1"]) < min(at["cells"]) and max(at["cells"]) < min(at["pass2"])
 
 
 class _Stop(Exception):
@@ -180,25 +208,8 @@ class _Stop(Exception):
 @pytest.mark.parametrize("threads", [1, 4])
 @pytest.mark.parametrize("stop_at", ["sector profiles 60/161", "pooled subtraction 90/161"])
 def test_a_progress_callback_that_stops_the_run_stops_the_planes(monkeypatch, threads, stop_at):
-    started = {"pass1": 0, "pass2": 0}
-    running = [0]
-    lock = threading.Lock()
-
-    def counted(what: str, fn):
-        def spy(*args, **kwargs):
-            with lock:
-                started[what] += 1
-                running[0] += 1
-            try:
-                return fn(*args, **kwargs)
-            finally:
-                with lock:
-                    running[0] -= 1
-        return spy
-
-    monkeypatch.setattr(pooled_rings, "_sampling_keep",
-                        counted("pass1", pooled_rings._sampling_keep))
-    monkeypatch.setattr(pooled_rings, "_evaluate", counted("pass2", pooled_rings._evaluate))
+    log = _UnitLog()
+    monkeypatch.setattr(pooled_rings, "units_in_order", log.units_in_order)
 
     def progress(fraction: float, message: str) -> None:
         if message == stop_at:
@@ -208,18 +219,20 @@ def test_a_progress_callback_that_stops_the_run_stops_the_planes(monkeypatch, th
     data, mask = vol.data.copy(), vol.mask.copy()
     with use_policy(RunPolicy(threads=threads)), pytest.raises(_Stop):
         fit_pooled_rings(vol, _config(plane="hk0", pool_deg=12.0), progress=progress)
-    # Nothing still running once the exception is out, and nothing starts after.
-    assert running[0] == 0
-    seen = dict(started)
+    # Nothing still running once the exception is out, no unit thread left,
+    # and nothing starts after.
+    assert log.running == 0
+    assert not [t for t in threading.enumerate() if t.name.startswith("nebula3d-unit")]
+    seen = dict(log.started)
     time.sleep(0.05)
-    assert started == seen
+    assert log.started == seen
     # The serial loop stops at the plane whose line stopped it; the threads may
-    # have started at most 2 × threads planes past it.
+    # have started at most 2 × threads planes past it (every plane is fitted).
     stop_plane = int(stop_at.split()[-1].split("/")[0])
     stopped_pass = "pass1" if stop_at.startswith("sector") else "pass2"
     ahead = 0 if threads == 1 else 2 * threads
-    assert stop_plane <= started[stopped_pass] <= stop_plane + ahead
+    assert stop_plane <= log.started[stopped_pass] <= stop_plane + ahead
     if stopped_pass == "pass1":
-        assert started["pass2"] == 0
+        assert log.started["pass2"] == 0
     # The input is as the serial loop leaves it natively: untouched.
     assert _bits(vol.data) == _bits(data) and _bits(vol.mask) == _bits(mask)

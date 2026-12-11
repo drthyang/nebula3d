@@ -14,6 +14,7 @@ import threading
 import time
 import warnings
 
+import numpy as np
 import pytest
 
 from nebula3d.run_policy import (
@@ -686,6 +687,51 @@ def test_a_unit_runs_under_the_policy_in_effect_where_the_units_are_made(clean_e
     assert seen == [handed] * 12
 
 
+_SEEN_VAR: contextvars.ContextVar[str] = contextvars.ContextVar("test_unit_var", default="unset")
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_a_unit_runs_in_the_callers_context(threads):
+    # numpy's errstate and any other context variable reach a unit as the
+    # serial loop would see them.
+    seen: list[tuple[dict, str, str]] = []
+    lock = threading.Lock()
+
+    def unit(i: int) -> int:
+        with lock:
+            seen.append((np.geterr(), _SEEN_VAR.get(), threading.current_thread().name))
+        return i
+
+    token = _SEEN_VAR.set("the caller's")
+    try:
+        with np.errstate(all="raise"), units_in_order(unit, range(12), threads) as done:
+            assert [r for _, r in done] == list(range(12))
+    finally:
+        _SEEN_VAR.reset(token)
+    raised = {"divide": "raise", "over": "raise", "under": "raise", "invalid": "raise"}
+    assert len(seen) == 12
+    assert all(err == raised and var == "the caller's" for err, var, _ in seen)
+    if threads > 1:
+        assert any(name.startswith("nebula3d-unit") for _, _, name in seen)
+
+
+def test_each_unit_on_a_thread_gets_its_own_copy_of_the_context():
+    # A copy per unit, taken as it is submitted: what one unit sets reaches
+    # neither the others nor the caller.
+    seen: list[str] = []
+    lock = threading.Lock()
+
+    def unit(i: int) -> int:
+        with lock:
+            seen.append(_SEEN_VAR.get())
+        _SEEN_VAR.set(f"unit {i}")
+        return i
+
+    with units_in_order(unit, range(12), 4) as done:
+        assert [r for _, r in done] == list(range(12))
+    assert seen == ["unset"] * 12 and _SEEN_VAR.get() == "unset"
+
+
 @pytest.mark.parametrize("threads", [1, 4])
 def test_a_units_exception_comes_at_its_item_first_in_order(threads):
     # item 9 fails at once, item 5 later: the loop takes 0-4, then item 5's
@@ -704,6 +750,7 @@ def test_leaving_the_loop_stops_the_units_promptly(threads):
     assert isinstance(error, RuntimeError)
     assert results == [(i, i * i) for i in range(10)]
     assert state["running"] == 0                     # none still running
+    assert not [t for t in threading.enumerate() if t.name.startswith("nebula3d-unit")]
     started = state["started"]
     assert 11 <= started <= 11 + (2 * threads if threads > 1 else 0)
     time.sleep(0.05)

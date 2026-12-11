@@ -61,6 +61,8 @@ tests/test_run_policy.py::test_the_results_come_in_the_items_order[4]
 tests/test_run_policy.py::test_the_results_come_in_the_items_order[8]
 tests/test_run_policy.py::test_the_results_come_in_the_items_order[12]
 tests/test_run_policy.py::test_a_unit_runs_under_the_policy_in_effect_where_the_units_are_made
+tests/test_run_policy.py::test_a_unit_runs_in_the_callers_context[4]
+tests/test_run_policy.py::test_each_unit_on_a_thread_gets_its_own_copy_of_the_context
 tests/test_run_policy.py::test_a_units_exception_comes_at_its_item_first_in_order[4]
 tests/test_run_policy.py::test_leaving_the_loop_stops_the_units_promptly[2]
 tests/test_run_policy.py::test_leaving_the_loop_stops_the_units_promptly[4]
