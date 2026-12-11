@@ -1051,7 +1051,8 @@ class BraggRemover:
         are the last call's: the same UB array (kept, so it cannot be another
         array at the same address) holding the same bytes, and a centre of the
         same bits (−0.0 is not 0.0 here).  The arrays returned are the kept
-        ones: callers only read them.
+        ones, shared by every caller, so they are read-only: a write raises
+        instead of changing every later frame at that centre.
         """
         ub = vol.ub_matrix
         c = np.asarray(center_hkl, dtype=float).tobytes()
@@ -1060,6 +1061,9 @@ class BraggRemover:
         if last is not None and last[0] is ub and last[1] == u and last[2] == c:
             return last[3]
         frame = self._spherical_frame(vol, center_hkl)
+        if frame is not None:
+            for v in frame:
+                v.flags.writeable = False
         self._last_frame = (ub, u, c, frame)
         return frame
 

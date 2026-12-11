@@ -9,7 +9,9 @@ in ``tests/test_lean.py``), and ``_spherical_frame_at`` keeps the last frame
 computed: the node test asks for the frame at a node's voxel up to four times
 in a row, the record twice at a peak.  Held here: the kept frame is the
 computed one bit for bit; it is computed again for a centre of other bits
-(−0.0 against 0.0), for a UB changed in place and for another UB array; and the
+(−0.0 against 0.0), for a UB changed in place and for another UB array; its
+arrays, shared by every caller, are read-only (also as the record's
+``ProfileInputs`` hands them on); and the
 punch's whole output (keep-mask, peaks, reports, the profile record) is the
 same with both switched back to ``np.cross`` and a frame computed at every
 call, on the demo with its mmm symmetry and on the dev case with a turned UB,
@@ -100,6 +102,25 @@ def test_the_kept_frame_follows_the_ub(monkeypatch: pytest.MonkeyPatch) -> None:
     vol.ub_matrix = vol.ub_matrix.copy()              # the same bytes, another array
     rem._spherical_frame_at(vol, c)
     assert len(computed) == 3                          # (and the reference call above)
+
+
+def test_the_kept_frame_is_read_only() -> None:
+    vol = HKLVolume.from_arrays(np.zeros((5, 5, 5)), (-1, 1), (-1, 1), (-1, 1),
+                                ub_matrix=_turned_ub(9))
+    rem = bragg_remover(PunchParams())
+    c = (2.0, -1.0, 1.0)
+    want = BraggRemover._spherical_frame(vol, c)
+    for frame in (rem._spherical_frame_at(vol, c),
+                  bragg.ProfileInputs.of(rem, vol).spherical_frame(c)):
+        assert frame is not None
+        for v in frame:
+            assert not v.flags.writeable
+            with pytest.raises(ValueError):
+                v[0] = 1.0
+            with pytest.raises(ValueError):
+                v *= 2.0
+    assert _same_frame(rem._spherical_frame_at(vol, c), want)   # unchanged
+    assert all(v.flags.writeable for v in want)   # the computed frame itself is not frozen
 
 
 def _punch(name: str, frame: str) -> tuple[bytes, str]:
