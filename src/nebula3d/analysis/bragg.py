@@ -107,6 +107,21 @@ class _PeakPunch:
         return self.ih, self.ik, self.il, self.intensity
 
 
+def _window_axes(
+    h: NDArray[np.float64], k: NDArray[np.float64], l: NDArray[np.float64],
+) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+    """A window's H, K and L coordinates as arrays of shapes (n, 1, 1),
+    (1, m, 1) and (1, 1, p), which broadcast to the window's (n, m, p).
+
+    ``np.meshgrid(h, k, l, indexing="ij")``'s values without its three
+    window-sized copies.  Every use of them in the punch is elementwise (+, −,
+    ×, ÷, powers, comparisons, clip), so each voxel's result has the same
+    operands in the same order: the same bits, and the arrays they end in have
+    the window's shape.
+    """
+    return h[:, None, None], k[None, :, None], l[None, None, :]
+
+
 def _ellipsoid_inside(
     dh: NDArray[np.float64],
     dk: NDArray[np.float64],
@@ -1296,8 +1311,7 @@ class BraggRemover:
         wsum = float(weights.sum())
         if wsum <= 0:
             return None
-        coords = np.meshgrid(vol.h_axis[sh], vol.k_axis[sk], vol.l_axis[sl],
-                             indexing="ij")
+        coords = _window_axes(vol.h_axis[sh], vol.k_axis[sk], vol.l_axis[sl])
         # centroid = Σw·x / Σw and Cᵢⱼ = Σw·dᵢ·dⱼ / Σw over the core, w = the excess over the
         # background, x = (h, k, l), d = x − origin (r.l.u.); C is then divided by κ, the core cut's
         # share of a Gaussian's variance
@@ -1449,9 +1463,9 @@ class BraggRemover:
         ext = self._ellipsoid_bounding_radii(a)
         half = tuple(int(np.floor(e / s + 1e-9)) for e, s in zip(ext, steps))
         sl = self._box(vol, idx, half)  # type: ignore[arg-type]
-        hh, kk, ll = np.meshgrid(vol.h_axis[sl[0]] - center[0],
-                                 vol.k_axis[sl[1]] - center[1],
-                                 vol.l_axis[sl[2]] - center[2], indexing="ij")
+        hh, kk, ll = _window_axes(vol.h_axis[sl[0]] - center[0],
+                                  vol.k_axis[sl[1]] - center[1],
+                                  vol.l_axis[sl[2]] - center[2])
         inside = _ellipsoid_inside(hh, kk, ll, shape_matrix=a)
         inside[idx[0] - sl[0].start, idx[1] - sl[1].start, idx[2] - sl[2].start] = True
         win = vol.data[sl]
@@ -2357,9 +2371,9 @@ class BraggRemover:
         ext = self._ellipsoid_bounding_radii(a / 4.0)
         half = tuple(int(np.floor(e / s + 1e-9)) for e, s in zip(ext, steps))
         sl = self._box(vol, idx, half)  # type: ignore[arg-type]
-        hh, kk, ll = np.meshgrid(vol.h_axis[sl[0]] - center[0],
-                                 vol.k_axis[sl[1]] - center[1],
-                                 vol.l_axis[sl[2]] - center[2], indexing="ij")
+        hh, kk, ll = _window_axes(vol.h_axis[sl[0]] - center[0],
+                                  vol.k_axis[sl[1]] - center[1],
+                                  vol.l_axis[sl[2]] - center[2])
         quad = (a[0, 0] * hh * hh + a[1, 1] * kk * kk + a[2, 2] * ll * ll
                 + 2.0 * a[0, 1] * hh * kk + 2.0 * a[0, 2] * hh * ll
                 + 2.0 * a[1, 2] * kk * ll)
@@ -2426,9 +2440,9 @@ class BraggRemover:
         ext = self._ellipsoid_bounding_radii(a / 16.0)
         half = tuple(int(np.floor(e / s + 1e-9)) for e, s in zip(ext, steps))
         sl = self._box(vol, idx, half)  # type: ignore[arg-type]
-        hh, kk, ll = np.meshgrid(vol.h_axis[sl[0]] - center[0],
-                                 vol.k_axis[sl[1]] - center[1],
-                                 vol.l_axis[sl[2]] - center[2], indexing="ij")
+        hh, kk, ll = _window_axes(vol.h_axis[sl[0]] - center[0],
+                                  vol.k_axis[sl[1]] - center[1],
+                                  vol.l_axis[sl[2]] - center[2])
         quad = (a[0, 0] * hh * hh + a[1, 1] * kk * kk + a[2, 2] * ll * ll
                 + 2.0 * a[0, 1] * hh * kk + 2.0 * a[0, 2] * hh * ll
                 + 2.0 * a[1, 2] * kk * ll)
@@ -3106,8 +3120,7 @@ class BraggRemover:
         hs, he = max(0, ih - wh), min(nh, ih + wh + 1)
         ks, ke = max(0, ik - wk), min(nk, ik + wk + 1)
         ls, le = max(0, il - wl), min(nl, il + wl + 1)
-        HH, KK, LL = np.meshgrid(vol.h_axis[hs:he], vol.k_axis[ks:ke],
-                                  vol.l_axis[ls:le], indexing="ij")
+        HH, KK, LL = _window_axes(vol.h_axis[hs:he], vol.k_axis[ks:ke], vol.l_axis[ls:le])
         ellipsoid = _ellipsoid_inside(HH, KK, LL, radii=(rh, rk, rl))
         keep[hs:he, ks:ke, ls:le] &= ~ellipsoid
         return keep
@@ -3165,8 +3178,7 @@ class BraggRemover:
         hs, he = max(0, ih - wh), min(nh, ih + wh + 1)
         ks, ke = max(0, ik - wk), min(nk, ik + wk + 1)
         ls, le = max(0, il - wl), min(nl, il + wl + 1)
-        HH, KK, LL = np.meshgrid(vol.h_axis[hs:he], vol.k_axis[ks:ke],
-                                 vol.l_axis[ls:le], indexing="ij")
+        HH, KK, LL = _window_axes(vol.h_axis[hs:he], vol.k_axis[ks:ke], vol.l_axis[ls:le])
         dH, dK, dL = HH - ch, KK - ck, LL - cl
         if stretch is not None and shape_matrix is not None:
             punch = capsule_inside(dH, dK, dL, shape_matrix, stretch)
