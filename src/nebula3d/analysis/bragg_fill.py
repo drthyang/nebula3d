@@ -43,6 +43,7 @@ from scipy import ndimage, sparse
 
 from nebula3d.core import HKLVolume, q_magnitude_from_axes
 from nebula3d.utils.counting import bincount
+from nebula3d.utils.sorting import stable_argsort_small
 
 if TYPE_CHECKING:
     from nebula3d.symmetry import GridSymmetry
@@ -722,7 +723,7 @@ def _radial_background_lookup(
     # the volume each, so dropping each one as soon as it is consumed keeps the
     # peak at ~2 simultaneous copies instead of 5.
     flat_b = bin_idx[valid]
-    order = np.argsort(flat_b, kind="stable")
+    order = stable_argsort_small(flat_b)  # np.argsort(flat_b, kind="stable"), by radix
     sb = flat_b[order]
     del flat_b
     si = vol.data[valid][order]

@@ -77,6 +77,7 @@ from numpy.typing import NDArray
 from nebula3d.core import HKLVolume, low_memory, q_bin_indices, same_axes
 from nebula3d.preprocessing.radial_flatten import measured_q_range, shell_edges
 from nebula3d.utils.counting import bincount
+from nebula3d.utils.sorting import stable_argsort_small
 
 #: The flatten's defaults (``FlattenParams``): shell width (Å⁻¹), the floor's
 #: percentile and the fewest measured voxels a shell's floor is taken from.
@@ -668,7 +669,7 @@ def _pass(stream: Stream, n_groups: int, first: int, narrow: list[_Bin],
     if collect:
         held = np.concatenate(got_values) if got_values else np.zeros(0)
         slots = np.concatenate(got_slots) if got_slots else np.zeros(0, dtype=np.int32)
-        order = np.argsort(slots, kind="stable")
+        order = stable_argsort_small(slots)  # np.argsort(slots, kind="stable"), by radix
         held, slots = held[order], slots[order]
         bounds = np.searchsorted(slots, np.arange(len(collect) + 1))
         for i, b in enumerate(collect):

@@ -1,0 +1,135 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Tsung-han Yang
+
+"""Two stable sorts of a |Q| shell index done by radix: the shell floors'
+gather of the values it collects (``flatten_floors._pass``) and the backfill's
+``q_shell`` lookup (``bragg_fill._radial_background_lookup``).
+
+Each calls ``utils.sorting.stable_argsort_small`` where it called
+``np.argsort(key, kind="stable")``; a stable sort's permutation is unique, so
+the results must be the numpy call's to the bit. Held here against the numpy
+call patched back in, on values with ties and signed zeros, in float64 and
+float32, natively and in low-memory mode; and the keys are checked to fit the
+radix sort, so the faster path is the one taken.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from typing import Any
+
+import numpy as np
+import pytest
+
+from nebula3d.analysis import bragg_fill
+from nebula3d.core import HKLVolume
+from nebula3d.preprocessing import flatten_floors as ff
+from nebula3d.utils.sorting import as_uint16_key
+
+DTYPES = pytest.mark.parametrize("dtype", [np.float64, np.float32])
+MODES = pytest.mark.parametrize("lean", [False, True], ids=["native", "low-memory"])
+
+
+def _numpys(key: Any) -> np.ndarray:
+    return np.argsort(np.asarray(key), kind="stable")
+
+
+def _volume(seed: int, dtype: type, shape: tuple[int, int, int] = (25, 27, 29)) -> HKLVolume:
+    """Values with ties, signed zeros and NaNs; the core and corners unmeasured."""
+    rng = np.random.default_rng(seed)
+    ub = 2 * np.pi * (np.eye(3) / 4.0 + 0.02 * rng.normal(size=(3, 3)))
+    vol = HKLVolume.from_arrays(np.zeros(shape), (-3, 3), (-3.5, 3.5), (-4, 4), ub_matrix=ub,
+                                dtype=dtype)
+    q = vol.q_magnitude()
+    data = np.round(1.0 + 0.2 * q ** 2 + rng.gamma(2.0, 0.5, shape), 1)
+    zeros = rng.random(shape) < 0.15
+    data[zeros] = rng.choice([0.0, -0.0], int(zeros.sum()))
+    data[rng.random(shape) < 0.02] = np.nan
+    vol.data[...] = data
+    vol.sigma[...] = rng.uniform(0.1, 0.3, shape)
+    vol.mask &= (q > 0.6) & (q < 0.9 * q.max())
+    return vol
+
+
+def _same(a: Any, b: Any) -> bool:
+    if a is None or b is None:
+        return a is b
+    a, b = np.asarray(a), np.asarray(b)
+    return a.dtype == b.dtype and a.shape == b.shape and a.tobytes() == b.tobytes()
+
+
+def _spy_keys(monkeypatch: pytest.MonkeyPatch, module: Any) -> list[np.ndarray]:
+    keys: list[np.ndarray] = []
+    real = module.stable_argsort_small
+
+    def spy(key: Any) -> np.ndarray:
+        keys.append(np.asarray(key).copy())
+        return real(key)
+    monkeypatch.setattr(module, "stable_argsort_small", spy)
+    return keys
+
+
+def _mode(monkeypatch: pytest.MonkeyPatch, lean: bool) -> None:
+    if lean:
+        monkeypatch.setenv("NEBULA3D_LOW_MEMORY", "1")
+    else:
+        monkeypatch.delenv("NEBULA3D_LOW_MEMORY", raising=False)
+
+
+def _small_budgets(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Budgets small enough that many bins are collected at once (as in
+    tests/test_shell_floors.py), so the gather sorts many slots."""
+    budget = ff._Budget(slab_voxels=4096, collect=300, first_bins=256, rows=8, batch=512)
+    monkeypatch.setattr(ff, "_NATIVE", budget)
+    monkeypatch.setattr(ff, "_LEAN", budget)
+    monkeypatch.setattr(ff, "_COLLECT_BIN", 16)
+    monkeypatch.setattr(ff, "_MAX_PASSES", 400)
+
+
+@MODES
+@DTYPES
+@pytest.mark.parametrize("small", [False, True], ids=["defaults", "small budgets"])
+def test_shell_floors_are_numpys_sorts(dtype: type, lean: bool, small: bool,
+                                       monkeypatch: pytest.MonkeyPatch) -> None:
+    _mode(monkeypatch, lean)
+    if small:
+        _small_budgets(monkeypatch)
+    vol = _volume(31, dtype)
+    before = dataclasses.replace(vol, data=vol.data + np.asarray(0.5, dtype=vol.data.dtype))
+    keys = _spy_keys(monkeypatch, ff)
+    got = ff.shell_floors(vol, before=before, q_step=0.2, min_count=1)
+    assert keys and all(as_uint16_key(k).dtype == np.uint16 for k in keys if k.size)
+    monkeypatch.setattr(ff, "stable_argsort_small", _numpys)
+    want = ff.shell_floors(vol, before=before, q_step=0.2, min_count=1)
+    for field in dataclasses.fields(got):
+        assert _same(getattr(got, field.name), getattr(want, field.name)), field.name
+
+
+@MODES
+@DTYPES
+@pytest.mark.parametrize("q_step", [0.05, 0.2])
+def test_the_q_shell_lookup_is_numpys_sort(dtype: type, lean: bool, q_step: float,
+                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    _mode(monkeypatch, lean)
+    vol = _volume(32, dtype)
+    valid = vol.mask & np.isfinite(vol.data)
+    keys = _spy_keys(monkeypatch, bragg_fill)
+    got = bragg_fill._radial_background_lookup(vol, valid, q_step, 20)
+    assert len(keys) == 1 and as_uint16_key(keys[0]).dtype == np.uint16
+    monkeypatch.setattr(bragg_fill, "stable_argsort_small", _numpys)
+    want = bragg_fill._radial_background_lookup(vol, valid, q_step, 20)
+    for name in ("bin_idx", "levels", "sigmas", "counts"):
+        assert _same(getattr(got, name), getattr(want, name)), name
+
+
+def test_the_q_shell_fill_is_numpys_sort(monkeypatch: pytest.MonkeyPatch) -> None:
+    vol = _volume(33, np.float64)
+    q = vol.q_magnitude()
+    punched = vol.mask & (np.abs(q - 1.5) < 0.08)
+    vol.mask &= ~punched
+    got = bragg_fill.backfill_bragg(vol, method="q_shell", punched=punched, report=lambda _m: None)
+    monkeypatch.setattr(bragg_fill, "stable_argsort_small", _numpys)
+    want = bragg_fill.backfill_bragg(vol, method="q_shell", punched=punched,
+                                     report=lambda _m: None)
+    for name in ("data", "sigma", "mask"):
+        assert _same(getattr(got, name), getattr(want, name)), name
