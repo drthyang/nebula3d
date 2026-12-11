@@ -140,7 +140,7 @@ index sums.  Each hole is then measured inside its bounding box grown by the
 rim: the hole masks there are labelled again and the hole is the component
 that holds its voxel, so a box crossed by another hole is no trouble.  What
 stays resident is a slab's labels and masks (a quarter of a million voxels in
-low-memory mode, :func:`~nebula3d.core.low_memory`, the browser; four million
+lean memory, :attr:`~nebula3d.run_policy.RunPolicy.lean_memory`, the browser; four million
 natively), one hole's box and the per-hole facts.  Both modes give the same
 numbers: the holes, their order (by their first voxel in C order) and every
 value are independent of the slab.  On a 401×401×301 float32 pair with 6000
@@ -164,8 +164,9 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy import ndimage
 
-from nebula3d.core import HKLVolume, low_memory, same_axes
+from nebula3d.core import HKLVolume, same_axes
 from nebula3d.preprocessing.ring_isotropy import GRID_TOO_COARSE
+from nebula3d.run_policy import current_policy
 from nebula3d.utils.counting import bincount
 
 #: texture.ts's ``RIM``: the rim's depth (voxels, chessboard distance).
@@ -497,7 +498,7 @@ def hole_texture(
     rim, min_rim = int(rim), int(min_rim)
     shape = tuple(int(n) for n in punched.data.shape)
     plane = max(1, shape[1] * shape[2])
-    budget = _SLAB_VOXELS_LEAN if low_memory() else _SLAB_VOXELS_NATIVE
+    budget = _SLAB_VOXELS_LEAN if current_policy().lean_memory else _SLAB_VOXELS_NATIVE
     slab = max(1, int(slab) if slab is not None else budget // plane)
 
     def holes_in(region: tuple[slice, ...]) -> NDArray[np.bool_]:

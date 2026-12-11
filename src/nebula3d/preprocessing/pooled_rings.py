@@ -86,7 +86,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.ndimage import gaussian_filter1d
 
-from nebula3d.core import HKLVolume, low_memory
+from nebula3d.core import HKLVolume
 from nebula3d.preprocessing import powder_phases
 from nebula3d.preprocessing.global_rings import (
     GlobalRingConfig,
@@ -114,6 +114,7 @@ from nebula3d.preprocessing.ring_isotropy import (
     keep_direction_cells,
 )
 from nebula3d.preprocessing.sampling import azimuthal_sampling_mask
+from nebula3d.run_policy import current_policy
 from nebula3d.utils.counting import bincount
 from nebula3d.utils.sorting import stable_argsort_float64, stable_argsort_small
 
@@ -235,7 +236,7 @@ def fit_pooled_rings(
     mask additionally drops the azimuthally under-sampled voxels.  Planes with
     too few valid voxels are left as they are.  ``return_ring=True`` also
     returns the subtracted ring intensity (one more volume of memory).  In
-    low-memory mode (:func:`nebula3d.core.low_memory`) the cleaned data is
+    lean memory (:attr:`nebula3d.run_policy.RunPolicy.lean_memory`) the cleaned data is
     written over ``vol.data``.  ``sample``, the input's file name, gives the
     phase match the sample's composition and temperature where it names them
     (:func:`_phase_match`).
@@ -331,7 +332,7 @@ def fit_pooled_rings(
     # Pass 2 reads each plane's raw data only while correcting that plane (the
     # neighbours enter through the pass-1 profiles), so in low-memory mode (the
     # browser) the output overwrites the disposable input, as the flatten does.
-    res_data = vol.data if low_memory() else vol.data.copy()
+    res_data = vol.data if current_policy().lean_memory else vol.data.copy()
     ring_out = np.zeros_like(vol.data) if return_ring else None
     if centers.size == 0:
         # Nothing is subtracted, so nothing needs the sampling mask either.
@@ -633,7 +634,7 @@ def _weighted_median(
 def _lanes_last() -> bool:
     """Whether pass 2 holds the sector profiles with the stack axis last
     (natively) or first (low-memory mode, the browser)."""
-    return not low_memory()
+    return not current_policy().lean_memory
 
 
 def _pool_lanes_last(

@@ -41,7 +41,8 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy import ndimage, sparse
 
-from nebula3d.core import HKLVolume, low_memory, q_magnitude_from_axes
+from nebula3d.core import HKLVolume, q_magnitude_from_axes
+from nebula3d.run_policy import current_policy
 from nebula3d.utils.counting import bincount
 from nebula3d.utils.sorting import stable_argsort_small
 
@@ -514,6 +515,12 @@ def _laplace_fill(
     todo = remaining.reshape(-1)
     cum = np.cumsum(sizes)
     all_converged = True
+    # Natively, each voxel's position among its batch's unknowns is read from a
+    # map (4 B a voxel, -1 off the batch) instead of searched for: the same
+    # positions, so the same system. Lean memory (the browser) searches.
+    where = (np.full(flat.size, -1, dtype=np.int32)
+             if not current_policy().lean_memory and max_unknowns <= np.iinfo(np.int32).max
+             else None)
     lo = 0
     while lo < n_comp:  # greedy packing of whole blocks, in label order
         base = int(cum[lo - 1]) if lo else 0
@@ -524,14 +531,19 @@ def _laplace_fill(
         if not sel.any():  # only oversized blocks in this range
             continue
         b_idx = idx[sel]
+        if where is not None:
+            where[b_idx] = np.arange(b_idx.size, dtype=np.int32)
         u, u_sig, solved, converged = _laplace_solve_batch(
-            b_idx, comp[sel], flat, known, vol.shape, global_fill)
+            b_idx, comp[sel], flat, known, vol.shape, global_fill, where)
+        if where is not None:
+            where[b_idx] = -1  # the map holds one batch at a time
         all_converged &= converged
         # A hole with no measured boundary gets the global median, which must
         # not overwrite the measured band around it.
         write = todo[b_idx] | solved
         flat[b_idx[write]] = u[write]
         sigma_flat[b_idx[write]] = np.maximum(u_sig[write], global_sigma)
+    del where
     if not all_converged:
         _note(report, "laplace backfill: CG did not reach tolerance")
     return fill_coverage()
@@ -544,13 +556,16 @@ def _laplace_solve_batch(
     known: NDArray[np.bool_],
     shape: tuple[int, ...],
     global_fill: float,
+    where: NDArray[np.int32] | None = None,
 ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.bool_], bool]:
     """Solve the Laplace blocks of one batch.
 
     Returns ``(u, sigma, solved, converged)``; ``solved`` is False in blocks
     with no measured neighbour, whose ``u`` is *global_fill*.  *idx* are the
     batch's unknowns as sorted flat indices and *comp* their block ids — whole
-    blocks only, so every unknown neighbour is in the batch.
+    blocks only, so every unknown neighbour is in the batch.  *where*, if
+    given, maps each flat index to its position in *idx* and every other one
+    to -1; without it each neighbour's position is searched for in *idx*.
     """
     m = idx.size
     itype = np.int32 if 7 * m < np.iinfo(np.int32).max else np.int64
@@ -569,8 +584,12 @@ def _laplace_solve_batch(
             inside = coord > 0 if step < 0 else coord < shape[axis] - 1
             src = np.flatnonzero(inside)
             nb = idx[src] + step * strides[axis]
-            pos = np.minimum(np.searchsorted(idx, nb), m - 1)
-            is_u = idx[pos] == nb
+            if where is None:
+                pos = np.minimum(np.searchsorted(idx, nb), m - 1)
+                is_u = idx[pos] == nb
+            else:  # the same positions where nb is an unknown, -1 elsewhere
+                pos = where[nb]
+                is_u = pos >= 0
             is_k = ~is_u & known[nb]
             # row i of the system deg_i·u_i − Σ u_j = Σ y_k: deg_i counts the unknown (u_j)
             # and the known (y_k) 6-neighbours of voxel i, rhs_i = Σ y_k; Σ y_k² and the
@@ -726,7 +745,7 @@ def _radial_background_lookup(
     flat_b = bin_idx[valid]
     # np.argsort(flat_b, kind="stable"): natively by radix (the same order);
     # low-memory mode (the browser) keeps numpy's sort, whose scratch is smaller
-    order = (np.argsort(flat_b, kind="stable") if low_memory()
+    order = (np.argsort(flat_b, kind="stable") if current_policy().lean_memory
              else stable_argsort_small(flat_b))
     sb = flat_b[order]
     del flat_b

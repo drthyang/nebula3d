@@ -59,7 +59,7 @@ passes are typical.  What stays resident is the histograms and tables (a few
 MB), the voxels collected (capped per pass) and one slab's temporaries.  On
 a 401×401×301 float32 volume and its flatten input, a third of it measured,
 the traced peak is 29 MiB in low-memory mode
-(:func:`~nebula3d.core.low_memory`, the browser: slabs of a quarter of a
+(:attr:`~nebula3d.run_policy.RunPolicy.lean_memory`, the browser: slabs of a quarter of a
 million voxels), 0.16 of one volume, and 74 MiB natively, in 3 s; measured
 throughout, 41 and 88 MiB in 6 s.  The flatten's own sort holds several
 volumes.  Both modes give the same numbers.
@@ -74,8 +74,9 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from nebula3d.core import HKLVolume, low_memory, q_bin_indices, same_axes
+from nebula3d.core import HKLVolume, q_bin_indices, same_axes
 from nebula3d.preprocessing.radial_flatten import measured_q_range, shell_edges
+from nebula3d.run_policy import current_policy
 from nebula3d.utils.counting import bincount
 from nebula3d.utils.sorting import stable_argsort_small
 
@@ -212,8 +213,7 @@ def shell_floors(
     if before is not None:
         _same_grid(vol, before)
     ref = before if before is not None else vol
-    lean = low_memory()
-    budget = _LEAN if lean else _NATIVE
+    budget = _LEAN if current_policy().lean_memory else _NATIVE
     n_h = int(vol.data.shape[0])
     plane = max(1, int(vol.data[0].size)) if n_h else 1
     slab = max(1, int(slab) if slab is not None else budget.slab_voxels // plane)

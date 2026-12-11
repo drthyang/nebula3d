@@ -20,7 +20,8 @@ With no ``--input`` the runs are:
 - ``low-memory``: the same in low-memory mode (``NEBULA3D_LOW_MEMORY=1``, the
   browser build's code path, run natively);
 - ``browser-float32``: low-memory mode in float32 storage precision, the
-  precision the browser build computes in (``webbridge._apply_browser_precision``);
+  precision the browser build computes in (``RunPolicy.browser()``, applied by
+  ``webbridge._browser_settings``);
 - ``second-settings``: the symmetry average, pooled rings, the ``profile``
   punch footprint and the ``model`` flatten with its Q² term;
 - ``preflight``: the records the server computes before a run (UB check, Laue

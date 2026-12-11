@@ -25,6 +25,7 @@ from pathlib import Path
 from queue import Empty
 
 from nebula3d.pipeline import STAGES, PipelineParams, run_pipeline
+from nebula3d.run_policy import RunPolicy, current_policy
 
 _ctx = mp.get_context("spawn")  # robust across macOS/Linux (avoids fork+threads)
 
@@ -38,8 +39,11 @@ def _worker(
     force: bool,
     force_from: str | None,
     inputs: Mapping[str, Path] | None = None,
+    policy: RunPolicy | None = None,
 ) -> None:
-    """Process entry point: run the pipeline, streaming progress onto the queue."""
+    """Process entry point: run the pipeline, streaming progress onto the queue,
+    under the server's run policy, sent with the job (a spawned process
+    starts from the environment's)."""
     # The ring-removal stage parallelises across a nested process pool, but a
     # daemonic process may not create children.  De-daemonise this worker's own
     # view so the pool can start; the parent still records it as daemonic, so
@@ -58,7 +62,7 @@ def _worker(
     try:
         run_pipeline(input_path, params, proc_dir=proc_dir, stages=tuple(stages),
                      force=force, force_from=force_from, progress=progress,
-                     inputs=inputs)
+                     inputs=inputs, policy=policy)
         queue.put({"type": "done"})
     except Exception as exc:  # noqa: BLE001 - report any failure to the client
         queue.put({"type": "error", "message": f"{type(exc).__name__}: {exc}"})
@@ -156,7 +160,7 @@ class JobManager:
             args=(queue, str(input_path), params,
                   str(proc_dir) if proc_dir is not None else None,
                   tuple(stages), force, force_from,
-                  dict(inputs) if inputs is not None else None),
+                  dict(inputs) if inputs is not None else None, current_policy()),
             daemon=True,
         )
         job._process = proc

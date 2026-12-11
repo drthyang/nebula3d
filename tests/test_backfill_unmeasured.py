@@ -16,6 +16,7 @@ import pytest
 
 from nebula3d.analysis import backfill_bragg, compute_delta_pdf, invert_delta_pdf
 from nebula3d.core import HKLVolume
+from nebula3d.run_policy import RunPolicy, use_policy
 
 
 def _ramp(n: int = 21) -> tuple[HKLVolume, np.ndarray]:
@@ -133,15 +134,18 @@ def test_open_region_test_keeps_the_browser_memory_bound():
     vol.mask &= ~punched
 
     peaks = {}
-    for mode in ("all", "enclosed"):
-        tracemalloc.start()
-        try:
-            out = backfill_bragg(vol, method="laplace", punched=punched,
-                                 unmeasured=mode)  # type: ignore[arg-type]
-            peaks[mode] = tracemalloc.get_traced_memory()[1]
-        finally:
-            tracemalloc.stop()
-        del out
+    # The bound is the browser's, so it is measured under the browser's
+    # policy, as the browser runs: a native run may trade memory for speed.
+    with use_policy(RunPolicy.browser()):
+        for mode in ("all", "enclosed"):
+            tracemalloc.start()
+            try:
+                out = backfill_bragg(vol, method="laplace", punched=punched,
+                                     unmeasured=mode)  # type: ignore[arg-type]
+                peaks[mode] = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+            del out
 
     assert peaks["enclosed"] < peaks["all"]       # measured 20.7 vs 24.1 B/voxel
     assert peaks["enclosed"] < 22 * vol.data.size
