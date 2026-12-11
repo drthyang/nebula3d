@@ -6,8 +6,9 @@
 First the gate against itself: every kind of difference it must report, each
 planted in a small folder, and the clock fields it must not report. Then the
 pipeline against itself on the demo: run twice, at 1, 2, 4, 8 and 12 threads
-against the default, and in low-memory mode twice. These hold on today's
-numerics; a failure here is a finding about the pipeline, not a test to loosen.
+(as far as the cores go) against the default, and in low-memory mode twice.
+These hold on today's numerics; a failure here is a finding about the
+pipeline, not a test to loosen.
 """
 
 from __future__ import annotations
@@ -792,8 +793,10 @@ def test_the_runner_holds_every_mode_of_the_demo(runner):
 N = 81
 
 #: The thread counts held against the default run: the ring test's slabs and
-#: the ring stage's planes (both passes) run on up to that many. The switch
-#: is NEBULA3D_THREADS, set here through its old names (NEBULA3D_RING_THREADS,
+#: the ring stage's planes (both passes) run on up to that many, as far as
+#: the machine's cores go (CI's runners have 4: the higher counts are checked
+#: locally with make same-bits, docs/development.md). The switch is
+#: NEBULA3D_THREADS, set here through its old names (NEBULA3D_RING_THREADS,
 #: NEBULA3D_RING_WORKERS).
 THREAD_COUNTS = (1, 2, 4, 8, 12)
 

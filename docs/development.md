@@ -144,26 +144,49 @@ The rules that keep the outputs the serial run's, bit for bit, at any
 thread count:
 
 - A unit runs the serial loop's code for its item on its own inputs and
-  writes nothing: no array, dict, list, cache, module global or helper
-  object that another unit or the loop reads (a helper that remembers its
-  last call, such as `laue_compare._Gather`, is made per unit; the ring
-  test's `DirectionCells` is filled by the slab threads of one call at a
-  time and not by any unit). It returns its outputs and its share of what
-  crosses units.
+  writes nothing: no array, dict, list, cache, module global, context
+  variable or helper object that another unit or the loop reads (a helper
+  that remembers its last call, such as `laue_compare._Gather`, is made per
+  unit; the ring test's `DirectionCells` is filled by the slab threads of one
+  call at a time and not by any unit). It returns its outputs and its share
+  of what crosses units.
 - The loop writes the outputs and combines what crosses units (a float sum
   is added in the items' order, never per thread), and reports progress,
   with the serial loop's text in its order.
+- The items are read, as a list, before any unit runs: they must not depend
+  on what the loop writes (the ring stage's pass 2 lists the planes pass 1
+  fitted, after pass 1 has ended).
 - One thread is the serial loop itself, with no pool: lean memory (the
-  browser) and `NEBULA3D_THREADS=1` get it. Each unit runs under the policy
-  in effect where the units are made.
+  browser) and `NEBULA3D_THREADS=1` get it. On threads, each unit runs in a
+  copy of the loop's context taken as the unit is submitted (numpy's
+  `errstate` and every other context variable, as the serial loop would see
+  them), under the policy in effect where the units are made. Whatever a
+  context variable holds is reachable from every unit, so no unit may write
+  it.
 - Leaving the loop (an exception, a progress callback that stops the run)
   cancels the units not started and waits for the running ones, at most
-  `threads`; at most `2 × threads` units' results wait at any time, so a
-  unit's outputs bound the extra memory.
-- The gate holds the routine at 1, 2, 4, 8 and 12 threads, several runs
-  each (`tests/test_same_bits.py`, `THREAD_COUNTS`, and `make same-bits`
-  with `NEBULA3D_THREADS` set), and its tests hold the counts against the
-  serial loop, bit for bit, with its progress lines.
+  `threads`.
+- Memory: at `T` threads, up to `T` units run at once, each with its own
+  temporaries (the serial loop holds one unit's at a time), and up to
+  `2 × T` results wait for the loop. So the routine holds up to about
+  `T × a unit's peak working memory + 2 × T × a unit's outputs` where the
+  serial loop holds one unit's working memory. Each routine's pull request
+  states its numbers. The ring stage's planes: a pass-2 unit holds about
+  43 float64 planes of temporaries (pass 1: 11 to 14) and returns one
+  plane. On the demo at 321³ (0.79 MiB a plane), the stage alone peaks at
+  1799 MiB on 8 threads where it peaks at 1715 MiB with its planes in turn
+  and the same slab threads (+84 MiB), and at 2041 MiB on 12 threads
+  against 2019 MiB (+21 MiB: there the ring test's slab threads set the
+  stage's peak). No cap: the counts stay `NEBULA3D_THREADS`'s.
+- The gate: `tests/test_same_bits.py` runs the pipeline at each of
+  `THREAD_COUNTS` (1, 2, 4, 8, 12) against the default, but a routine's
+  threads are capped at the machine's cores (`threads_for`), so CI's
+  runners (4 cores) check up to 4 threads, and CI's same-bits job runs at
+  the runner's default. The higher counts are checked locally, on a machine
+  with that many cores: `NEBULA3D_THREADS=<n> make same-bits BASE=<base>`
+  at 1, 2, 4, 8 and 12 threads, several runs each, stated in the pull
+  request. The routine's own tests hold the counts against the serial loop,
+  bit for bit, with its progress lines.
 
 ## Tests and CI
 
@@ -397,8 +420,9 @@ under `src/` gets a warning to read before the gate's result is trusted.
 signed zero, a NaN's payload, a changed attribute, a missing dataset, a link,
 a changed JSON value and an extra file are each reported; a clock field is
 not; nothing compared is not a pass), and the pipeline to itself: run twice,
-at 1, 2, 4, 8 and 12 threads against the default thread count, and in
-low-memory mode twice.
+at 1, 2, 4, 8 and 12 threads against the default thread count (each capped
+at the machine's cores: up to 4 on CI's runners), and in low-memory mode
+twice.
 
 What it does not promise. "Identical" is before against after in one
 environment. Outputs are not the same bits across machines, across numpy,
