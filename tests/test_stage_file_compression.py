@@ -13,6 +13,8 @@ the resume rule does not look at how a file is stored.
 
 from __future__ import annotations
 
+import sys
+
 import h5py
 import numpy as np
 import pytest
@@ -74,7 +76,7 @@ def _datasets(path) -> dict[str, np.ndarray]:
 # ---------------------------------------------------------------------------
 def test_the_working_files_are_uncompressed_off_the_browser(monkeypatch):
     assert working_compression() is None
-    monkeypatch.setattr(mantid_nxs.sys, "platform", "emscripten")
+    monkeypatch.setattr(sys, "platform", "emscripten")
     assert working_compression() == "gzip"  # in-memory files: the smaller ones
 
 

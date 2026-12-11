@@ -46,7 +46,6 @@ h + k/2, so (−1, 2, 0) is the in-plane direction perpendicular to a*.)
 from __future__ import annotations
 
 import re
-import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -59,6 +58,7 @@ from numpy.typing import NDArray
 
 from nebula3d._version import __version__
 from nebula3d.core import HKLVolume
+from nebula3d.run_policy import current_policy
 from nebula3d.utils.reciprocal_space import direct_cell
 
 if TYPE_CHECKING:
@@ -121,10 +121,12 @@ Compression = Literal["gzip"] | None
 
 def working_compression() -> Compression:
     """The compression of a pipeline run's working files (its stage outputs
-    and ΔPDF): none where they are files on a disk, since the run is the one
-    waiting for the write; gzip in the browser build, whose files live in
-    memory (Pyodide's in-memory filesystem, inside the tab's memory limit)."""
-    return "gzip" if sys.platform == "emscripten" else None
+    and ΔPDF), as the run policy has it
+    (:attr:`nebula3d.run_policy.RunPolicy.compression`): none where they are
+    files on a disk, since the run is the one waiting for the write; gzip in
+    the browser build, whose files live in memory (Pyodide's in-memory
+    filesystem, inside the tab's memory limit)."""
+    return current_policy().compression
 
 
 # ---------------------------------------------------------------------------
