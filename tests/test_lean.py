@@ -17,7 +17,7 @@ from collections.abc import Iterator
 import numpy as np
 import pytest
 
-from nebula3d.utils.lean import cross3
+from nebula3d.utils.lean import cross3, median_1d
 
 _NAN_PAYLOAD = np.array([0x7FF8_0000_0000_1234], dtype=np.uint64).view(np.float64)[0]
 _NEG_NAN = np.array([0xFFF8_0000_0000_0000], dtype=np.uint64).view(np.float64)[0]
@@ -92,3 +92,77 @@ def test_cross3_returns_a_new_array() -> None:
     assert out.flags.owndata and out.flags.c_contiguous and out.flags.writeable
     out[:] = 0.0
     assert a.tolist() == [1.0, 2.0, 3.0] and b.tolist() == [-4.0, 5.0, 0.5]
+
+
+def _same_scalar(got: object, want: object) -> bool:
+    """The same type (np.float64, np.float32) and the same bytes."""
+    return type(got) is type(want) and np.asarray(got).tobytes() == np.asarray(want).tobytes()
+
+
+def _arrays(rng: np.random.Generator, dtype: type) -> list[np.ndarray]:
+    """Arrays of every small length and a few large ones: ties, signed zeros
+    (alone, in pairs, in the middle), NaNs of either sign and payload,
+    infinities, subnormals, extremes whose sum overflows, random values."""
+    special = SPECIAL64.astype(dtype)
+    out = []
+    for n in list(range(1, 40)) + [64, 99, 100, 255, 256, 600, 601, 1001]:
+        for kind in range(6):
+            if kind == 0:     # zeros of both signs and a few ones: ties at the middle
+                x = rng.choice(np.array([0.0, -0.0, 1.0, -1.0], dtype=dtype), size=n)
+            elif kind == 1:   # specials
+                x = rng.choice(special, size=n)
+            elif kind == 2:   # random, rounded to make ties
+                x = np.round(rng.normal(size=n), 1).astype(dtype)
+            elif kind == 3:   # random with a few specials sprinkled
+                x = rng.normal(size=n).astype(dtype)
+                k = rng.integers(0, n, size=max(1, n // 7))
+                x[k] = rng.choice(special, size=k.size)
+            elif kind == 4:   # all equal (−0.0, +0.0, or a number)
+                x = np.full(n, rng.choice(np.array([-0.0, 0.0, 2.5]))).astype(dtype)
+            else:             # finite specials only (no NaN): the mean is what is returned
+                x = rng.choice(special[np.isfinite(special)], size=n)
+            out.append(x)
+    return out
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+@pytest.mark.parametrize("seed", [1, 2])
+def test_median_1d_is_np_median(dtype: type, seed: int) -> None:
+    rng = np.random.default_rng(seed)
+    for x in _arrays(rng, dtype):
+        before = x.tobytes()
+        got = median_1d(x)
+        assert x.tobytes() == before   # the input is not touched
+        assert _same_scalar(got, np.median(x)), x
+        # a strided view of the same values, and its negation
+        y = np.repeat(x, 2)[::2]
+        assert _same_scalar(median_1d(y), np.median(y)), y
+        assert _same_scalar(median_1d(-x), np.median(-x)), -x
+
+
+def test_median_1d_turns_a_negative_zero_middle_into_positive_zero() -> None:
+    for x in ([-0.0], [-0.0, -0.0], [-1.0, -0.0, 3.0], [-0.0, -0.0, 0.0, 5.0], [0.0, -0.0]):
+        for dtype in (np.float64, np.float32):
+            a = np.array(x, dtype=dtype)
+            got = median_1d(a)
+            assert _same_scalar(got, np.median(a)), a
+            assert not np.signbit(got)
+
+
+def test_median_1d_returns_numpys_nan() -> None:
+    for nan in (np.nan, _NAN_PAYLOAD, _NEG_NAN):
+        for dtype in (np.float64, np.float32):
+            a = np.array([1.0, nan, -2.0, 7.0], dtype=dtype)
+            got = median_1d(a)
+            assert _same_scalar(got, np.median(a))
+            assert np.isnan(got)
+
+
+def test_median_1d_hands_anything_else_to_numpy() -> None:
+    cases = [np.array([3, 1, 2]), np.array([1.5, 2.5], dtype=np.float16),
+             np.array([[1.0, 4.0], [2.0, 3.0]]), np.array(2.0), [3.0, 1.0, 2.0],
+             np.array([1.0, 2.0, 4.0], dtype=">f8")]
+    for a in cases:
+        assert _same_scalar(median_1d(a), np.median(a)), a  # type: ignore[arg-type]
+    with pytest.warns(RuntimeWarning):
+        assert np.isnan(median_1d(np.array([], dtype=np.float64)))

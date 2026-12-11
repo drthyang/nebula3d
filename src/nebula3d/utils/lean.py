@@ -37,3 +37,38 @@ def cross3(a: NDArray[Any], b: NDArray[Any]) -> NDArray[Any]:
     a0, a1, a2 = float(a[0]), float(a[1]), float(a[2])
     b0, b1, b2 = float(b[0]), float(b[1]), float(b[2])
     return np.array([a1 * b2 - a2 * b1, a2 * b0 - a0 * b2, a0 * b1 - a1 * b0])
+
+
+#: The sum ``np.mean`` takes (``numpy._core._methods.umr_sum``).
+_SUM = np.add.reduce
+
+
+def median_1d(values: NDArray[Any]) -> np.floating[Any]:
+    """``np.median(values)`` for a 1-D float64 or float32 array, without its
+    wrappers.
+
+    ``np.median`` partitions a copy of the values at ``kth = [n//2 − 1, n//2,
+    −1]`` (``n`` even) or ``[n//2, −1]`` (odd), the ``−1`` because a NaN sorts
+    last; takes ``np.mean`` of the middle one or two: their sum by
+    ``np.add.reduce`` (which starts from +0.0, so a −0.0 middle gives +0.0),
+    divided by their count as an ``np.intp`` and cast back to the dtype; and
+    returns the last value instead when it is a NaN.  The same calls, on the
+    same values, in the same order.  Any other input goes to ``np.median``.
+    """
+    a = values
+    if not (type(a) is np.ndarray and a.ndim == 1 and a.size > 0
+            and (a.dtype == np.float64 or a.dtype == np.float32)):
+        return np.median(a)
+    n = a.size
+    h = n // 2
+    part = a.copy()   # np.partition(a, kth, axis=None) partitions a.flatten(), a copy
+    if n % 2:
+        part.partition([h, -1])
+        mid = part[h:h + 1]
+    else:
+        part.partition([h - 1, h, -1])
+        mid = part[h - 1:h + 1]
+    total = _SUM(mid, axis=0)
+    mean = total.dtype.type(total / np.intp(mid.size))
+    last = part[-1]
+    return last if last != last else mean   # a NaN: np.median returns the one sorted last

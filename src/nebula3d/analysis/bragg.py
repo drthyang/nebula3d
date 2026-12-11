@@ -54,7 +54,7 @@ from nebula3d.analysis.tail_sweep import (
 from nebula3d.core import HKLVolume, low_memory, q_bin_indices, q_magnitude_from_axes
 from nebula3d.modulation import Modulation, h_planes, protected_mask
 from nebula3d.symmetry import GridSymmetry
-from nebula3d.utils.lean import cross3
+from nebula3d.utils.lean import cross3, median_1d
 from nebula3d.utils.reciprocal_space import reciprocal_axes_orthogonal
 from nebula3d.utils.sorting import stable_argsort_small
 
@@ -1282,7 +1282,7 @@ class BraggRemover:
         # and the core spreads along whatever it touches (on real data, ring
         # residue on the |Q| sphere), not the peak.
         vals = win[valid]
-        noise = 1.4826 * float(np.median(np.abs(vals - np.median(vals))))
+        noise = 1.4826 * float(median_1d(np.abs(vals - median_1d(vals))))
         frac = max(0.0, float(self.integer_fit_threshold_frac))
         cut = frac * peak_excess
         if cut < max(0.0, float(self.integer_fit_noise_n_mad)) * noise:
@@ -1479,8 +1479,8 @@ class BraggRemover:
         vals = win[vol.mask[sl] & np.isfinite(win)].astype(np.float64)
         if vals.size < 3:
             return None
-        med = float(np.median(vals))
-        return med, 1.4826 * float(np.median(np.abs(vals - med)))
+        med = float(median_1d(vals))
+        return med, 1.4826 * float(median_1d(np.abs(vals - med)))
 
     def _window_noise(self, vol: HKLVolume, idx: tuple[int, int, int]) -> float:
         """Typical per-voxel error in the detection window at ``idx``.
@@ -1496,7 +1496,7 @@ class BraggRemover:
             s = vol.sigma[sl][ok].astype(np.float64)
             s = s[np.isfinite(s) & (s > 0)]
             if s.size >= 3:
-                return float(np.median(s))
+                return float(median_1d(s))
         stats = self._window_stats(vol, idx)
         return float("nan") if stats is None else stats[1]
 
@@ -1577,7 +1577,7 @@ class BraggRemover:
             if int(far.sum()) < 30:
                 continue
             vals = win.ravel()
-            bg = float(np.median(vals[far]))
+            bg = float(median_1d(vals[far]))
             amp = float(p.intensity) - bg
             if not amp > 0:
                 continue
@@ -1621,7 +1621,7 @@ class BraggRemover:
                 for d in range(n_d):
                     seg = val[bounds[k * n_d + d]:bounds[k * n_d + d + 1]]
                     if seg.size >= 5:
-                        med[d] = float(np.median(seg))
+                        med[d] = float(median_1d(seg))
                 raw[b, k] = _monotone_profile(dist, np.concatenate([[1.0], med]))
         profiles = np.stack([_bragg_template(dist, raw[b]) for b in range(n_bins)])
         return _BraggProfile(q_centers=q_centers, distances=dist, profiles=profiles,
@@ -2275,7 +2275,7 @@ class BraggRemover:
                 shell_bg = None
                 if shell is not None:  # None only at the origin (no frame)
                     if shell.size >= _SHELL_MIN_VOXELS:
-                        shell_bg = float(np.median(shell))
+                        shell_bg = float(median_1d(shell))
                     else:
                         # Under the floor: the test cannot judge this node
                         # (the docstring, Resolution). Left to the search pass,
@@ -2449,8 +2449,8 @@ class BraggRemover:
             if n < _SHELL_MIN_VOXELS:
                 return None
             # Standard error of a median: √(π/2) σ/√n.
-            return (float(np.median(win[m])),
-                    1.2533 * float(np.median(sig[m])) / np.sqrt(n))
+            return (float(median_1d(win[m])),
+                    1.2533 * float(median_1d(sig[m])) / np.sqrt(n))
 
         near, far = shell(1.0, 2.0), shell(3.0, 4.0)
         n_core = int(core.sum())
@@ -2729,7 +2729,7 @@ class BraggRemover:
                 if int(m.sum()) < 3:
                     keep_peak.append(False)
                     continue
-                local_bg = float(np.median(w[m]))
+                local_bg = float(median_1d(w[m]))
                 keep_peak.append(
                     float(vol.data[ih, ik, il]) - local_bg >= min_prominence
                 )
@@ -3254,7 +3254,7 @@ class BraggRemover:
         wval = vol.mask[hs:he, ks:ke, ls:le] & np.isfinite(win)
         if int(wval.sum()) < 3:
             return None
-        local_bg = float(np.median(win[wval]))
+        local_bg = float(median_1d(win[wval]))
         loc = np.unravel_index(int(np.argmax(np.where(wval, win, -np.inf))),
                                win.shape)
         idx = (hs + int(loc[0]), ks + int(loc[1]), ls + int(loc[2]))
