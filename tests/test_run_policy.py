@@ -6,6 +6,7 @@ passed to a call without a process-wide switch."""
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import os
 import sys
@@ -401,3 +402,79 @@ def test_the_browser_settings_of_a_run(params_json, precision):
     params = SimpleNamespace(precision="float64", pdf_check_figure=True)
     webbridge._browser_settings(params, params_json)
     assert (params.precision, params.pdf_check_figure) == (precision, False)
+
+
+# ---------------------------------------------------------------------------
+# The old names keep working as aliases: main's values keep their meaning
+# ---------------------------------------------------------------------------
+def _main_ring_threads_cap(text: str) -> int:
+    """Main's reading of NEBULA3D_RING_THREADS (ring_isotropy._slab_workers):
+    a whole number of at least 1, else ignored (the default 8)."""
+    text = text.strip()
+    return int(text) if text.isdigit() and int(text) > 0 else 8
+
+
+def _main_ring_workers_count(text: str) -> int:
+    """Main's reading of NEBULA3D_RING_WORKERS (pipeline._resolve_ring_workers):
+    int(), then at least 1, so 0 or below is the serial run."""
+    return max(1, int(text.strip()))
+
+
+@pytest.mark.parametrize("text", ["0", "-2", "two", "1.5", "+3", " "])
+def test_a_ring_threads_value_main_ignored_is_ignored_with_a_warning(clean_env, text):
+    from nebula3d.preprocessing import ring_isotropy
+
+    clean_env.setenv("NEBULA3D_RING_THREADS", text)
+    assert _main_ring_threads_cap(text) == 8  # main ignored it
+    if text.strip():
+        with pytest.warns(RuntimeWarning, match=r"NEBULA3D_RING_THREADS=.*ignored; using each "
+                                                 r"routine's own count"):
+            assert RunPolicy.from_environment().threads is None
+    else:
+        assert RunPolicy.from_environment().threads is None
+    with pytest.warns(RuntimeWarning) if text.strip() else contextlib.nullcontext():
+        assert ring_isotropy._slab_workers(40, False, 1000) == _main_slab_workers(40, False, 1000)
+
+
+@pytest.mark.parametrize("text", ["1", "3", "12", " 4 "])
+def test_a_ring_threads_count_caps_the_slab_threads_as_on_main(clean_env, text):
+    from nebula3d.preprocessing import ring_isotropy
+
+    clean_env.setenv("NEBULA3D_RING_THREADS", text)
+    assert RunPolicy.from_environment().threads == _main_ring_threads_cap(text)
+    for n in _SLABS:
+        for v in _VOXELS:
+            assert ring_isotropy._slab_workers(n, False, v) == _main_slab_workers(
+                n, False, v, ring_threads=_main_ring_threads_cap(text))
+
+
+@pytest.mark.parametrize("text", ["0", "-3", "1"])
+def test_ring_workers_zero_or_below_is_the_serial_run_as_on_main(clean_env, text):
+    from nebula3d import pipeline
+
+    clean_env.setenv("NEBULA3D_RING_WORKERS", text)
+    assert _main_ring_workers_count(text) == 1  # main: one process, the serial run
+    assert RunPolicy.from_environment().threads == 1
+    for fork in (False, True):
+        assert pipeline._resolve_ring_workers(None, 401, 10**8, 2_000_000, fork) == 1
+
+
+@pytest.mark.parametrize("text", ["two", "1.5", "x3"])
+def test_a_ring_workers_value_that_is_no_integer_is_ignored_with_a_warning(clean_env, text):
+    # main's int() refused it, on the per-plane ring path only; read on every
+    # run now, it is ignored with a warning rather than stopping the run
+    with pytest.raises(ValueError):
+        _main_ring_workers_count(text)
+    clean_env.setenv("NEBULA3D_RING_WORKERS", text)
+    with pytest.warns(RuntimeWarning, match="NEBULA3D_RING_WORKERS=.*ignored"):
+        assert RunPolicy.from_environment().threads is None
+    clean_env.setenv("NEBULA3D_RING_THREADS", "3")  # the other old name still counts
+    with pytest.warns(RuntimeWarning, match="ignored; using 3 threads"):
+        assert RunPolicy.from_environment().threads == 3
+
+
+def test_the_new_name_refuses_what_the_old_names_ignore(clean_env):
+    clean_env.setenv("NEBULA3D_RING_THREADS", "0")
+    clean_env.setenv(THREADS_ENV, "0")
+    with pytest.raises(ValueError, match=THREADS_ENV):
+        RunPolicy.from_environment()

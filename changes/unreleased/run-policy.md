@@ -16,9 +16,16 @@
   - `NEBULA3D_THREADS` sets the most threads a routine runs on (default
     `min(8, cores)`) and caps the ring stage's worker processes;
     `NEBULA3D_THREADS=1` is the serial run. Unset, every routine runs on the
-    count it ran on before. Environment only: the console has no control.
+    count it ran on before. Environment only: the console has no control. A
+    value that is not a whole number of at least 1 stops the run with a
+    message.
   - `NEBULA3D_RING_THREADS` and `NEBULA3D_RING_WORKERS` are read as
-    `NEBULA3D_THREADS` when it is unset. **Changed meaning:**
+    `NEBULA3D_THREADS` when it is unset, with their old values:
+    `NEBULA3D_RING_WORKERS` at 0 or below is the serial run, as 1, and a
+    value of either that is no count is ignored, as `NEBULA3D_RING_THREADS`
+    ignored one, now with a warning saying what is used instead (a
+    `NEBULA3D_RING_WORKERS` that is no integer used to stop a per-plane ring
+    run). **Changed meaning:**
     `NEBULA3D_RING_WORKERS` was an explicit count of ring worker processes,
     which started a spawn pool on macOS and Windows and went past the 8 GB
     budget; it now only caps the count the ring stage chooses. The outputs

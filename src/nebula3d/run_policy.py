@@ -35,6 +35,7 @@ import contextvars
 import functools
 import os
 import sys
+import warnings
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Literal, ParamSpec, TypeVar
@@ -46,7 +47,8 @@ _R = TypeVar("_R")
 LOW_MEMORY_ENV = "NEBULA3D_LOW_MEMORY"
 #: The most threads (or worker processes) a routine runs at once.
 THREADS_ENV = "NEBULA3D_THREADS"
-#: The thread setting's old names, read when it is unset (the smaller one when both are).
+#: The thread setting's old names, read when it is unset (the smaller one when both are),
+#: each with its old meaning (:func:`_thread_setting`).
 THREADS_ALIASES = ("NEBULA3D_RING_THREADS", "NEBULA3D_RING_WORKERS")
 #: The thread budget when no setting names one: ``min(8, cores)``.
 DEFAULT_MAX_THREADS = 8
@@ -64,21 +66,44 @@ def _working_compression_here() -> Literal["gzip"] | None:
 
 
 def _thread_setting() -> int | None:
-    """``NEBULA3D_THREADS``, else the smaller of its old names that is set,
-    else None (unset)."""
-    for names in ((THREADS_ENV,), THREADS_ALIASES):
-        found = []
-        for name in names:
-            text = os.environ.get(name, "").strip()
-            if not text:
-                continue
-            if not text.isdigit() or int(text) < 1:
-                raise ValueError(f"{name} must be a whole number of threads, at least 1, "
-                                 f"not {text!r}")
-            found.append(int(text))
-        if found:
-            return min(found)
-    return None
+    """``NEBULA3D_THREADS``, else its old names, else None (unset).
+
+    The new name is strict: a value that is not a whole number of at least 1
+    is refused.  The old names keep main's meanings: ``NEBULA3D_RING_THREADS``
+    counts when it is a whole number of at least 1 and is otherwise ignored;
+    ``NEBULA3D_RING_WORKERS`` is any integer, 0 or below meaning the serial
+    run, as 1.  An old name's value that is no count is ignored, with a
+    warning that says what is used instead.  When both old names count, the
+    smaller is used.
+    """
+    text = os.environ.get(THREADS_ENV, "").strip()
+    if text:
+        if not text.isdigit() or int(text) < 1:
+            raise ValueError(f"{THREADS_ENV} must be a whole number of threads, at least 1, "
+                             f"not {text!r}")
+        return int(text)
+    found: list[int] = []
+    ignored: list[tuple[str, str]] = []
+    ring_threads = os.environ.get("NEBULA3D_RING_THREADS", "").strip()
+    if ring_threads:
+        if ring_threads.isdigit() and int(ring_threads) > 0:
+            found.append(int(ring_threads))
+        else:
+            ignored.append(("NEBULA3D_RING_THREADS", ring_threads))
+    ring_workers = os.environ.get("NEBULA3D_RING_WORKERS", "").strip()
+    if ring_workers:
+        try:
+            found.append(max(1, int(ring_workers)))  # 0 or below: the serial run
+        except ValueError:
+            ignored.append(("NEBULA3D_RING_WORKERS", ring_workers))
+    threads = min(found) if found else None
+    for name, value in ignored:
+        using = (f"{threads} thread{'s' if threads != 1 else ''}" if threads is not None
+                 else f"each routine's own count, at most {min(DEFAULT_MAX_THREADS, _cores())} "
+                      f"threads")
+        warnings.warn(f"{name}={value!r} is not a thread count: ignored; using {using}",
+                      RuntimeWarning, stacklevel=4)
+    return threads
 
 
 @dataclass(frozen=True)

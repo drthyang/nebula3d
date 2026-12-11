@@ -75,8 +75,8 @@ one for the whole run; the stages and helpers read the one in effect,
 
   | variable | default | what it does |
   |---|---|---|
-  | `NEBULA3D_THREADS` | `min(8, cores)` | the most threads a routine runs on at once, and a cap on the ring stage's worker processes; `1` runs every routine serially |
-  | `NEBULA3D_RING_THREADS`, `NEBULA3D_RING_WORKERS` | unset | old names of `NEBULA3D_THREADS`, read when it is unset (the smaller one when both are) |
+  | `NEBULA3D_THREADS` | `min(8, cores)` | the most threads a routine runs on at once, and a cap on the ring stage's worker processes; `1` runs every routine serially; a value that is not a whole number of at least 1 stops the run |
+  | `NEBULA3D_RING_THREADS`, `NEBULA3D_RING_WORKERS` | unset | old names of `NEBULA3D_THREADS`, read when it is unset (the smaller one when both are), with their old values: `NEBULA3D_RING_WORKERS` at 0 or below is the serial run, as 1; a value of either that is no count is ignored, with a warning saying what is used instead |
   | `NEBULA3D_LOW_MEMORY` | `0` | `1`: lean memory and the thinner sample, the browser's path |
 
   Unset, `NEBULA3D_THREADS` leaves each routine at its own count: the ring
