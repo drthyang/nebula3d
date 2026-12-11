@@ -24,6 +24,7 @@ from nebula3d.preprocessing.pooled_rings import (
     _weighted_median_lanes_last,
     fit_pooled_rings,
 )
+from nebula3d.run_policy import RunPolicy, use_policy
 from tests.test_pooled_rings import _config, _volume
 
 
@@ -102,7 +103,10 @@ def _run(monkeypatch, cfg, lanes_last: bool):
     log = _SortLog()
     monkeypatch.setattr(pooled_rings, "np", log.numpy())
     monkeypatch.setattr(pooled_rings, "_lanes_last", lambda: lanes_last)
-    res = fit_pooled_rings(vol, cfg, return_ring=True)
+    # The serial loop: the log is its sequence of sorts, plane after plane
+    # (on threads the planes' sorts interleave in no fixed order).
+    with use_policy(RunPolicy(threads=1)):
+        res = fit_pooled_rings(vol, cfg, return_ring=True)
     monkeypatch.undo()
     return res, log.calls
 

@@ -114,7 +114,7 @@ from nebula3d.preprocessing.ring_isotropy import (
     keep_direction_cells,
 )
 from nebula3d.preprocessing.sampling import azimuthal_sampling_mask
-from nebula3d.run_policy import current_policy
+from nebula3d.run_policy import current_policy, units_in_order
 from nebula3d.utils.counting import bincount
 from nebula3d.utils.sorting import stable_argsort_float64, stable_argsort_small
 
@@ -147,6 +147,11 @@ _KEEP_OUT_SNR_SHARE = 0.5
 _AL_MIN_LINES = 3
 
 ProgressFn = Callable[[float, str], None]
+
+# What pass 1 makes of a plane: its all-azimuth profile and voxel counts, its
+# sector profiles and voxel counts, and its plane of the sampling mask.
+_Pass1Plane = tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float32],
+                    NDArray[np.float32], NDArray[np.bool_]]
 
 
 @dataclass(frozen=True)
@@ -264,27 +269,46 @@ def fit_pooled_rings(
     sampled = vol.mask.copy()   # the azimuthal sampling mask, applied below
     fitted = np.zeros(n_planes, dtype=bool)
     abs_total = 0.0          # Σ|I| over valid voxels, for the removed fraction
-    for i in range(n_planes):
+    # A plane of either pass is a unit of its own (units_in_order): it reads
+    # the volume (pass 2 also the pass-1 profiles), writes nothing, and returns
+    # its outputs (its rows of the profiles, its plane of the sampling mask or
+    # of the output) and its share of the sums that cross planes (Σ|I|, the
+    # removed intensity). The loop below writes and adds them in plane order,
+    # with the progress, on this thread. Natively the planes run on threads;
+    # in lean memory (the browser) and with NEBULA3D_THREADS=1 the loop is the
+    # serial loop, each plane computed in turn on this thread.
+    workers = _plane_workers(n_planes)
+
+    def pass1_plane(i: int) -> tuple[float, _Pass1Plane | None]:
+        """Plane ``i``'s Σ|I| and, with enough valid voxels, its two profiles
+        and its plane of the sampling mask."""
         q2, phi2, data2, valid2 = _plane_inputs(vol, cfg.plane, axis, i)
-        abs_total += float(np.abs(data2[valid2]).sum())
+        abs_i = float(np.abs(data2[valid2]).sum())
         if int(valid2.sum()) < _MIN_PLANE_VOXELS:
-            continue   # too few voxels for a profile (as _shell_profile)
+            return abs_i, None   # too few voxels for a profile (as _shell_profile)
         keep2 = _sampling_keep(vol, cfg, axis, i, q2, phi2)
         fit2 = keep2 & np.isfinite(data2)
         # One |Q| binning and one sort of the plane's values serve both of its
         # profiles (_plane_order); each profile's medians are those of a
         # lexsort of its own voxels (tests/test_pooled_rings_one_sort.py).
         # Made after the sampling mask and freed with the plane, so neither
-        # stacks on the other nor outlives the loop (the browser's heap).
+        # stacks on the other nor outlives the plane (the browser's heap).
         qi, by_value = _plane_order(q2, data2, edges)
-        shell_prof[i], shell_cnt[i] = _shell_profile_sorted(qi, data2, valid2, by_value, n_bins)
-        sector_med[i], sector_cnt[i] = _sector_profiles_sorted(
-            qi, phi2, data2, fit2, by_value, n_bins, n_sec)
+        shell = _shell_profile_sorted(qi, data2, valid2, by_value, n_bins)
+        sector = _sector_profiles_sorted(qi, phi2, data2, fit2, by_value, n_bins, n_sec)
         del qi, by_value
-        _put_plane(sampled, axis, i, keep2)
-        fitted[i] = True
-        if progress is not None and (i + 1) % 30 == 0:
-            progress(0.4 * (i + 1) / n_planes, f"sector profiles {i + 1}/{n_planes}")
+        return abs_i, (*shell, *sector, keep2)
+
+    with units_in_order(pass1_plane, range(n_planes), workers) as planes:
+        for i, (abs_i, plane1) in planes:
+            abs_total += abs_i
+            if plane1 is None:
+                continue
+            shell_prof[i], shell_cnt[i], sector_med[i], sector_cnt[i], keep2 = plane1
+            _put_plane(sampled, axis, i, keep2)
+            fitted[i] = True
+            if progress is not None and (i + 1) % 30 == 0:
+                progress(0.4 * (i + 1) / n_planes, f"sector profiles {i + 1}/{n_planes}")
     t_pass1 = time.perf_counter() - t_start
 
     found, phases = _find_shells(vol, cfg, q_grid, shell_prof, shell_cnt, q_step, sample)
@@ -395,9 +419,10 @@ def fit_pooled_rings(
         sector_med = np.ascontiguousarray(np.moveaxis(sector_med, 0, -1))
         sector_cnt = np.ascontiguousarray(np.moveaxis(sector_cnt, 0, -1))
     removed = 0.0
-    for i in range(n_planes):
-        if not fitted[i]:
-            continue
+
+    def pass2_plane(i: int) -> tuple[float, NDArray, NDArray | None]:
+        """Plane ``i``'s ring intensity removed, its corrected plane and (with
+        ``return_ring``) its ring."""
         pooled = np.full((n_sec, n_bins), np.nan, dtype=np.float32)
         weight = np.zeros((n_sec, n_bins), dtype=np.float32)
         dist = np.abs(axis_values - axis_values[i])
@@ -427,12 +452,19 @@ def fit_pooled_rings(
         # Every measured voxel is corrected, the spoke voxels the sampling mask
         # drops included (as the per-plane models do); masked voxels are left.
         ring2 = np.where(np.take(vol.mask, i, axis=axis), ring2, 0.0)
-        removed += float(ring2[valid2].sum())
-        _put_plane(res_data, axis, i, (data2 - ring2).astype(vol.data.dtype, copy=False))
-        if ring_out is not None:
-            _put_plane(ring_out, axis, i, ring2.astype(vol.data.dtype, copy=False))
-        if progress is not None and (i + 1) % 30 == 0:
-            progress(0.4 + 0.6 * (i + 1) / n_planes, f"pooled subtraction {i + 1}/{n_planes}")
+        return (float(ring2[valid2].sum()), (data2 - ring2).astype(vol.data.dtype, copy=False),
+                ring2.astype(vol.data.dtype, copy=False) if ring_out is not None else None)
+
+    # The fitted planes, as the serial loop visits them (the others are left).
+    with units_in_order(pass2_plane, (i for i in range(n_planes) if fitted[i]),
+                        workers) as planes2:
+        for i, (removed_i, out2, ring_i) in planes2:
+            removed += removed_i
+            _put_plane(res_data, axis, i, out2)
+            if ring_out is not None and ring_i is not None:
+                _put_plane(ring_out, axis, i, ring_i)
+            if progress is not None and (i + 1) % 30 == 0:
+                progress(0.4 + 0.6 * (i + 1) / n_planes, f"pooled subtraction {i + 1}/{n_planes}")
 
     diagnostics["status"] = "fitted"
     # removed_fraction = Σ I_ring / Σ |I| over the valid voxels
@@ -629,6 +661,15 @@ def _weighted_median(
     out = np.take_along_axis(vs, k[None], axis=0)[0]
     out[total <= 0] = np.nan
     return out, total
+
+
+def _plane_workers(n_planes: int) -> int:
+    """Threads for the planes of either pass, as the run policy gives a
+    routine of ``n_planes`` units: one in lean memory (the browser, whose
+    Pyodide has none) and with ``NEBULA3D_THREADS=1`` (the serial loop), else
+    up to ``NEBULA3D_THREADS`` (default 8) and the CPUs
+    (:meth:`~nebula3d.run_policy.RunPolicy.threads_for`)."""
+    return current_policy().threads_for(n_planes)
 
 
 def _lanes_last() -> bool:
