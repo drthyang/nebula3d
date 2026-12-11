@@ -128,14 +128,14 @@ def test_the_stages_after_it_read_the_symmetry_and_keep_declaring_it(tmp_path, g
 
     def punch(v, params=None, *, progress=None, symmetry=None, **_facts):
         seen["punch"] = symmetry
-        return v
+        return pipeline.PunchOutput(v, None, None, None)
 
-    def backfill(v, params=None, *, progress=None, symmetry=None):
+    def backfill(v, params=None, *, progress=None, symmetry=None, punched=None):
         seen["backfill"] = symmetry
         return v
 
     monkeypatch.setattr(pipeline, "remove_rings", lambda v, params=None, *, progress=None, **_: v)
-    monkeypatch.setattr(pipeline, "punch_bragg", punch)
+    monkeypatch.setattr(pipeline, "punch_bragg_output", punch)
     monkeypatch.setattr(pipeline, "backfill", backfill)
     monkeypatch.setattr(pipeline, "flatten", lambda v, params=None, *, progress=None: v)
     p = pipeline.PipelineParams(symmetry_average_enabled=True,

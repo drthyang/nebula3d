@@ -227,7 +227,7 @@ def test_a_node_whose_shell_the_mask_cuts_is_not_judged():
     report = both._node_report
     assert report["nodes"] == [(0, 0, 2), (1, 0, 0)] and report["under_floor"] == 2
     assert report["examined"] == 59 and report["left_to_search"] is True
-    records = both._detect_peak_records(edge)
+    records = both.detect(edge).peaks
     assert {_node_of(p) for p in records} == {(1, 0, 0), (-1, -1, 0)}
     # The search found the peak at (1, 0, 0), in that node's window: its Bragg peak.
     assert {(p.source_node_hkl, p.found_by) for p in records} == {
@@ -268,7 +268,7 @@ def test_on_the_coarse_dev_grid_no_forbidden_node_is_punched(case_id):
     on_rings = []
     if built.rings is not None:
         ub = np.asarray(vol.ub_matrix, dtype=float)
-        for rec in rem._detect(vol)[0]:
+        for rec in rem.detect(vol).peaks:
             node = _node_of(rec)
             if node is not None and _forbidden(node):
                 q = float(np.linalg.norm(ub @ np.asarray(rec.center_hkl, dtype=float)))
@@ -276,14 +276,15 @@ def test_on_the_coarse_dev_grid_no_forbidden_node_is_punched(case_id):
         assert on_rings and max(on_rings) < 0.05, on_rings
         vol = dataclasses.replace(vol, data=(np.asarray(vol.data, dtype=float) - built.rings)
                                   .astype(vol.data.dtype))
-    records = rem._detect(vol)[0]
+    found = rem.detect(vol)
+    records = found.peaks
     forbidden = [n for n in map(_node_of, records) if n is not None and _forbidden(n)]
     assert forbidden == []
-    report = rem._node_report
+    report = found.node_report
     assert report["under_floor"] > 0.9 * report["examined"] > 0
     # The provisional test, mode "integer", is the test as it was: it punches them.
     old = bragg_remover(PunchParams(mode="integer"))
-    assert any(_forbidden(n) for n in map(_node_of, old._detect(vol)[0]) if n is not None)
+    assert any(_forbidden(n) for n in map(_node_of, old.detect(vol).peaks) if n is not None)
 
 
 def test_on_the_coarse_dev_grid_the_punch_says_how_many_nodes_it_left():
@@ -358,8 +359,9 @@ def test_the_search_peak_in_a_left_nodes_window_is_that_nodes_bragg_peak():
                                 sigma=np.full_like(data, 0.05),
                                 ub_matrix=(2 * np.pi / a) * np.eye(3))
     r = _significance(mode="both")
-    records = r._detect_peak_records(vol)
-    assert {(1, 0, 0), (0, 1, 1)} <= set(r._node_report["nodes"])
+    found = r.detect(vol)
+    records = found.peaks
+    assert {(1, 0, 0), (0, 1, 1)} <= set(found.node_report["nodes"])
     assert r._detect_half_widths(vol) == (2, 2, 2)
     found = {tuple(round(x, 2) for x in p.center_hkl): (p.source_node_hkl, p.found_by)
              for p in records}
@@ -415,7 +417,7 @@ def test_broad_maxima_at_the_110_nodes_are_not_bragg_peaks(n):
     vol = _with_broad_maxima(build(case_named("dev-control"), n).raw, 1.0)
 
     def hits(params: PunchParams) -> int:
-        return sum(_node_of(r) in NODES_110 for r in bragg_remover(params)._detect(vol)[0])
+        return sum(_node_of(r) in NODES_110 for r in bragg_remover(params).detect(vol).peaks)
 
     assert hits(PunchParams()) == 0
     assert hits(PunchParams(mode="integer")) == (12 if n == 81 else 0)

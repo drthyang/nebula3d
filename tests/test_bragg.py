@@ -206,7 +206,7 @@ def test_integer_peak_fit_records_subvoxel_center_and_anisotropic_shape():
         integer_fit_radius_n_sigma=2.0,
         force_origin=False,
     )
-    peak = remover._detect_peak_records(vol)[0]
+    peak = remover.detect(vol).peaks[0]
     assert peak.source_node_hkl == (1, 0, 0)
     assert abs(peak.center_hkl[0] - 1.07) < 0.04
     assert peak.shape_hkl is not None
@@ -791,12 +791,13 @@ def test_search_max_width_ratio_leaves_broad_maxima():
     plain = BraggRemover(**common).build_mask(vol)
     assert not plain[at(sharp)] and not plain[at(broad)]
     gated = BraggRemover(**common, search_max_width_ratio=2.0)
-    keep = gated.build_mask(vol)
+    punched = gated.punch(vol)
+    keep = punched.keep
     assert not keep[at(sharp)]          # spurious, Bragg-sharp: punched
     assert keep[at(broad)]              # broad along l: left as diffuse
     assert not keep[at(wing)]           # broad, but a Bragg peak's wing: punched
     assert not keep[at(flank)]          # sharp, though it sits on a broad maximum
-    assert gated._search_report["broad_kept"] >= 1  # noqa: SLF001
+    assert punched.found.search_report["broad_kept"] >= 1
 
 
 def test_own_width_footprint_keeps_the_maximum_under_a_sharp_spike():

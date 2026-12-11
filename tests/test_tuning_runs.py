@@ -374,7 +374,7 @@ def _never(name: str):  # noqa: ANN202
     return stage
 
 
-_STAGE_FUNCTIONS = {"rings": ("remove_rings",), "punch": ("punch_bragg",),
+_STAGE_FUNCTIONS = {"rings": ("remove_rings",), "punch": ("punch_bragg_output",),
                     "backfill": ("backfill",), "flatten": ("flatten",),
                     "pdf": ("delta_pdf", "pdf_consistency_check")}
 

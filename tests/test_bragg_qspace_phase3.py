@@ -87,7 +87,7 @@ def test_covariance_fit_records_a_shape_matrix():
     """The integer shape fit yields a 3×3 shape matrix."""
     cov = np.diag([0.06**2, 0.06**2, 0.06**2])
     vol = _gaussian_peak_vol(cov)
-    rec = next(r for r in _cov_remover()._detect_peak_records(vol)
+    rec = next(r for r in _cov_remover().detect(vol).peaks
                if abs(r.center_hkl[0] - 1.0) < 0.2)
     assert rec.shape_hkl is not None and rec.shape_hkl.shape == (3, 3)
 
@@ -98,7 +98,7 @@ def test_position_only_fit_moves_the_centre_and_keeps_the_frame_punch():
     cov = np.diag([0.06**2, 0.06**2, 0.06**2])
     vol = _gaussian_peak_vol(cov, center=(1.013, 0.0, 0.0))
     rec = next(r for r in _cov_remover(integer_optimize_shape=False)
-               ._detect_peak_records(vol) if abs(r.center_hkl[0] - 1.0) < 0.2)
+               .detect(vol).peaks if abs(r.center_hkl[0] - 1.0) < 0.2)
     assert rec.shape_hkl is None
     assert rec.center_hkl[0] == pytest.approx(1.013, abs=0.005)
 
@@ -223,7 +223,7 @@ def _fit_remover(**kw):
 
 
 def _node_record(rem, vol):
-    return next(r for r in rem._detect_peak_records(vol)
+    return next(r for r in rem.detect(vol).peaks
                 if r.source_node_hkl == (1, 0, 0))
 
 

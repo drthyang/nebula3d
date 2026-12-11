@@ -130,7 +130,8 @@ def test_bragg_template_keeps_a_halo_common_to_all_axes():
 
 def test_learned_profile_finds_the_tail_axis(lattice):
     r = _remover()
-    peaks, _, profile = r._detect(lattice)
+    found = r.detect(lattice)
+    peaks, profile = found.peaks, found.footprint
     assert profile is not None and sum(profile.n_peaks) >= 20
     q = float(np.median(profile.q_centers))
     rho, theta, phi = profile.radii(q, 1e-3)
@@ -164,7 +165,7 @@ def test_bright_peak_is_punched_along_its_tail_only(lattice):
 
 def test_weak_peak_gets_the_resolution_floor(lattice):
     r = _remover()
-    peaks, _, _ = r._detect(lattice)
+    peaks = r.detect(lattice).peaks
     weak = next(p for p in peaks if p.source_node_hkl == WEAK_NODE)
     floor = np.asarray(r.punch_spherical_radii)
     m_q = lattice.ub_matrix @ np.linalg.inv(weak.shape_hkl) @ lattice.ub_matrix.T
@@ -178,7 +179,8 @@ def test_too_few_peaks_falls_back_to_the_ellipsoid():
     few = [(1, 0, 0), (0, 2, 0), (2, 1, 1), (0, 1, 2), (1, 1, 0)]
     vol = _lattice(few, lambda n: 200.0)
     r = _remover()
-    peaks, _, profile = r._detect(vol)
+    found = r.detect(vol)
+    peaks, profile = found.peaks, found.footprint
     assert profile is None
     assert peaks and not any(p.profile_shape for p in peaks)
     ellipsoid = dataclasses.replace(r, punch_footprint="ellipsoid")

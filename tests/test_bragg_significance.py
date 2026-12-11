@@ -67,7 +67,7 @@ def _centres(peaks) -> set[tuple[int, int, int]]:
 
 def test_shell_threshold_alone_punches_noise_in_the_noisy_region():
     vol = _noisy_edge_volume()
-    peaks = _search()._detect_peak_records(vol)
+    peaks = _search().detect(vol).peaks
     ax = _axis()
     noisy = [p for p in peaks if ax[p.ik] > NOISY_K]
     assert len(noisy) > 20  # the failure being fixed
@@ -76,7 +76,7 @@ def test_shell_threshold_alone_punches_noise_in_the_noisy_region():
 
 def test_significance_gate_keeps_peaks_and_drops_noise():
     vol = _noisy_edge_volume()
-    peaks = _search(min_significance=5.0)._detect_peak_records(vol)
+    peaks = _search(min_significance=5.0).detect(vol).peaks
     planted = {_index(s) for s in SATELLITES} | {_index(NODE_PEAK)}
     assert _centres(peaks) == planted
     assert all(p.significance >= 5.0 for p in peaks)
@@ -88,8 +88,8 @@ def test_gate_applies_to_integer_nodes():
     loose = BraggRemover(mode="integer", min_intensity=0.25, min_prominence=0.05,
                          punch_incident_beam=False)
     gated = dataclasses.replace(loose, min_significance=5.0)
-    found = {p.source_node_hkl for p in loose._detect_peak_records(vol)}
-    kept = gated._detect_peak_records(vol)
+    found = {p.source_node_hkl for p in loose.detect(vol).peaks}
+    kept = gated.detect(vol).peaks
     assert len(found) > 1  # noise maxima at nodes in the noisy region pass the floors
     assert {p.source_node_hkl for p in kept} == {NODE_PEAK}
     assert kept[0].significance > 50
@@ -99,10 +99,10 @@ def test_mad_noise_model_ignores_a_meaningless_sigma():
     vol = _noisy_edge_volume()
     # sqrt(|I|) is what from_arrays invents without errors — far above the noise.
     bogus = dataclasses.replace(vol, sigma=np.sqrt(np.abs(vol.data)))
-    by_sigma = _search(min_significance=5.0)._detect_peak_records(bogus)
+    by_sigma = _search(min_significance=5.0).detect(bogus).peaks
     by_mad = _search(min_significance=5.0,
-                     significance_noise="mad")._detect_peak_records(bogus)
-    ungated = _search()._detect_peak_records(bogus)
+                     significance_noise="mad").detect(bogus).peaks
+    ungated = _search().detect(bogus).peaks
     planted = {_index(s) for s in SATELLITES} | {_index(NODE_PEAK)}
     assert len(by_sigma) < len(planted)  # the inflated sigma hides real peaks
     assert planted <= _centres(by_mad)
@@ -141,8 +141,9 @@ def test_gate_does_not_resize_the_punches_it_keeps():
     vol = _noisy_edge_volume()
     loose = _search(intensity_scale=True)
     gated = dataclasses.replace(loose, min_significance=5.0)
-    all_peaks, ref_loose, _ = loose._detect(vol)
-    kept, ref_gated, _ = gated._detect(vol)
+    found_loose, found_gated = loose.detect(vol), gated.detect(vol)
+    all_peaks, ref_loose = found_loose.peaks, found_loose.reference
+    kept, ref_gated = found_gated.peaks, found_gated.reference
     assert len(kept) < len(all_peaks)
     assert ref_gated == ref_loose
     # Kept peaks are punched exactly as without the gate.
@@ -161,8 +162,8 @@ def test_gate_reference_in_both_mode_is_close():
     loose = BraggRemover(mode="both", min_intensity=0.25, min_prominence=0.05,
                          search_n_mad=4.0, search_min_intensity=0.25,
                          intensity_scale=True, punch_incident_beam=False)
-    _, ref_loose, _ = loose._detect(vol)
-    _, ref_gated, _ = dataclasses.replace(loose, min_significance=5.0)._detect(vol)
+    ref_loose = loose.detect(vol).reference
+    ref_gated = dataclasses.replace(loose, min_significance=5.0).detect(vol).reference
     assert ref_gated == pytest.approx(ref_loose, rel=0.01)
 
 

@@ -101,7 +101,7 @@ def test_weak_sharp_peaks_are_found_at_any_scale():
     planted = ((1, 0, 0), (0, 1, 1), (-1, 1, 0))
     vol = _volume(sharp=[(n, 0.2) for n in planted])
     for factor in (1.0, 1e-4, 1e4):
-        found = _nodes(_significance()._detect_peak_records(_scaled(vol, factor)))
+        found = _nodes(_significance().detect(_scaled(vol, factor)).peaks)
         assert found == set(planted)
 
 
@@ -109,7 +109,7 @@ def test_broad_diffuse_maximum_at_a_node_is_not_bragg():
     hump, peak = (1, 1, 0), (-1, 0, 1)
     vol = _volume(sharp=[(peak, 0.4)], broad=[(hump, 0.4)])
     r = _significance()
-    assert _nodes(r._detect_peak_records(vol)) == {peak}
+    assert _nodes(r.detect(vol).peaks) == {peak}
     # Against its window's median the hump is significant: the shell is what
     # tells it from a peak.
     idx = _index(hump)
@@ -134,9 +134,9 @@ def test_a_maximum_a_few_times_wider_than_bragg_is_not_bragg():
     # stands above its 1–2× shell, so the shell test alone takes it; the
     # width test sees that the shell still holds much of its excess.
     vol = _two_peaks(0.10)
-    assert _nodes(_significance()._detect_peak_records(vol)) == {(-1, 0, 1), (1, 1, 0)}
+    assert _nodes(_significance().detect(vol).peaks) == {(-1, 0, 1), (1, 1, 0)}
     width = _significance(integer_max_shell_fraction=0.15)
-    assert _nodes(width._detect_peak_records(vol)) == {(-1, 0, 1)}
+    assert _nodes(width.detect(vol).peaks) == {(-1, 0, 1)}
 
 
 def test_width_test_keeps_weak_sharp_peaks_at_any_scale():
@@ -144,7 +144,7 @@ def test_width_test_keeps_weak_sharp_peaks_at_any_scale():
     vol = _volume(sharp=[(n, 0.2) for n in planted])
     r = _significance(integer_max_shell_fraction=0.15)
     for factor in (1.0, 1e-4, 1e4):
-        assert _nodes(r._detect_peak_records(_scaled(vol, factor))) == set(planted)
+        assert _nodes(r.detect(_scaled(vol, factor)).peaks) == set(planted)
 
 
 def test_window_threshold_corrects_for_picking_the_brightest_voxel():
@@ -166,13 +166,13 @@ def test_search_floors_in_scatter_units_follow_the_scale():
     r = BraggRemover(mode="search", search_floor_unit="scatter",
                      search_min_intensity=27.0, search_min_prominence=20.0,
                      punch_incident_beam=False)
-    r._detect_peak_records(vol)
-    scatter = r._search_report["diffuse_scatter"]
+    found = r.detect(vol).search_report
+    scatter = found["diffuse_scatter"]
     assert scatter == pytest.approx(0.01, rel=0.05)  # the noise: nothing else varies
-    assert r._search_report["min_intensity"] == pytest.approx(27.0 * scatter)
-    assert r._search_report["min_prominence"] == pytest.approx(20.0 * scatter)
-    r._detect_peak_records(_scaled(vol, 4.0))
-    assert r._search_report["diffuse_scatter"] == pytest.approx(4.0 * scatter)
+    assert found["min_intensity"] == pytest.approx(27.0 * scatter)
+    assert found["min_prominence"] == pytest.approx(20.0 * scatter)
+    found = r.detect(_scaled(vol, 4.0)).search_report
+    assert found["diffuse_scatter"] == pytest.approx(4.0 * scatter)
     with pytest.raises(ValueError, match="search_floor_unit"):
         BraggRemover(search_floor_unit="counts")
 
@@ -181,7 +181,7 @@ def test_data_unit_search_floors_are_unchanged():
     vol = _volume(noise=0.01)
     r = BraggRemover(mode="search", search_min_intensity=0.3, search_min_prominence=0.1,
                      punch_incident_beam=False)
-    r._detect_peak_records(vol)
-    assert "diffuse_scatter" not in r._search_report
-    assert r._search_report["min_intensity"] == 0.3
-    assert r._search_report["min_prominence"] == 0.1
+    found = r.detect(vol).search_report
+    assert "diffuse_scatter" not in found
+    assert found["min_intensity"] == 0.3
+    assert found["min_prominence"] == 0.1
