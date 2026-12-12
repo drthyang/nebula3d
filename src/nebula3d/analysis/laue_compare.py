@@ -57,6 +57,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from nebula3d.core import HKLVolume, q_magnitude_from_axes
+from nebula3d.run_policy import current_policy, units_in_order
 from nebula3d.symmetry import (
     LAUE_PRESETS,
     METRIC_TOLERANCE,
@@ -164,6 +165,27 @@ MIN_BLOCKS = 64
 CORR_LAGS = 8
 CORR_SAMPLE = 1 << 20
 
+#: The working memory the slabs of a pass that run at once may hold together
+#: (bytes): the threads of a pass are capped so that their slabs' working
+#: memory stays within it (:func:`_slab_threads`).  A slab of the class sums
+#: at the default size holds about 0.2 GiB whatever the volume, so they run on
+#: up to 4 or 5 threads; the |Q|-shell passes' slabs about 0.1 GiB.
+SLAB_MEMORY = 1 << 30
+
+#: A slab's working memory in the class sums, bytes a voxel of the slab: this
+#: and :data:`_CLASS_SLAB_BYTES_A_MASK` for each mask.  Measured (tracemalloc)
+#: on a slab whose every voxel is its orbit's representative, the most a slab
+#: holds: 342 B a voxel with two masks, 546 B with four
+#: (:func:`~nebula3d.symmetry.orbit_terms`: thirteen arrays a mask, and the
+#: images of one operation), float64 work in either storage precision.
+_CLASS_SLAB_BYTES = 138
+_CLASS_SLAB_BYTES_A_MASK = 102
+
+#: A slab's working memory in the |Q|-shell passes, bytes a voxel (measured
+#: alike: |Q|, the shell index, the values, σ², the weights and one mask's
+#: selections).
+_SHELL_SLAB_BYTES = 106
+
 ProgressFn = Callable[[float, str], None]
 
 # E|x| = √(2/π)·sd for a normal x of mean 0 (the mean absolute deviation).
@@ -178,7 +200,11 @@ _MEASURED, _BRAGG, _COMMON_ALL, _COMMON_DIFFUSE = 1, 2, 4, 8
 
 class _Gather:
     """The codes at the voxels last asked for: the masks of one pass read the
-    same images in turn, so the codes are gathered once for all of them."""
+    same images in turn, so the codes are gathered once for all of them.
+
+    It remembers its last call, so it serves one reader at a time: slabs that
+    run on threads each read through one of their own (:func:`_own_masks`).
+    Shared, a slab would be handed the codes another slab gathered."""
 
     def __init__(self, codes: NDArray[np.uint8]) -> None:
         self.codes = codes
@@ -204,11 +230,16 @@ class _Bits:
     def __init__(self, codes: NDArray[np.uint8] | _Gather, on: int, off: int = 0) -> None:
         self._gather = codes if isinstance(codes, _Gather) else _Gather(codes)
         self.shape = self._gather.codes.shape
+        self._on, self._off = int(on), int(off)
         self._care = np.uint8(on | off)
         self._want = np.uint8(on)
 
     def __getitem__(self, index: tuple[NDArray[np.intp], ...] | slice) -> NDArray[np.bool_]:
         return cast("NDArray[np.bool_]", (self._gather(index) & self._care) == self._want)
+
+    def on(self, gather: _Gather) -> _Bits:
+        """This mask, read through *gather* (of the same codes)."""
+        return _Bits(gather, self._on, self._off)
 
 
 #: A mask as the readings take it: a boolean array, or bits of the codes.
@@ -218,6 +249,32 @@ _Mask = NDArray[np.bool_] | _Bits
 def _as_mask(m: _Mask) -> NDArray[np.bool_]:
     """A mask as orbit_terms' signature names it (a :class:`_Bits` reads alike)."""
     return cast("NDArray[np.bool_]", m)
+
+
+def _own_masks(masks: Sequence[_Mask]) -> list[_Mask]:
+    """*masks* for one slab on a pool's thread: the bit masks read through
+    gathers no other slab reads through (one for the masks that shared one,
+    so the slab still gathers its codes once for all of them)."""
+    gathers: dict[int, _Gather] = {}
+    out: list[_Mask] = []
+    for m in masks:
+        if isinstance(m, _Bits):
+            shared = m._gather
+            out.append(m.on(gathers.setdefault(id(shared), _Gather(shared.codes))))
+        else:
+            out.append(m)
+    return out
+
+
+def _slab_threads(n_slabs: int, unit_bytes: float) -> int:
+    """Threads for *n_slabs* slabs of a pass (:func:`_class_sums`,
+    :func:`_isotropic_sums`), each holding about *unit_bytes* of working
+    memory while it runs: one in lean memory (the browser) and with
+    ``NEBULA3D_THREADS=1``, the serial loop; else up to the setting, the
+    cores and the slabs (:meth:`~nebula3d.run_policy.RunPolicy.threads_for`),
+    and no more than hold :data:`SLAB_MEMORY` together."""
+    threads = current_policy().threads_for(n_slabs)
+    return max(1, min(threads, int(SLAB_MEMORY // max(1.0, float(unit_bytes)))))
 
 
 # ---------------------------------------------------------------------------
@@ -880,24 +937,31 @@ class _Sums:
                    chi2: NDArray[np.float64] | None = None,
                    dof: NDArray[np.float64] | None = None,
                    block: NDArray[np.intp] | None = None) -> None:
-        self.dev += float(d.sum())
-        self.mag += float(a.sum())
-        self.noise += float(nu.sum())
-        self.orbits += int(d.size)
-        self.voxels += int(np.rint(members.sum()))
-        # n·(n − 1) / 2 pairs among the n measured members of an orbit.
-        self.pairs += int(np.rint((members * (members - 1.0) / 2.0).sum()))
-        self.nonzero += int(np.count_nonzero(a > 0))
-        self.dd += float(np.dot(d, d))
-        self.dn += float(np.dot(d, nu))
-        self.nn += float(np.dot(nu, nu))
-        if chi2 is not None and dof is not None:
-            self.chi2 += float(chi2.sum())
-            self.dof += float(dof.sum())
-        if block is not None and self.block_dev is not None and self.block_noise is not None:
-            n = self.block_dev.size
-            self.block_dev += bincount(block, d, minlength=n)[:n]
-            self.block_noise += bincount(block, nu, minlength=n)[:n]
+        blocks = None if self.block_dev is None or self.block_noise is None \
+            else self.block_dev.size
+        self.add(_share(d, a, nu, members, chi2=chi2, dof=dof, block=block, blocks=blocks))
+
+    def add(self, share: _Share) -> None:
+        """Add a batch of orbits' share (:func:`_share`): each running sum
+        plus the batch's, so batches added in the same order give the same
+        sums wherever each share was made."""
+        self.dev += share.dev
+        self.mag += share.mag
+        self.noise += share.noise
+        self.orbits += share.orbits
+        self.voxels += share.voxels
+        self.pairs += share.pairs
+        self.nonzero += share.nonzero
+        self.dd += share.dd
+        self.dn += share.dn
+        self.nn += share.nn
+        if share.chi2 is not None and share.dof is not None:
+            self.chi2 += share.chi2
+            self.dof += share.dof
+        if (share.block_dev is not None and share.block_noise is not None
+                and self.block_dev is not None and self.block_noise is not None):
+            self.block_dev += share.block_dev
+            self.block_noise += share.block_noise
 
     def reading(self) -> Reading:
         # R_int = Σd / Σ|I|;  noise floor = Σν / Σ|I|;  ρ = R_int / noise floor = Σd / Σν;
@@ -917,6 +981,51 @@ class _Sums:
         se = math.sqrt(var) / self.noise
         return Reading(r_int, self.noise / self.mag, ratio, se, self.orbits, self.voxels,
                        self.pairs, chi2, dof, se, nonzero=self.nonzero)
+
+
+@dataclass(frozen=True)
+class _Share:
+    """What a batch of orbits (a slab's, on one mask) adds to a reading's
+    :class:`_Sums`: the batch's own sums, and per bootstrap block."""
+
+    dev: float
+    mag: float
+    noise: float
+    orbits: int
+    voxels: int
+    pairs: int
+    nonzero: int
+    dd: float
+    dn: float
+    nn: float
+    chi2: float | None = None
+    dof: float | None = None
+    block_dev: NDArray[np.float64] | None = None
+    block_noise: NDArray[np.float64] | None = None
+
+
+def _share(d: NDArray[np.float64], a: NDArray[np.float64], nu: NDArray[np.float64],
+           members: NDArray[np.float64], *, chi2: NDArray[np.float64] | None = None,
+           dof: NDArray[np.float64] | None = None, block: NDArray[np.intp] | None = None,
+           blocks: int | None = None) -> _Share:
+    """The share of the orbits with deviation sums *d*, |I| sums *a*, noise
+    sums *nu* and *members* measured members (each a row an orbit), their χ²
+    terms, and their sums per bootstrap block (*block* of each orbit, of
+    *blocks*).  It reads its arguments alone."""
+    block_dev = block_noise = None
+    if block is not None and blocks is not None:
+        block_dev = bincount(block, d, minlength=blocks)[:blocks]
+        block_noise = bincount(block, nu, minlength=blocks)[:blocks]
+    return _Share(
+        dev=float(d.sum()), mag=float(a.sum()), noise=float(nu.sum()), orbits=int(d.size),
+        voxels=int(np.rint(members.sum())),
+        # n·(n − 1) / 2 pairs among the n measured members of an orbit.
+        pairs=int(np.rint((members * (members - 1.0) / 2.0).sum())),
+        nonzero=int(np.count_nonzero(a > 0)),
+        dd=float(np.dot(d, d)), dn=float(np.dot(d, nu)), nn=float(np.dot(nu, nu)),
+        chi2=None if chi2 is None or dof is None else float(chi2.sum()),
+        dof=None if chi2 is None or dof is None else float(dof.sum()),
+        block_dev=block_dev, block_noise=block_noise)
 
 
 def _sums(n: int, place: _Placement | None) -> list[_Sums]:
@@ -950,30 +1059,59 @@ def _class_sums(
     """The sums behind R_int of the class *sym* on each of *masks*, its noise
     floor and χ², per block of *place* too:
     :func:`~nebula3d.symmetry.orbit_terms` (the symmetry average's own pass),
-    a slab of H planes at a time."""
+    a slab of H planes at a time.
+
+    A slab is a unit of its own (:func:`~nebula3d.run_policy.units_in_order`):
+    it reads the volume, the masks, *sym* and *place*, writes nothing, and
+    returns each mask's share of the sums (:func:`_share`).  The loop adds
+    the shares to the running sums and reports progress, in the slabs' order,
+    so the sums are the serial loop's at any thread count.  Natively the
+    slabs run on threads (:func:`_slab_threads`: within a memory budget, a
+    slab holding about a dozen float64 arrays a mask per representative),
+    each reading the masks through a gather of its own (:func:`_own_masks`);
+    on one thread in turn, on this thread, through the masks as given."""
     data, sigma = vol.data, vol.sigma
     if sigma.shape != data.shape:
         sigma = np.broadcast_to(sigma, data.shape)
     sums = _sums(len(masks), place)
     nh = sym.shape[0]
     planes = slab_planes(sym, slab_voxels)
-    for lo in range(0, nh, planes):
+    blocks = None if place is None else place.count
+    starts = range(0, nh, planes)
+    slab_bytes = (planes * sym.shape[1] * sym.shape[2]
+                  * (_CLASS_SLAB_BYTES + _CLASS_SLAB_BYTES_A_MASK * len(masks)))
+    threads = _slab_threads(len(starts), slab_bytes)
+
+    def slab_shares(lo: int) -> list[_Share | None]:
+        """Each mask's share of the sums from the orbits of H planes ``lo``
+        to ``lo + planes`` (None where it has none measured twice)."""
         ri, rj, rl = slab_orbits(sym, lo, min(nh, lo + planes))
-        if ri.size:
-            stab, terms = orbit_terms(data, [_as_mask(m) for m in masks], sym, ri, rj, rl,
-                                      sigma=sigma, sigma_unknown_abs=True, noise=True,
-                                      chi2=True)
-            block = None if place is None else place.of(ri, rj, rl)
-            for s, t in zip(sums, terms):
-                if not t.twice.any() or t.dev is None or t.mag is None:
-                    continue
-                tw, row = _orbit_rows(t, stab)
-                s.add_orbits(row["d"], row["a"], row["nu"], row["members"],
-                             chi2=row.get("chi2"), dof=row.get("dof"),
-                             block=None if block is None else block[tw])
-            del stab, terms, block
-        if progress is not None:
-            progress(min(1.0, (lo + planes) / nh))
+        if not ri.size:
+            return []
+        own = masks if threads == 1 else _own_masks(masks)
+        stab, terms = orbit_terms(data, [_as_mask(m) for m in own], sym, ri, rj, rl,
+                                  sigma=sigma, sigma_unknown_abs=True, noise=True,
+                                  chi2=True)
+        block = None if place is None else place.of(ri, rj, rl)
+        shares: list[_Share | None] = []
+        for t in terms:
+            if not t.twice.any() or t.dev is None or t.mag is None:
+                shares.append(None)
+                continue
+            tw, row = _orbit_rows(t, stab)
+            shares.append(_share(row["d"], row["a"], row["nu"], row["members"],
+                                 chi2=row.get("chi2"), dof=row.get("dof"),
+                                 block=None if block is None else block[tw], blocks=blocks))
+            del tw, row
+        return shares
+
+    with units_in_order(slab_shares, starts, threads) as done:
+        for lo, shares in done:
+            for s, share in zip(sums, shares):
+                if share is not None:
+                    s.add(share)
+            if progress is not None:
+                progress(min(1.0, (lo + planes) / nh))
     return sums
 
 
@@ -1173,7 +1311,16 @@ def _isotropic_sums(
     voxel pooled with the measured voxels at its |Q|: no symmetry, the most a
     class could pool), its noise floor and χ², per block of *place* too, and
     the shells' width (the grid's finest step in Q).  Two slab-wise passes;
-    the shells are counted with :func:`~nebula3d.utils.counting.bincount`."""
+    the shells are counted with :func:`~nebula3d.utils.counting.bincount`.
+
+    In each pass a slab is a unit of its own
+    (:func:`~nebula3d.run_policy.units_in_order`): it reads the volume, the
+    masks and *place* (the second pass the first's finished shell sums too),
+    writes nothing, and returns its counts per shell and per block.  The loop
+    adds them to the running sums in the slabs' order, so the sums are the
+    serial loop's at any thread count.  Natively the slabs run on threads
+    (:func:`_slab_threads`), each reading the masks through a gather of its
+    own (:func:`_own_masks`); on one thread in turn, on this thread."""
     ub = np.asarray(vol.ub_matrix, dtype=np.float64)
     axes = [np.asarray(a, dtype=np.float64) for a in (vol.h_axis, vol.k_axis, vol.l_axis)]
     steps = [abs(float(a[1] - a[0])) if a.size > 1 else 1.0 for a in axes]
@@ -1187,6 +1334,8 @@ def _isotropic_sums(
         sigma = np.broadcast_to(sigma, data.shape)
     jj = np.arange(nk, dtype=np.intp)[None, :, None]
     ll = np.arange(nl, dtype=np.intp)[None, None, :]
+    starts = range(0, nh, planes)
+    threads = _slab_threads(len(starts), planes * nk * nl * _SHELL_SLAB_BYTES)
 
     def slab(lo: int) -> tuple[slice, NDArray[np.intp], NDArray[np.float64], NDArray[np.float64],
                                NDArray[np.bool_]]:
@@ -1204,31 +1353,55 @@ def _isotropic_sums(
         np.array([axes[2][0], axes[2][-1]]), ub).max()) / width)) + 2
     zeros = lambda: [np.zeros(nbin) for _ in masks]  # noqa: E731
     total, count, var2, wsum, wtotal, wcount = (zeros() for _ in range(6))
-    for lo in range(0, nh, planes):
+
+    def shell_sums(lo: int) -> list[tuple[NDArray[np.float64], ...]]:
+        """Pass 1, one slab: per mask, the shells' ΣI, n, Σσ², Σ1/σ², ΣI/σ²
+        and the number of voxels with a weight."""
         sl, b, v, var, finite = slab(lo)
         # Inverse-variance weight 1/σ² (0 where σ² = 0).
         weight = np.where(var > 0, 1.0 / np.where(var > 0, var, 1.0), 0.0)
-        for m, mask in enumerate(masks):
+        out: list[tuple[NDArray[np.float64], ...]] = []
+        for mask in (masks if threads == 1 else _own_masks(masks)):
             ok = mask[sl] & finite
             idx = b[ok]
-            total[m] += bincount(idx, v[ok], minlength=nbin)[:nbin]
-            count[m] += bincount(idx, minlength=nbin)[:nbin]
-            var2[m] += bincount(idx, var[ok], minlength=nbin)[:nbin]
-            wsum[m] += bincount(idx, weight[ok], minlength=nbin)[:nbin]
-            wtotal[m] += bincount(idx, weight[ok] * v[ok], minlength=nbin)[:nbin]
-            wcount[m] += bincount(idx, (weight[ok] > 0).astype(np.float64), minlength=nbin)[:nbin]
+            out.append((
+                bincount(idx, v[ok], minlength=nbin)[:nbin],
+                bincount(idx, minlength=nbin)[:nbin],
+                bincount(idx, var[ok], minlength=nbin)[:nbin],
+                bincount(idx, weight[ok], minlength=nbin)[:nbin],
+                bincount(idx, weight[ok] * v[ok], minlength=nbin)[:nbin],
+                bincount(idx, (weight[ok] > 0).astype(np.float64), minlength=nbin)[:nbin]))
+        return out
+
+    with units_in_order(shell_sums, starts, threads) as counted:
+        for _lo, per_mask in counted:
+            for m, (s_total, s_count, s_var2, s_wsum, s_wtotal, s_wcount) in enumerate(per_mask):
+                total[m] += s_total
+                count[m] += s_count
+                var2[m] += s_var2
+                wsum[m] += s_wsum
+                wtotal[m] += s_wtotal
+                wcount[m] += s_wcount
     # Per shell: ⟨I⟩ = ΣI / n and the inverse-variance mean ⟨I⟩_w = Σ(I/σ²) / Σ(1/σ²).
     means = [np.divide(t, c, out=np.zeros_like(t), where=c > 0) for t, c in zip(total, count)]
     wmeans = [np.divide(t, w, out=np.zeros_like(t), where=w > 0) for t, w in zip(wtotal, wsum)]
     dev, mag, noise, chi2 = (zeros() for _ in range(4))
     sums = _sums(len(masks), place)
-    for lo in range(0, nh, planes):
+    blocks = None if place is None else place.count
+
+    def shell_deviations(lo: int) -> list[tuple[
+            tuple[NDArray[np.float64], ...], tuple[NDArray[np.float64], ...] | None]]:
+        """Pass 2, one slab: per mask, the shells' Σ|I − ⟨I⟩|, Σ|I|, Σν and
+        χ² terms, and Σ|I − ⟨I⟩| and Σν per bootstrap block.  It reads the
+        first pass's shell sums (finished: nothing writes them now)."""
         sl, b, v, var, finite = slab(lo)
         block = None
         if place is not None:
             ii = np.arange(sl.start, sl.stop, dtype=np.intp)[:, None, None]
             block = np.broadcast_to(place.of(ii, jj, ll), v.shape)
-        for m, mask in enumerate(masks):
+        out: list[tuple[tuple[NDArray[np.float64], ...],
+                        tuple[NDArray[np.float64], ...] | None]] = []
+        for m, mask in enumerate(masks if threads == 1 else _own_masks(masks)):
             ok = mask[sl] & finite
             idx = b[ok]
             n = count[m][idx]
@@ -1239,19 +1412,34 @@ def _isotropic_sums(
             d = np.abs(vv - means[m][idx])
             sd2 = vr * (1.0 - 2.0 / n) + var2[m][idx] / (n * n)
             nu = _MEAN_ABS_NORMAL * np.sqrt(np.maximum(sd2, 0.0))
-            dev[m] += bincount(idx, d, minlength=nbin)[:nbin]
-            mag[m] += bincount(idx, np.abs(vv), minlength=nbin)[:nbin]
-            noise[m] += bincount(idx, nu, minlength=nbin)[:nbin]
             # χ² term: (I − ⟨I⟩_w)² / σ² on the voxels with σ² > 0.
             kw = vr > 0
             res = np.where(kw, vv - wmeans[m][idx], 0.0)
-            chi2[m] += bincount(idx, res * res / np.where(kw, vr, 1.0), minlength=nbin)[:nbin]
-            s = sums[m]
-            if block is not None and s.block_dev is not None and s.block_noise is not None:
+            per_block = None
+            if block is not None and blocks is not None:
                 bb = block[ok][use]
-                s.block_dev += bincount(bb, d, minlength=s.block_dev.size)[:s.block_dev.size]
-                s.block_noise += bincount(bb, nu, minlength=s.block_noise.size)[
-                    :s.block_noise.size]
+                per_block = (bincount(bb, d, minlength=blocks)[:blocks],
+                             bincount(bb, nu, minlength=blocks)[:blocks])
+            out.append(((
+                bincount(idx, d, minlength=nbin)[:nbin],
+                bincount(idx, np.abs(vv), minlength=nbin)[:nbin],
+                bincount(idx, nu, minlength=nbin)[:nbin],
+                bincount(idx, res * res / np.where(kw, vr, 1.0), minlength=nbin)[:nbin]),
+                per_block))
+        return out
+
+    with units_in_order(shell_deviations, starts, threads) as done:
+        for _lo, per_slab in done:
+            for m, ((s_dev, s_mag, s_noise, s_chi2), per_block) in enumerate(per_slab):
+                dev[m] += s_dev
+                mag[m] += s_mag
+                noise[m] += s_noise
+                chi2[m] += s_chi2
+                s = sums[m]
+                if (per_block is not None and s.block_dev is not None
+                        and s.block_noise is not None):
+                    s.block_dev += per_block[0]
+                    s.block_noise += per_block[1]
     for m in range(len(masks)):
         shells = count[m] >= 2
         if shells.any():  # the blocks' sums were filled voxel by voxel above
