@@ -21,6 +21,7 @@ run; and that an exception in a batch stops the batches.
 from __future__ import annotations
 
 import os
+import sys
 import threading
 import time
 from typing import Any
@@ -35,6 +36,16 @@ from nebula3d.run_policy import RunPolicy, units_in_order, use_policy
 
 #: Thread counts held against the serial loop.
 THREADS = (2, 4, 8, 12)
+
+
+def _counts(counts: tuple[int, ...]) -> list[Any]:
+    """*counts* as test parameters. Pyodide has no threads: there every count
+    runs the 1-thread loop, so the counts above 1 would repeat the 1-thread
+    run and run natively only."""
+    return [pytest.param(t, marks=pytest.mark.skipif(
+        sys.platform == "emscripten" and t > 1,
+        reason="Pyodide has one thread: every count is the 1-thread run, held at 1"))
+        for t in counts]
 
 #: The functions the spies wrap, as the module defines them.
 _PCG, _SOLVE_BATCH = bragg_fill._pcg, bragg_fill._laplace_solve_batch
@@ -111,7 +122,7 @@ def serial() -> dict[tuple[Any, ...], tuple[HKLVolume, list[str]]]:
 @pytest.mark.parametrize("with_record", [True, False])
 @pytest.mark.parametrize("max_unknowns", MAX_UNKNOWNS)
 @pytest.mark.parametrize("dtype", [np.float64, np.float32])
-@pytest.mark.parametrize("threads", THREADS)
+@pytest.mark.parametrize("threads", _counts(THREADS))
 def test_every_thread_count_gives_the_serial_bits(serial, threads, dtype, max_unknowns,
                                                   with_record):
     vol, punched = _volume(17, dtype)
@@ -181,7 +192,7 @@ def _systems(vol: HKLVolume, punched: np.ndarray, policy: RunPolicy, monkeypatch
     return systems, maps
 
 
-@pytest.mark.parametrize("threads", THREADS)
+@pytest.mark.parametrize("threads", _counts(THREADS))
 def test_the_solver_gets_the_serial_systems_on_threads(monkeypatch, threads):
     vol, punched = _volume(23)
     want, _ = _systems(vol, punched, RunPolicy(threads=1), monkeypatch)
@@ -196,7 +207,7 @@ def test_the_solver_gets_the_serial_systems_on_threads(monkeypatch, threads):
         assert all(s["own"]) and all(w["own"])
 
 
-@pytest.mark.parametrize("threads", [1, 4])
+@pytest.mark.parametrize("threads", _counts((1, 4)))
 def test_each_batch_sees_only_its_own_positions(monkeypatch, threads):
     # On one thread the batches take turns with one map, each clearing its
     # positions after; on threads each batch makes a map of its own.
@@ -208,7 +219,8 @@ def test_each_batch_sees_only_its_own_positions(monkeypatch, threads):
         np.testing.assert_array_equal(at_idx, np.arange(n))
         assert n_set == n   # no other batch's positions
     distinct = len({id(where) for where, *_rest in maps})
-    assert distinct == (1 if threads == 1 else len(maps))
+    ran = RunPolicy(threads=threads).threads_for(len(maps))   # as far as the cores go
+    assert distinct == (1 if ran == 1 else len(maps))
 
 
 def test_lean_memory_searches_on_one_thread(monkeypatch):
@@ -308,7 +320,7 @@ class _UnitLog:
         return units_in_order(marked, items, threads)
 
 
-@pytest.mark.parametrize("threads", [1, 4])
+@pytest.mark.parametrize("threads", _counts((1, 4)))
 def test_what_a_batch_reads_is_as_given_while_the_batches_run(monkeypatch, threads):
     # A batch reads the measured voxels next to its unknowns (`known`); the
     # loop writes the batches' unknowns only, in the batches' order, while
@@ -342,7 +354,7 @@ class _Stop(Exception):
     pass
 
 
-@pytest.mark.parametrize("threads", [1, 4])
+@pytest.mark.parametrize("threads", _counts((1, 4)))
 def test_an_exception_in_a_batch_stops_the_batches(monkeypatch, threads):
     # The batch holding block STOP raises: the fill stops there, with no unit
     # running or starting after, at most 2 x threads batches started past it.
