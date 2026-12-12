@@ -38,6 +38,11 @@ about a third of the offset for a peak a voxel or two wide. When the cell is
 off, the offsets grow steadily across the lattice, so the fit inherits that
 error.
 
+Each node is measured from the volume alone. On a large volume the server's
+UB check measures the nodes on worker processes and gathers them in the
+nodes' order: the same centres, to the bit (docs/development.md, "Worker
+processes for the UB check's nodes").
+
 On a synthetic hexagonal crystal with the cell 1 % off and the nodes on grid
 points, the half-height centroid gave a = 4.0537 Å for a true 4.04 Å. The
 windowed centroid gives 4.0399 Å, and a 0.5° rotation to within 0.001°.
