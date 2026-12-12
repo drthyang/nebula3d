@@ -22,6 +22,7 @@ import json
 import os
 import struct
 import sys
+import threading
 from pathlib import Path
 
 import h5py
@@ -1007,25 +1008,43 @@ def test_a_thread_count_fills_its_batches_as_the_default(demo_raw, default_batch
 #: planes, so the demo's average (one slab at the default size) has 21.
 SLAB_VOXELS = 4 * N * N
 
-#: The thread counts the default run with many slabs averaged them on.
+#: The thread counts the default run with many slabs asked for, the threads
+#: its slabs ran on, and what the check of the grid's index maps gave.
 _DEFAULT_RUN_SLAB_THREADS: list[int] = []
+_DEFAULT_RUN_SLAB_UNITS: set[str] = set()
+_DEFAULT_RUN_SLAB_GROUP: list[bool] = []
 
 
-def _small_slabs(patch: pytest.MonkeyPatch) -> None:
-    """The pipeline's symmetry average with SLAB_VOXELS voxels a slab."""
-    average = symmetry.symmetry_average
+def _small_slabs(patch: pytest.MonkeyPatch, units: set[str], group: list[bool]) -> None:
+    """The pipeline's symmetry average with SLAB_VOXELS voxels a slab; the
+    names of the threads its slabs run on are added to *units*, and what
+    its check of the grid's index maps gives to *group*. The thread count
+    ``_slab_threads`` gives is not where the slabs run: the average takes
+    the serial loop after it when the maps are no group."""
+    average, terms, check = (symmetry.symmetry_average, symmetry.orbit_terms,
+                             symmetry.index_maps_are_a_group)
 
     def in_small_slabs(*args, **kwargs):
         return average(*args, slab_voxels=SLAB_VOXELS, **kwargs)
 
+    def noted_terms(*args, **kwargs):      # a slab's sums: called once in each unit
+        units.add(threading.current_thread().name)
+        return terms(*args, **kwargs)
+
+    def noted_check(sym):
+        group.append(check(sym))
+        return group[-1]
+
     patch.setattr(pipeline, "symmetry_average", in_small_slabs)
+    patch.setattr(symmetry, "orbit_terms", noted_terms)
+    patch.setattr(symmetry, "index_maps_are_a_group", noted_check)
 
 
 @pytest.fixture(scope="module")
 def default_small_slab_run(demo_raw, symmetric_params, tmp_path_factory) -> Path:
     """The symmetric run at the default thread count, its average in many slabs."""
     patch = pytest.MonkeyPatch()
-    _small_slabs(patch)
+    _small_slabs(patch, _DEFAULT_RUN_SLAB_UNITS, _DEFAULT_RUN_SLAB_GROUP)
     patch.setattr(symmetry, "_slab_threads", _counting_slab_workers(
         _DEFAULT_RUN_SLAB_THREADS, symmetry._slab_threads))
     try:
@@ -1041,16 +1060,28 @@ def test_a_thread_count_averages_its_slabs_as_the_default(
         demo_raw, symmetric_params, default_small_slab_run, tmp_path, monkeypatch, threads):
     for name, value in _thread_env(threads).items():
         monkeypatch.setenv(name, value)
-    _small_slabs(monkeypatch)
+    units: set[str] = set()
+    group: list[bool] = []
+    _small_slabs(monkeypatch, units, group)
     slabs: list[int] = []
     monkeypatch.setattr(symmetry, "_slab_threads",
                         _counting_slab_workers(slabs, symmetry._slab_threads))
     out = tmp_path / f"slabs-threads-{threads}"
     run_pipeline(demo_raw, copy.deepcopy(symmetric_params), proc_dir=out)
     _assert_identical(default_small_slab_run, out)
-    # The setting was read: the slabs ran on that many threads, as far as the
-    # cores go (21 slabs).
-    assert slabs == [min(threads, os.cpu_count() or 1)]
+    # The setting was read: the average asked for that many threads, as far
+    # as the cores go (21 slabs) ...
+    want = min(threads, os.cpu_count() or 1)
+    assert slabs == [want]
+    # ... and its slabs ran there: on the pool's threads, no more than that
+    # many (the demo grid's index maps are a group, so the average does not
+    # take the serial loop), or on this thread when one is asked for.
+    if want > 1:
+        assert group == [True]
+        assert units and all(name.startswith("nebula3d-unit") for name in units)
+        assert len(units) <= want
+    else:
+        assert units == {threading.current_thread().name}
 
 
 @pytest.mark.skipif(sys.platform == "emscripten" or (os.cpu_count() or 1) < 2,
@@ -1078,8 +1109,13 @@ def test_the_default_batched_run_fills_on_more_than_one_thread(default_batched_r
 @pytest.mark.skipif(sys.platform == "emscripten" or (os.cpu_count() or 1) < 2,
                     reason="one thread is all there is")
 def test_the_default_run_averages_its_slabs_on_more_than_one_thread(default_small_slab_run):
-    # Else the comparison above would hold one thread against one thread.
+    # Else the comparison above would hold one thread against one thread: the
+    # average asked for several threads, found the demo grid's index maps a
+    # group, and ran its slabs on the pool's threads.
     assert _DEFAULT_RUN_SLAB_THREADS and min(_DEFAULT_RUN_SLAB_THREADS) > 1
+    assert _DEFAULT_RUN_SLAB_GROUP == [True]
+    assert _DEFAULT_RUN_SLAB_UNITS
+    assert all(name.startswith("nebula3d-unit") for name in _DEFAULT_RUN_SLAB_UNITS)
 
 
 def test_the_float32_run_computes_in_float32(runner, demo_raw, tmp_path, monkeypatch):

@@ -17,9 +17,12 @@
     steps always passes.
   - Memory: on threads each running slab holds its own working memory,
     about 190 B for each orbit it represents (about 48 MiB for a slab
-    under mmm), where the serial loop holds one slab's. On the demo at
+    under mmm; about 13 MiB for every slab of a group that mixes L with H
+    and K), where the serial loop holds one slab's. On the demo at
     321³ the average alone peaks 440 MiB higher on 8 threads; on one
     thread and in low-memory mode it is not higher.
+  - The regrid onto a refined UB symmetrises its new file with the same
+    function, so its average runs on threads too, with the same bits.
   - The demo at 161³ has 5 slabs, so the same-bits gate on the demo runs
     them on threads. The same-bits test runs the demo (at 81³, one slab at
     the default size) with its average in 21 slabs at 1, 2, 4, 8 and 12

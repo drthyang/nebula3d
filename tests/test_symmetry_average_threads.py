@@ -306,6 +306,36 @@ def test_a_single_slab_makes_no_pool(monkeypatch):
         symmetry_average(vol, _group("mmm", vol))        # the default slab holds the volume
 
 
+@pytest.mark.parametrize("threads", _counts((8,)))
+def test_the_regrid_symmetrises_on_threads_with_the_serial_bits(monkeypatch, threads):
+    # The average's second caller (the regrid onto a refined UB, when it
+    # symmetrises its new file) calls it at the default slab size: on a volume
+    # of three slabs it runs on the policy's threads, with the serial bits.
+    from nebula3d.analysis import ub_regrid
+
+    shape = (129, 129, 129)                 # 63 H planes a slab: 63, 63 and 3
+
+    def symmetrised(policy: RunPolicy) -> tuple[bytes, bytes, bytes]:
+        vol = _volume(shape)
+        with use_policy(policy):
+            ub_regrid._symmetrise(vol, _group("mmm", vol))
+        return _bits(vol.data), _bits(vol.sigma), _bits(vol.mask)
+
+    want = symmetrised(RunPolicy(threads=1))
+    seen: set[str] = set()
+    terms = symmetry.orbit_terms
+
+    def spy(*args, **kwargs):
+        seen.add(threading.current_thread().name)
+        return terms(*args, **kwargs)
+
+    monkeypatch.setattr(symmetry, "orbit_terms", spy)
+    assert symmetrised(RunPolicy(threads=threads)) == want
+    assert want[0] != _bits(_volume(shape).data)
+    if (os.cpu_count() or 1) > 1:
+        assert seen and all(name.startswith("nebula3d-unit") for name in seen)
+
+
 def test_the_environment_sets_the_slab_threads(monkeypatch):
     for name in ("NEBULA3D_LOW_MEMORY", "NEBULA3D_RING_THREADS", "NEBULA3D_RING_WORKERS"):
         monkeypatch.delenv(name, raising=False)
