@@ -140,9 +140,12 @@ def load_volume(path: Path) -> HKLVolume:
 
 
 def cached_volume(path: Path, mtime: float) -> HKLVolume | None:
-    """The volume of *path* at *mtime* when the cache holds it, else None:
-    nothing is read."""
-    return _cached_volume((str(path), mtime))
+    """The volume of *path* at *mtime* when the cache holds it, or a request
+    is reading it now (:func:`load_volume`: that read is waited for), else
+    None.  Nothing is read for the caller's sake."""
+    key = (str(path), mtime)
+    vol = _cached_volume(key)
+    return vol if vol is not None else _flights.wait(("volume", key), HKLVolume)
 
 
 # The trimmed volumes in use now, by (path, mtime, precision, edge trim): each

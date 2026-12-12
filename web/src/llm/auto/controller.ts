@@ -79,6 +79,7 @@ import type { UsageReport } from "../provider/client";
 import { autoPolicyOf, type RunPolicy } from "../runPolicy";
 import { loadSettings, type LlmSettings } from "../settings";
 import { callTool, CHAT_TOOLS, factsOf, type AgentTool, type ToolContext } from "../tools";
+import { startLaueComparison } from "../tools/shared/laueRequest";
 import { openView } from "../tools/openView";
 import { BRAGG, DPDF, examining } from "../examine/overlays";
 import { useNavStore } from "../../state/navStore";
@@ -707,7 +708,14 @@ async function preflight(): Promise<void> {
     ...(hklVolumeId(d) && context?.summary?.symmetry == null ? [{ name: "compare_laue_classes", args: {} }] : []),
   ];
   const steps: AgentStep[] = [];
-  for (const c of calls) steps.push(await appStep(c));
+  const comparesLaue = calls.some((c) => c.name === "compare_laue_classes");
+  for (const c of calls) {
+    // The UB check and the Laue comparison compute side by side (natively): the
+    // comparison starts as the UB check does, and is asked for, shown and kept
+    // in its own step, in this order, as before (tools/shared/laueRequest.ts).
+    if (c.name === "ub_check" && comparesLaue) startLaueComparison(d);
+    steps.push(await appStep(c));
+  }
   cardsFrom(steps);
   // The method settings the sensing recommends, before the run (THY-43).
   const set = await applySensed(steps);

@@ -205,3 +205,105 @@ def test_lean_memory_trims_a_copy_of_its_own(raw, monkeypatch):
     with use_policy(RunPolicy.browser()):
         out = vol_mod._ub_check(raw, (1, 1, 1), None)
     assert out["n_used"] > 0 and not vol_mod._trimmed  # the fixture released the others'
+
+
+# ---------------------------------------------------------------------------
+# The two checks at once
+# ---------------------------------------------------------------------------
+@native
+def test_the_checks_run_together_on_one_copy_and_give_the_records_of_each_alone(
+        raw, monkeypatch):
+    """The UB check and the Laue comparison started together, as the server's
+    request threads run them: one read of the file, one trimmed copy, held
+    until the last of them ends, and the records each gives alone."""
+    params = PipelineParams()
+    alone_ub = vol_mod.volume_ub_check(raw)
+    alone_laue = laue.laue_compare(raw, params)
+    vol_mod.release()
+    laue.clear_cache()
+    assert vol_mod.cached_count() == 0
+
+    trims: list[int] = []
+    inputs: dict[str, list] = {"ub": [], "laue": []}
+    alive_after_ub: list[bool] = []
+    ub_done, laue_reading = threading.Event(), threading.Event()
+    trim, refine, compare = sampling.trim_coverage_edge, ub_refine.refine_ub, \
+        laue.compare_laue_classes
+
+    def counting_trim(vol, voxels=1, **kwargs):
+        trims.append(voxels)
+        return trim(vol, voxels, **kwargs)
+
+    def noting_refine(vol, **kwargs):
+        inputs["ub"].append(vol)
+        laue_reading.wait(30)  # the comparison holds the copy too before this check ends
+        return refine(vol, **kwargs)
+
+    def noting_compare(vol, **kwargs):
+        inputs["laue"].append(vol)
+        laue_reading.set()
+        ub_done.wait(30)  # the UB check has ended: the copy is this comparison's alone
+        alive_after_ub.append(not vol.data.flags.writeable and vol.mask.any())
+        return compare(vol, **kwargs)
+
+    monkeypatch.setattr(sampling, "trim_coverage_edge", counting_trim)
+    monkeypatch.setattr(ub_refine, "refine_ub", noting_refine)
+    monkeypatch.setattr(laue, "compare_laue_classes", noting_compare)
+    reads = vol_mod.read_count()
+    got: dict[str, object] = {}
+
+    def ub():
+        try:
+            got["ub"] = vol_mod.volume_ub_check(raw)
+        finally:
+            ub_done.set()
+
+    def compare_classes():
+        # Started as the UB check reads the file: that read is waited for.
+        got["laue"] = laue.laue_compare(raw, params)
+
+    threads = [threading.Thread(target=ub), threading.Thread(target=compare_classes)]
+    threads[0].start()
+    deadline = threading.Event()
+    while not (vol_mod._flights.loading() or vol_mod.cached_count()) and not deadline.wait(0.001):
+        pass
+    threads[1].start()
+    for t in threads:
+        t.join(120)
+    assert got["ub"] == alone_ub and got["laue"] == alone_laue
+    assert vol_mod.read_count() == reads + 1  # the file was read once, for both
+    assert trims == [1]                       # and trimmed once
+    assert inputs["ub"][0] is inputs["laue"][0]
+    assert alive_after_ub == [True]
+    # Nothing keeps the copy once both have ended.
+    inputs.clear()
+    gc.collect()
+    assert all(ref() is None for ref, _n in vol_mod._trimmed.values())
+
+
+@native
+def test_a_read_under_way_is_waited_for_and_nothing_else_is_read(raw, monkeypatch):
+    reading, go = threading.Event(), threading.Event()
+    load = nebula3d.load
+
+    def slow_load(path, **kwargs):
+        reading.set()
+        go.wait(30)
+        return load(path, **kwargs)
+
+    mtime = raw.stat().st_mtime
+    reads = vol_mod.read_count()
+    assert vol_mod.cached_volume(raw, mtime) is None and vol_mod.read_count() == reads
+    monkeypatch.setattr(nebula3d, "load", slow_load)
+    got = []
+    reader = threading.Thread(target=lambda: got.append(vol_mod.load_volume(raw)))
+    reader.start()
+    assert reading.wait(30)
+    waiter = threading.Thread(target=lambda: got.append(vol_mod.cached_volume(raw, mtime)))
+    waiter.start()
+    waiter.join(0.2)
+    assert waiter.is_alive()  # it waits for the read, and reads nothing itself
+    go.set()
+    reader.join(30)
+    waiter.join(30)
+    assert len(got) == 2 and got[0] is got[1] and vol_mod.read_count() == reads + 1

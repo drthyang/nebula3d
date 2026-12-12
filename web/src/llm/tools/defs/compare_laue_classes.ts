@@ -12,11 +12,9 @@
 
 import { compareLaueClasses } from "../../../api/client";
 import type { LaueCandidate, LaueComparison, LaueReading } from "../../../api/types";
-import { labelOf, laueCompareParams } from "../../../state/laueCompare";
-import { formToParams, usePipelineStore } from "../../../state/pipelineStore";
-import { hklVolumeId, stageVolumeId } from "../../context/loadContext";
 import { evidence, remedy } from "../../inference";
 import { described, description } from "../shared/describe";
+import { laueRequest } from "../shared/laueRequest";
 import { verdictWords } from "../shared/laueVerdict";
 import type { ChatTool } from "../types";
 
@@ -93,13 +91,9 @@ export const compare_laue_classes: ChatTool = {
   ),
   parameters: { type: "object", properties: {} },
   run: async (_args, ctx, io) => {
-    const { dataset } = ctx;
-    const rawId = stageVolumeId(dataset, "raw") ?? hklVolumeId(dataset);
-    if (!rawId) throw new Error("this dataset has no raw volume");
-    const s = usePipelineStore.getState();
-    // The form's custom class (generators no preset has) is compared too.
-    const extra = labelOf(s.symmetryLaue) === "custom" ? [s.symmetryLaue.trim()] : [];
-    const out = await compareLaueClasses(rawId, laueCompareParams(formToParams(s)), extra, (p) =>
+    const req = laueRequest(ctx.dataset);
+    if (!req) throw new Error("this dataset has no raw volume");
+    const out = await compareLaueClasses(req.rawId, req.params, req.extra, (p) =>
       io.progress?.(`${Math.round(100 * (p.fraction ?? 0))}% · ${p.message}`),
     );
     const result = laueResult(out);

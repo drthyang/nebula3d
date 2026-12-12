@@ -98,6 +98,7 @@ describe("a clean run", () => {
   it("goes through the plan by the computed verdicts, asks the model only for the report, and logs its run as auto mode's", async () => {
     outputs.tweak = (stage, e) => (stage === "rings" ? cleanRings(e) : stage === "punch" ? cleanPunch(e) : e);
     model.respond = (phase) => (phase.kind === "report" ? say("Every stage meets its goal by its checks above.") : say("?"));
+    const comparisons = api.compareLaueClasses.mock.calls.length;
     await start();
     expect(run().state).toBe("done");
     expect(status()).toEqual({ preflight: "done", run: "done", rings: "passed", punch: "passed", backfill: "passed", flatten: "passed", pdf: "passed", report: "done" });
@@ -118,6 +119,8 @@ describe("a clean run", () => {
     // The app ran the pipeline once, and changed nothing.
     expect(pipeline.runs).toHaveLength(1);
     expect(appChanges()).toEqual([]);
+    // The raw volume declares its symmetry: no comparison in the preflight, and none started early.
+    expect(api.compareLaueClasses).toHaveBeenCalledTimes(comparisons);
     expect(decisions().map((d) => [d.kind, d.by, d.action])).toEqual([["run", "auto", "apply"]]);
     // The next reply's "since the last reply" line says who ran it.
     expect(sinceLine(decisions(), useDecisionStore.getState().proposals)).toBe("- since the last reply, auto mode ran the pipeline from the start");
@@ -393,6 +396,55 @@ describe("a run that pauses for a sample fact", () => {
     expect(changesTheRun({ symmetryLaue: "" }, { symmetryLaue: "mmm" }, form)).toBe(false);
     expect(changesTheRun({ symmetryAverageEnabled: false, symmetryLaue: "" }, { symmetryAverageEnabled: true, symmetryLaue: "mmm" }, form)).toBe(true);
     expect(changesTheRun({ punchSupercellH: "" }, { punchSupercellH: "2" }, form)).toBe(true);
+  });
+
+  it("starts the Laue comparison as the UB check starts, and asks for it in its own step, in the same order", async () => {
+    // The UB check holds until the test lets it go: what is under way meanwhile is seen.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const ub = api.fetchUbCheck.getMockImplementation()!;
+    let asked!: () => void;
+    const ubAsked = new Promise<void>((resolve) => (asked = resolve));
+    api.fetchUbCheck.mockImplementation(async (...args: unknown[]) => {
+      asked();
+      await held;
+      return ub(...args);
+    });
+    const before = api.compareLaueClasses.mock.calls.length;
+    const going = start();
+    await ubAsked;
+    await Promise.resolve();
+    // The comparison was asked of the backend while the UB check computes: once, with no progress to show ...
+    expect(api.compareLaueClasses).toHaveBeenCalledTimes(before + 1);
+    const early = api.compareLaueClasses.mock.calls[before];
+    expect(early).toHaveLength(3);
+    // ... and it is no step yet: the UB check is the step under way.
+    expect(useAutoStore.getState().live).toMatchObject({ name: "ub_check", status: "running" });
+    expect(run().steps.map((x) => x.name)).not.toContain("compare_laue_classes");
+    release();
+    await going;
+    // The tool's own call, in its step, asks for the same comparison (the backend's one result), with its progress.
+    expect(api.compareLaueClasses).toHaveBeenCalledTimes(before + 2);
+    const own = api.compareLaueClasses.mock.calls[before + 1];
+    expect(own.slice(0, 3)).toEqual(early);
+    expect(own[3]).toEqual(expect.any(Function));
+    // The steps are the preflight's, in its order, the comparison last, as before.
+    const names = run().steps.map((x) => x.name);
+    expect(names.slice(0, names.indexOf("compare_laue_classes") + 1)).toEqual(["qmax_coverage", "ring_survey", "bragg_sense", "ub_check", "grain_check", "compare_laue_classes"]);
+    expect(run().state).toBe("paused");
+  });
+
+  it("goes on when the early comparison fails: the step's own call reports", async () => {
+    const laue = api.compareLaueClasses.getMockImplementation()!;
+    api.compareLaueClasses.mockImplementationOnce(async () => {
+      throw new Error("the server went away");
+    });
+    api.compareLaueClasses.mockImplementation(laue);
+    const before = api.compareLaueClasses.mock.calls.length;
+    await start();
+    expect(api.compareLaueClasses).toHaveBeenCalledTimes(before + 2);
+    expect(run().steps.find((x) => x.name === "compare_laue_classes")).toMatchObject({ status: "done" });
+    expect(run().state).toBe("paused");
   });
 
   it("goes on after Skip, the fact declined and listed in the report's digest", async () => {

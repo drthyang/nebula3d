@@ -300,6 +300,7 @@ def test_a_budget_of_one_slab_runs_the_serial_loop(monkeypatch):
     assert slabs == {threading.current_thread().name} and len(made) == 1
 
 
+@native  # the count is the 64-bit build's (index arrays of 8 bytes)
 @pytest.mark.parametrize("n_masks", [2, 4])
 def test_a_slab_holds_what_the_budget_counts_for_it(n_masks):
     """The budget's count of a slab's working memory is the traced peak of
