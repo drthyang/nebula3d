@@ -1081,19 +1081,13 @@ def index_maps_are_a_group(sym: GridSymmetry) -> bool:
     return True
 
 
-def _slab_threads(n_slabs: int, sym: GridSymmetry) -> int:
+def _slab_threads(n_slabs: int) -> int:
     """Threads for :func:`symmetry_average`'s ``n_slabs`` slabs, as the run
     policy gives a routine of that many units: one in lean memory (the
     browser, whose Pyodide has none) and with ``NEBULA3D_THREADS=1`` (the
     serial loop), else up to ``NEBULA3D_THREADS`` (default 8) and the CPUs
-    (:meth:`~nebula3d.run_policy.RunPolicy.threads_for`).  And one where
-    *sym*'s index maps are no group (:func:`index_maps_are_a_group`): two
-    slabs can then touch one voxel, so only the serial loop gives its
-    result."""
-    threads = current_policy().threads_for(n_slabs)
-    if threads > 1 and not index_maps_are_a_group(sym):
-        return 1
-    return threads
+    (:meth:`~nebula3d.run_policy.RunPolicy.threads_for`)."""
+    return current_policy().threads_for(n_slabs)
 
 
 class _SlabMeans(NamedTuple):
@@ -1168,9 +1162,12 @@ def symmetry_average(
         before += int(np.count_nonzero(mask[lo:lo + planes] & np.isfinite(block)))
 
     slabs = range(0, nh, planes)
-    # Checked here, on this thread, before any slab runs: slabs go on threads
-    # only where no two of them touch one voxel (_slab_threads).
-    threads = _slab_threads(len(slabs), sym)
+    threads = _slab_threads(len(slabs))
+    # On threads the loop writes a slab's members while later slabs are read:
+    # the serial loop's result only where no two slabs touch one voxel.
+    # Checked here, on this thread, before any slab runs; else in turn.
+    if threads > 1 and not index_maps_are_a_group(sym):
+        threads = 1
 
     def slab_means(lo: int) -> _SlabMeans | None:
         """The slab at H plane ``lo``: its orbits' means and σ and its share
