@@ -67,6 +67,8 @@ tests/test_run_policy.py::test_a_units_exception_comes_at_its_item_first_in_orde
 tests/test_run_policy.py::test_leaving_the_loop_stops_the_units_promptly[2]
 tests/test_run_policy.py::test_leaving_the_loop_stops_the_units_promptly[4]
 tests/test_run_policy.py::test_leaving_the_loop_stops_the_units_promptly[8]
+tests/test_run_policy.py::test_a_threaded_routine_inside_a_unit_on_a_pool_runs_serially[4]
+tests/test_run_policy.py::test_a_unit_that_calls_orbit_any_starts_no_pool_and_keeps_the_bits
 
 # File times: Node's file system as Pyodide mounts it keeps whole seconds, so
 # a file rewritten within the second reads as unchanged.
