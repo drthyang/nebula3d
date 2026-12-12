@@ -361,3 +361,14 @@ def test_a_refused_shared_copy_is_an_ordinary_one(crystal, pools, monkeypatch):
         assert copy.data.tobytes() == crystal.data.tobytes()
         ub_refine.refine_ub(copy, fit="both")
     assert pools["pids"] == []
+
+
+@pytest.mark.parametrize("ub", [np.zeros((3, 3)), np.full((3, 3), np.nan), np.eye(3) * 1e-300])
+def test_a_volume_without_a_usable_ub_gets_an_ordinary_copy_and_no_error(crystal, pools, ub):
+    """The copy is also made for the Laue comparison, which asks nothing of
+    the node count: counting must never fail it."""
+    vol = dataclasses.replace(crystal, ub_matrix=ub)
+    with use_policy(RunPolicy(threads=4)), np.errstate(all="ignore"):
+        assert ub_refine.wants_shared(vol) in (False, True)  # an answer, not an error
+        copy = vol_mod.working_copy(vol)
+    assert copy.data.tobytes() == crystal.data.tobytes()

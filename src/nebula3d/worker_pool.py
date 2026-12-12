@@ -192,30 +192,34 @@ class WorkerPool:
 
     @staticmethod
     def _receive(p: subprocess.Popen[bytes], deadline: float) -> tuple[str, Any, list[Any]]:
-        import select
+        import selectors
 
         assert p.stdout is not None
         fd = p.stdout.fileno()
 
         def exactly(n: int) -> bytes:
             parts: list[bytes] = []
-            while n > 0:
-                ready, _w, _x = select.select([fd], [], [], max(0.0, deadline - time.monotonic()))
-                if not ready:
-                    raise PoolFailed(f"a worker (pid {p.pid}) did not answer in time")
-                part = os.read(fd, min(n, 1 << 20))
-                if not part:
-                    raise PoolFailed(f"a worker (pid {p.pid}) ended without an answer "
-                                     f"(exit status {p.poll()})")
-                parts.append(part)
-                n -= len(part)
+            with selectors.DefaultSelector() as waiting:  # not select(): any descriptor number
+                waiting.register(fd, selectors.EVENT_READ)
+                while n > 0:
+                    if not waiting.select(max(0.0, deadline - time.monotonic())):
+                        raise PoolFailed(f"a worker (pid {p.pid}) did not answer in time")
+                    part = os.read(fd, min(n, 1 << 20))
+                    if not part:
+                        raise PoolFailed(f"a worker (pid {p.pid}) ended without an answer "
+                                         f"(exit status {p.poll()})")
+                    parts.append(part)
+                    n -= len(part)
             return b"".join(parts)
 
         try:
             (length,) = struct.unpack("<Q", exactly(8))
             kind, value, warned = pickle.loads(exactly(length))
-        except OSError as exc:
-            raise PoolFailed(f"a worker (pid {p.pid}) is gone: {exc}") from exc
+        except PoolFailed:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a broken pipe or an answer that is not one
+            raise PoolFailed(f"a worker (pid {p.pid}) gave no readable answer: "
+                             f"{type(exc).__name__}: {exc}") from exc
         return kind, value, warned
 
     # -- the pool ------------------------------------------------------------

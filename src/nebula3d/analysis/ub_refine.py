@@ -393,9 +393,14 @@ def wants_shared(vol: HKLVolume) -> bool:
     worker processes and a check of the volume could pass the size gate, by
     its widest search (every node, out to the box's corner).  A small volume,
     the browser, lean memory and one thread say no, and the copy is an
-    ordinary one."""
-    return (_policy_allows_workers()
-            and node_work(vol)[1] >= WORKERS_MIN_WORK)
+    ordinary one.  Never raises: a volume whose nodes cannot be counted (no
+    usable UB) says no."""
+    if not _policy_allows_workers():
+        return False
+    try:
+        return node_work(vol)[1] >= WORKERS_MIN_WORK
+    except (ValueError, TypeError, ArithmeticError, np.linalg.LinAlgError):
+        return False  # no UB to count nodes with: the copy is made for another check
 
 
 def measure_centres(

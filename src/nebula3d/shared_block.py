@@ -34,7 +34,8 @@ from numpy.typing import NDArray
 #: The mappings made here, by ``id``: a weak reference to the mapping, its
 #: file descriptor and its length in bytes.
 _BLOCKS: dict[int, tuple[weakref.ReferenceType[Any], int, int]] = {}
-_LOCK = threading.Lock()
+# Re-entrant: a mapping can be collected, and forgotten here, while this thread holds it.
+_LOCK = threading.RLock()
 
 
 class Handle(NamedTuple):
