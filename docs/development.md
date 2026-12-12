@@ -82,14 +82,16 @@ one for the whole run; the stages and helpers read the one in effect,
   The routines it covers: the ring test's slab threads and its sort's
   threads (`ring_isotropy`), the ring survey's profile threads
   (`ring_survey`), the ring stage's planes in both of its passes
-  (`pooled_rings`), and the ring stage's worker processes (`pipeline`;
-  the per-plane ring models). It does not cover the 3D FFTs (`scipy.fft`
+  (`pooled_rings`), the symmetry sharing's blocks of H planes
+  (`symmetry`: `orbit_any`, and `orbit_mean` for a group that maps L to
+  ±L alone), and the ring stage's worker processes (`pipeline`; the
+  per-plane ring models). It does not cover the 3D FFTs (`scipy.fft`
   with `workers=-1`) or BLAS: they use every core whatever it says, so
   `NEBULA3D_THREADS=1` is not a single-core run.
 
   Unset, `NEBULA3D_THREADS` leaves each routine at its own count: the ring
-  test's slab threads, the ring survey's profile threads and the ring
-  stage's planes up to 8 and the cores, the ring stage's worker processes by
+  test's slab threads, the ring survey's profile threads, the ring
+  stage's planes and the symmetry sharing's blocks up to 8 and the cores, the ring stage's worker processes by
   their own rule (Linux, large volumes, within 8 GB). A routine with fewer
   units uses fewer.
 

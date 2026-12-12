@@ -63,6 +63,8 @@ COVERED = (
     "the ring survey's profile threads (ring_survey._profile_workers)",
     "the ring stage's worker processes (pipeline._resolve_ring_workers)",
     "the ring stage's planes, both passes (pooled_rings._plane_workers)",
+    "the symmetry sharing's blocks of H planes, orbit_any and orbit_mean's row path "
+    "(symmetry._block_threads)",
 )
 
 

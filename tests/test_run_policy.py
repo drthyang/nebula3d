@@ -233,6 +233,52 @@ def test_the_ring_planes_run_under_the_policy_handed_to_the_run(monkeypatch):
         assert _same_bits(getattr(handed, name), getattr(native, name)), name
 
 
+@pytest.mark.skipif((os.cpu_count() or 1) < 2, reason="one core: no block threads")
+def test_the_symmetry_blocks_run_under_the_policy_handed_to_the_call(monkeypatch):
+    from nebula3d import symmetry as symmetry_module
+    from nebula3d.core import HKLVolume
+    from nebula3d.symmetry import GridSymmetry, parse_symmetry_ops
+
+    for name in _ALL:
+        monkeypatch.delenv(name, raising=False)
+    ax = np.linspace(-3.0, 3.0, 61)
+    shape = (61, 61, 9)
+    vol = HKLVolume(data=np.zeros(shape), sigma=np.ones(shape), mask=np.ones(shape, dtype=bool),
+                    h_axis=ax, k_axis=ax.copy(), l_axis=np.linspace(-1.0, 1.0, 9),
+                    ub_matrix=np.eye(3))
+    gs = GridSymmetry.for_volume(vol, parse_symmetry_ops("h+k,-h,l; -h,-k,-l"))
+    rng = np.random.default_rng(8)
+    base = rng.normal(0.0, 1.0, shape)
+    where = rng.random(shape) < 0.7
+    seed = rng.random(shape) < 0.02
+
+    def share(env_low: bool, policy: RunPolicy | None):
+        seen: list[tuple[bool, bool]] = []
+        with monkeypatch.context() as mp:
+            if env_low:
+                mp.setenv(LOW_MEMORY_ENV, "1")
+            _spy(mp, GridSymmetry, "_rows_block_mean", seen)
+            _spy(mp, symmetry_module, "_or_pullback", seen)
+            values = base.copy()
+            with use_policy(policy):
+                union = gs.orbit_any(seed)
+                gs.orbit_mean(values, where)
+        return values, union, seen
+
+    # The native policy handed over while the environment asks for low memory:
+    # the blocks run on threads, under the handed policy, with the native bits.
+    handed, handed_union, seen = share(True, RunPolicy())
+    assert any(not main for main, _ in seen) and all(lean is False for _, lean in seen)
+    native, native_union, _ = share(False, None)
+    assert _same_bits(handed, native) and _same_bits(handed_union, native_union)
+    # The browser's policy handed over natively: the serial loop, in lean
+    # memory, with low-memory mode's bits.
+    browser, browser_union, seen_browser = share(False, RunPolicy.browser())
+    assert all(main and lean for main, lean in seen_browser)
+    low, low_union, _ = share(True, None)
+    assert _same_bits(browser, low) and _same_bits(browser_union, low_union)
+
+
 def _ring_stage_spied(monkeypatch, module, fn, *, env_low: bool, policy: RunPolicy | None):
     """:func:`_ring_stage` with ``module.fn`` spied instead of the slabs' bincount."""
     from nebula3d.demo import demo_volume
@@ -368,7 +414,7 @@ def test_unset_each_routine_keeps_its_count(clean_env, lean):
 @pytest.mark.parametrize("name", [THREADS_ENV, *THREADS_ALIASES])
 @pytest.mark.parametrize("threads", [1, 2, 3, 12])
 def test_the_setting_caps_every_routine(clean_env, name, threads):
-    from nebula3d import pipeline
+    from nebula3d import pipeline, symmetry
     from nebula3d.preprocessing import pooled_rings, ring_isotropy, ring_survey
 
     clean_env.setenv(name, str(threads))
@@ -377,6 +423,8 @@ def test_the_setting_caps_every_routine(clean_env, name, threads):
         assert ring_survey._profile_workers(n) == (
             1 if n < 2 else min(threads, os.cpu_count() or 1, n))
         assert pooled_rings._plane_workers(n) == (
+            1 if n < 2 else min(threads, os.cpu_count() or 1, n))
+        assert symmetry._block_threads(n) == (
             1 if n < 2 else min(threads, os.cpu_count() or 1, n))
         for v in _VOXELS:
             # NEBULA3D_RING_THREADS meant this cap already
