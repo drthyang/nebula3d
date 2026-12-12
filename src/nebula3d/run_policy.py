@@ -36,12 +36,15 @@ import functools
 import os
 import sys
 import warnings
-from collections.abc import Callable, Iterator
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Literal, ParamSpec, TypeVar
 
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
+_T = TypeVar("_T")
 
 #: The low-memory mode, natively: lean memory and the thinner sample.
 LOW_MEMORY_ENV = "NEBULA3D_LOW_MEMORY"
@@ -59,6 +62,7 @@ COVERED = (
     "the ring test's slab threads (ring_isotropy._slab_workers) and its sort's",
     "the ring survey's profile threads (ring_survey._profile_workers)",
     "the ring stage's worker processes (pipeline._resolve_ring_workers)",
+    "the ring stage's planes, both passes (pooled_rings._plane_workers)",
 )
 
 
@@ -257,3 +261,69 @@ def with_policy(fn: Callable[_P, _R], policy: RunPolicy | None = None) -> Callab
             return fn(*args, **kwargs)
 
     return run
+
+
+@contextlib.contextmanager
+def units_in_order(unit: Callable[[_T], _R], items: Iterable[_T],
+                   threads: int) -> Iterator[Iterator[tuple[_T, _R]]]:
+    """Each of *items* with its unit's result, ``(item, unit(item))``, in the
+    items' order: a routine's independent units, for the routine's own loop
+    over them, on this thread, to combine as its serial loop does::
+
+        with units_in_order(unit, range(n), threads) as done:
+            for i, result in done:
+                ...   # writes, sums and progress, in the serial loop's order
+
+    A unit runs the routine's code on its own inputs and writes nothing: it
+    returns its outputs and whatever crosses units (a sum, a count), and the
+    loop writes and adds them. So the result is the serial loop's whatever the
+    number of threads and their timing.
+
+    *items* are read, as a list, before any unit runs: they must not depend
+    on what the loop writes.
+
+    One thread (*threads* at most 1: lean memory, so the browser, and
+    ``NEBULA3D_THREADS=1``; :meth:`RunPolicy.threads_for`), or fewer than two
+    items: the serial loop itself, each unit run on this thread when the loop
+    asks for its result, with no pool. More: the units run on a pool of
+    *threads* threads, at most ``2 · threads`` of them submitted and not yet
+    taken by the loop (so at most that many results wait). Each runs in a copy
+    of this thread's context taken as it is submitted, as the serial loop
+    would run it (numpy's ``errstate`` and every other context variable), and
+    under the policy in effect where the units are made (:func:`with_policy`).
+    What a context variable holds is then reachable from every unit: it must
+    be something no unit writes.
+
+    An exception ends the loop where the serial loop would end: a unit's when
+    the loop reaches its item (the first in the items' order), or the loop's
+    own (a progress callback that stops the run, a keyboard interrupt), as
+    does leaving the loop early. On leaving the block the units not yet
+    started are cancelled and the running ones (at most *threads*) are waited
+    for; their results are dropped.
+    """
+    items = list(items)
+    if threads <= 1 or len(items) < 2:
+        yield ((item, unit(item)) for item in items)
+        return
+    pool = ThreadPoolExecutor(max_workers=int(threads), thread_name_prefix="nebula3d-unit")
+    try:
+        yield _results_in_order(pool, with_policy(unit), items, 2 * int(threads))
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+
+
+def _results_in_order(pool: ThreadPoolExecutor, run: Callable[[_T], _R], items: list[_T],
+                      ahead: int) -> Iterator[tuple[_T, _R]]:
+    """*items* with their results from *pool*, in order, at most *ahead* units
+    submitted and not yet handed to the loop (the next is submitted once the
+    loop has taken a result and asks for the following one). Each unit runs
+    in a copy of the context of the thread that submits it, the loop's."""
+
+    def submit(item: _T) -> Future[_R]:
+        return pool.submit(contextvars.copy_context().run, run, item)
+
+    started: deque[Future[_R]] = deque(submit(item) for item in items[:ahead])
+    for n, item in enumerate(items):
+        yield item, started.popleft().result()
+        if n + ahead < len(items):
+            started.append(submit(items[n + ahead]))

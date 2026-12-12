@@ -65,7 +65,7 @@ INDEX_CAST_REVIEWED: dict[tuple[str, str, str, str], str] = {
         "range(), a Python int",
     ("preprocessing/radial_background.py", "_stack_plane_q_magnitude", "take", "0"):
         "a literal",
-    ("preprocessing/pooled_rings.py", "fit_pooled_rings", "take", "i"):
+    ("preprocessing/pooled_rings.py", "fit_pooled_rings.pass2_plane", "take", "i"):
         "a plane number, a Python int",
     ("preprocessing/pooled_rings.py", "_plane_inputs", "take", "0"): "a literal",
     ("preprocessing/pooled_rings.py", "_plane_inputs", "take", "index"):

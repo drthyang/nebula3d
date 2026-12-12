@@ -13,6 +13,8 @@ and that the two medians and the whole stage agree bit for bit.
 
 from __future__ import annotations
 
+import os
+import threading
 import types
 
 import numpy as np
@@ -24,6 +26,7 @@ from nebula3d.preprocessing.pooled_rings import (
     _weighted_median_lanes_last,
     fit_pooled_rings,
 )
+from nebula3d.run_policy import RunPolicy, units_in_order, use_policy
 from tests.test_pooled_rings import _config, _volume
 
 
@@ -102,7 +105,10 @@ def _run(monkeypatch, cfg, lanes_last: bool):
     log = _SortLog()
     monkeypatch.setattr(pooled_rings, "np", log.numpy())
     monkeypatch.setattr(pooled_rings, "_lanes_last", lambda: lanes_last)
-    res = fit_pooled_rings(vol, cfg, return_ring=True)
+    # The serial loop: the log is its sequence of sorts, plane after plane
+    # (on threads the planes' sorts interleave in no fixed order).
+    with use_policy(RunPolicy(threads=1)):
+        res = fit_pooled_rings(vol, cfg, return_ring=True)
     monkeypatch.undo()
     return res, log.calls
 
@@ -125,6 +131,83 @@ def test_the_sort_gets_the_same_lanes_and_returns_the_same_order(monkeypatch, pl
     da = {k: v for k, v in first.diagnostics.items() if k != "timing_s"}
     db = {k: v for k, v in last.diagnostics.items() if k != "timing_s"}
     assert repr(da) == repr(db)
+
+
+class _PlaneSortLog:
+    """numpy for pooled_rings with ``argsort`` recorded per plane: every call
+    a plane's unit makes (its lanes and the permutation returned), in the
+    order that unit makes them, under the plane's number (the calls made
+    between the passes, on the calling thread, under None); and the threads
+    the planes' sorts ran on. A unit's plane is noted as the unit starts, on
+    its own thread (``units_in_order`` wrapped)."""
+
+    def __init__(self) -> None:
+        self.calls: dict[int | None, list[tuple[np.ndarray, np.ndarray]]] = {}
+        self.threads: set[str] = set()
+        self._plane = threading.local()
+        self._lock = threading.Lock()
+
+    def numpy(self) -> types.SimpleNamespace:
+        def argsort(a, axis=-1, **kw):
+            out = np.argsort(a, axis=axis, **kw)
+            a = np.asarray(a)
+            n = a.shape[axis]
+            plane = getattr(self._plane, "i", None)   # None: between the passes
+            with self._lock:
+                if plane is not None:
+                    self.threads.add(threading.current_thread().name)
+                self.calls.setdefault(plane, []).append(
+                    (np.moveaxis(a, axis, -1).reshape(-1, n).copy(),
+                     np.moveaxis(out, axis, -1).reshape(-1, n).copy()))
+            return out
+
+        return types.SimpleNamespace(**{**vars(np), "argsort": argsort})
+
+    def units_in_order(self, unit, items, threads):
+        def tagged(i):
+            self._plane.i = i
+            try:
+                return unit(i)
+            finally:
+                self._plane.i = None
+
+        return units_in_order(tagged, items, threads)
+
+
+def _run_per_plane(monkeypatch, cfg, lanes_last: bool, threads: int):
+    vol, *_ = _volume(seed=3)
+    log = _PlaneSortLog()
+    monkeypatch.setattr(pooled_rings, "np", log.numpy())
+    monkeypatch.setattr(pooled_rings, "_lanes_last", lambda: lanes_last)
+    monkeypatch.setattr(pooled_rings, "units_in_order", log.units_in_order)
+    with use_policy(RunPolicy(threads=threads)):
+        res = fit_pooled_rings(vol, cfg, return_ring=True)
+    monkeypatch.undo()
+    return res, log
+
+
+@pytest.mark.skipif((os.cpu_count() or 1) < 2, reason="one core: no plane threads")
+@pytest.mark.parametrize("plane, kw", [("0kl", {}), ("hk0", {"pool_deg": 12.0})])
+def test_on_threads_each_plane_sorts_the_same_lanes_as_the_serial_loop(monkeypatch, plane, kw):
+    # The planes on 8 threads, the stack last: each plane's sorts get the lanes
+    # the serial loop's do, in both layouts, and return the same permutations.
+    cfg = _config(plane=plane, **kw)
+    threaded, log = _run_per_plane(monkeypatch, cfg, lanes_last=True, threads=8)
+    assert any(name.startswith("nebula3d-unit") for name in log.threads)   # on threads
+    assert threaded.diagnostics["status"] == "fitted"
+    for lanes_last in (True, False):
+        serial, log_serial = _run_per_plane(monkeypatch, cfg, lanes_last=lanes_last, threads=1)
+        assert log_serial.threads == {threading.current_thread().name}
+        assert set(log.calls) == set(log_serial.calls) and len(log.calls) > 1
+        for i, calls in log_serial.calls.items():
+            assert len(log.calls[i]) == len(calls), i
+            for (lanes_a, order_a), (lanes_b, order_b) in zip(calls, log.calls[i]):
+                assert lanes_a.shape == lanes_b.shape, i
+                assert np.array_equal(_bits(lanes_a), _bits(lanes_b)), i
+                assert np.array_equal(order_a, order_b), i
+        for a, b in ((serial.cleaned.data, threaded.cleaned.data), (serial.ring, threaded.ring),
+                     (serial.cleaned.mask, threaded.cleaned.mask)):
+            assert a.dtype == b.dtype and np.array_equal(a.view(np.uint8), b.view(np.uint8))
 
 
 def test_low_memory_mode_keeps_the_stack_first_layout(monkeypatch):
