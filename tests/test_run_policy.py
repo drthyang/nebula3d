@@ -332,6 +332,50 @@ def test_the_backfill_batches_run_under_the_policy_handed_to_the_call(monkeypatc
     low, _ = fill(True, None)
     assert _same_bits(browser.data, low.data) and _same_bits(browser.sigma, low.sigma)
 
+
+@pytest.mark.skipif((os.cpu_count() or 1) < 2, reason="one core: no slab threads")
+def test_the_symmetry_average_slabs_run_under_the_policy_handed_to_the_call(monkeypatch):
+    from nebula3d import symmetry as symmetry_module
+    from nebula3d.core import HKLVolume
+    from nebula3d.symmetry import GridSymmetry, parse_symmetry_ops, symmetry_average
+
+    for name in _ALL:
+        monkeypatch.delenv(name, raising=False)
+    shape = (61, 61, 9)
+    rng = np.random.default_rng(9)
+    base = rng.normal(0.0, 1.0, shape)
+    measured = rng.random(shape) < 0.7
+    ax = np.linspace(-3.0, 3.0, 61)
+
+    def average(env_low: bool, policy: RunPolicy | None):
+        seen: list[tuple[bool, bool]] = []
+        vol = HKLVolume(data=base.copy(), sigma=np.ones(shape), mask=measured.copy(),
+                        h_axis=ax, k_axis=ax.copy(), l_axis=np.linspace(-1.0, 1.0, 9),
+                        ub_matrix=np.eye(3))
+        gs = GridSymmetry.for_volume(vol, parse_symmetry_ops("h+k,-h,l; -h,-k,-l"))
+        with monkeypatch.context() as mp:
+            if env_low:
+                mp.setenv(LOW_MEMORY_ENV, "1")
+            _spy(mp, symmetry_module, "orbit_terms", seen)
+            with use_policy(policy):
+                stats = symmetry_average(vol, gs, slab_voxels=4 * 61 * 9)  # 16 slabs
+        return vol, stats, seen
+
+    # The native policy handed over while the environment asks for low memory:
+    # the slabs run on threads, under the handed policy, with the native bits.
+    handed, handed_stats, seen = average(True, RunPolicy())
+    assert len(seen) > 2 and any(not main for main, _ in seen)
+    assert all(lean is False for _, lean in seen)
+    native, native_stats, _ = average(False, None)
+    # The browser's policy handed over natively: the serial loop, in lean memory.
+    browser, browser_stats, seen_browser = average(False, RunPolicy.browser())
+    assert all(main and lean for main, lean in seen_browser)
+    for vol, stats in ((native, native_stats), (browser, browser_stats)):
+        assert stats == handed_stats
+        for name in ("data", "sigma", "mask"):
+            assert _same_bits(getattr(vol, name), getattr(handed, name)), name
+
+
 def _ring_stage_spied(monkeypatch, module, fn, *, env_low: bool, policy: RunPolicy | None):
     """:func:`_ring_stage` with ``module.fn`` spied instead of the slabs' bincount."""
     from nebula3d.demo import demo_volume
@@ -481,6 +525,8 @@ def test_the_setting_caps_every_routine(clean_env, name, threads):
         assert symmetry._block_threads(n) == (
             1 if n < 2 else min(threads, os.cpu_count() or 1, n))
         assert bragg_fill._batch_threads(n) == (
+            1 if n < 2 else min(threads, os.cpu_count() or 1, n))
+        assert symmetry._slab_threads(n) == (
             1 if n < 2 else min(threads, os.cpu_count() or 1, n))
         for v in _VOXELS:
             # NEBULA3D_RING_THREADS meant this cap already

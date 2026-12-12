@@ -7,8 +7,9 @@ First the gate against itself: every kind of difference it must report, each
 planted in a small folder, and the clock fields it must not report. Then the
 pipeline against itself on the demo: run twice, at 1, 2, 4, 8 and 12 threads
 (as far as the cores go) against the default, with the defaults, averaged
-over mmm (so the stages share over the orbits), and with the backfill's
-unknowns in many batches, and in low-memory mode twice.
+over mmm (so the stages share over the orbits), with the backfill's
+unknowns in many batches, and with the symmetry average in many slabs, and
+in low-memory mode twice.
 These hold on today's numerics; a failure here is a finding about the
 pipeline, not a test to loosen.
 """
@@ -807,8 +808,9 @@ N = 81
 
 #: The thread counts held against the default run: the ring test's slabs, the
 #: ring stage's planes (both passes), the symmetry sharing's blocks of H
-#: planes (in the run averaged over mmm) and the backfill's Laplace batches
-#: (in the run with many) run on up to that many, as far as the machine's
+#: planes (in the run averaged over mmm), the backfill's Laplace batches
+#: (in the run with many) and the symmetry average's slabs (in the run
+#: with many) run on up to that many, as far as the machine's
 #: cores go (CI's runners have 4: the higher counts are checked
 #: locally with make same-bits, docs/development.md). The switch is
 #: NEBULA3D_THREADS, set here through its old names (NEBULA3D_RING_THREADS,
@@ -1001,6 +1003,56 @@ def test_a_thread_count_fills_its_batches_as_the_default(demo_raw, default_batch
     assert batches == [min(threads, os.cpu_count() or 1)]
 
 
+#: The voxels a slab of the symmetry average holds in the run with many: 4 H
+#: planes, so the demo's average (one slab at the default size) has 21.
+SLAB_VOXELS = 4 * N * N
+
+#: The thread counts the default run with many slabs averaged them on.
+_DEFAULT_RUN_SLAB_THREADS: list[int] = []
+
+
+def _small_slabs(patch: pytest.MonkeyPatch) -> None:
+    """The pipeline's symmetry average with SLAB_VOXELS voxels a slab."""
+    average = symmetry.symmetry_average
+
+    def in_small_slabs(*args, **kwargs):
+        return average(*args, slab_voxels=SLAB_VOXELS, **kwargs)
+
+    patch.setattr(pipeline, "symmetry_average", in_small_slabs)
+
+
+@pytest.fixture(scope="module")
+def default_small_slab_run(demo_raw, symmetric_params, tmp_path_factory) -> Path:
+    """The symmetric run at the default thread count, its average in many slabs."""
+    patch = pytest.MonkeyPatch()
+    _small_slabs(patch)
+    patch.setattr(symmetry, "_slab_threads", _counting_slab_workers(
+        _DEFAULT_RUN_SLAB_THREADS, symmetry._slab_threads))
+    try:
+        out = tmp_path_factory.mktemp("same-bits-slabs")
+        run_pipeline(demo_raw, copy.deepcopy(symmetric_params), proc_dir=out)
+        return out
+    finally:
+        patch.undo()
+
+
+@pytest.mark.parametrize("threads", _THREAD_PARAMS)
+def test_a_thread_count_averages_its_slabs_as_the_default(
+        demo_raw, symmetric_params, default_small_slab_run, tmp_path, monkeypatch, threads):
+    for name, value in _thread_env(threads).items():
+        monkeypatch.setenv(name, value)
+    _small_slabs(monkeypatch)
+    slabs: list[int] = []
+    monkeypatch.setattr(symmetry, "_slab_threads",
+                        _counting_slab_workers(slabs, symmetry._slab_threads))
+    out = tmp_path / f"slabs-threads-{threads}"
+    run_pipeline(demo_raw, copy.deepcopy(symmetric_params), proc_dir=out)
+    _assert_identical(default_small_slab_run, out)
+    # The setting was read: the slabs ran on that many threads, as far as the
+    # cores go (21 slabs).
+    assert slabs == [min(threads, os.cpu_count() or 1)]
+
+
 @pytest.mark.skipif(sys.platform == "emscripten" or (os.cpu_count() or 1) < 2,
                     reason="one thread is all there is")
 def test_the_default_run_uses_more_than_one_thread(default_run):
@@ -1021,6 +1073,13 @@ def test_the_default_symmetric_run_shares_on_more_than_one_thread(default_symmet
 def test_the_default_batched_run_fills_on_more_than_one_thread(default_batched_run):
     # Else the comparison above would hold one thread against one thread.
     assert _DEFAULT_RUN_BATCH_THREADS and min(_DEFAULT_RUN_BATCH_THREADS) > 1
+
+
+@pytest.mark.skipif(sys.platform == "emscripten" or (os.cpu_count() or 1) < 2,
+                    reason="one thread is all there is")
+def test_the_default_run_averages_its_slabs_on_more_than_one_thread(default_small_slab_run):
+    # Else the comparison above would hold one thread against one thread.
+    assert _DEFAULT_RUN_SLAB_THREADS and min(_DEFAULT_RUN_SLAB_THREADS) > 1
 
 
 def test_the_float32_run_computes_in_float32(runner, demo_raw, tmp_path, monkeypatch):
