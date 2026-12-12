@@ -198,7 +198,8 @@ and after the cleanup (161³, face-centring translations, 4/mmm, p = 0):
 | short-range order and rods, no noise | 3.21, 3.21, 3.21 |
 | the whole demo after the default pipeline | 2.90, 2.90, 2.63 |
 
-The pipeline's lengths are 10 to 18 % shorter. They are about one
+The pipeline's lengths are 12 to 20 % shorter than the short-range order's
+alone, and 10 to 18 % shorter than with the rods added. They are about one
 nearest-neighbour distance (2.97 Å), the short end of what the vectors
 resolve.
 
