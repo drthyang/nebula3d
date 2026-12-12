@@ -14,9 +14,10 @@
   - Memory: a batch now lets go of its neighbour search's lists and map
     before it solves, so it holds about 189 B an unknown of working memory
     where it held 214 (about 0.38 GB for a full batch), on one thread too.
-    On threads each running batch holds its own working memory, and its
-    map (4 B a voxel) while it finds its neighbours; at most
-    `min(threads, batches)` run at once.
+    On threads each running batch holds its own working memory, and,
+    while it finds its neighbours, a map of its own of 4 B a voxel over the
+    span of the volume its neighbours lie in (about its share of the
+    volume); at most `min(threads, batches)` run at once.
   - The demo's fill is one batch, so the same-bits gate on the demo runs it
     as before. The same-bits test runs the demo (at 81³) with its fill
     split into 17 batches (at most 1,000 unknowns each) at 1, 2, 4, 8 and

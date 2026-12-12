@@ -24,6 +24,7 @@ import os
 import sys
 import threading
 import time
+import weakref
 from typing import Any
 
 import numpy as np
@@ -144,8 +145,8 @@ def test_the_cases_hold_many_batches_and_every_kind_of_block(serial, monkeypatch
     # hole (its note), and an orphan block (no measured neighbour).
     seen: list[tuple[int, bool]] = []
 
-    def batch(idx, comp, flat, known, shape, global_fill, where=None):
-        got = _SOLVE_BATCH(idx, comp, flat, known, shape, global_fill, where)
+    def batch(idx, comp, flat, known, shape, global_fill, where=None, **kw):
+        got = _SOLVE_BATCH(idx, comp, flat, known, shape, global_fill, where, **kw)
         seen.append((idx.size, bool(got[2].all())))
         return got
 
@@ -158,12 +159,18 @@ def test_the_cases_hold_many_batches_and_every_kind_of_block(serial, monkeypatch
     assert any("larger than 60 voxels" in n for n in notes)
 
 
+#: _span_map as the module defines it.
+_SPAN_MAP = bragg_fill._span_map
+
+
 def _systems(vol: HKLVolume, punched: np.ndarray, policy: RunPolicy, monkeypatch,
-             ) -> tuple[dict[int, dict[str, Any]], list[Any]]:
+             ) -> tuple[dict[int, dict[str, Any]], list[dict[str, Any]]]:
     """Each batch's system as the solver got it, by the batch's first unknown,
-    and the map each batch got."""
+    and the map each batch searched: the shared one handed to it (one thread)
+    or the one its solve made (threads), with whether that one was freed when
+    the solver started."""
     systems: dict[int, dict[str, Any]] = {}
-    maps: list[Any] = []
+    maps: list[dict[str, Any]] = []
     lock = threading.Lock()
     local = threading.local()
 
@@ -173,19 +180,36 @@ def _systems(vol: HKLVolume, punched: np.ndarray, policy: RunPolicy, monkeypatch
         record = {key: arr.copy() for key, arr in arrays.items()}
         record["shape"] = a.shape
         record["own"] = [arr.base is None and arr.flags.c_contiguous for arr in (b, x0, dinv)]
+        made = getattr(local, "made", None)
+        record["map_freed"] = None if made is None else made["ref"]() is None
         with lock:
             systems[local.first] = record
         return _PCG(a, b, x0, dinv, **kw)
 
-    def batch(idx, comp, flat, known, shape, global_fill, where=None):
-        local.first = int(idx[0])
+    def span_map(idx, reach, size):
+        where, start = _SPAN_MAP(idx, reach, size)
+        # no strong reference kept: the solve's must be the only one
+        local.made = {"ref": weakref.ref(where), "start": start, "size": where.size,
+                      "at_idx": where[idx - start].copy(), "n_set": int((where >= 0).sum()),
+                      "n": idx.size, "reach": reach, "lo": int(idx[0]), "hi": int(idx[-1]),
+                      "volume": size, "dtype": where.dtype}
         with lock:
-            maps.append(None if where is None else
-                        (where, where[idx].copy(), int((where >= 0).sum()), idx.size))
-        return _SOLVE_BATCH(idx, comp, flat, known, shape, global_fill, where)
+            maps.append(local.made)
+        return where, start
+
+    def batch(idx, comp, flat, known, shape, global_fill, where=None, **kw):
+        local.first = int(idx[0])
+        local.made = None
+        if where is not None:
+            with lock:
+                maps.append({"shared": where, "size": where.size, "dtype": where.dtype,
+                             "at_idx": where[idx].copy(), "n_set": int((where >= 0).sum()),
+                             "n": idx.size, "start": 0})
+        return _SOLVE_BATCH(idx, comp, flat, known, shape, global_fill, where, **kw)
 
     with monkeypatch.context() as mp, use_policy(policy):
         mp.setattr(bragg_fill, "_pcg", pcg)
+        mp.setattr(bragg_fill, "_span_map", span_map)
         mp.setattr(bragg_fill, "_laplace_solve_batch", batch)
         backfill_bragg(vol, method="laplace", punched=punched, laplace_max_unknowns=60,
                        report=lambda _note: None)
@@ -209,24 +233,86 @@ def test_the_solver_gets_the_serial_systems_on_threads(monkeypatch, threads):
 
 @pytest.mark.parametrize("threads", _counts((1, 4)))
 def test_each_batch_sees_only_its_own_positions(monkeypatch, threads):
-    # On one thread the batches take turns with one map, each clearing its
-    # positions after; on threads each batch makes a map of its own.
+    # On one thread the batches take turns with one map of the volume, each
+    # clearing its positions after; on threads each batch's solve makes a map
+    # of its own, over the span its neighbours lie in.
     vol, punched = _volume(23)
     _, maps = _systems(vol, punched, RunPolicy(threads=threads), monkeypatch)
     assert len(maps) > 2 * threads
-    for where, at_idx, n_set, n in maps:
-        assert where.dtype == np.int32 and where.size == vol.data.size
-        np.testing.assert_array_equal(at_idx, np.arange(n))
-        assert n_set == n   # no other batch's positions
-    distinct = len({id(where) for where, *_rest in maps})
+    for m in maps:
+        assert m["dtype"] == np.int32
+        np.testing.assert_array_equal(m["at_idx"], np.arange(m["n"]))
+        assert m["n_set"] == m["n"]   # no other batch's positions
     ran = RunPolicy(threads=threads).threads_for(len(maps))   # as far as the cores go
-    assert distinct == (1 if ran == 1 else len(maps))
+    if ran == 1:
+        assert all("shared" in m and m["size"] == vol.data.size for m in maps)
+        assert len({id(m["shared"]) for m in maps}) == 1
+    else:
+        size, reach = vol.data.size, vol.data.shape[1] * vol.data.shape[2]
+        assert all("shared" not in m for m in maps)
+        for m in maps:   # the span of every neighbour of the batch's unknowns
+            assert m["reach"] == reach and m["volume"] == size
+            assert m["start"] == max(m["lo"] - reach, 0)
+            assert m["start"] + m["size"] == min(m["hi"] + reach + 1, size)
+        # a batch's span is a share of the volume (blocks labelled in scan order)
+        assert max(m["size"] for m in maps) < size
+        assert sum(m["size"] for m in maps) / len(maps) < size / 4
+
+
+@pytest.mark.parametrize("threads", _counts((4, 8)))
+def test_a_batch_s_own_map_is_freed_before_its_solve(monkeypatch, threads):
+    # The map is made inside the solve and dropped once the neighbours are
+    # found: at the solver's start no reference to it is left (Python 3.10
+    # would keep an argument made by the caller alive through the call).
+    vol, punched = _volume(23)
+    systems, maps = _systems(vol, punched, RunPolicy(threads=threads), monkeypatch)
+    if RunPolicy(threads=threads).threads_for(len(maps)) == 1:
+        pytest.skip("one core: the batches share one map")
+    assert maps and len(systems) > 2 * threads
+    assert all(s["map_freed"] is True for s in systems.values())
 
 
 def test_lean_memory_searches_on_one_thread(monkeypatch):
     vol, punched = _volume(23)
     _, maps = _systems(vol, punched, RunPolicy(lean_memory=True, thin_sample=True), monkeypatch)
-    assert maps and all(m is None for m in maps)
+    assert maps == []
+
+
+@pytest.mark.parametrize("threads", _counts((1, 4)))
+@pytest.mark.parametrize("which", ["first", "middle", "last"])
+def test_a_batch_that_did_not_converge_is_noted_whatever_its_place(monkeypatch, which, threads):
+    # The loop ands the batches' convergence flags in their order: one batch
+    # stopped early (first, middle or last of those the solver ran) gives the
+    # note, once, and the fill is the serial loop's.
+    vol, punched = _volume(29)
+    solved: list[int] = []
+    local = threading.local()
+
+    def first_block(idx, comp, flat, known, shape, global_fill, where=None, **kw):
+        local.block = int(comp.min())
+        return _SOLVE_BATCH(idx, comp, flat, known, shape, global_fill, where, **kw)
+
+    def noting(a, b, x0, dinv, **kw):
+        solved.append(local.block)
+        return _PCG(a, b, x0, dinv, **kw)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(bragg_fill, "_laplace_solve_batch", first_block)
+        mp.setattr(bragg_fill, "_pcg", noting)
+        want, want_notes = _fill(vol, punched, 60, RunPolicy(threads=1))
+    assert len(solved) > 2 and not any("did not reach" in n for n in want_notes)
+    stop = solved[{"first": 0, "middle": len(solved) // 2, "last": -1}[which]]
+
+    def stopping(a, b, x0, dinv, **kw):
+        x, ok = _PCG(a, b, x0, dinv, **kw)
+        return x, ok and local.block != stop
+
+    monkeypatch.setattr(bragg_fill, "_laplace_solve_batch", first_block)
+    monkeypatch.setattr(bragg_fill, "_pcg", stopping)
+    got, notes = _fill(vol, punched, 60, RunPolicy(threads=threads))
+    assert notes == [*want_notes, "laplace backfill: CG did not reach tolerance"]
+    for name in ("data", "sigma", "mask"):
+        assert _bits(getattr(got, name)) == _bits(getattr(want, name)), name
 
 
 def _where_batches_run(monkeypatch, policy: RunPolicy) -> set[str]:
@@ -329,12 +415,12 @@ def test_what_a_batch_reads_is_as_given_while_the_batches_run(monkeypatch, threa
     held: dict[str, Any] = {}
     lock = threading.Lock()
 
-    def batch(idx, comp, flat, known, shape, global_fill, where=None):
+    def batch(idx, comp, flat, known, shape, global_fill, where=None, **kw):
         with lock:
             if not held:
                 held.update(flat=flat, known=known, values=_bits(flat[known]),
                             mask=_bits(known))
-        return _SOLVE_BATCH(idx, comp, flat, known, shape, global_fill, where)
+        return _SOLVE_BATCH(idx, comp, flat, known, shape, global_fill, where, **kw)
 
     def as_given() -> bool:
         if not held:
@@ -361,19 +447,19 @@ def test_an_exception_in_a_batch_stops_the_batches(monkeypatch, threads):
     vol, punched = _volume(31)
     order: list[int] = []
 
-    def first_blocks(idx, comp, flat, known, shape, global_fill, where=None):
+    def first_blocks(idx, comp, flat, known, shape, global_fill, where=None, **kw):
         order.append(int(comp.min()))
-        return _SOLVE_BATCH(idx, comp, flat, known, shape, global_fill, where)
+        return _SOLVE_BATCH(idx, comp, flat, known, shape, global_fill, where, **kw)
 
     monkeypatch.setattr(bragg_fill, "_laplace_solve_batch", first_blocks)
     _fill(vol, punched, 60, RunPolicy(threads=1))
     stop_at = 5                                   # the sixth batch
     stop = order[stop_at]
 
-    def failing(idx, comp, flat, known, shape, global_fill, where=None):
+    def failing(idx, comp, flat, known, shape, global_fill, where=None, **kw):
         if int(comp.min()) == stop:
             raise _Stop(stop)
-        return _SOLVE_BATCH(idx, comp, flat, known, shape, global_fill, where)
+        return _SOLVE_BATCH(idx, comp, flat, known, shape, global_fill, where, **kw)
 
     log = _UnitLog()
     monkeypatch.setattr(bragg_fill, "units_in_order", log.units_in_order)

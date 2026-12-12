@@ -416,8 +416,9 @@ def _laplace_fill(
     (:func:`~nebula3d.run_policy.units_in_order`): a batch reads its own
     unknowns and the measured voxels around them, which no batch writes, and
     returns its fill, which the loop writes in the batches' order.  Natively
-    they run on threads (:func:`_batch_threads`), each with its own neighbour
-    map, so the solver's memory is bounded by that many batches; with one
+    they run on threads (:func:`_batch_threads`), each with a neighbour map
+    of its own over its span of the volume, so the solver's memory is bounded
+    by that many batches; with one
     thread (lean memory, so the browser, and ``NEBULA3D_THREADS=1``) in turn,
     on this thread.
 
@@ -543,8 +544,10 @@ def _laplace_fill(
     # each voxel's position among its batch's unknowns is read from a map (4 B
     # a voxel, -1 off the batch) instead of searched for: the same positions,
     # so the same system. Lean memory (the browser) searches. On one thread the
-    # batches take turns with one map; on threads each batch makes its own, so
-    # no map is shared.
+    # batches take turns with one map of the volume; on threads each batch's
+    # solve makes its own, over the span of flat indices its neighbours lie in
+    # (about a batch's share of the volume, since blocks are labelled in scan
+    # order), so no map is shared.
     threads = _batch_threads(len(ranges))
     mapped = not current_policy().lean_memory and max_unknowns <= np.iinfo(np.int32).max
     shared = np.full(flat.size, -1, dtype=np.int32) if mapped and threads == 1 else None
@@ -554,8 +557,7 @@ def _laplace_fill(
         (:func:`_laplace_solve_batch`). Reads the unknowns' lists, `known`
         and `flat` at its measured voxels; on one thread it sets its
         positions in the shared map and clears them after, else it writes
-        nothing. Its own map is held by the solve alone, which frees it once
-        the neighbours are found."""
+        nothing (its solve makes a map of its own)."""
         lo, hi = block_ids
         sel = (comp >= lo) & (comp < hi)
         b_idx = idx[sel]
@@ -563,9 +565,12 @@ def _laplace_fill(
         del sel
         if shared is not None:
             shared[b_idx] = np.arange(b_idx.size, dtype=np.int32)
-        u, u_sig, solved, converged = _laplace_solve_batch(
-            b_idx, b_comp, flat, known, vol.shape, global_fill,
-            _position_map(flat.size, b_idx) if mapped and shared is None else shared)
+        if mapped and shared is None:  # on threads: the solve makes its own map
+            u, u_sig, solved, converged = _laplace_solve_batch(
+                b_idx, b_comp, flat, known, vol.shape, global_fill, own_map=True)
+        else:
+            u, u_sig, solved, converged = _laplace_solve_batch(
+                b_idx, b_comp, flat, known, vol.shape, global_fill, shared)
         if shared is not None:
             shared[b_idx] = -1  # the map holds one batch at a time
         return b_idx, u, u_sig, solved, converged
@@ -592,12 +597,17 @@ _SolvedBatch = tuple[NDArray[np.intp], NDArray[np.float64], NDArray[np.float64],
                      NDArray[np.bool_], bool]
 
 
-def _position_map(size: int, idx: NDArray[np.intp]) -> NDArray[np.int32]:
-    """A map of *size* voxels: the position of each of *idx* in it, -1 at
-    every other voxel."""
-    where = np.full(size, -1, dtype=np.int32)
-    where[idx] = np.arange(idx.size, dtype=np.int32)
-    return where
+def _span_map(idx: NDArray[np.intp], reach: int, size: int) -> tuple[NDArray[np.int32], int]:
+    """A batch's own neighbour map: for the flat indices from ``idx[0] - reach``
+    to ``idx[-1] + reach`` (within ``0`` and *size*), the position of each of
+    *idx* (sorted) among them, -1 at every other one; and the first of those
+    indices, which the map's index 0 stands for.  Every neighbour a batch's
+    search reaches is in that span, when *reach* is the largest stride."""
+    start = max(int(idx[0]) - reach, 0)
+    stop = min(int(idx[-1]) + reach + 1, size)
+    where = np.full(stop - start, -1, dtype=np.int32)
+    where[idx - start] = np.arange(idx.size, dtype=np.int32)
+    return where, start
 
 
 def _batch_threads(n_batches: int) -> int:
@@ -618,6 +628,8 @@ def _laplace_solve_batch(
     shape: tuple[int, ...],
     global_fill: float,
     where: NDArray[np.int32] | None = None,
+    *,
+    own_map: bool = False,
 ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.bool_], bool]:
     """Solve the Laplace blocks of one batch.
 
@@ -626,14 +638,20 @@ def _laplace_solve_batch(
     batch's unknowns as sorted flat indices and *comp* their block ids — whole
     blocks only, so every unknown neighbour is in the batch.  *where*, if
     given, maps each flat index to its position in *idx* and every other one
-    to -1; without it each neighbour's position is searched for in *idx*.  It
-    is let go once the neighbours are found, before the solve.
+    to -1; with *own_map* the batch makes such a map itself, over the span of
+    flat indices its neighbours lie in (:func:`_span_map`), and frees it once
+    the neighbours are found, before the solve; with neither, each
+    neighbour's position is searched for in *idx*.  The positions, so the
+    system, are the same either way.
     """
     m = idx.size
     itype = np.int32 if 7 * m < np.iinfo(np.int32).max else np.int64
     # flat index = h·(nk·nl) + k·nl + l; the coordinate along an axis is
     # (index // stride) mod n
     strides = (shape[1] * shape[2], shape[2], 1)
+    start = 0  # the flat index the map's first element stands for
+    if own_map:
+        where, start = _span_map(idx, strides[0], flat.size)
     deg = np.zeros(m)
     rhs = np.zeros(m)
     rhs_sq = np.zeros(m)
@@ -650,7 +668,7 @@ def _laplace_solve_batch(
                 pos = np.minimum(np.searchsorted(idx, nb), m - 1)
                 is_u = idx[pos] == nb
             else:  # the same positions where nb is an unknown, -1 elsewhere
-                pos = where[nb]
+                pos = where[nb - start] if start else where[nb]
                 is_u = pos >= 0
             is_k = ~is_u & known[nb]
             # row i of the system deg_i·u_i − Σ u_j = Σ y_k: deg_i counts the unknown (u_j)
@@ -666,7 +684,7 @@ def _laplace_solve_batch(
             nbr[axis, side, src[is_u]] = pos[is_u]
         del coord
     # Before the solve: the last direction's lists, and the map (freed here
-    # when no one else holds it, as a batch's own map on threads).
+    # when it is the batch's own: this is its only reference).
     del inside, src, nb, pos, is_u, is_k, y, ks, where
 
     # Per connected hole: the Dirichlet data's mean seeds CG, its spread sets

@@ -170,7 +170,9 @@ thread count:
 - Nested threaded routines run serially inside a unit: on a pool's thread
   `threads_for` gives one thread (a unit that calls `orbit_any` runs its
   blocks in turn), so the threads do not multiply. The serial loop is
-  unchanged. No unit calls one today.
+  unchanged. Only the pools of `units_in_order` mark their units
+  (`run_policy._IN_UNIT`): the ring test's and the ring survey's own pools
+  (`ring_isotropy`, `ring_survey`) do not. No unit asks for threads today.
 - Leaving the loop (an exception, a progress callback that stops the run)
   cancels the units not started and waits for the running ones, at most
   `threads`.
@@ -202,15 +204,18 @@ thread count:
   unknowns) holds about 189 B an unknown of working memory (about
   0.38 GB for a full batch; 214 B before its solve let go of the
   neighbour search's lists, which also lowers the serial loop) and, on
-  threads, a neighbour map of its own (4 B a voxel) while it finds its
-  neighbours, freed before it solves (on one thread the batches take turns
-  with one map, as before), and returns 25 B an unknown (its unknowns,
-  their fill and σ, whether each was solved). There are as many units as
-  batches: the demo's
-  fill (161³, 53,420 unknowns) is one batch, so it runs as before, on one
-  thread with no pool; a volume past 2,000,000 unknowns has several, and
-  holds up to `min(T, batches)` of those units where the serial loop holds
-  one.
+  threads, a neighbour map of its own while it finds its neighbours: 4 B a
+  voxel over the span of flat indices they lie in (from its first unknown
+  less one H plane to its last plus one), made and freed inside its solve
+  (`_span_map`). Blocks are labelled in scan order, so a batch's span is
+  about its share of the volume, and the running batches' maps together
+  about one volume's map. On one thread the batches take turns with one
+  map of the volume, as before. A unit returns 25 B an unknown (its
+  unknowns, their fill and σ, whether each was solved). There are as many
+  units as batches: the demo's fill (161³, 53,420 unknowns) is one batch,
+  so it runs as before, on one thread with no pool; a volume past
+  2,000,000 unknowns has several, and holds up to `min(T, batches)` of
+  those units where the serial loop holds one.
 - The gate: `tests/test_same_bits.py` runs the pipeline at each of
   `THREAD_COUNTS` (1, 2, 4, 8, 12) against the default, but a routine's
   threads are capped at the machine's cores (`threads_for`), so CI's
@@ -483,8 +488,9 @@ exactly as they are:
   allocator or another BLAS can move the last bits. On threads each batch
   allocates the arrays it hands the solver itself, as the serial loop does:
   with numpy 2.4 on macOS arm64 (Accelerate) the dot product's bits depend
-  on the 16-byte phase from about 900 elements, and the system allocator
-  puts arrays of that size on 512-byte boundaries on every thread;
+  on the arrays' address mod 64 from about 900 elements, and the system
+  allocator puts arrays of that size on 512-byte boundaries on every
+  thread;
 - the ring stage's direction cells (`ring_isotropy.DirectionCells`, in the
   native run): each voxel's cell is worked out once over a whole H plane and
   kept, where it was worked out over the voxels of each call's windows. The

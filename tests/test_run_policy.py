@@ -305,7 +305,8 @@ def test_the_backfill_batches_run_under_the_policy_handed_to_the_call(monkeypatc
         def spied(*args, **kwargs):
             where = args[6] if len(args) > 6 else kwargs.get("where")
             seen.append((threading.current_thread() is threading.main_thread(),
-                         current_policy().lean_memory, where is None))
+                         current_policy().lean_memory,
+                         where is None and not kwargs.get("own_map", False)))
             return solve(*args, **kwargs)
 
         with monkeypatch.context() as mp:
