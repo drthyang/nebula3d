@@ -84,7 +84,9 @@ one for the whole run; the stages and helpers read the one in effect,
   (`ring_survey`), the ring stage's planes in both of its passes
   (`pooled_rings`), the symmetry sharing's blocks of H planes
   (`symmetry`: `orbit_any`, and `orbit_mean` for a group that maps L to
-  ±L alone), the backfill's Laplace batches (`bragg_fill`), and the ring
+  ±L alone), the backfill's Laplace batches (`bragg_fill`), the Laue
+  comparison's slabs (`laue_compare`: the class sums and the |Q|-shell
+  passes, within a memory budget, below), and the ring
   stage's worker processes (`pipeline`; the per-plane ring models). It
   does not cover the 3D FFTs (`scipy.fft` with `workers=-1`) or BLAS: they
   use every core whatever it says, so `NEBULA3D_THREADS=1` is not a
@@ -92,10 +94,11 @@ one for the whole run; the stages and helpers read the one in effect,
 
   Unset, `NEBULA3D_THREADS` leaves each routine at its own count: the ring
   test's slab threads, the ring survey's profile threads, the ring stage's
-  planes, the symmetry sharing's blocks and the backfill's batches up to 8
-  and the cores, the ring stage's worker processes by their own rule
-  (Linux, large volumes, within 8 GB). A routine with fewer units uses
-  fewer.
+  planes, the symmetry sharing's blocks, the backfill's batches and the Laue
+  comparison's slabs up to 8 and the cores, the ring stage's worker
+  processes by their own rule (Linux, large volumes, within 8 GB). A
+  routine with fewer units uses fewer, and the Laue comparison's slabs no
+  more than its memory budget holds.
 
   **The old names now mean `NEBULA3D_THREADS`, for every routine it
   covers.** Before it, `NEBULA3D_RING_THREADS` set only the ring test's slab
@@ -216,7 +219,25 @@ thread count:
   units as batches: the demo's fill (161³, 53,420 unknowns) is one batch,
   so it runs as before, on one thread with no pool; a volume past
   2,000,000 unknowns has several, and holds up to `min(T, batches)` of
-  those units where the serial loop holds one.
+  those units where the serial loop holds one. The Laue comparison's
+  slabs: a slab of the class sums holds about 138 + 102 × masks bytes of
+  working memory a voxel of the slab where every voxel is its orbit's
+  representative (`orbit_terms`: thirteen arrays a mask; 342 B with the
+  two masks of a fully covered volume, 546 B with four), which the slab
+  size makes about 0.2 GiB at any volume size (the passes take smaller
+  slabs for more masks), and a slab of the |Q|-shell passes about 106 B a
+  voxel (0.1 GiB). A slab returns a few numbers and two arrays of the
+  bootstrap's blocks a mask (at most 16,384 blocks), so the results that
+  wait are small. **These threads are capped by memory**, the one routine
+  where they are: the slabs of a pass that run at once hold at most
+  `laue_compare.SLAB_MEMORY` (7/8 GiB) together, so the class sums run on
+  up to 4 threads and the shell passes on up to 8 or 9, whatever
+  `NEBULA3D_THREADS` allows above that.
+  On the demo at 161³ the comparison alone peaks at 1242 MiB resident on
+  8 threads where it peaked at 756 MiB with its slabs in turn (710 MiB on
+  one thread now): a small volume pays the whole budget. One thread and
+  lean memory run the serial loop, each slab through the masks' one
+  `_Gather` as before.
 - The gate: `tests/test_same_bits.py` runs the pipeline at each of
   `THREAD_COUNTS` (1, 2, 4, 8, 12) against the default, but a routine's
   threads are capped at the machine's cores (`threads_for`), so CI's
@@ -227,7 +248,47 @@ thread count:
   many cores: `NEBULA3D_THREADS=<n> make same-bits BASE=<base>` at 1, 2,
   4, 8 and 12 threads, several runs each, stated in the pull request. The
   routine's own tests hold the counts against the serial loop, bit for
-  bit, with its progress lines.
+  bit, with its progress lines. The Laue comparison's class sums stop at
+  their memory budget (4 threads on the demo at 161³), so the gate's
+  higher counts run them at the cap; `tests/test_laue_compare_threads.py`
+  holds 2 to 12 threads against the serial loop on slabs small enough for
+  the budget to allow them all.
+
+### The server's preflight checks side by side
+
+The UB check and the Laue comparison read the same input: the raw volume
+with its coverage edge trimmed. Natively the server makes that once:
+
+- `server.volumes.trimmed_volume` gives the cached raw volume's trimmed copy
+  (one edge layer, no symmetry), **read only** (its arrays refuse a write).
+  A check that asks while another holds it, or is making it, gets that one.
+  Nothing keeps it but the checks reading it: each holds it until it ends,
+  so it is freed when the last of them does, and the server holds no more
+  after a preflight than before.
+- The UB check (`volume_ub_check`) chooses its fit on the cached volume and
+  refines on the shared copy; on a symmetrised volume, whose trim is shared
+  across the orbits, on a trimmed copy of its own, as before.
+- The Laue comparison (`server.laue.comparison_input`) takes the shared copy
+  only when the cached volume is what its own load would read, byte for
+  byte: the raw volume in the cache (or being read now, which it waits
+  for), in the run's precision and the loader's layout, and no symmetry
+  sharing the trim. Otherwise it reads the file and trims it, as before:
+  another precision, a declared symmetry, a volume not in the cache (it
+  loads nothing into the cache for its own sake).
+- In lean memory (the browser) both checks read as before: the UB check
+  trims a copy of its own, the comparison reads the file.
+
+The endpoints run on the server's thread pool, so the two checks can compute
+at once, and neither writes anything the other reads. Auto mode's preflight
+uses that (`web/src/llm/auto/controller.ts`): as its UB check starts, it also
+starts the Laue comparison's request, without waiting for it
+(`startLaueComparison`, `web/src/llm/tools/shared/laueRequest.ts`).
+The server computes one comparison at a time for a file and its settings
+and keeps the result, so the `compare_laue_classes` step, in its turn, waits
+for that comparison or finds it done: the steps, their order, their results
+and what the model reads are as before. A failure of the early request is
+dropped; the step's own request asks again and reports. The in-browser
+engine has one thread, so there nothing starts early.
 
 ## Tests and CI
 

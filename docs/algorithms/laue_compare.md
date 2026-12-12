@@ -415,6 +415,19 @@ the demo crystal (8 candidates; a workstation shared with other jobs):
 | 241³ (14 M voxels) | full | 17.6 s | 19.5 s |
 | 241³ | partial, as above | 17.3 s | 26.0 s |
 
+Natively the slabs of the class passes and of the |Q|-shell reference run on
+threads (`NEBULA3D_THREADS`, within a memory budget of 7/8 GiB for the slabs
+running at once; docs/development.md), each slab reading the masks through a
+gather of its own and returning its share of the sums, which are added in the
+slabs' order: the table is the serial run's, bit for bit, at any thread
+count. The server reads the volume from its cache where that is what the
+comparison's own load would read, and shares the trimmed copy with a UB check
+running beside it. On the demo crystal at 161³, full coverage, on 8 threads:
+6.3 s before, 4.5 s now (seven slabs a class pass, on 4 threads; a larger
+volume has more slabs and gains more), with a resident peak of 1.2 GiB
+where it was 0.8 GiB. The table above was timed on one thread, which is
+also the browser's path.
+
 Full coverage reuses the main readings for the common subset; partial
 coverage reads four. In the browser (Pyodide, the same machine), from the
 click to the table: a synthetic cubic volume of 4.2 M voxels 8.8 s before,
