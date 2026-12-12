@@ -560,9 +560,9 @@ The fields describe the sample and the measurement:
   centring of the structure drawn on the page until another is chosen).
 - *Symmetry*: the point group the data were symmetrised with. A vector's
   images are read as one value and the lengths keep the symmetry. By default
-  it is the one the dataset declares; a Laue class can be chosen when the file
-  declares none. One that is not the cell's is not applied, and the panel's
-  first line says so.
+  it is the one the dataset declares; a Laue class chosen here is used instead,
+  whether or not the file declares one. One that is not the cell's is not
+  applied, and the panel's first line says so.
 - *Propagation vector k* (r.l.u., fractions read): the correlation's sign
   pattern. A run's declared modulation is offered while the field is blank.
 - *Resolution FWHM* (Å⁻¹): the width of a sharp Bragg peak in the volume, one
