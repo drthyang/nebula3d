@@ -42,7 +42,7 @@ from numpy.typing import NDArray
 from scipy import ndimage, sparse
 
 from nebula3d.core import HKLVolume, q_magnitude_from_axes
-from nebula3d.run_policy import current_policy
+from nebula3d.run_policy import current_policy, units_in_order
 from nebula3d.utils.counting import bincount
 from nebula3d.utils.sorting import stable_argsort_small
 
@@ -412,6 +412,16 @@ def _laplace_fill(
     Jacobi-preconditioned CG.  The solver's memory is therefore bounded by the
     batch, not by how many voxels were punched.
 
+    The batches are independent units
+    (:func:`~nebula3d.run_policy.units_in_order`): a batch reads its own
+    unknowns and the measured voxels around them, which no batch writes, and
+    returns its fill, which the loop writes in the batches' order.  Natively
+    they run on threads (:func:`_batch_threads`), each with a neighbour map
+    of its own over its span of the volume, so the solver's memory is bounded
+    by that many batches; with one
+    thread (lean memory, so the browser, and ``NEBULA3D_THREADS=1``) in turn,
+    on this thread.
+
     A single block larger than ``max_unknowns`` is not a Bragg punch but an
     unmeasured region (the loader zeroes and masks those, so they arrive here
     as holes); its holes get the ``local`` shell-median fill instead.  With
@@ -515,38 +525,99 @@ def _laplace_fill(
     todo = remaining.reshape(-1)
     cum = np.cumsum(sizes)
     all_converged = True
-    # Natively, each voxel's position among its batch's unknowns is read from a
-    # map (4 B a voxel, -1 off the batch) instead of searched for: the same
-    # positions, so the same system. Lean memory (the browser) searches.
-    where = (np.full(flat.size, -1, dtype=np.int32)
-             if not current_policy().lean_memory and max_unknowns <= np.iinfo(np.int32).max
-             else None)
+    # The batches: whole blocks greedily packed in label order, each the range
+    # of block ids [lo, hi). A range of oversized blocks alone (their sizes
+    # are 0 now) has no unknowns: it is no batch.
+    ranges: list[tuple[int, int]] = []
     lo = 0
-    while lo < n_comp:  # greedy packing of whole blocks, in label order
+    while lo < n_comp:
         base = int(cum[lo - 1]) if lo else 0
         hi = max(int(np.searchsorted(cum, base + max_unknowns, side="right")),
                  lo + 1)
-        sel = (comp >= lo) & (comp < hi)
+        if int(cum[hi - 1]) > base:
+            ranges.append((lo, hi))
         lo = hi
-        if not sel.any():  # only oversized blocks in this range
-            continue
+    # Each batch is a unit of its own (run_policy.units_in_order): it reads its
+    # unknowns and the measured voxels next to them (`known`, which no batch
+    # writes; an unknown's unknown neighbours are in its block, so in its
+    # batch), and the loop writes its fill, in the batches' order. Natively,
+    # each voxel's position among its batch's unknowns is read from a map (4 B
+    # a voxel, -1 off the batch) instead of searched for: the same positions,
+    # so the same system. Lean memory (the browser) searches. On one thread the
+    # batches take turns with one map of the volume; on threads each batch's
+    # solve makes its own, over the span of flat indices its neighbours lie in
+    # (about a batch's share of the volume, since blocks are labelled in scan
+    # order), so no map is shared.
+    threads = _batch_threads(len(ranges))
+    mapped = not current_policy().lean_memory and max_unknowns <= np.iinfo(np.int32).max
+    shared = np.full(flat.size, -1, dtype=np.int32) if mapped and threads == 1 else None
+
+    def solve_batch(block_ids: tuple[int, int]) -> _SolvedBatch:
+        """The batch of blocks ``lo`` to ``hi``: its unknowns and their solve
+        (:func:`_laplace_solve_batch`). Reads the unknowns' lists, `known`
+        and `flat` at its measured voxels; on one thread it sets its
+        positions in the shared map and clears them after, else it writes
+        nothing (its solve makes a map of its own)."""
+        lo, hi = block_ids
+        sel = (comp >= lo) & (comp < hi)
         b_idx = idx[sel]
-        if where is not None:
-            where[b_idx] = np.arange(b_idx.size, dtype=np.int32)
-        u, u_sig, solved, converged = _laplace_solve_batch(
-            b_idx, comp[sel], flat, known, vol.shape, global_fill, where)
-        if where is not None:
-            where[b_idx] = -1  # the map holds one batch at a time
-        all_converged &= converged
-        # A hole with no measured boundary gets the global median, which must
-        # not overwrite the measured band around it.
-        write = todo[b_idx] | solved
-        flat[b_idx[write]] = u[write]
-        sigma_flat[b_idx[write]] = np.maximum(u_sig[write], global_sigma)
-    del where
+        b_comp = comp[sel]
+        del sel
+        if shared is not None:
+            shared[b_idx] = np.arange(b_idx.size, dtype=np.int32)
+        if mapped and shared is None:  # on threads: the solve makes its own map
+            u, u_sig, solved, converged = _laplace_solve_batch(
+                b_idx, b_comp, flat, known, vol.shape, global_fill, own_map=True)
+        else:
+            u, u_sig, solved, converged = _laplace_solve_batch(
+                b_idx, b_comp, flat, known, vol.shape, global_fill, shared)
+        if shared is not None:
+            shared[b_idx] = -1  # the map holds one batch at a time
+        return b_idx, u, u_sig, solved, converged
+
+    with units_in_order(solve_batch, ranges, threads) as done:
+        for _block_ids, batch in done:
+            b_idx, u, u_sig, solved, converged = batch
+            all_converged &= converged
+            # A hole with no measured boundary gets the global median, which must
+            # not overwrite the measured band around it.
+            write = todo[b_idx] | solved
+            flat[b_idx[write]] = u[write]
+            sigma_flat[b_idx[write]] = np.maximum(u_sig[write], global_sigma)
+            del batch, b_idx, u, u_sig, solved, write  # before the next batch's
+    shared = None  # the map goes before the coverage fill
     if not all_converged:
         _note(report, "laplace backfill: CG did not reach tolerance")
     return fill_coverage()
+
+
+#: A batch of :func:`_laplace_fill` with its solve: its unknowns (sorted flat
+#: indices), then what :func:`_laplace_solve_batch` returns for them.
+_SolvedBatch = tuple[NDArray[np.intp], NDArray[np.float64], NDArray[np.float64],
+                     NDArray[np.bool_], bool]
+
+
+def _span_map(idx: NDArray[np.intp], reach: int, size: int) -> tuple[NDArray[np.int32], int]:
+    """A batch's own neighbour map: for the flat indices from ``idx[0] - reach``
+    to ``idx[-1] + reach`` (within ``0`` and *size*), the position of each of
+    *idx* (sorted) among them, -1 at every other one; and the first of those
+    indices, which the map's index 0 stands for.  Every neighbour a batch's
+    search reaches is in that span, when *reach* is the largest stride."""
+    start = max(int(idx[0]) - reach, 0)
+    stop = min(int(idx[-1]) + reach + 1, size)
+    where = np.full(stop - start, -1, dtype=np.int32)
+    where[idx - start] = np.arange(idx.size, dtype=np.int32)
+    return where, start
+
+
+def _batch_threads(n_batches: int) -> int:
+    """Threads for the Laplace fill's ``n_batches`` batches
+    (:func:`_laplace_fill`), as the run policy gives a routine of that many
+    units: one in lean memory (the browser, whose Pyodide has none) and with
+    ``NEBULA3D_THREADS=1`` (the serial loop), else up to ``NEBULA3D_THREADS``
+    (default 8) and the CPUs
+    (:meth:`~nebula3d.run_policy.RunPolicy.threads_for`)."""
+    return current_policy().threads_for(n_batches)
 
 
 def _laplace_solve_batch(
@@ -557,6 +628,8 @@ def _laplace_solve_batch(
     shape: tuple[int, ...],
     global_fill: float,
     where: NDArray[np.int32] | None = None,
+    *,
+    own_map: bool = False,
 ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.bool_], bool]:
     """Solve the Laplace blocks of one batch.
 
@@ -565,13 +638,20 @@ def _laplace_solve_batch(
     batch's unknowns as sorted flat indices and *comp* their block ids — whole
     blocks only, so every unknown neighbour is in the batch.  *where*, if
     given, maps each flat index to its position in *idx* and every other one
-    to -1; without it each neighbour's position is searched for in *idx*.
+    to -1; with *own_map* the batch makes such a map itself, over the span of
+    flat indices its neighbours lie in (:func:`_span_map`), and frees it once
+    the neighbours are found, before the solve; with neither, each
+    neighbour's position is searched for in *idx*.  The positions, so the
+    system, are the same either way.
     """
     m = idx.size
     itype = np.int32 if 7 * m < np.iinfo(np.int32).max else np.int64
     # flat index = h·(nk·nl) + k·nl + l; the coordinate along an axis is
     # (index // stride) mod n
     strides = (shape[1] * shape[2], shape[2], 1)
+    start = 0  # the flat index the map's first element stands for
+    if own_map:
+        where, start = _span_map(idx, strides[0], flat.size)
     deg = np.zeros(m)
     rhs = np.zeros(m)
     rhs_sq = np.zeros(m)
@@ -588,7 +668,7 @@ def _laplace_solve_batch(
                 pos = np.minimum(np.searchsorted(idx, nb), m - 1)
                 is_u = idx[pos] == nb
             else:  # the same positions where nb is an unknown, -1 elsewhere
-                pos = where[nb]
+                pos = where[nb - start] if start else where[nb]
                 is_u = pos >= 0
             is_k = ~is_u & known[nb]
             # row i of the system deg_i·u_i − Σ u_j = Σ y_k: deg_i counts the unknown (u_j)
@@ -603,6 +683,9 @@ def _laplace_solve_batch(
             n_links[ks] += 1.0
             nbr[axis, side, src[is_u]] = pos[is_u]
         del coord
+    # Before the solve: the last direction's lists, and the map (freed here
+    # when it is the batch's own: this is its only reference).
+    del inside, src, nb, pos, is_u, is_k, y, ks, where
 
     # Per connected hole: the Dirichlet data's mean seeds CG, its spread sets
     # sigma.  A hole with no measured neighbour at all ("orphan", e.g. walled

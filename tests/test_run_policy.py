@@ -279,6 +279,59 @@ def test_the_symmetry_blocks_run_under_the_policy_handed_to_the_call(monkeypatch
     assert _same_bits(browser, low) and _same_bits(browser_union, low_union)
 
 
+
+@pytest.mark.skipif((os.cpu_count() or 1) < 2, reason="one core: no batch threads")
+def test_the_backfill_batches_run_under_the_policy_handed_to_the_call(monkeypatch):
+    from nebula3d.analysis import bragg_fill
+    from nebula3d.core import HKLVolume
+
+    for name in _ALL:
+        monkeypatch.delenv(name, raising=False)
+    shape = (33, 35, 37)
+    rng = np.random.default_rng(12)
+    data = rng.normal(1.0, 0.3, shape)
+    punched = np.zeros(shape, dtype=bool)
+    for _ in range(120):
+        c = rng.integers(0, np.array(shape))
+        punched[c[0]:c[0] + 2, c[1]:c[1] + 2, c[2]:c[2] + 2] = True
+    axes = [np.linspace(-2.0, 2.0, n) for n in shape]
+    vol = HKLVolume(data=data, sigma=np.full(shape, 0.1), mask=~punched, h_axis=axes[0],
+                    k_axis=axes[1], l_axis=axes[2], ub_matrix=np.eye(3))
+    solve = bragg_fill._laplace_solve_batch
+
+    def fill(env_low: bool, policy: RunPolicy | None):
+        seen: list[tuple[bool, bool, bool]] = []
+
+        def spied(*args, **kwargs):
+            where = args[6] if len(args) > 6 else kwargs.get("where")
+            seen.append((threading.current_thread() is threading.main_thread(),
+                         current_policy().lean_memory,
+                         where is None and not kwargs.get("own_map", False)))
+            return solve(*args, **kwargs)
+
+        with monkeypatch.context() as mp:
+            if env_low:
+                mp.setenv(LOW_MEMORY_ENV, "1")
+            mp.setattr(bragg_fill, "_laplace_solve_batch", spied)
+            with use_policy(policy):
+                out = bragg_fill.backfill_bragg(vol, punched=punched, laplace_max_unknowns=40,
+                                                report=lambda _note: None)
+        return out, seen
+
+    # The native policy handed over while the environment asks for low memory:
+    # the batches run on threads, under the handed policy, each with its map.
+    handed, seen = fill(True, RunPolicy())
+    assert len(seen) > 2 and any(not main for main, _, _ in seen)
+    assert all(lean is False and searched is False for _, lean, searched in seen)
+    native, _ = fill(False, None)
+    assert _same_bits(handed.data, native.data) and _same_bits(handed.sigma, native.sigma)
+    # The browser's policy handed over natively: the serial loop, in lean
+    # memory, searching, with low-memory mode's bits.
+    browser, seen_browser = fill(False, RunPolicy.browser())
+    assert all(main and lean and searched for main, lean, searched in seen_browser)
+    low, _ = fill(True, None)
+    assert _same_bits(browser.data, low.data) and _same_bits(browser.sigma, low.sigma)
+
 def _ring_stage_spied(monkeypatch, module, fn, *, env_low: bool, policy: RunPolicy | None):
     """:func:`_ring_stage` with ``module.fn`` spied instead of the slabs' bincount."""
     from nebula3d.demo import demo_volume
@@ -415,6 +468,7 @@ def test_unset_each_routine_keeps_its_count(clean_env, lean):
 @pytest.mark.parametrize("threads", [1, 2, 3, 12])
 def test_the_setting_caps_every_routine(clean_env, name, threads):
     from nebula3d import pipeline, symmetry
+    from nebula3d.analysis import bragg_fill
     from nebula3d.preprocessing import pooled_rings, ring_isotropy, ring_survey
 
     clean_env.setenv(name, str(threads))
@@ -425,6 +479,8 @@ def test_the_setting_caps_every_routine(clean_env, name, threads):
         assert pooled_rings._plane_workers(n) == (
             1 if n < 2 else min(threads, os.cpu_count() or 1, n))
         assert symmetry._block_threads(n) == (
+            1 if n < 2 else min(threads, os.cpu_count() or 1, n))
+        assert bragg_fill._batch_threads(n) == (
             1 if n < 2 else min(threads, os.cpu_count() or 1, n))
         for v in _VOXELS:
             # NEBULA3D_RING_THREADS meant this cap already
@@ -778,6 +834,79 @@ def test_each_unit_on_a_thread_gets_its_own_copy_of_the_context():
     with units_in_order(unit, range(12), 4) as done:
         assert [r for _, r in done] == list(range(12))
     assert seen == ["unset"] * 12 and _SEEN_VAR.get() == "unset"
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+def test_a_threaded_routine_inside_a_unit_on_a_pool_runs_serially(clean_env, threads):
+    # On a pool's thread threads_for gives one thread, whatever the policy,
+    # so the threads do not multiply; the serial loop (one thread) and the
+    # caller after the block are as before.
+    seen: list[tuple[int, int, str]] = []
+    lock = threading.Lock()
+
+    def unit(i: int) -> int:
+        with lock:
+            seen.append((current_policy().threads_for(8), RunPolicy(threads=4).threads_for(8),
+                         threading.current_thread().name))
+        return i
+
+    free = (RunPolicy().threads_for(8), RunPolicy(threads=4).threads_for(8))
+    with units_in_order(unit, range(12), threads) as done:
+        assert [r for _, r in done] == list(range(12))
+    assert len(seen) == 12
+    if threads > 1:
+        assert all(name.startswith("nebula3d-unit") for _, _, name in seen)
+        assert {(a, b) for a, b, _ in seen} == {(1, 1)}
+    else:
+        assert {(a, b) for a, b, _ in seen} == {free}
+    assert (RunPolicy().threads_for(8), RunPolicy(threads=4).threads_for(8)) == free
+
+
+@pytest.mark.skipif((os.cpu_count() or 1) < 2, reason="one core: no block threads")
+def test_a_unit_that_calls_orbit_any_starts_no_pool_and_keeps_the_bits(clean_env):
+    from nebula3d import run_policy, symmetry
+    from nebula3d.core import HKLVolume
+    from nebula3d.symmetry import GridSymmetry, parse_symmetry_ops
+
+    shape = (61, 61, 9)
+    ax = np.linspace(-3.0, 3.0, 61)
+    vol = HKLVolume(data=np.zeros(shape), sigma=np.ones(shape), mask=np.ones(shape, dtype=bool),
+                    h_axis=ax, k_axis=ax.copy(), l_axis=np.linspace(-1.0, 1.0, 9),
+                    ub_matrix=np.eye(3))
+    gs = GridSymmetry.for_volume(vol, parse_symmetry_ops("h+k,-h,l; -h,-k,-l"))
+    seeds = [np.random.default_rng(40 + i).random(shape) < 0.02 for i in range(6)]
+    with use_policy(RunPolicy(threads=1)):
+        want = [gs.orbit_any(seed) for seed in seeds]
+    with use_policy(RunPolicy(threads=4)):
+        assert symmetry._block_threads(4) > 1        # outside a unit: on threads
+        on_threads = [gs.orbit_any(seed) for seed in seeds]
+
+    pools: list[int] = []
+    block_threads: list[int] = []
+    lock = threading.Lock()
+    real_pool, real_blocks = run_policy.ThreadPoolExecutor, symmetry._block_threads
+
+    class CountedPool(real_pool):  # type: ignore[misc, valid-type]
+        def __init__(self, *args, **kwargs):
+            with lock:
+                pools.append(kwargs.get("max_workers", args[0] if args else None))
+            super().__init__(*args, **kwargs)
+
+    def counted_blocks(n: int) -> int:
+        got = real_blocks(n)
+        with lock:
+            block_threads.append(got)
+        return got
+
+    clean_env.setattr(run_policy, "ThreadPoolExecutor", CountedPool)
+    clean_env.setattr(symmetry, "_block_threads", counted_blocks)
+    with use_policy(RunPolicy(threads=4)), \
+            units_in_order(lambda i: gs.orbit_any(seeds[i]), range(6), 3) as done:
+        got = [union for _, union in done]
+    assert pools == [3]                               # the units' pool alone
+    assert len(block_threads) == 6 and set(block_threads) == {1}
+    for g, w, t in zip(got, want, on_threads):
+        assert _same_bits(g, w) and _same_bits(g, t)
 
 
 @pytest.mark.parametrize("threads", [1, 4])

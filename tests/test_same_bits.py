@@ -6,8 +6,9 @@
 First the gate against itself: every kind of difference it must report, each
 planted in a small folder, and the clock fields it must not report. Then the
 pipeline against itself on the demo: run twice, at 1, 2, 4, 8 and 12 threads
-(as far as the cores go) against the default, with the defaults and averaged
-over mmm (so the stages share over the orbits), and in low-memory mode twice.
+(as far as the cores go) against the default, with the defaults, averaged
+over mmm (so the stages share over the orbits), and with the backfill's
+unknowns in many batches, and in low-memory mode twice.
 These hold on today's numerics; a failure here is a finding about the
 pipeline, not a test to loosen.
 """
@@ -27,7 +28,8 @@ import numpy as np
 import pytest
 
 import nebula3d
-from nebula3d import symmetry
+from nebula3d import pipeline, symmetry
+from nebula3d.analysis import bragg_fill
 from nebula3d.demo import demo_volume
 from nebula3d.pipeline import PipelineParams, run_pipeline
 from nebula3d.preprocessing import pooled_rings, ring_isotropy
@@ -804,9 +806,10 @@ def test_the_runner_holds_every_mode_of_the_demo(runner):
 N = 81
 
 #: The thread counts held against the default run: the ring test's slabs, the
-#: ring stage's planes (both passes) and the symmetry sharing's blocks of H
-#: planes (in the run averaged over mmm) run on up to that many, as far as
-#: the machine's cores go (CI's runners have 4: the higher counts are checked
+#: ring stage's planes (both passes), the symmetry sharing's blocks of H
+#: planes (in the run averaged over mmm) and the backfill's Laplace batches
+#: (in the run with many) run on up to that many, as far as the machine's
+#: cores go (CI's runners have 4: the higher counts are checked
 #: locally with make same-bits, docs/development.md). The switch is
 #: NEBULA3D_THREADS, set here through its old names (NEBULA3D_RING_THREADS,
 #: NEBULA3D_RING_WORKERS).
@@ -952,6 +955,52 @@ def test_a_thread_count_shares_over_symmetry_as_the_default(
     assert blocks and max(blocks) == min(threads, os.cpu_count() or 1, -(-N // 8))
 
 
+#: The backfill's batch size in the batched run: the demo's unknowns (one
+#: batch at the default size) in 17 batches, no block past the size.
+BATCH_UNKNOWNS = 1_000
+
+#: The thread counts the default batched run solved its batches on.
+_DEFAULT_RUN_BATCH_THREADS: list[int] = []
+
+
+def _batched_backfill(patch: pytest.MonkeyPatch) -> None:
+    """The pipeline's backfill with at most BATCH_UNKNOWNS unknowns a batch."""
+    fill = bragg_fill.backfill_bragg
+
+    def batched(*args, **kwargs):
+        return fill(*args, laplace_max_unknowns=BATCH_UNKNOWNS, **kwargs)
+
+    patch.setattr(pipeline, "backfill_bragg", batched)
+
+
+@pytest.fixture(scope="module")
+def default_batched_run(demo_raw, tmp_path_factory) -> Path:
+    """The defaults at the default thread count, the backfill in many batches."""
+    patch = pytest.MonkeyPatch()
+    _batched_backfill(patch)
+    patch.setattr(bragg_fill, "_batch_threads", _counting_slab_workers(
+        _DEFAULT_RUN_BATCH_THREADS, bragg_fill._batch_threads))
+    try:
+        return _run(demo_raw, tmp_path_factory.mktemp("same-bits-batched"))
+    finally:
+        patch.undo()
+
+
+@pytest.mark.parametrize("threads", _THREAD_PARAMS)
+def test_a_thread_count_fills_its_batches_as_the_default(demo_raw, default_batched_run, tmp_path,
+                                                         monkeypatch, threads):
+    for name, value in _thread_env(threads).items():
+        monkeypatch.setenv(name, value)
+    _batched_backfill(monkeypatch)
+    batches: list[int] = []
+    monkeypatch.setattr(bragg_fill, "_batch_threads",
+                        _counting_slab_workers(batches, bragg_fill._batch_threads))
+    _assert_identical(default_batched_run, _run(demo_raw, tmp_path / f"batched-{threads}"))
+    # The setting was read: the batches ran on that many threads, as far as
+    # the cores go (17 batches).
+    assert batches == [min(threads, os.cpu_count() or 1)]
+
+
 @pytest.mark.skipif(sys.platform == "emscripten" or (os.cpu_count() or 1) < 2,
                     reason="one thread is all there is")
 def test_the_default_run_uses_more_than_one_thread(default_run):
@@ -965,6 +1014,13 @@ def test_the_default_run_uses_more_than_one_thread(default_run):
 def test_the_default_symmetric_run_shares_on_more_than_one_thread(default_symmetric_run):
     # Else the comparison above would hold one thread against one thread.
     assert _DEFAULT_RUN_BLOCK_THREADS and min(_DEFAULT_RUN_BLOCK_THREADS) > 1
+
+
+@pytest.mark.skipif(sys.platform == "emscripten" or (os.cpu_count() or 1) < 2,
+                    reason="one thread is all there is")
+def test_the_default_batched_run_fills_on_more_than_one_thread(default_batched_run):
+    # Else the comparison above would hold one thread against one thread.
+    assert _DEFAULT_RUN_BATCH_THREADS and min(_DEFAULT_RUN_BATCH_THREADS) > 1
 
 
 def test_the_float32_run_computes_in_float32(runner, demo_raw, tmp_path, monkeypatch):

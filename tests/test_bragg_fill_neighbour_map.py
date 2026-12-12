@@ -66,8 +66,9 @@ def _volume(seed: int, shape: tuple[int, int, int] = (17, 19, 23),
 def _fill(vol: HKLVolume, punched: np.ndarray, max_unknowns: int,
           monkeypatch: pytest.MonkeyPatch, *, lean: bool,
           ) -> tuple[HKLVolume, list[dict[str, Any]], list[Any]]:
-    """The Laplace fill in native or low-memory mode, with every system the
-    solver got and every map the batches got."""
+    """The Laplace fill in native or low-memory mode, its batches in turn on
+    one thread, with every system the solver got and every map the batches
+    got, in the batches' order."""
     systems: list[dict[str, Any]] = []
     maps: list[Any] = []
 
@@ -87,7 +88,7 @@ def _fill(vol: HKLVolume, punched: np.ndarray, max_unknowns: int,
 
     monkeypatch.setattr(bragg_fill, "_pcg", pcg)
     monkeypatch.setattr(bragg_fill, "_laplace_solve_batch", batch)
-    with use_policy(RunPolicy(lean_memory=lean, thin_sample=lean)):
+    with use_policy(RunPolicy(lean_memory=lean, thin_sample=lean, threads=1)):
         out = backfill_bragg(vol, method="laplace", punched=punched,
                              laplace_max_unknowns=max_unknowns, direct_beam_fill=False,
                              report=lambda _note: None)
