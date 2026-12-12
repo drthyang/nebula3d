@@ -70,6 +70,17 @@ def measure_node(data: NDArray[np.floating], mask: NDArray[np.bool_], frame: Fra
     return centre + inv_vol @ found, excess, z
 
 
+def measure_run(arrays: dict[str, Any], run: tuple[Frame, NDArray[np.float64]],
+                ) -> list[tuple[NDArray[np.float64], float, float] | None]:
+    """A worker process's task (:class:`nebula3d.worker_pool.WorkerPool`): a
+    run of nodes of one pass, each by :func:`measure_node`, in their order.
+    *arrays* holds the volume's ``data`` and ``mask``; *run* the pass's frame
+    and the nodes' predicted centres."""
+    frame, centres = run
+    data, mask = arrays["data"], arrays["mask"]
+    return [measure_node(data, mask, frame, centre) for centre in centres]
+
+
 def windowed_centre(q: NDArray[np.float64], excess: NDArray[np.float64],
                     start: NDArray[np.float64], width: float,
                     reach: float) -> NDArray[np.float64] | None:
