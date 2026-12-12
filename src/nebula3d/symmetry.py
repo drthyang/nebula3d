@@ -33,7 +33,7 @@ import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -1042,6 +1042,79 @@ def orbit_terms(
     return stab, terms
 
 
+def index_maps_are_a_group(sym: GridSymmetry) -> bool:
+    """Whether *sym*'s index maps ``i′ = R·i + t`` are a group, checked
+    exactly, in whole numbers: the first is the identity, the composition of
+    any two is one of them, and each has its inverse among them.
+
+    Then the grid's voxels fall into orbits, each with one representative
+    (:func:`_representatives`) whose images are all its members
+    (:func:`_orbit_images`): every voxel belongs to the orbits of exactly one
+    slab (:func:`slab_orbits`), and no two slabs read or write one voxel.
+
+    The maps of a group of operations are a group when the grid's steps along
+    the axes an operation mixes are equal.  :meth:`GridSymmetry.for_volume`
+    rounds each map on its own, within its tolerance, so on a grid whose
+    steps differ a little along such axes a rounded translation can be one
+    voxel off its products' and the maps no group: there two representatives
+    can reach one voxel, and the average depends on the order the slabs are
+    taken in.
+    """
+    maps = [(tuple(int(x) for x in np.asarray(r).ravel()), tuple(int(x) for x in np.asarray(t)))
+            for r, t in sym.index_ops]
+    identity = ((1, 0, 0, 0, 1, 0, 0, 0, 1), (0, 0, 0))
+    if not maps or maps[0] != identity:
+        return False
+    known = set(maps)
+    for ra, ta in maps:
+        inverse = False
+        for rb, tb in maps:
+            # a∘b: i′ = Ra·(Rb·i + tb) + ta.
+            r = tuple(sum(ra[3 * i + k] * rb[3 * k + j] for k in range(3))
+                      for i in range(3) for j in range(3))
+            t = tuple(sum(ra[3 * i + k] * tb[k] for k in range(3)) + ta[i] for i in range(3))
+            if (r, t) not in known:
+                return False
+            inverse = inverse or (r, t) == identity
+        if not inverse:
+            return False
+    return True
+
+
+def _slab_threads(n_slabs: int, sym: GridSymmetry) -> int:
+    """Threads for :func:`symmetry_average`'s ``n_slabs`` slabs, as the run
+    policy gives a routine of that many units: one in lean memory (the
+    browser, whose Pyodide has none) and with ``NEBULA3D_THREADS=1`` (the
+    serial loop), else up to ``NEBULA3D_THREADS`` (default 8) and the CPUs
+    (:meth:`~nebula3d.run_policy.RunPolicy.threads_for`).  And one where
+    *sym*'s index maps are no group (:func:`index_maps_are_a_group`): two
+    slabs can then touch one voxel, so only the serial loop gives its
+    result."""
+    threads = current_policy().threads_for(n_slabs)
+    if threads > 1 and not index_maps_are_a_group(sym):
+        return 1
+    return threads
+
+
+class _SlabMeans(NamedTuple):
+    """What a slab of :func:`symmetry_average` returns: its orbits'
+    representatives ``(ri, rj, rl)``, how many operations map each onto
+    itself (``stab``), whether the orbit has a measured member (``has``), its
+    mean and σ in the volume's dtypes, whether its σ is √|mean| for want of a
+    known one (``short``), and the slab's share of R_int's two sums."""
+
+    ri: NDArray[np.intp]
+    rj: NDArray[np.intp]
+    rl: NDArray[np.intp]
+    stab: NDArray[np.int32]
+    has: NDArray[np.bool_]
+    value: NDArray[np.floating]
+    err: NDArray[np.floating]
+    short: NDArray[np.bool_]
+    dev: float
+    mag: float
+
+
 def symmetry_average(
     vol: HKLVolume, sym: GridSymmetry, *, slab_voxels: int = 1 << 20,
 ) -> AverageStats:
@@ -1067,6 +1140,17 @@ def symmetry_average(
     planes at a time and touches only each slab's representatives and their
     images, so it holds no volume-sized temporary (the browser's heap).
     Operations must map the grid onto itself (:meth:`GridSymmetry.for_volume`).
+
+    A slab is a unit of its own (:func:`~nebula3d.run_policy.units_in_order`):
+    it reads the volume at its own orbits' members and returns their means
+    and σ and its share of R_int's sums; the loop adds the sums and writes
+    each slab's means, in the slabs' order.  Natively the slabs run on
+    threads (:func:`_slab_threads`), and the loop writes one slab's members
+    while later slabs are read: that is the serial loop's result only because
+    no two slabs touch one voxel, which holds when the grid's index maps are
+    a group (:func:`index_maps_are_a_group`, checked before any slab runs);
+    where they are not, and with one thread (lean memory, so the browser, and
+    ``NEBULA3D_THREADS=1``), the slabs run in turn, on this thread.
     """
     data, mask = vol.data, vol.mask
     if data.shape != sym.shape or mask.shape != sym.shape:
@@ -1083,12 +1167,19 @@ def symmetry_average(
         block = data[lo:lo + planes]
         before += int(np.count_nonzero(mask[lo:lo + planes] & np.isfinite(block)))
 
-    orbits = defaulted = 0
-    dev_sum = abs_sum = 0.0
-    for lo in range(0, nh, planes):
+    slabs = range(0, nh, planes)
+    # Checked here, on this thread, before any slab runs: slabs go on threads
+    # only where no two of them touch one voxel (_slab_threads).
+    threads = _slab_threads(len(slabs), sym)
+
+    def slab_means(lo: int) -> _SlabMeans | None:
+        """The slab at H plane ``lo``: its orbits' means and σ and its share
+        of R_int's sums, or None when no orbit has its representative there.
+        Reads *data*, *mask* and *sigma* at its own orbits' members alone;
+        writes nothing."""
         ri, rj, rl = slab_orbits(sym, lo, min(nh, lo + planes))
         if ri.size == 0:
-            continue
+            return None
         n = ri.size
         # 1–2. Each orbit's measured values summed over its images, in the
         #      group's order, and R_int's terms (orbit_terms, shared with the
@@ -1097,8 +1188,6 @@ def symmetry_average(
                                      sigma=sigma if measured_sigma else None)
         has, mean = terms.has, terms.mean
         slab_dev, slab_abs = terms.r_int_sums(stab)
-        dev_sum += slab_dev
-        abs_sum += slab_abs
         value = mean.astype(data.dtype)
         if terms.var2 is not None and terms.known is not None:
             # The viewer's export writes σ² of the mean, or √|mean| without a
@@ -1116,20 +1205,31 @@ def symmetry_average(
             err = np.sqrt(np.abs(value.astype(np.float64)))
             short = np.zeros(n, dtype=bool)
         err[~has] = 0.0
-        err_out = err.astype(sigma.dtype)
-        orbits += int(np.count_nonzero(has))
-        # 3. Write the mean to every member on the grid (and unmeasure the
-        #    orbits with no measured member, as the loader leaves them).
-        members = np.zeros(n, dtype=np.int32)
-        for pos, si, sj, sl in _orbit_images(sym, ri, rj, rl):
-            data[si, sj, sl] = value[pos]
-            sigma[si, sj, sl] = err_out[pos]
-            mask[si, sj, sl] = has[pos]
-            members[pos] += 1
-        if short.any():
-            defaulted += int((members[short] // stab[short]).sum())
-        # Free this slab's arrays before the next slab's pass allocates its own.
-        del stab, terms, has, mean, value, err, err_out, short, members
+        return _SlabMeans(ri, rj, rl, stab, has, value, err.astype(sigma.dtype), short,
+                          slab_dev, slab_abs)
+
+    orbits = defaulted = 0
+    dev_sum = abs_sum = 0.0
+    with units_in_order(slab_means, slabs, threads) as done:
+        for _lo, got in done:
+            if got is None:
+                continue
+            ri, rj, rl, stab, has, value, err_out, short, slab_dev, slab_abs = got
+            dev_sum += slab_dev
+            abs_sum += slab_abs
+            orbits += int(np.count_nonzero(has))
+            # 3. Write the mean to every member on the grid (and unmeasure the
+            #    orbits with no measured member, as the loader leaves them).
+            members = np.zeros(ri.size, dtype=np.int32)
+            for pos, si, sj, sl in _orbit_images(sym, ri, rj, rl):
+                data[si, sj, sl] = value[pos]
+                sigma[si, sj, sl] = err_out[pos]
+                mask[si, sj, sl] = has[pos]
+                members[pos] += 1
+            if short.any():
+                defaulted += int((members[short] // stab[short]).sum())
+            # Free this slab's arrays before the next slab's pass allocates its own.
+            del got, ri, rj, rl, stab, has, value, err_out, short, members
     after = 0
     for lo in range(0, nh, planes):
         after += int(np.count_nonzero(mask[lo:lo + planes]))
