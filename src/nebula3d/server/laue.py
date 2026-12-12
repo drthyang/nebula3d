@@ -82,6 +82,32 @@ def drop_progress(token: str | None) -> None:
             _progress.pop(token, None)
 
 
+def _cached_input(path: Path, params: PipelineParams) -> tuple[HKLVolume, float] | None:
+    """The server's cached raw volume of *path* (and its mtime) where its
+    trimmed copy is the comparison's input, byte for byte, else None: the raw
+    volume in the cache (or being read now, which is waited for), in the
+    run's precision and the loader's layout, and no symmetry sharing the trim.
+    None in lean memory (the browser), which reads the file."""
+    if current_policy().lean_memory:
+        return None
+    mtime = path.stat().st_mtime
+    cached = volumes.cached_volume(path, mtime)
+    dtype = np.dtype(params.np_dtype())
+    if (cached is not None and cached.data.dtype == dtype and cached.sigma.dtype == dtype
+            and cached.sigma.shape == cached.data.shape
+            and all(a.flags.c_contiguous for a in (cached.data, cached.sigma, cached.mask))
+            and input_symmetry(cached, params, path, stage="symmetry_average") is None):
+        return cached, mtime
+    return None
+
+
+def _input(path: Path, params: PipelineParams,
+           cached: tuple[HKLVolume, float] | None) -> HKLVolume:
+    if cached is not None:
+        return volumes.trimmed_volume(path, cached[0], cached[1], params.edge_trim)[0]
+    return load_input(path, params, stage="symmetry_average")
+
+
 def comparison_input(path: Path, params: PipelineParams) -> HKLVolume:
     """The volume the comparison reads: the raw input *path* as the symmetry
     average reads it (:func:`nebula3d.pipeline.load_input`: the run's
@@ -91,22 +117,27 @@ def comparison_input(path: Path, params: PipelineParams) -> HKLVolume:
     Natively, when the server holds the raw volume in memory
     (:func:`nebula3d.server.volumes.load_volume`'s cache) as that load would
     read it (the run's precision, the loader's layout) and no symmetry shares
-    the trim, it is the cached volume's trimmed copy
+    the trim (:func:`_cached_input`), it is the cached volume's trimmed copy
     (:func:`nebula3d.server.volumes.trimmed_volume`): the same bytes, with no
     second read of the file, and one copy and one trim for this comparison
     and a UB check that runs beside it.  Else, and in lean memory (the
     browser), the file is read and trimmed here, as before.
     """
-    if not current_policy().lean_memory:
-        mtime = path.stat().st_mtime
-        cached = volumes.cached_volume(path, mtime)
-        dtype = np.dtype(params.np_dtype())
-        if (cached is not None and cached.data.dtype == dtype and cached.sigma.dtype == dtype
-                and cached.sigma.shape == cached.data.shape
-                and all(a.flags.c_contiguous for a in (cached.data, cached.sigma, cached.mask))
-                and input_symmetry(cached, params, path, stage="symmetry_average") is None):
-            return volumes.trimmed_volume(path, cached, mtime, params.edge_trim)[0]
-    return load_input(path, params, stage="symmetry_average")
+    return _input(path, params, _cached_input(path, params))
+
+
+def side_by_side(params: PipelineParams, cached: tuple[HKLVolume, float] | None) -> bool:
+    """Whether the comparison may compute beside a UB check of the same file
+    (:class:`nebula3d.server.volumes.CheckTurn`): only where the two read one
+    trimmed copy, so the server holds no more than when they ran in turn.
+    That is natively, on more than one thread (``NEBULA3D_THREADS=1`` is the
+    serial run), with the cached volume as the comparison's input
+    (*cached*, :func:`_cached_input`) and the UB check's edge trim.  In every
+    other case the comparison holds a volume of its own and computes alone:
+    it waits for a UB check under way, and a UB check waits for it."""
+    policy = current_policy()
+    return (cached is not None and not policy.lean_memory and policy.thread_budget > 1
+            and max(0, int(params.edge_trim)) == volumes.UB_EDGE_TRIM)
 
 
 def laue_compare(path: Path, params: PipelineParams, *, extra: Sequence[str] = (),
@@ -150,10 +181,13 @@ def laue_compare(path: Path, params: PipelineParams, *, extra: Sequence[str] = (
         if hit is not None:
             return hit
         report(0.0, "reading the raw volume")
-        vol = comparison_input(path, params)
-        cmp = compare_laue_classes(vol, cell=params.punch.supercell, punch=params.punch,
-                                   extra=extra, progress=report)
-        del vol
+        source = _cached_input(path, params)
+        with volumes.checking(path, alone=not side_by_side(params, source)):
+            vol = _input(path, params, source)
+            del source
+            cmp = compare_laue_classes(vol, cell=params.punch.supercell, punch=params.punch,
+                                       extra=extra, progress=report)
+            del vol
         out = {"volume": path.name, "edge_trim": int(params.edge_trim), **cmp.to_dict()}
         with _lock:
             _cache[key] = out

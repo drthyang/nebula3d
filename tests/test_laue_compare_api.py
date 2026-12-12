@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 import nebula3d
 from nebula3d import pipeline, webbridge
-from nebula3d.server import laue
+from nebula3d.server import laue, volumes
 from nebula3d.server.app import create_app
 from nebula3d.server.config import ServerConfig
 from tests.test_laue_compare import hex_crystal
@@ -149,6 +149,9 @@ def test_an_early_request_and_the_steps_own_share_one_comparison(hex_root, monke
     monkeypatch.setattr(laue, "compare_laue_classes", held)
     monkeypatch.setattr(laue, "set_progress", record)
     client = _client(hex_root)
+    # The raw volume is in the server's memory, as the preflight's earlier
+    # checks leave it: the two checks then read one trimmed copy, side by side.
+    volumes.load_volume(hex_root / "raw" / "hex_6m.nxs")
     got: dict[str, object] = {}
 
     def post(name: str, body: dict) -> None:

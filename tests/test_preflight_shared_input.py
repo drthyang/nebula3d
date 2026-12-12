@@ -307,3 +307,195 @@ def test_a_read_under_way_is_waited_for_and_nothing_else_is_read(raw, monkeypatc
     reader.join(30)
     waiter.join(30)
     assert len(got) == 2 and got[0] is got[1] and vol_mod.read_count() == reads + 1
+
+
+# ---------------------------------------------------------------------------
+# Side by side only on the one copy; else in turn, as before
+# ---------------------------------------------------------------------------
+def _run_both(raw, params, policy, first, monkeypatch, cached=True):
+    """The UB check and the Laue comparison of *raw* asked at once under
+    *policy*, *first* asked first and the other while that one computes; the
+    raw volume in the server's memory, as the preflight's earlier checks leave
+    it (*cached*).  Returns the two records and the most checks that computed
+    at one time."""
+    vol_mod.release()
+    laue.clear_cache()
+    if cached:
+        vol_mod.load_volume(raw)
+    lock = threading.Lock()
+    active: set[str] = set()
+    most = [0]
+    entered = {"ub": threading.Event(), "laue": threading.Event()}
+    asked = threading.Event()
+    refine, compare = ub_refine.refine_ub, laue.compare_laue_classes
+
+    def computing(name, fn):
+        def wrapped(*args, **kwargs):
+            with lock:
+                active.add(name)
+                most[0] = max(most[0], len(active))
+            entered[name].set()
+            other = entered["laue" if name == "ub" else "ub"]
+            if name == first:
+                # Give the other check, asked meanwhile, the time to compute
+                # beside this one if anything lets it.
+                asked.wait(30)
+                other.wait(0.5)
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                with lock:
+                    active.discard(name)
+        return wrapped
+
+    monkeypatch.setattr(ub_refine, "refine_ub", computing("ub", refine))
+    monkeypatch.setattr(laue, "compare_laue_classes", computing("laue", compare))
+    got: dict[str, object] = {}
+
+    def ask(name):
+        with use_policy(policy):  # a thread does not inherit the policy
+            got[name] = (vol_mod.volume_ub_check(raw) if name == "ub"
+                         else laue.laue_compare(raw, params))
+
+    second = "laue" if first == "ub" else "ub"
+    threads = {name: threading.Thread(target=ask, args=(name,)) for name in (first, second)}
+    threads[first].start()
+    assert entered[first].wait(60)
+    threads[second].start()
+    asked.set()
+    for t in threads.values():
+        t.join(120)
+    assert not any(t.is_alive() for t in threads.values())
+    monkeypatch.setattr(ub_refine, "refine_ub", refine)
+    monkeypatch.setattr(laue, "compare_laue_classes", compare)
+    return got["ub"], got["laue"], most[0]
+
+
+#: The cases where a check holds a volume of its own, so the two run in turn:
+#: the settings of the comparison, and the policy both run under.
+IN_TURN = {
+    "lean memory": ({}, RunPolicy(lean_memory=True, thin_sample=True)),
+    "the browser's policy": ({}, RunPolicy.browser()),
+    "one thread": ({}, RunPolicy(threads=1)),
+    "edge trim 2": ({"edge_trim": 2}, RunPolicy(threads=4)),
+    "edge trim 0": ({"edge_trim": 0}, RunPolicy(threads=4)),
+    "float32": ({"precision": "float32"}, RunPolicy(threads=4)),
+    "a symmetry sharing the trim": ({"symmetry": "-h,-k,-l"}, RunPolicy(threads=4)),
+}
+
+
+@native
+@pytest.mark.parametrize("first", ["ub", "laue"])
+@pytest.mark.parametrize("case", list(IN_TURN))
+def test_checks_that_cannot_share_the_copy_run_in_turn(raw, monkeypatch, case, first):
+    settings, policy = IN_TURN[case]
+    params = PipelineParams(**settings)
+    if policy.precision is not None:  # the browser's runs are float32
+        params = PipelineParams(**{**settings, "precision": policy.precision})
+    with use_policy(policy):
+        alone_ub = vol_mod.volume_ub_check(raw)
+        alone_laue = laue.laue_compare(raw, params)
+    ub, table, most = _run_both(raw, params, policy, first, monkeypatch)
+    assert most == 1  # never both at once, whichever was asked first
+    assert ub == alone_ub and table == alone_laue
+    assert vol_mod._turns[str(raw)].busy() == (0, False)
+
+
+@native
+@pytest.mark.parametrize("first", ["ub", "laue"])
+@pytest.mark.parametrize("threads", [2, 8])
+def test_checks_that_share_the_copy_run_side_by_side(raw, monkeypatch, threads, first):
+    params, policy = PipelineParams(), RunPolicy(threads=threads)
+    alone_ub = vol_mod.volume_ub_check(raw)
+    alone_laue = laue.laue_compare(raw, params)
+    trims: list[int] = []
+    trim = sampling.trim_coverage_edge
+
+    def counting(vol, voxels=1, **kwargs):
+        trims.append(voxels)
+        return trim(vol, voxels, **kwargs)
+
+    monkeypatch.setattr(sampling, "trim_coverage_edge", counting)
+    ub, table, most = _run_both(raw, params, policy, first, monkeypatch)
+    assert most == 2 and trims == [1]  # both at once, on one trimmed copy
+    assert ub == alone_ub and table == alone_laue
+    assert vol_mod._turns[str(raw)].busy() == (0, False)
+
+
+@native
+def test_a_comparison_that_reads_the_file_runs_in_turn(raw, monkeypatch):
+    """The raw volume not in the server's memory when the comparison is asked
+    first: it reads the file for itself, so the UB check waits for it."""
+    params, policy = PipelineParams(), RunPolicy(threads=4)
+    alone_ub = vol_mod.volume_ub_check(raw)
+    alone_laue = laue.laue_compare(raw, params)
+    reads: list[str] = []
+    read = laue.load_input
+    monkeypatch.setattr(laue, "load_input", lambda *a, **k: reads.append("file") or read(*a, **k))
+    ub, table, most = _run_both(raw, params, policy, "laue", monkeypatch, cached=False)
+    assert reads == ["file"] and most == 1
+    assert ub == alone_ub and table == alone_laue
+
+
+def test_a_turn_alone_waits_for_the_others_and_they_for_it():
+    turns = vol_mod.CheckTurn()
+    turns._enter(False)
+    turns._enter(False)  # side by side: both in
+    assert turns.busy() == (2, False)
+    if sys.platform == "emscripten":
+        turns._leave(False)
+        turns._leave(False)
+        turns._enter(True)
+        assert turns.busy() == (0, True)
+        turns._leave(True)
+        return
+    got: list[str] = []
+    alone = threading.Thread(target=lambda: (turns._enter(True), got.append("alone")))
+    alone.start()
+    alone.join(0.2)
+    assert alone.is_alive() and not got  # it waits for both
+    turns._leave(False)
+    alone.join(0.2)
+    assert alone.is_alive()
+    turns._leave(False)
+    alone.join(30)
+    assert got == ["alone"] and turns.busy() == (0, True)
+    beside = threading.Thread(target=lambda: (turns._enter(False), got.append("beside")))
+    beside.start()
+    beside.join(0.2)
+    assert beside.is_alive()  # and the next waits for it
+    turns._leave(True)
+    beside.join(30)
+    assert got == ["alone", "beside"] and turns.busy() == (1, False)
+    turns._leave(False)
+
+
+@native
+def test_two_turns_that_go_on_alone_take_it_one_after_the_other(tmp_path):
+    """Two checks that began side by side and each find they need a volume of
+    their own (the UB check on a symmetrised volume): no deadlock, one at a
+    time."""
+    path = tmp_path / "volume.nxs"
+    inside: list[int] = []
+    most = [0]
+    lock = threading.Lock()
+    both_in = threading.Barrier(2)
+
+    def check():
+        with vol_mod.checking(path, alone=False) as turn:
+            both_in.wait(30)
+            turn.alone()
+            with lock:
+                inside.append(1)
+                most[0] = max(most[0], len(inside))
+            threading.Event().wait(0.1)
+            with lock:
+                inside.pop()
+
+    threads = [threading.Thread(target=check) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    assert not any(t.is_alive() for t in threads) and most[0] == 1
+    assert vol_mod._turns[str(path)].busy() == (0, False)

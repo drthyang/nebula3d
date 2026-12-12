@@ -20,12 +20,13 @@ client).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import struct
 import threading
 import weakref
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
@@ -195,6 +196,89 @@ def trimmed_volume(path: Path, vol: HKLVolume, mtime: float,
 
     hit = held()
     return hit if hit is not None else _flights.run(("trimmed", key), make)
+
+
+#: The edge layers the UB check trims (the pipeline's ``edge_trim`` default).
+UB_EDGE_TRIM = 1
+
+
+class CheckTurn:
+    """Which of a file's preflight checks (the UB check, the Laue comparison)
+    compute now.
+
+    Two checks compute **side by side** only while both read the one shared
+    trimmed copy (:func:`trimmed_volume`).  A check that holds a volume of its
+    own computes **alone**: any other check of the file waits for it to end,
+    and it waits for those under way, whichever asked first, so the server
+    never holds more copies of a volume at once than it did when the checks
+    ran one after the other.  A check is alone in lean memory (the browser's
+    path: each check makes its copy), with one thread (``NEBULA3D_THREADS=1``
+    is the serial run), and where it cannot read the shared copy (the UB
+    check on a symmetrised volume; the comparison with another edge trim or
+    precision than the copy's, or a symmetry sharing its trim).
+    """
+
+    def __init__(self) -> None:
+        self._changed = threading.Condition()
+        self._beside = 0  # checks computing side by side
+        self._alone = False  # a check computing alone
+
+    def _enter(self, alone: bool) -> None:
+        with self._changed:
+            if alone:
+                self._changed.wait_for(lambda: not self._alone and self._beside == 0)
+                self._alone = True
+            else:
+                self._changed.wait_for(lambda: not self._alone)
+                self._beside += 1
+
+    def _leave(self, alone: bool) -> None:
+        with self._changed:
+            if alone:
+                self._alone = False
+            else:
+                self._beside -= 1
+            self._changed.notify_all()
+
+    def busy(self) -> tuple[int, bool]:
+        """How many checks compute side by side now, and whether one computes alone."""
+        with self._changed:
+            return self._beside, self._alone
+
+
+class _Turn:
+    """One check's turn (:func:`checking`)."""
+
+    def __init__(self, turns: CheckTurn, alone: bool) -> None:
+        self._turns, self.is_alone = turns, alone
+
+    def alone(self) -> None:
+        """Go on alone: called by a check that began side by side and finds it
+        must make a volume of its own, before it makes it.  Waits for the
+        other checks of the file to end."""
+        if not self.is_alone:
+            self._turns._leave(False)
+            self._turns._enter(True)
+            self.is_alone = True
+
+
+_turns: dict[str, CheckTurn] = {}
+
+
+@contextlib.contextmanager
+def checking(path: Path, *, alone: bool) -> Iterator[_Turn]:
+    """A preflight check's turn on the file *path* (:class:`CheckTurn`):
+    *alone*, or side by side with the other checks that read the shared
+    trimmed copy.  Entered when the file's other checks allow it; the turn
+    can become alone later (``turn.alone()``)."""
+    with _lock:
+        turns = _turns.setdefault(str(path), CheckTurn())
+    turn = _Turn(turns, alone)
+    turns._enter(alone)
+    try:
+        yield turn
+    finally:
+        turns._leave(turn.is_alone)
 
 
 def _shared(name: str, cache: dict[tuple, T], key: tuple, compute: Callable[[], T]) -> T:
@@ -578,7 +662,17 @@ def volume_ub_check(path: Path, cell: tuple[int, int, int] = (1, 1, 1),
 
 
 def _ub_check(path: Path, cell: tuple[int, int, int], q_max: float | None) -> dict:
-    """:func:`volume_ub_check`'s answer, computed."""
+    """:func:`volume_ub_check`'s answer, computed in its turn
+    (:class:`CheckTurn`): side by side with a Laue comparison that reads the
+    shared trimmed copy too; alone in lean memory, with one thread, and on a
+    symmetrised volume, where the check trims a copy of its own."""
+    policy = current_policy()
+    with checking(path, alone=policy.lean_memory or policy.thread_budget <= 1) as turn:
+        return _ub_check_in_turn(path, cell, q_max, turn)
+
+
+def _ub_check_in_turn(path: Path, cell: tuple[int, int, int], q_max: float | None,
+                      turn: _Turn) -> dict:
     from nebula3d.analysis.ub_refine import check_ub, mean_offset, radial_offsets
     from nebula3d.preprocessing.sampling import trim_coverage_edge
 
@@ -593,18 +687,20 @@ def _ub_check(path: Path, cell: tuple[int, int, int], q_max: float | None) -> di
         """The cached volume's trimmed copy: the one the checks share where
         no symmetry shares the trim, else a copy of this check's own."""
         if sym is None:
-            return trimmed_volume(path, cached, mtime)
+            return trimmed_volume(path, cached, mtime, UB_EDGE_TRIM)
+        turn.alone()  # a copy of this check's own: no other check beside it
         vol = own()
-        return vol, trim_coverage_edge(vol, 1, symmetry=sym)
+        return vol, trim_coverage_edge(vol, UB_EDGE_TRIM, symmetry=sym)
 
     ops, ops_from = symmetry_ops_for(path)
     if current_policy().lean_memory:
         # The browser's path: the check trims a copy of its own, in place.
         vol = own()
-        checked = check_ub(vol, ops, cell=cell, q_max=q_max)
+        checked = check_ub(vol, ops, cell=cell, q_max=q_max, edge_trim=UB_EDGE_TRIM)
     else:
         vol = cached  # read only: the trimmed volume is the check's to ask for
-        checked = check_ub(vol, ops, cell=cell, q_max=q_max, trimmed=trimmed)
+        checked = check_ub(vol, ops, cell=cell, q_max=q_max, edge_trim=UB_EDGE_TRIM,
+                           trimmed=trimmed)
     fit, broken, r = checked.fit, checked.symmetry_break, checked.refinement
     f = r.fit
 
