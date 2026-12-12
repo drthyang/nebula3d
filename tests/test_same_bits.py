@@ -804,6 +804,14 @@ N = 81
 #: NEBULA3D_RING_WORKERS).
 THREAD_COUNTS = (1, 2, 4, 8, 12)
 
+#: THREAD_COUNTS as test parameters. Pyodide has no threads: there every count
+#: runs the 1-thread loop, so the counts above 1 would repeat the 1-thread run
+#: and run natively only.
+_THREAD_PARAMS = [pytest.param(threads, marks=pytest.mark.skipif(
+    sys.platform == "emscripten" and threads > 1,
+    reason="Pyodide has one thread: every count is the 1-thread run, held at 1"))
+    for threads in THREAD_COUNTS]
+
 
 def _thread_env(threads: int) -> dict[str, str]:
     return {"NEBULA3D_RING_THREADS": str(threads), "NEBULA3D_RING_WORKERS": str(threads)}
@@ -862,7 +870,7 @@ def test_the_pipeline_run_twice_is_identical(demo_raw, default_run, tmp_path):
     _assert_identical(default_run, _run(demo_raw, tmp_path / "again"))
 
 
-@pytest.mark.parametrize("threads", THREAD_COUNTS)
+@pytest.mark.parametrize("threads", _THREAD_PARAMS)
 def test_a_thread_count_is_identical_to_the_default(demo_raw, default_run, tmp_path,
                                                    monkeypatch, threads):
     for name, value in _thread_env(threads).items():
@@ -920,7 +928,7 @@ def default_symmetric_run(demo_raw, symmetric_params, tmp_path_factory) -> Path:
         patch.undo()
 
 
-@pytest.mark.parametrize("threads", THREAD_COUNTS)
+@pytest.mark.parametrize("threads", _THREAD_PARAMS)
 def test_a_thread_count_shares_over_symmetry_as_the_default(
         demo_raw, symmetric_params, default_symmetric_run, tmp_path, monkeypatch, threads):
     for name, value in _thread_env(threads).items():

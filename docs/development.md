@@ -184,7 +184,8 @@ thread count:
   `THREAD_COUNTS` (1, 2, 4, 8, 12) against the default, but a routine's
   threads are capped at the machine's cores (`threads_for`), so CI's
   runners (4 cores) check up to 4 threads, and CI's same-bits job runs at
-  the runner's default. The higher counts are checked locally, on a machine
+  the runner's default. In Pyodide (the wasm32 job) there are no threads:
+  every count is the 1-thread run, so the counts above 1 are skipped there. The higher counts are checked locally, on a machine
   with that many cores: `NEBULA3D_THREADS=<n> make same-bits BASE=<base>`
   at 1, 2, 4, 8 and 12 threads, several runs each, stated in the pull
   request. The routine's own tests hold the counts against the serial loop,
