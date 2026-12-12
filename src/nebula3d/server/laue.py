@@ -22,8 +22,13 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from nebula3d.analysis.laue_compare import bragg_radius_from_punch, compare_laue_classes
-from nebula3d.pipeline import PipelineParams, declared_group, load_input
+from nebula3d.core import HKLVolume
+from nebula3d.pipeline import PipelineParams, declared_group, input_symmetry, load_input
+from nebula3d.run_policy import current_policy
+from nebula3d.server import volumes
 from nebula3d.server.singleflight import SingleFlight
 
 ProgressFn = Callable[[float, str], None]
@@ -77,6 +82,33 @@ def drop_progress(token: str | None) -> None:
             _progress.pop(token, None)
 
 
+def comparison_input(path: Path, params: PipelineParams) -> HKLVolume:
+    """The volume the comparison reads: the raw input *path* as the symmetry
+    average reads it (:func:`nebula3d.pipeline.load_input`: the run's
+    precision, its coverage edge trimmed by the run's ``edge_trim``).  **Read
+    only.**
+
+    Natively, when the server holds the raw volume in memory
+    (:func:`nebula3d.server.volumes.load_volume`'s cache) as that load would
+    read it (the run's precision, the loader's layout) and no symmetry shares
+    the trim, it is the cached volume's trimmed copy
+    (:func:`nebula3d.server.volumes.trimmed_volume`): the same bytes, with no
+    second read of the file, and one copy and one trim for this comparison
+    and a UB check that runs beside it.  Else, and in lean memory (the
+    browser), the file is read and trimmed here, as before.
+    """
+    if not current_policy().lean_memory:
+        mtime = path.stat().st_mtime
+        cached = volumes.cached_volume(path, mtime)
+        dtype = np.dtype(params.np_dtype())
+        if (cached is not None and cached.data.dtype == dtype and cached.sigma.dtype == dtype
+                and cached.sigma.shape == cached.data.shape
+                and all(a.flags.c_contiguous for a in (cached.data, cached.sigma, cached.mask))
+                and input_symmetry(cached, params, path, stage="symmetry_average") is None):
+            return volumes.trimmed_volume(path, cached, mtime, params.edge_trim)[0]
+    return load_input(path, params, stage="symmetry_average")
+
+
 def laue_compare(path: Path, params: PipelineParams, *, extra: Sequence[str] = (),
                  progress: ProgressFn | None = None) -> dict[str, Any]:
     """Compare the candidate Laue classes of the raw volume *path* by R_int.
@@ -118,7 +150,7 @@ def laue_compare(path: Path, params: PipelineParams, *, extra: Sequence[str] = (
         if hit is not None:
             return hit
         report(0.0, "reading the raw volume")
-        vol = load_input(path, params, stage="symmetry_average")
+        vol = comparison_input(path, params)
         cmp = compare_laue_classes(vol, cell=params.punch.supercell, punch=params.punch,
                                    extra=extra, progress=report)
         del vol
