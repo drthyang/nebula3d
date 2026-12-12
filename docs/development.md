@@ -187,7 +187,11 @@ thread count:
   60 on the general path (groups whose operations mix L with H and K) and
   returns 16 bool planes (2 float64 planes). On one thread `orbit_any`
   makes each block in its output, with no copy, and `orbit_mean` in lean
-  memory frees a block's maps before the next block is made.
+  memory frees a block's maps before the next block is made. On the demo
+  at 321³, the two alone on mmm peak at 1827 MiB on 8 threads and
+  1969 MiB on 12, where they peak at 1540 MiB with their blocks in turn
+  (+287 and +429 MiB: about (T − 1) × 51 planes); on one thread at
+  1532 MiB and in low-memory mode at 1316 MiB (1336 MiB before).
 - The gate: `tests/test_same_bits.py` runs the pipeline at each of
   `THREAD_COUNTS` (1, 2, 4, 8, 12) against the default, but a routine's
   threads are capped at the machine's cores (`threads_for`), so CI's
