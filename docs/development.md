@@ -84,7 +84,9 @@ one for the whole run; the stages and helpers read the one in effect,
   (`ring_survey`), the ring stage's planes in both of its passes
   (`pooled_rings`), the symmetry sharing's blocks of H planes
   (`symmetry`: `orbit_any`, and `orbit_mean` for a group that maps L to
-  ±L alone), the backfill's Laplace batches (`bragg_fill`), the Laue
+  ±L alone), the backfill's Laplace batches (`bragg_fill`), the symmetry
+  average's slabs of H planes (`symmetry.symmetry_average`: the pipeline's
+  stage, and the regrid that symmetrises, `analysis/ub_regrid`), the Laue
   comparison's slabs (`laue_compare`: the class sums and the |Q|-shell
   passes, within a memory budget, below), and the ring
   stage's worker processes (`pipeline`; the per-plane ring models). It
@@ -94,11 +96,12 @@ one for the whole run; the stages and helpers read the one in effect,
 
   Unset, `NEBULA3D_THREADS` leaves each routine at its own count: the ring
   test's slab threads, the ring survey's profile threads, the ring stage's
-  planes, the symmetry sharing's blocks, the backfill's batches and the Laue
-  comparison's slabs up to 8 and the cores, the ring stage's worker
-  processes by their own rule (Linux, large volumes, within 8 GB). A
-  routine with fewer units uses fewer, and the Laue comparison's slabs no
-  more than its memory budget holds.
+  planes, the symmetry sharing's blocks, the backfill's batches, the
+  symmetry average's slabs and the Laue comparison's slabs up to 8
+  and the cores, the ring stage's worker processes by their own rule
+  (Linux, large volumes, within 8 GB). A routine with fewer units uses
+  fewer, and the Laue comparison's slabs no more than its memory budget
+  holds.
 
   **The old names now mean `NEBULA3D_THREADS`, for every routine it
   covers.** Before it, `NEBULA3D_RING_THREADS` set only the ring test's slab
@@ -160,6 +163,27 @@ thread count:
 - The loop writes the outputs and combines what crosses units (a float sum
   is added in the items' order, never per thread), and reports progress,
   with the serial loop's text in its order.
+- The loop may write a unit's outputs into an array later units still read
+  only where it is proved that no unit reads a voxel another unit's outputs
+  go to; else every output waits for the last unit (as `orbit_mean`'s means
+  do: an orbit spans its blocks). The backfill's loop writes unknowns, and a
+  batch reads measured voxels and its own unknowns. The symmetry average's
+  loop writes a slab's orbits while later slabs are read: a slab reads and
+  writes its own orbits' members alone, and no two slabs share a voxel when
+  the grid's index maps are a group. That is checked exactly, in whole
+  numbers, before any slab runs (`symmetry.index_maps_are_a_group`), and
+  where it fails the slabs run in turn, on one thread, whatever the
+  setting. It can fail: `GridSymmetry.for_volume` rounds each index map on
+  its own within its tolerance, so on a grid whose steps differ by a few
+  parts in 10,000 along axes an operation mixes, with a thousand points or
+  more along them, a rounded translation is a voxel off its products';
+  two slabs then reach one voxel, and the serial loop's result depends on
+  the slabs' order. Equal steps give a group at any size. The fallback is
+  silent: no log line or progress message says the slabs ran in turn (the
+  outputs are the serial run's either way, and a new line could reach what
+  the Pilot reads); what `for_volume` should do with such a grid is
+  THY-132. Without such a proof, checked where the routine runs, writing
+  while units run is unsafe.
 - The items are read, as a list, before any unit runs: they must not depend
   on what the loop writes (the ring stage's pass 2 lists the planes pass 1
   fitted, after pass 1 has ended).
@@ -219,8 +243,32 @@ thread count:
   units as batches: the demo's fill (161³, 53,420 unknowns) is one batch,
   so it runs as before, on one thread with no pool; a volume past
   2,000,000 unknowns has several, and holds up to `min(T, batches)` of
-  those units where the serial loop holds one. The Laue comparison's
-  slabs: a slab of the class sums holds about 138 + 102 × masks bytes of
+  those units where the serial loop holds one. The symmetry average's
+  slabs: a unit is a slab of about 1,048,576 voxels, or a quarter of that
+  for a group that mixes L with H and K. Where every operation maps L to
+  ±L alone, a unit holds about 190 B of working memory for each orbit it
+  represents, and about 3 B a slab voxel when it represents none. The
+  representatives are the members with the smallest index, so they lie in
+  the low-H slabs: under mmm a quarter of such a slab's voxels, about
+  48 MiB of working memory (49 B a slab voxel) and 11 MiB returned, and
+  none in the high-H half, whose slabs do next to nothing. On the general
+  path (m-3m, a group that mixes L with H and K) every slab costs the
+  same, with or without representatives: about 52 B a slab voxel (about
+  13 MiB a slab), set by the test for representatives, which holds three
+  index arrays over the slab for each operation; so there every one of
+  the `T` running units holds that much. A unit returns 46 B for each
+  orbit it represents (38 B in float32): its representatives, their means
+  and σ. The loop's write pass runs beside the units and holds less than
+  one unit. On the demo at 321³ (33 slabs, 17 with representatives), the
+  average alone on mmm peaks at 1393 MiB on 8 threads and 1470 MiB on 12,
+  where it peaks at 953 MiB with its slabs in turn (+440 and +517 MiB);
+  on one thread at about 1010 MiB (990 before; three runs of either
+  spread over 90 MiB) and in low-memory mode at 941 MiB (954 before). The
+  demo at 161³ has 5 slabs, 3 with representatives. The average has two
+  callers, and both now run its slabs on threads natively: the pipeline's
+  symmetry-average stage and the regrid onto a refined UB when it
+  symmetrises its new file (`analysis/ub_regrid._symmetrise`).
+  The Laue comparison's slabs: a slab of the class sums holds about 138 + 102 × masks bytes of
   working memory a voxel of the slab where every voxel is its orbit's
   representative (`orbit_terms`: thirteen arrays a mask; 342 B with the
   two masks of a fully covered volume, 546 B with four), which the slab
