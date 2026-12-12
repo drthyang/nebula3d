@@ -208,8 +208,9 @@ thread count:
   voxel over the span of flat indices they lie in (from its first unknown
   less one H plane to its last plus one), made and freed inside its solve
   (`_span_map`). Blocks are labelled in scan order, so a batch's span is
-  about its share of the volume, and the running batches' maps together
-  about one volume's map. On one thread the batches take turns with one
+  about its share of the volume, and the batches' spans together a little
+  more than the volume (they overlap where a block reaches past the next
+  batch's first one). On one thread the batches take turns with one
   map of the volume, as before. A unit returns 25 B an unknown (its
   unknowns, their fill and σ, whether each was solved). There are as many
   units as batches: the demo's fill (161³, 53,420 unknowns) is one batch,
