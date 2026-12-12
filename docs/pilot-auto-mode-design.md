@@ -198,7 +198,9 @@ Natively the preflight starts the Laue comparison's request as its UB check
 starts, so the server computes the two side by side; `compare_laue_classes`
 stays its own step, asked for in the order above, and takes the comparison
 the server already has (docs/development.md, "The server's preflight checks
-side by side").
+side by side"). With a punched stage, `grain_check` runs while the comparison
+still computes. A run stopped during the UB check keeps no step of the
+comparison; the server finishes it and keeps the result.
 
 The Report is `report/collect.ts`'s, as today: a fresh pass with the tools,
 figures, settings and the tuning record. Auto mode adds the plan with each

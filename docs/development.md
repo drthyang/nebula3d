@@ -327,7 +327,27 @@ with its coverage edge trimmed. Natively the server makes that once:
   trims a copy of its own, the comparison reads the file.
 
 The endpoints run on the server's thread pool, so the two checks can compute
-at once, and neither writes anything the other reads. Auto mode's preflight
+at once, and neither writes anything the other reads. **They compute side by
+side only while both read that one shared copy** (`server.volumes.CheckTurn`,
+one for each file): natively, on more than one thread, the comparison with
+the cached volume as its input and the UB check's edge trim (one layer). A
+check that holds a volume of its own computes alone: any other check of the
+file waits for it to end, and it waits for those under way, whichever was
+asked first. That is every other case:
+
+- lean memory (`NEBULA3D_LOW_MEMORY=1`, and the browser), where each check
+  makes its copy;
+- one thread (`NEBULA3D_THREADS=1` is the serial run);
+- a comparison that cannot read the shared copy: another edge trim than the
+  UB check's, another precision than the cached volume's (a float32 run on a
+  float64 file), a symmetry sharing its trim, or a raw volume not in the
+  cache when it is asked;
+- a UB check on a symmetrised volume, which trims a copy of its own.
+
+So the server never holds more copies of a volume at once than it did when
+the checks ran one after the other, and in those cases they still do.
+
+Auto mode's preflight
 uses that (`web/src/llm/auto/controller.ts`): as its UB check starts, it also
 starts the Laue comparison's request, without waiting for it
 (`startLaueComparison`, `web/src/llm/tools/shared/laueRequest.ts`).
@@ -335,8 +355,13 @@ The server computes one comparison at a time for a file and its settings
 and keeps the result, so the `compare_laue_classes` step, in its turn, waits
 for that comparison or finds it done: the steps, their order, their results
 and what the model reads are as before. A failure of the early request is
-dropped; the step's own request asks again and reports. The in-browser
-engine has one thread, so there nothing starts early.
+dropped; the step's own request asks again and reports, with the same words
+as before. The in-browser engine has one thread, so there nothing starts
+early. Two things follow from the early start: where a punched stage
+exists, the preflight's `grain_check` step (between the two) runs while the
+comparison still computes; and a run stopped during the UB check leaves the
+comparison to finish on the server, which keeps its result for the next
+request (as a comparison whose request was dropped always did).
 
 ## Tests and CI
 

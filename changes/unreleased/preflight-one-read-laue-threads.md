@@ -22,7 +22,12 @@
   - **Side by side in auto mode.** Natively auto mode's preflight starts the
     Laue comparison as its UB check starts, so the server computes both at
     once. The steps, their order and their results are as before: the
-    comparison is still asked for, shown and kept in its own step.
+    comparison is still asked for, shown and kept in its own step. The two
+    compute at once only while both read the one trimmed copy; where a
+    check holds a volume of its own (low-memory mode, one thread, another
+    edge trim or precision than the cached volume's, a symmetrised volume),
+    the server runs them one after the other, as before, so it never holds
+    more copies of a volume than it did.
   - On the demo (161³), on 8 threads: the Laue comparison takes 4.5 s
     instead of 6.3 s, and the UB check and the comparison together 4.5 s
     side by side instead of 6.4 s one after the other (the demo's UB check
