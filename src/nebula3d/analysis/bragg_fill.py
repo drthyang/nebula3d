@@ -42,7 +42,7 @@ from numpy.typing import NDArray
 from scipy import ndimage, sparse
 
 from nebula3d.core import HKLVolume, q_magnitude_from_axes
-from nebula3d.run_policy import current_policy
+from nebula3d.run_policy import current_policy, units_in_order
 from nebula3d.utils.counting import bincount
 from nebula3d.utils.sorting import stable_argsort_small
 
@@ -412,6 +412,15 @@ def _laplace_fill(
     Jacobi-preconditioned CG.  The solver's memory is therefore bounded by the
     batch, not by how many voxels were punched.
 
+    The batches are independent units
+    (:func:`~nebula3d.run_policy.units_in_order`): a batch reads its own
+    unknowns and the measured voxels around them, which no batch writes, and
+    returns its fill, which the loop writes in the batches' order.  Natively
+    they run on threads (:func:`_batch_threads`), each with its own neighbour
+    map, so the solver's memory is bounded by that many batches; with one
+    thread (lean memory, so the browser, and ``NEBULA3D_THREADS=1``) in turn,
+    on this thread.
+
     A single block larger than ``max_unknowns`` is not a Bragg punch but an
     unmeasured region (the loader zeroes and masks those, so they arrive here
     as holes); its holes get the ``local`` shell-median fill instead.  With
@@ -515,38 +524,82 @@ def _laplace_fill(
     todo = remaining.reshape(-1)
     cum = np.cumsum(sizes)
     all_converged = True
-    # Natively, each voxel's position among its batch's unknowns is read from a
-    # map (4 B a voxel, -1 off the batch) instead of searched for: the same
-    # positions, so the same system. Lean memory (the browser) searches.
-    where = (np.full(flat.size, -1, dtype=np.int32)
-             if not current_policy().lean_memory and max_unknowns <= np.iinfo(np.int32).max
-             else None)
+    # The batches: whole blocks greedily packed in label order, each the range
+    # of block ids [lo, hi). A range of oversized blocks alone (their sizes
+    # are 0 now) has no unknowns: it is no batch.
+    ranges: list[tuple[int, int]] = []
     lo = 0
-    while lo < n_comp:  # greedy packing of whole blocks, in label order
+    while lo < n_comp:
         base = int(cum[lo - 1]) if lo else 0
         hi = max(int(np.searchsorted(cum, base + max_unknowns, side="right")),
                  lo + 1)
-        sel = (comp >= lo) & (comp < hi)
+        if int(cum[hi - 1]) > base:
+            ranges.append((lo, hi))
         lo = hi
-        if not sel.any():  # only oversized blocks in this range
-            continue
+    # Each batch is a unit of its own (run_policy.units_in_order): it reads its
+    # unknowns and the measured voxels next to them (`known`, which no batch
+    # writes; an unknown's unknown neighbours are in its block, so in its
+    # batch), and the loop writes its fill, in the batches' order. Natively,
+    # each voxel's position among its batch's unknowns is read from a map (4 B
+    # a voxel, -1 off the batch) instead of searched for: the same positions,
+    # so the same system. Lean memory (the browser) searches. On one thread the
+    # batches take turns with one map; on threads each batch makes its own, so
+    # no map is shared.
+    threads = _batch_threads(len(ranges))
+    mapped = not current_policy().lean_memory and max_unknowns <= np.iinfo(np.int32).max
+    shared = np.full(flat.size, -1, dtype=np.int32) if mapped and threads == 1 else None
+
+    def solve_batch(block_ids: tuple[int, int]) -> _SolvedBatch:
+        """The batch of blocks ``lo`` to ``hi``: its unknowns and their solve
+        (:func:`_laplace_solve_batch`). Reads the unknowns' lists, `known`
+        and `flat` at its measured voxels; on one thread it sets its
+        positions in the shared map and clears them after, else it writes
+        nothing."""
+        lo, hi = block_ids
+        sel = (comp >= lo) & (comp < hi)
         b_idx = idx[sel]
-        if where is not None:
+        b_comp = comp[sel]
+        del sel
+        where = None
+        if mapped:
+            where = shared if shared is not None else np.full(flat.size, -1, dtype=np.int32)
             where[b_idx] = np.arange(b_idx.size, dtype=np.int32)
         u, u_sig, solved, converged = _laplace_solve_batch(
-            b_idx, comp[sel], flat, known, vol.shape, global_fill, where)
-        if where is not None:
-            where[b_idx] = -1  # the map holds one batch at a time
-        all_converged &= converged
-        # A hole with no measured boundary gets the global median, which must
-        # not overwrite the measured band around it.
-        write = todo[b_idx] | solved
-        flat[b_idx[write]] = u[write]
-        sigma_flat[b_idx[write]] = np.maximum(u_sig[write], global_sigma)
-    del where
+            b_idx, b_comp, flat, known, vol.shape, global_fill, where)
+        if shared is not None:
+            shared[b_idx] = -1  # the map holds one batch at a time
+        return b_idx, u, u_sig, solved, converged
+
+    with units_in_order(solve_batch, ranges, threads) as done:
+        for _block_ids, batch in done:
+            b_idx, u, u_sig, solved, converged = batch
+            all_converged &= converged
+            # A hole with no measured boundary gets the global median, which must
+            # not overwrite the measured band around it.
+            write = todo[b_idx] | solved
+            flat[b_idx[write]] = u[write]
+            sigma_flat[b_idx[write]] = np.maximum(u_sig[write], global_sigma)
+            del batch, b_idx, u, u_sig, solved, write  # before the next batch's
+    shared = None  # the map goes before the coverage fill
     if not all_converged:
         _note(report, "laplace backfill: CG did not reach tolerance")
     return fill_coverage()
+
+
+#: A batch of :func:`_laplace_fill` with its solve: its unknowns (sorted flat
+#: indices), then what :func:`_laplace_solve_batch` returns for them.
+_SolvedBatch = tuple[NDArray[np.intp], NDArray[np.float64], NDArray[np.float64],
+                     NDArray[np.bool_], bool]
+
+
+def _batch_threads(n_batches: int) -> int:
+    """Threads for the Laplace fill's ``n_batches`` batches
+    (:func:`_laplace_fill`), as the run policy gives a routine of that many
+    units: one in lean memory (the browser, whose Pyodide has none) and with
+    ``NEBULA3D_THREADS=1`` (the serial loop), else up to ``NEBULA3D_THREADS``
+    (default 8) and the CPUs
+    (:meth:`~nebula3d.run_policy.RunPolicy.threads_for`)."""
+    return current_policy().threads_for(n_batches)
 
 
 def _laplace_solve_batch(
