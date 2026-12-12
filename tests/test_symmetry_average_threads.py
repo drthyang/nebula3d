@@ -15,7 +15,8 @@ that every voxel is in exactly one slab's orbits for every Laue class; that a
 grid whose maps are no group runs serially at any thread count; that one
 thread, the browser's policy and lean memory are the serial loop on the
 calling thread; that a slab writes nothing and reads its own orbits as given;
-and that an exception in a slab stops the slabs where the serial loop stops.
+that an exception in a slab stops the slabs where the serial loop stops; and
+that on threads the memory stays under the rule of ``docs/development.md``.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ import os
 import sys
 import threading
 import time
+import tracemalloc
 from typing import Any
 
 import numpy as np
@@ -454,3 +456,65 @@ def test_an_exception_in_a_slab_stops_the_slabs_where_the_serial_loop_stops(monk
     # one written, the others as given.
     assert got == want
     assert got[0] != _bits(_volume(shape).data)
+
+
+# ---------------------------------------------------------------------------
+# Memory on threads
+# ---------------------------------------------------------------------------
+def _traced(name: str, n: int, threads: int, outputs: list[int] | None = None) -> int:
+    """The traced peak of the average of an n³ volume over *name* on
+    *threads* threads, in slabs of 65,536 voxels; with *outputs*, the bytes
+    each slab returned are added to it."""
+    rng = np.random.default_rng(n)
+    axis = 0.05 * (np.arange(n) - (n - 1) / 2)
+    shape = (n, n, n)
+    vol = HKLVolume(data=rng.random(shape, dtype=np.float32),
+                    sigma=rng.random(shape, dtype=np.float32), mask=rng.random(shape) > 0.3,
+                    h_axis=axis, k_axis=axis.copy(), l_axis=axis.copy(), ub_matrix=np.eye(3))
+    sym = _group(name, vol)
+
+    def noting(unit, items, n_threads):
+        def noted(item):
+            got = unit(item)
+            if got is not None and outputs is not None:
+                outputs.append(sum(a.nbytes for a in got if isinstance(a, np.ndarray)))
+            return got
+
+        return units_in_order(noted, items, n_threads)
+
+    patch = pytest.MonkeyPatch()
+    patch.setattr(symmetry, "units_in_order", noting)
+    try:
+        with use_policy(RunPolicy(threads=threads)):
+            tracemalloc.start()
+            try:
+                symmetry_average(vol, sym, slab_voxels=1 << 16)
+                return tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+    finally:
+        patch.undo()
+
+
+@pytest.mark.skipif(sys.platform == "emscripten" or (os.cpu_count() or 1) < 2,
+                    reason="one thread is all there is")
+@pytest.mark.parametrize("name, small, big", [("6/mmm", 97, 145), ("mmm", 97, 145),
+                                              ("m-3m", 49, 73)])
+def test_on_threads_the_memory_stays_under_the_rule(name, small, big):
+    # docs/development.md: at T threads a routine holds up to T units' working
+    # memory and 2 × T waiting outputs, where the serial loop holds one unit's;
+    # here the loop's own write pass (under a unit's working memory) runs
+    # beside them. One thread's traced peak stands for a unit's working
+    # memory (it is the largest slab's, or the loop's write pass). Measured
+    # at 97³ in slabs of 65,536 voxels, 1 → 4 threads (8, 12): 6/mmm 3.6 →
+    # 8.3 MB (9.0, 8.8; a slab returns up to 0.74 MB), mmm 3.3 → 12.7 MB
+    # (19.3, 19.3; 0.55 MB), m-3m 0.66 → 2.7 MB (4.8, 6.6; 0.05 MB). Fixed
+    # by the slab and the threads, not by the grid: the same bound on a grid
+    # 1.5 times as fine. (m-3m on smaller grids here, for the suite's time.)
+    threads = min(4, os.cpu_count() or 1)
+    outputs: list[int] = []
+    one = _traced(name, small, 1, outputs)
+    bound = (threads + 1) * one + 2 * threads * max(outputs)
+    assert one < _traced(name, small, threads) < bound
+    grown = _traced(name, big, 1) - one       # what the one-thread peak gains with the grid
+    assert _traced(name, big, threads) < bound + (threads + 1) * grown
