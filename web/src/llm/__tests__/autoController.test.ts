@@ -447,6 +447,59 @@ describe("a run that pauses for a sample fact", () => {
     expect(run().state).toBe("paused");
   });
 
+  it("shows the step's own error when both calls fail alike, as a comparison that failed before did", async () => {
+    const laue = api.compareLaueClasses.getMockImplementation()!;
+    api.compareLaueClasses.mockImplementation(async () => {
+      throw new Error("demo.nxs declares 6/mmm (24 operations): it is symmetrized already");
+    });
+    const before = api.compareLaueClasses.mock.calls.length;
+    await start();
+    api.compareLaueClasses.mockImplementation(laue);
+    // The early call's failure is dropped; the step's own call fails with the backend's words, kept as the step's.
+    expect(api.compareLaueClasses).toHaveBeenCalledTimes(before + 2);
+    const step = run().steps.find((x) => x.name === "compare_laue_classes")!;
+    expect(step.status).toBe("error");
+    expect(step.result).toContain("demo.nxs declares 6/mmm (24 operations): it is symmetrized already");
+    // The preflight ended all the same, the failed check not counted, and no class is asked for.
+    const row = run().plan.find((r) => r.id === "preflight")!;
+    expect(row.status).toBe("done");
+    expect(row.detail).toMatch(/^five checks ran/);
+    expect(run().facts).toEqual([]);
+  });
+
+  it("Stop during the UB check: the comparison started early is no step, and Resume asks for it in its turn", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const ub = api.fetchUbCheck.getMockImplementation()!;
+    let asked!: () => void;
+    const ubAsked = new Promise<void>((resolve) => (asked = resolve));
+    api.fetchUbCheck.mockImplementation(async (...args: unknown[]) => {
+      asked();
+      await held;
+      return ub(...args);
+    });
+    const before = api.compareLaueClasses.mock.calls.length;
+    const going = start();
+    await ubAsked;
+    await Promise.resolve();
+    expect(api.compareLaueClasses).toHaveBeenCalledTimes(before + 1); // started early, beside the UB check
+    stopAuto();
+    release();
+    await going;
+    api.fetchUbCheck.mockImplementation(ub);
+    expect(run().state).toBe("stopped");
+    expect(status()).toMatchObject({ preflight: "stopped", run: "pending" });
+    // Nothing of the comparison was kept: no step, no card, no second call.
+    expect(run().steps.map((x) => x.name)).not.toContain("compare_laue_classes");
+    expect(run().facts).toEqual([]);
+    expect(api.compareLaueClasses).toHaveBeenCalledTimes(before + 1);
+    // Resume runs the preflight again: the comparison is its own step, and its card is asked.
+    await resumeAuto();
+    expect(run().steps.filter((x) => x.name === "compare_laue_classes").map((x) => x.status)).toEqual(["done"]);
+    expect(run().state).toBe("paused");
+    expect(run().pause).toMatchObject({ kind: "fact", before: "run" });
+  });
+
   it("goes on after Skip, the fact declined and listed in the report's digest", async () => {
     await start();
     skipFact();

@@ -67,6 +67,15 @@ describe("the Laue comparison started early", () => {
     expect(mocks.compareLaueClasses).not.toHaveBeenCalled();
   });
 
+  it("throws nothing when the request cannot be built: the tool's own step reports that", async () => {
+    // A dataset whose stages cannot be read: the request's builder throws.
+    const broken = { id: "demo", stages: null } as unknown as Dataset;
+    expect(() => startLaueComparison(broken)).not.toThrow();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mocks.compareLaueClasses).not.toHaveBeenCalled();
+    await expect(compare_laue_classes.run({}, { dataset: broken, datasets: [broken], userMessage: "" }, {})).rejects.toThrow();
+  });
+
   it("does nothing without a raw volume, and throws nothing when the backend fails", async () => {
     startLaueComparison(NO_RAW);
     await Promise.resolve();

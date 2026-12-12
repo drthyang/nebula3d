@@ -32,9 +32,12 @@ export function laueRequest(dataset: Dataset): { rawId: string; params: StagePar
  */
 export function startLaueComparison(dataset: Dataset): void {
   if (PYODIDE_MODE) return;
-  const req = laueRequest(dataset);
-  if (!req) return;
+  // The request is built inside the chain: whatever would throw here throws in
+  // the tool's own step instead, as its error, and never stops the preflight.
   void Promise.resolve()
-    .then(() => compareLaueClasses(req.rawId, req.params, req.extra))
+    .then(() => {
+      const req = laueRequest(dataset);
+      return req ? compareLaueClasses(req.rawId, req.params, req.extra) : undefined;
+    })
     .catch(() => undefined);
 }
