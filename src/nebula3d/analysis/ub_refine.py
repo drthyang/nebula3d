@@ -47,6 +47,8 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
+from nebula3d.analysis._ub_nodes import Frame, measure_node
+from nebula3d.analysis._ub_nodes import windowed_centre as _windowed_centre  # noqa: F401
 from nebula3d.core import HKLVolume
 from nebula3d.symmetry import GridSymmetry, _group_closure
 
@@ -274,39 +276,19 @@ def measure_centres(
             & (q_node <= (np.inf if q_max is None else q_max)))
     nodes, predicted = nodes[keep], predicted[keep]
 
+    # What every node of the pass shares (the node's own code: _ub_nodes.measure_node).
+    frame: Frame = {"axes": axes, "start": start, "step": step, "half": half, "ub_vol": ub_vol,
+                    "inv_vol": inv_vol, "reach": reach, "width": width,
+                    "min_significance": min_significance}
     found_nodes, found_hkl, found_excess, found_z = [], [], [], []
     for node, centre in zip(nodes, predicted):
-        lo = np.ceil((centre - half - start) / step - 1e-9).astype(int)
-        hi = np.floor((centre + half - start) / step + 1e-9).astype(int) + 1
-        box = (slice(int(lo[0]), int(hi[0])), slice(int(lo[1]), int(hi[1])),
-               slice(int(lo[2]), int(hi[2])))
-        sub = np.asarray(vol.data[box], dtype=np.float64)
-        coords = [axes[i][box[i]] - centre[i] for i in range(3)]
-        # ΔQ = UB_vol·(hkl − predicted) for every voxel of the box (Å⁻¹); dist = |ΔQ|.
-        qv = np.stack(np.meshgrid(*coords, indexing="ij"), axis=-1) @ ub_vol.T
-        dist = np.linalg.norm(qv, axis=-1)
-        measured = np.asarray(vol.mask[box], dtype=bool) & np.isfinite(sub)
-        inner = measured & (dist <= reach)
-        shell = measured & (dist > reach) & (dist <= 2.0 * reach)
-        if not inner.any() or int(shell.sum()) < 7:
-            continue
-        vals = sub[shell]
-        bg = float(np.median(vals))
-        # Robust σ of the shell: 1.4826·MAD (= σ for a normal distribution); z = excess / σ.
-        noise = 1.4826 * float(np.median(np.abs(vals - bg)))
-        top = np.unravel_index(int(np.argmax(np.where(inner, sub, -np.inf))), sub.shape)
-        excess = float(sub[top]) - bg
-        z = excess / noise if noise > 0 else (np.inf if excess > 0 else 0.0)
-        if excess <= 0 or z < min_significance:
-            continue
-        found = _windowed_centre(qv[measured], sub[measured] - bg, qv[top], width, reach)
-        if found is None:
+        got = measure_node(vol.data, vol.mask, frame, centre)
+        if got is None:
             continue
         found_nodes.append(node)
-        # Centre in the volume's HKL: predicted + UB_vol⁻¹·ΔQ_centre.
-        found_hkl.append(centre + inv_vol @ found)
-        found_excess.append(excess)
-        found_z.append(z)
+        found_hkl.append(got[0])
+        found_excess.append(got[1])
+        found_z.append(got[2])
     return Centres(
         nodes=np.array(found_nodes, dtype=np.int64).reshape(-1, 3),
         hkl=np.array(found_hkl, dtype=np.float64).reshape(-1, 3),
@@ -314,53 +296,6 @@ def measure_centres(
         significance=np.array(found_z, dtype=np.float64),
         n_searched=len(nodes),
     )
-
-
-def _windowed_centre(q: NDArray[np.float64], excess: NDArray[np.float64],
-                     start: NDArray[np.float64], width: float,
-                     reach: float) -> NDArray[np.float64] | None:
-    """The fixed point of the centroid of *excess* at *q* under a Gaussian
-    window of σ *width* centred on it, from *start*; the window is cut at
-    three σ.  None when the window's weight is not positive, or the centre
-    moves more than *reach* from *start* or does not settle.
-
-    Each round reads only the voxels within three σ and a margin of one σ of
-    where the candidates were last gathered, gathering them again once the
-    centre moves farther than the margin: the window never holds a voxel
-    outside them, and they keep their order, so the result is the one a pass
-    over every voxel of *q* gives, to the bit, in a fraction of the time (the
-    node's box holds many times the window's voxels)."""
-    x = np.asarray(start, dtype=np.float64).copy()
-    margin = width
-    gather = (3.0 * width + margin) ** 2 * (1.0 + 1e-6)
-
-    def candidates(at: NDArray[np.float64]) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-        dc = q - at
-        keep = np.sum(dc * dc, axis=1) <= gather
-        return q[keep], excess[keep]
-
-    at = x.copy()
-    q_near, e_near = candidates(at)
-    for _round in range(100):
-        if float(np.linalg.norm(x - at)) > margin:
-            at = x.copy()
-            q_near, e_near = candidates(at)
-        # One round: w_i = e_i·exp(−|d_i|² / (2σ²)) for |d_i| ≤ 3σ, d_i = q_i − x (e_i the
-        # background-subtracted value, σ = width);  x ← x + Σ w_i·d_i / Σ w_i.
-        d = q_near - x
-        r2 = np.sum(d * d, axis=1)
-        near = r2 <= 9.0 * width * width
-        w = e_near[near] * np.exp(-r2[near] / (2.0 * width * width))
-        total = float(w.sum())
-        if total <= 0:
-            return None
-        shift = (w[:, None] * d[near]).sum(axis=0) / total
-        x = x + shift
-        if float(np.linalg.norm(x - start)) > reach:
-            return None
-        if float(np.linalg.norm(shift)) < 1e-6 * width:
-            return x
-    return None
 
 
 def fit_ub(
