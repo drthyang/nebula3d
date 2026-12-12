@@ -194,6 +194,14 @@ still goes through the model's gated calls. The controller calls
 | *Stage* fix (on attention, ≤ 2) | **model** | the stage's skill, then `update_settings` or `tune_pipeline`; then the app runs from `rerun_from` and checks again | the check passes, or 2 tries | any fact it proposes (refused → card) |
 | Report | **model** | the final checks, seeded as for "Assess the run" | the answer passes its checks | none |
 
+Natively the preflight starts the Laue comparison's request as its UB check
+starts, so the server computes the two side by side; `compare_laue_classes`
+stays its own step, asked for in the order above, and takes the comparison
+the server already has (docs/development.md, "The server's preflight checks
+side by side"). With a punched stage, `grain_check` runs while the comparison
+still computes. A run stopped during the UB check keeps no step of the
+comparison; the server finishes it and keeps the result.
+
 The Report is `report/collect.ts`'s, as today: a fresh pass with the tools,
 figures, settings and the tuning record. Auto mode adds the plan with each
 outcome, the decision log, the facts asked and answered, any limit hit, and the

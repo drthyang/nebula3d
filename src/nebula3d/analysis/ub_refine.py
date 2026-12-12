@@ -41,6 +41,7 @@ onto its result as a new file.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -609,7 +610,9 @@ def refine_ub(
 
 
 def check_ub(vol: HKLVolume, ops: Ops | None, *, cell: tuple[int, int, int] = (1, 1, 1),
-             q_max: float | None = None, edge_trim: int = 1) -> UBCheck:
+             q_max: float | None = None, edge_trim: int = 1,
+             trimmed: Callable[[GridSymmetry | None], tuple[HKLVolume, int]] | None = None,
+             ) -> UBCheck:
     """Refine *vol*'s UB the way the app's UB check does.
 
     The fit is :func:`auto_fit`'s: only the changes that commute with *ops* on
@@ -622,14 +625,25 @@ def check_ub(vol: HKLVolume, ops: Ops | None, *, cell: tuple[int, int, int] = (1
     :func:`nebula3d.preprocessing.sampling.trim_coverage_edge`).  *cell* and
     *q_max* are :func:`refine_ub`'s, which raises ``ValueError`` when too few
     peaks are found to fit.
+
+    With *trimmed*, *vol* is only read: the fit is chosen on it, and
+    ``trimmed(symmetry)`` gives the volume to refine on, *vol* with its edge
+    trimmed already (*edge_trim* layers, shared across the orbits of
+    *symmetry*, which is None on a volume not symmetrised), and how many
+    voxels the trim took.  The server hands its cached volume so, and the
+    trimmed one it shares with the other checks
+    (:func:`nebula3d.server.volumes.trimmed_volume`).
     """
     from nebula3d.preprocessing.sampling import trim_coverage_edge
 
     fit, broken = auto_fit(vol, ops)
     sym = GridSymmetry.for_volume(vol, ops) if ops is not None and fit == "symmetric" else None
-    trimmed = trim_coverage_edge(vol, edge_trim, symmetry=sym)
+    if trimmed is None:
+        n_trimmed = trim_coverage_edge(vol, edge_trim, symmetry=sym)
+    else:
+        vol, n_trimmed = trimmed(sym)
     r = refine_ub(vol, fit=fit, ops=ops, cell=cell, q_max=q_max)
-    return UBCheck(fit=fit, symmetry_break=broken, trimmed=trimmed, refinement=r)
+    return UBCheck(fit=fit, symmetry_break=broken, trimmed=n_trimmed, refinement=r)
 
 
 def _index_map(vol: HKLVolume, ub: NDArray[np.floating]

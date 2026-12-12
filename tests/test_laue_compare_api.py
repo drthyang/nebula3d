@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 
 import nebula3d
 from nebula3d import pipeline, webbridge
-from nebula3d.server import laue
+from nebula3d.server import laue, volumes
 from nebula3d.server.app import create_app
 from nebula3d.server.config import ServerConfig
 from tests.test_laue_compare import hex_crystal
@@ -119,6 +119,65 @@ def test_a_repeated_comparison_comes_from_the_cache(hex_root, monkeypatch):
                         lambda *a, **k: calls.append(1))  # would break if called
     again = client.post("/api/volumes/hex-6m.raw/laue-compare", json={}).json()
     assert again == first and not calls
+
+
+def test_an_early_request_and_the_steps_own_share_one_comparison(hex_root, monkeypatch):
+    """Auto mode's preflight starts the comparison as its UB check starts (a
+    request with no token), and the compare_laue_classes step asks again in
+    its turn, with a token: one comparison, the same table to both, the
+    step's request hearing its progress from where it joined; and a UB check
+    at the same time is served beside it."""
+    import threading
+
+    compare = laue.compare_laue_classes
+    started, go = threading.Event(), threading.Event()
+    calls: list[int] = []
+    heard: list[tuple] = []
+    real = laue.set_progress
+
+    def held(vol, **kwargs):
+        calls.append(1)
+        started.set()
+        assert go.wait(60)
+        return compare(vol, **kwargs)
+
+    def record(token, fraction, message, **kw):
+        if token:
+            heard.append((token, fraction, message))
+        real(token, fraction, message, **kw)
+
+    monkeypatch.setattr(laue, "compare_laue_classes", held)
+    monkeypatch.setattr(laue, "set_progress", record)
+    client = _client(hex_root)
+    # The raw volume is in the server's memory, as the preflight's earlier
+    # checks leave it: the two checks then read one trimmed copy, side by side.
+    volumes.load_volume(hex_root / "raw" / "hex_6m.nxs")
+    got: dict[str, object] = {}
+
+    def post(name: str, body: dict) -> None:
+        got[name] = client.post("/api/volumes/hex-6m.raw/laue-compare", json=body)
+
+    early = threading.Thread(target=post, args=("early", {"params": {}}))
+    early.start()
+    assert started.wait(60)
+    # While the comparison computes, the UB check's request is answered.
+    ub = client.get("/api/volumes/hex-6m.raw/ub", params={"cell": "1,1,1"})
+    assert ub.status_code == 200 and ub.json()["n_used"] > 0
+    step = threading.Thread(target=post, args=("step", {"params": {}, "token": "step"}))
+    step.start()
+    while not laue._listeners or sum(len(v) for v in laue._listeners.values()) < 2:
+        assert step.is_alive()
+        threading.Event().wait(0.005)
+    go.set()
+    early.join(120)
+    step.join(120)
+    assert got["early"].status_code == got["step"].status_code == 200
+    assert got["early"].json() == got["step"].json()
+    assert calls == [1]  # one comparison for both requests
+    assert heard[0] == ("step", 0.0, "starting") and heard[-1][1] == 1.0
+    # Asked again, the step's request alone finds it done.
+    after = client.post("/api/volumes/hex-6m.raw/laue-compare", json={"params": {}, "token": "x"})
+    assert after.json() == got["step"].json() and calls == [1]
 
 
 def test_the_bridge_gives_the_same_table_in_float32(hex_root, tmp_path):

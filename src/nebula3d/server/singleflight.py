@@ -96,6 +96,18 @@ class SingleFlight:
             call.done.set()
         return value
 
+    def wait(self, key: Hashable, kind: type[T]) -> T | None:
+        """What the ``load`` of *key* under way comes to (a *kind*), waited
+        for; None when none is under way (nothing is loaded for the caller's
+        sake), or when it failed or was ended."""
+        with self._lock:
+            call = self._calls.get(key)
+        if call is None or call.owner == threading.get_ident():
+            return None
+        call.done.wait()
+        value = None if call.abandoned or call.error is not None else call.value
+        return value if isinstance(value, kind) else None
+
     def loading(self) -> int:
         """How many keys are loading now."""
         with self._lock:

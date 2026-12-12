@@ -20,12 +20,14 @@ client).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import struct
 import threading
+import weakref
 from collections import OrderedDict
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
 
@@ -34,6 +36,7 @@ from numpy.typing import NDArray
 
 import nebula3d
 from nebula3d.core import HKLVolume, sigma_note
+from nebula3d.run_policy import current_policy
 from nebula3d.server.singleflight import SingleFlight
 from nebula3d.server.versions import drop_other_versions, is_current
 from nebula3d.utils.reciprocal_space import direct_cell
@@ -43,6 +46,7 @@ from nebula3d.visualization.slices import _ALIASES, _PLANE, SliceData
 if TYPE_CHECKING:
     from nebula3d.analysis.bragg_fill_texture import HoleTexture
     from nebula3d.analysis.ub_refine import MeanOffset
+    from nebula3d.symmetry import GridSymmetry
 
 #: Plane keys accepted by the slice endpoint (principal pairs + Mantid aliases).
 PLANES: tuple[str, ...] = tuple(_PLANE.keys()) + tuple(_ALIASES.keys())
@@ -134,6 +138,147 @@ def load_volume(path: Path) -> HKLVolume:
 
     vol = _cached_volume(key)
     return vol if vol is not None else _flights.run(("volume", key), load)
+
+
+def cached_volume(path: Path, mtime: float) -> HKLVolume | None:
+    """The volume of *path* at *mtime* when the cache holds it, or a request
+    is reading it now (:func:`load_volume`: that read is waited for), else
+    None.  Nothing is read for the caller's sake."""
+    key = (str(path), mtime)
+    vol = _cached_volume(key)
+    return vol if vol is not None else _flights.wait(("volume", key), HKLVolume)
+
+
+# The trimmed volumes in use now, by (path, mtime, precision, edge trim): each
+# held by the checks that read it and by nothing here, so it goes when the
+# last of them ends.
+_trimmed: dict[tuple, tuple[weakref.ReferenceType[HKLVolume], int]] = {}
+
+
+def trimmed_volume(path: Path, vol: HKLVolume, mtime: float,
+                   edge_trim: int = 1) -> tuple[HKLVolume, int]:
+    """*vol* (the volume of *path* at *mtime*, as :func:`load_volume` gives
+    it) with its coverage edge trimmed, *edge_trim* voxel layers and no
+    symmetry (:func:`~nebula3d.preprocessing.sampling.trim_coverage_edge`),
+    and how many voxels the trim took.  **Read only** (its arrays refuse a
+    write), and *vol* is not changed: the trim is made on a copy.
+
+    The UB check and the Laue comparison read the same trimmed volume, so
+    they share one: a check that asks while another holds it (or is making
+    it) gets that one, with no second copy and no second trim.  Nothing
+    keeps it but the checks reading it: it is freed when the last of them
+    ends, and made again from the cached volume when next asked for.
+    """
+    from nebula3d.preprocessing.sampling import trim_coverage_edge
+
+    key = (str(path), float(mtime), vol.data.dtype.str, vol.sigma.dtype.str,
+           max(0, int(edge_trim)))
+
+    def held() -> tuple[HKLVolume, int] | None:
+        with _lock:
+            entry = _trimmed.get(key)
+            live = entry[0]() if entry is not None else None
+            return None if entry is None or live is None else (live, entry[1])
+
+    def make() -> tuple[HKLVolume, int]:
+        hit = held()  # made since this caller looked
+        if hit is not None:
+            return hit
+        own = replace(vol, data=vol.data.copy(), sigma=vol.sigma.copy(), mask=vol.mask.copy())
+        n = trim_coverage_edge(own, key[-1])
+        for a in (own.data, own.sigma, own.mask):
+            a.flags.writeable = False
+        with _lock:
+            for k in [k for k, (ref, _n) in _trimmed.items() if ref() is None]:
+                del _trimmed[k]
+            _trimmed[key] = (weakref.ref(own), n)
+        return own, n
+
+    hit = held()
+    return hit if hit is not None else _flights.run(("trimmed", key), make)
+
+
+#: The edge layers the UB check trims (the pipeline's ``edge_trim`` default).
+UB_EDGE_TRIM = 1
+
+
+class CheckTurn:
+    """Which of a file's preflight checks (the UB check, the Laue comparison)
+    compute now.
+
+    Two checks compute **side by side** only while both read the one shared
+    trimmed copy (:func:`trimmed_volume`).  A check that holds a volume of its
+    own computes **alone**: any other check of the file waits for it to end,
+    and it waits for those under way, whichever asked first, so the server
+    never holds more copies of a volume at once than it did when the checks
+    ran one after the other.  A check is alone in lean memory (the browser's
+    path: each check makes its copy), with one thread (``NEBULA3D_THREADS=1``
+    is the serial run), and where it cannot read the shared copy (the UB
+    check on a symmetrised volume; the comparison with another edge trim or
+    precision than the copy's, or a symmetry sharing its trim).
+    """
+
+    def __init__(self) -> None:
+        self._changed = threading.Condition()
+        self._beside = 0  # checks computing side by side
+        self._alone = False  # a check computing alone
+
+    def _enter(self, alone: bool) -> None:
+        with self._changed:
+            if alone:
+                self._changed.wait_for(lambda: not self._alone and self._beside == 0)
+                self._alone = True
+            else:
+                self._changed.wait_for(lambda: not self._alone)
+                self._beside += 1
+
+    def _leave(self, alone: bool) -> None:
+        with self._changed:
+            if alone:
+                self._alone = False
+            else:
+                self._beside -= 1
+            self._changed.notify_all()
+
+    def busy(self) -> tuple[int, bool]:
+        """How many checks compute side by side now, and whether one computes alone."""
+        with self._changed:
+            return self._beside, self._alone
+
+
+class _Turn:
+    """One check's turn (:func:`checking`)."""
+
+    def __init__(self, turns: CheckTurn, alone: bool) -> None:
+        self._turns, self.is_alone = turns, alone
+
+    def alone(self) -> None:
+        """Go on alone: called by a check that began side by side and finds it
+        must make a volume of its own, before it makes it.  Waits for the
+        other checks of the file to end."""
+        if not self.is_alone:
+            self._turns._leave(False)
+            self._turns._enter(True)
+            self.is_alone = True
+
+
+_turns: dict[str, CheckTurn] = {}
+
+
+@contextlib.contextmanager
+def checking(path: Path, *, alone: bool) -> Iterator[_Turn]:
+    """A preflight check's turn on the file *path* (:class:`CheckTurn`):
+    *alone*, or side by side with the other checks that read the shared
+    trimmed copy.  Entered when the file's other checks allow it; the turn
+    can become alone later (``turn.alone()``)."""
+    with _lock:
+        turns = _turns.setdefault(str(path), CheckTurn())
+    turn = _Turn(turns, alone)
+    turns._enter(alone)
+    try:
+        yield turn
+    finally:
+        turns._leave(turn.is_alone)
 
 
 def _shared(name: str, cache: dict[tuple, T], key: tuple, compute: Callable[[], T]) -> T:
@@ -453,6 +598,7 @@ def release() -> None:
     with _lock:
         _coverage_cache.clear()
         _ub_cache.clear()
+        _trimmed.clear()  # a check still reading one keeps it; the next makes its own
 
 
 def symmetry_ops_for(path: Path) -> tuple[tuple[np.ndarray, ...] | None, str | None]:
@@ -516,16 +662,45 @@ def volume_ub_check(path: Path, cell: tuple[int, int, int] = (1, 1, 1),
 
 
 def _ub_check(path: Path, cell: tuple[int, int, int], q_max: float | None) -> dict:
-    """:func:`volume_ub_check`'s answer, computed."""
-    from dataclasses import replace
+    """:func:`volume_ub_check`'s answer, computed in its turn
+    (:class:`CheckTurn`): side by side with a Laue comparison that reads the
+    shared trimmed copy too; alone in lean memory, with one thread, and on a
+    symmetrised volume, where the check trims a copy of its own."""
+    policy = current_policy()
+    with checking(path, alone=policy.lean_memory or policy.thread_budget <= 1) as turn:
+        return _ub_check_in_turn(path, cell, q_max, turn)
 
+
+def _ub_check_in_turn(path: Path, cell: tuple[int, int, int], q_max: float | None,
+                      turn: _Turn) -> dict:
     from nebula3d.analysis.ub_refine import check_ub, mean_offset, radial_offsets
+    from nebula3d.preprocessing.sampling import trim_coverage_edge
 
+    mtime = path.stat().st_mtime
     cached = load_volume(path)
-    vol = replace(cached, data=cached.data.copy(), sigma=cached.sigma.copy(),
-                  mask=cached.mask.copy())
+
+    def own() -> HKLVolume:
+        return replace(cached, data=cached.data.copy(), sigma=cached.sigma.copy(),
+                       mask=cached.mask.copy())
+
+    def trimmed(sym: GridSymmetry | None) -> tuple[HKLVolume, int]:
+        """The cached volume's trimmed copy: the one the checks share where
+        no symmetry shares the trim, else a copy of this check's own."""
+        if sym is None:
+            return trimmed_volume(path, cached, mtime, UB_EDGE_TRIM)
+        turn.alone()  # a copy of this check's own: no other check beside it
+        vol = own()
+        return vol, trim_coverage_edge(vol, UB_EDGE_TRIM, symmetry=sym)
+
     ops, ops_from = symmetry_ops_for(path)
-    checked = check_ub(vol, ops, cell=cell, q_max=q_max)
+    if current_policy().lean_memory:
+        # The browser's path: the check trims a copy of its own, in place.
+        vol = own()
+        checked = check_ub(vol, ops, cell=cell, q_max=q_max, edge_trim=UB_EDGE_TRIM)
+    else:
+        vol = cached  # read only: the trimmed volume is the check's to ask for
+        checked = check_ub(vol, ops, cell=cell, q_max=q_max, edge_trim=UB_EDGE_TRIM,
+                           trimmed=trimmed)
     fit, broken, r = checked.fit, checked.symmetry_break, checked.refinement
     f = r.fit
 

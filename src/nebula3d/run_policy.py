@@ -67,6 +67,8 @@ COVERED = (
     "(symmetry._block_threads)",
     "the backfill's Laplace batches (bragg_fill._batch_threads)",
     "the symmetry average's slabs of H planes (symmetry._slab_threads)",
+    "the Laue comparison's slabs, the class sums and the |Q|-shell passes, within their "
+    "memory budget (laue_compare._slab_threads)",
 )
 
 
