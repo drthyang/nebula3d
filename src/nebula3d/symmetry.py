@@ -256,10 +256,12 @@ class GridSymmetry:
 
         A block of :data:`_ANY_PLANES` H planes is a unit of its own
         (:func:`~nebula3d.run_policy.units_in_order`): it reads *mask* alone
-        and returns its planes of the union, each voxel or-ed with its images
-        in the group's order; the loop writes them.  Natively the blocks run
-        on threads (:func:`_block_threads`); with one thread (lean memory, so
-        the browser, and ``NEBULA3D_THREADS=1``) in turn, on this thread.
+        and makes its planes of the union, each voxel or-ed with its images in
+        the group's order.  Natively the blocks run on threads
+        (:func:`_block_threads`), each into a block of its own, which the loop
+        writes into the union; with one thread (lean memory, so the browser,
+        and ``NEBULA3D_THREADS=1``) in turn, on this thread, each straight into
+        its planes of the union, with no copy.
         """
         mask = np.asarray(mask, dtype=bool)
         if mask.shape != self.shape:
@@ -274,18 +276,25 @@ class GridSymmetry:
         jk = (None if all(_l_separate(r) for r, _t in ops)
               else np.meshgrid(np.arange(nk), np.arange(nl), indexing="ij"))
 
-        def block_union(lo: int) -> NDArray[np.bool_]:
-            """H planes ``lo`` to ``lo + _ANY_PLANES`` of the union."""
-            block = mask[lo:lo + _ANY_PLANES].copy()
-            for r, t in ops:
-                _or_pullback(block, lo, mask, rows_in, jk, r, t)
-            return block
-
         out = np.empty(mask.shape, dtype=bool)
         blocks = range(0, nh, _ANY_PLANES)
-        with units_in_order(block_union, blocks, _block_threads(len(blocks))) as done:
+        threads = _block_threads(len(blocks))
+
+        def block_union(lo: int) -> NDArray[np.bool_] | None:
+            """H planes ``lo`` to ``lo + _ANY_PLANES`` of the union: on threads
+            a block of its own, returned; on one thread made in *out* itself
+            (only this block writes those planes, and no block reads *out*)."""
+            block = (out[lo:lo + _ANY_PLANES] if threads == 1
+                     else np.empty_like(out[lo:lo + _ANY_PLANES]))
+            block[...] = mask[lo:lo + _ANY_PLANES]
+            for r, t in ops:
+                _or_pullback(block, lo, mask, rows_in, jk, r, t)
+            return None if threads == 1 else block
+
+        with units_in_order(block_union, blocks, threads) as done:
             for lo, block in done:
-                out[lo:lo + block.shape[0]] = block
+                if block is not None:
+                    out[lo:lo + block.shape[0]] = block
                 del block   # before the next block is made
         return out
 
