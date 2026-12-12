@@ -423,6 +423,34 @@ def test_checks_that_share_the_copy_run_side_by_side(raw, monkeypatch, threads, 
 
 
 @native
+@pytest.mark.parametrize("first", ["ub", "laue"])
+def test_a_float32_file_under_a_float64_run_is_checked_in_turn(tmp_path, monkeypatch, first):
+    """A raw file stored in float32: the server's cached volume is float32,
+    the comparison reads the run's float64, so it reads the file for itself
+    and the two checks take turns."""
+    vol = demo_volume(N)
+    vol.mask[:9, :7, :] = False
+    vol.data = vol.data.astype(np.float32)
+    vol.sigma = vol.sigma.astype(np.float32)
+    path = tmp_path / "demo32.nxs"
+    nebula3d.save(vol, path)
+    vol_mod.release()
+    laue.clear_cache()
+    params, policy = PipelineParams(), RunPolicy(threads=4)
+    assert vol_mod.load_volume(path).data.dtype == np.float32 and params.precision == "float64"
+    alone_ub = vol_mod.volume_ub_check(path)
+    alone_laue = laue.laue_compare(path, params)
+    reads: list[str] = []
+    read = laue.load_input
+    monkeypatch.setattr(laue, "load_input", lambda *a, **k: reads.append("file") or read(*a, **k))
+    ub, table, most = _run_both(path, params, policy, first, monkeypatch)
+    assert reads == ["file"] and most == 1
+    assert ub == alone_ub and table == alone_laue
+    vol_mod.release()
+    laue.clear_cache()
+
+
+@native
 def test_a_comparison_that_reads_the_file_runs_in_turn(raw, monkeypatch):
     """The raw volume not in the server's memory when the comparison is asked
     first: it reads the file for itself, so the UB check waits for it."""
