@@ -279,6 +279,58 @@ def test_the_symmetry_blocks_run_under_the_policy_handed_to_the_call(monkeypatch
     assert _same_bits(browser, low) and _same_bits(browser_union, low_union)
 
 
+
+@pytest.mark.skipif((os.cpu_count() or 1) < 2, reason="one core: no batch threads")
+def test_the_backfill_batches_run_under_the_policy_handed_to_the_call(monkeypatch):
+    from nebula3d.analysis import bragg_fill
+    from nebula3d.core import HKLVolume
+
+    for name in _ALL:
+        monkeypatch.delenv(name, raising=False)
+    shape = (33, 35, 37)
+    rng = np.random.default_rng(12)
+    data = rng.normal(1.0, 0.3, shape)
+    punched = np.zeros(shape, dtype=bool)
+    for _ in range(120):
+        c = rng.integers(0, np.array(shape))
+        punched[c[0]:c[0] + 2, c[1]:c[1] + 2, c[2]:c[2] + 2] = True
+    axes = [np.linspace(-2.0, 2.0, n) for n in shape]
+    vol = HKLVolume(data=data, sigma=np.full(shape, 0.1), mask=~punched, h_axis=axes[0],
+                    k_axis=axes[1], l_axis=axes[2], ub_matrix=np.eye(3))
+    solve = bragg_fill._laplace_solve_batch
+
+    def fill(env_low: bool, policy: RunPolicy | None):
+        seen: list[tuple[bool, bool, bool]] = []
+
+        def spied(*args, **kwargs):
+            where = args[6] if len(args) > 6 else kwargs.get("where")
+            seen.append((threading.current_thread() is threading.main_thread(),
+                         current_policy().lean_memory, where is None))
+            return solve(*args, **kwargs)
+
+        with monkeypatch.context() as mp:
+            if env_low:
+                mp.setenv(LOW_MEMORY_ENV, "1")
+            mp.setattr(bragg_fill, "_laplace_solve_batch", spied)
+            with use_policy(policy):
+                out = bragg_fill.backfill_bragg(vol, punched=punched, laplace_max_unknowns=40,
+                                                report=lambda _note: None)
+        return out, seen
+
+    # The native policy handed over while the environment asks for low memory:
+    # the batches run on threads, under the handed policy, each with its map.
+    handed, seen = fill(True, RunPolicy())
+    assert len(seen) > 2 and any(not main for main, _, _ in seen)
+    assert all(lean is False and searched is False for _, lean, searched in seen)
+    native, _ = fill(False, None)
+    assert _same_bits(handed.data, native.data) and _same_bits(handed.sigma, native.sigma)
+    # The browser's policy handed over natively: the serial loop, in lean
+    # memory, searching, with low-memory mode's bits.
+    browser, seen_browser = fill(False, RunPolicy.browser())
+    assert all(main and lean and searched for main, lean, searched in seen_browser)
+    low, _ = fill(True, None)
+    assert _same_bits(browser.data, low.data) and _same_bits(browser.sigma, low.sigma)
+
 def _ring_stage_spied(monkeypatch, module, fn, *, env_low: bool, policy: RunPolicy | None):
     """:func:`_ring_stage` with ``module.fn`` spied instead of the slabs' bincount."""
     from nebula3d.demo import demo_volume
@@ -415,6 +467,7 @@ def test_unset_each_routine_keeps_its_count(clean_env, lean):
 @pytest.mark.parametrize("threads", [1, 2, 3, 12])
 def test_the_setting_caps_every_routine(clean_env, name, threads):
     from nebula3d import pipeline, symmetry
+    from nebula3d.analysis import bragg_fill
     from nebula3d.preprocessing import pooled_rings, ring_isotropy, ring_survey
 
     clean_env.setenv(name, str(threads))
@@ -425,6 +478,8 @@ def test_the_setting_caps_every_routine(clean_env, name, threads):
         assert pooled_rings._plane_workers(n) == (
             1 if n < 2 else min(threads, os.cpu_count() or 1, n))
         assert symmetry._block_threads(n) == (
+            1 if n < 2 else min(threads, os.cpu_count() or 1, n))
+        assert bragg_fill._batch_threads(n) == (
             1 if n < 2 else min(threads, os.cpu_count() or 1, n))
         for v in _VOXELS:
             # NEBULA3D_RING_THREADS meant this cap already

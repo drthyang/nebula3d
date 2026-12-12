@@ -65,6 +65,7 @@ COVERED = (
     "the ring stage's planes, both passes (pooled_rings._plane_workers)",
     "the symmetry sharing's blocks of H planes, orbit_any and orbit_mean's row path "
     "(symmetry._block_threads)",
+    "the backfill's Laplace batches (bragg_fill._batch_threads)",
 )
 
 

@@ -554,18 +554,18 @@ def _laplace_fill(
         (:func:`_laplace_solve_batch`). Reads the unknowns' lists, `known`
         and `flat` at its measured voxels; on one thread it sets its
         positions in the shared map and clears them after, else it writes
-        nothing."""
+        nothing. Its own map is held by the solve alone, which frees it once
+        the neighbours are found."""
         lo, hi = block_ids
         sel = (comp >= lo) & (comp < hi)
         b_idx = idx[sel]
         b_comp = comp[sel]
         del sel
-        where = None
-        if mapped:
-            where = shared if shared is not None else np.full(flat.size, -1, dtype=np.int32)
-            where[b_idx] = np.arange(b_idx.size, dtype=np.int32)
+        if shared is not None:
+            shared[b_idx] = np.arange(b_idx.size, dtype=np.int32)
         u, u_sig, solved, converged = _laplace_solve_batch(
-            b_idx, b_comp, flat, known, vol.shape, global_fill, where)
+            b_idx, b_comp, flat, known, vol.shape, global_fill,
+            _position_map(flat.size, b_idx) if mapped and shared is None else shared)
         if shared is not None:
             shared[b_idx] = -1  # the map holds one batch at a time
         return b_idx, u, u_sig, solved, converged
@@ -590,6 +590,14 @@ def _laplace_fill(
 #: indices), then what :func:`_laplace_solve_batch` returns for them.
 _SolvedBatch = tuple[NDArray[np.intp], NDArray[np.float64], NDArray[np.float64],
                      NDArray[np.bool_], bool]
+
+
+def _position_map(size: int, idx: NDArray[np.intp]) -> NDArray[np.int32]:
+    """A map of *size* voxels: the position of each of *idx* in it, -1 at
+    every other voxel."""
+    where = np.full(size, -1, dtype=np.int32)
+    where[idx] = np.arange(idx.size, dtype=np.int32)
+    return where
 
 
 def _batch_threads(n_batches: int) -> int:
@@ -618,7 +626,8 @@ def _laplace_solve_batch(
     batch's unknowns as sorted flat indices and *comp* their block ids — whole
     blocks only, so every unknown neighbour is in the batch.  *where*, if
     given, maps each flat index to its position in *idx* and every other one
-    to -1; without it each neighbour's position is searched for in *idx*.
+    to -1; without it each neighbour's position is searched for in *idx*.  It
+    is let go once the neighbours are found, before the solve.
     """
     m = idx.size
     itype = np.int32 if 7 * m < np.iinfo(np.int32).max else np.int64
@@ -656,6 +665,9 @@ def _laplace_solve_batch(
             n_links[ks] += 1.0
             nbr[axis, side, src[is_u]] = pos[is_u]
         del coord
+    # Before the solve: the last direction's lists, and the map (freed here
+    # when no one else holds it, as a batch's own map on threads).
+    del inside, src, nb, pos, is_u, is_k, y, ks, where
 
     # Per connected hole: the Dirichlet data's mean seeds CG, its spread sets
     # sigma.  A hole with no measured neighbour at all ("orphan", e.g. walled

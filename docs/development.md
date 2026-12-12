@@ -84,16 +84,18 @@ one for the whole run; the stages and helpers read the one in effect,
   (`ring_survey`), the ring stage's planes in both of its passes
   (`pooled_rings`), the symmetry sharing's blocks of H planes
   (`symmetry`: `orbit_any`, and `orbit_mean` for a group that maps L to
-  ±L alone), and the ring stage's worker processes (`pipeline`; the
-  per-plane ring models). It does not cover the 3D FFTs (`scipy.fft`
-  with `workers=-1`) or BLAS: they use every core whatever it says, so
-  `NEBULA3D_THREADS=1` is not a single-core run.
+  ±L alone), the backfill's Laplace batches (`bragg_fill`), and the ring
+  stage's worker processes (`pipeline`; the per-plane ring models). It
+  does not cover the 3D FFTs (`scipy.fft` with `workers=-1`) or BLAS: they
+  use every core whatever it says, so `NEBULA3D_THREADS=1` is not a
+  single-core run.
 
   Unset, `NEBULA3D_THREADS` leaves each routine at its own count: the ring
   test's slab threads, the ring survey's profile threads, the ring stage's
-  planes and the symmetry sharing's blocks up to 8 and the cores, the ring
-  stage's worker processes by their own rule (Linux, large volumes, within
-  8 GB). A routine with fewer units uses fewer.
+  planes, the symmetry sharing's blocks and the backfill's batches up to 8
+  and the cores, the ring stage's worker processes by their own rule
+  (Linux, large volumes, within 8 GB). A routine with fewer units uses
+  fewer.
 
   **The old names now mean `NEBULA3D_THREADS`, for every routine it
   covers.** Before it, `NEBULA3D_RING_THREADS` set only the ring test's slab
@@ -191,7 +193,20 @@ thread count:
   at 321³, the two alone on mmm peak at 1827 MiB on 8 threads and
   1969 MiB on 12, where they peak at 1540 MiB with their blocks in turn
   (+287 and +429 MiB: about (T − 1) × 51 planes); on one thread at
-  1532 MiB and in low-memory mode at 1316 MiB (1336 MiB before).
+  1532 MiB and in low-memory mode at 1316 MiB (1336 MiB before). The
+  backfill's batches: a unit (a batch of whole blocks, up to 2,000,000
+  unknowns) holds about 189 B an unknown of working memory (about
+  0.38 GB for a full batch; 214 B before its solve let go of the
+  neighbour search's lists, which also lowers the serial loop) and, on
+  threads, a neighbour map of its own (4 B a voxel) while it finds its
+  neighbours, freed before it solves (on one thread the batches take turns
+  with one map, as before), and returns 25 B an unknown (its unknowns,
+  their fill and σ, whether each was solved). There are as many units as
+  batches: the demo's
+  fill (161³, 53,420 unknowns) is one batch, so it runs as before, on one
+  thread with no pool; a volume past 2,000,000 unknowns has several, and
+  holds up to `min(T, batches)` of those units where the serial loop holds
+  one.
 - The gate: `tests/test_same_bits.py` runs the pipeline at each of
   `THREAD_COUNTS` (1, 2, 4, 8, 12) against the default, but a routine's
   threads are capped at the machine's cores (`threads_for`), so CI's
@@ -461,7 +476,11 @@ exactly as they are:
   on how the arrays are aligned in memory. Today's runs repeat because the
   large arrays the solver gets are page-aligned in practice; numpy promises
   only 16 bytes. A view with an offset passed to the solver, another
-  allocator or another BLAS can move the last bits;
+  allocator or another BLAS can move the last bits. On threads each batch
+  allocates the arrays it hands the solver itself, as the serial loop does:
+  with numpy 2.4 on macOS arm64 (Accelerate) the dot product's bits depend
+  on the 16-byte phase from about 900 elements, and the system allocator
+  puts arrays of that size on 512-byte boundaries on every thread;
 - the ring stage's direction cells (`ring_isotropy.DirectionCells`, in the
   native run): each voxel's cell is worked out once over a whole H plane and
   kept, where it was worked out over the voxels of each call's windows. The
