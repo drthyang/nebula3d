@@ -11,7 +11,9 @@
   - **A worker is a small separate Python** that loads numpy and the
     node's code only: it starts in a few hundredths of a second and holds
     about 28 MiB of its own. As many as `NEBULA3D_THREADS` (default
-    `min(8, cores)`).
+    `min(8, cores)`), at most 4: the cap keeps the server's preflight
+    within its memory, and beside the Laue comparison, which takes longer,
+    more workers would not end the two any sooner.
   - **Small volumes, the browser, low-memory mode and
     `NEBULA3D_THREADS=1` run as before**, with no process. The gate is
     about a second of the serial loop (25 million voxels read by the widest

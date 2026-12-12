@@ -381,6 +381,9 @@ def test_the_policy_decides_the_count(monkeypatch):
     assert worker_count(100, RunPolicy()) == 8          # the default thread budget
     assert worker_count(100, RunPolicy(threads=12)) == 12
     assert worker_count(3, RunPolicy(threads=12)) == 3  # no more than the units
+    assert worker_count(100, RunPolicy(threads=12), cap=4) == 4  # ... or the routine's cap
+    assert worker_count(100, RunPolicy(threads=3), cap=4) == 3
+    assert worker_count(100, RunPolicy(threads=1), cap=4) == 0
     assert worker_count(100, RunPolicy(threads=1)) == 0  # the serial run
     assert worker_count(1, RunPolicy()) == 0
     assert worker_count(100, RunPolicy(lean_memory=True)) == 0

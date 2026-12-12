@@ -98,9 +98,9 @@ one for the whole run; the stages and helpers read the one in effect,
   Unset, `NEBULA3D_THREADS` leaves each routine at its own count: the ring
   test's slab threads, the ring survey's profile threads, the ring stage's
   planes, the symmetry sharing's blocks, the backfill's batches, the
-  symmetry average's slabs, the Laue comparison's slabs and the UB check's
-  worker processes up to 8
-  and the cores, the ring stage's worker processes by their own rule
+  symmetry average's slabs and the Laue comparison's slabs up to 8
+  and the cores, the UB check's worker processes up to 4, the ring
+  stage's worker processes by their own rule
   (Linux, large volumes, within 8 GB). A routine with fewer units uses
   fewer, and the Laue comparison's slabs no more than its memory budget
   holds.
@@ -416,7 +416,13 @@ order, so the refinement is the serial loop's, bit for bit, at any count.
   (`worker_pool.worker_count`): never in the browser, in lean memory, with
   `NEBULA3D_THREADS=1`, or inside a unit running on a pool's thread. The
   count is the thread budget (`NEBULA3D_THREADS`, default `min(8, cores)`),
-  at most one for each run of nodes;
+  **at most 4** (`ub_refine.NODE_WORKERS_MAX`) and one for each run of
+  nodes. The cap is for memory, not cores: each worker holds memory of its
+  own, and the server's UB check runs beside the Laue comparison's threads,
+  inside the memory ceiling of the server's preflight. Beside that
+  comparison, which takes longer, more workers do not end the two any
+  sooner; a UB check asked for alone would be faster with more. There is no
+  setting for the cap;
 - the volume's data and mask are in shared memory already. Only the
   server's checks hold them so: `refine_ub` on a volume loaded any other
   way (a script, `regrid_dataset`) is the serial loop, as before;

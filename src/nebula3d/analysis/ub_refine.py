@@ -89,6 +89,12 @@ _RESIDUAL_FLOOR = 1e-4
 #: demo crystal reads 1.6 million at 161³ (0.14 s for the three passes) and
 #: 10 million at 401 × 401 × 301 (0.66 s), and stays serial at any size.
 WORKERS_MIN_WORK = 25_000_000
+#: The most worker processes a refinement starts, whatever the thread
+#: setting: each holds memory of its own while it works (about 28 MiB), and
+#: the server's UB check runs beside the Laue comparison's threads, inside
+#: the memory ceiling of the server's preflight.  Beside that comparison,
+#: which takes longer, more workers do not end the two any sooner.
+NODE_WORKERS_MAX = 4
 #: The nodes a worker process measures in one task.
 NODE_RUN = 32
 #: The node's own code, which a worker process loads by its path.
@@ -343,16 +349,17 @@ def node_workers(vol: HKLVolume, *, cell: tuple[int, int, int] = (1, 1, 1), q_mi
     - the widest pass reads at least :data:`WORKERS_MIN_WORK` voxels
       (:func:`node_work`): a small volume stays serial.
 
-    As many as the policy's threads, at most one for each run of
-    :data:`NODE_RUN` nodes.  They are ended when the block is left, however
-    it is left.
+    As many as the policy's threads, at most :data:`NODE_WORKERS_MAX` and
+    one for each run of :data:`NODE_RUN` nodes.  They are ended when the
+    block is left, however it is left.
     """
     pool = None
     if _may_use_workers(vol):
         from nebula3d.worker_pool import PoolUnavailable, WorkerPool, worker_count
 
         nodes, work = node_work(vol, cell=cell, q_min=q_min, q_max=q_max, reach=reach)
-        count = worker_count(-(-nodes // NODE_RUN)) if work >= WORKERS_MIN_WORK else 0
+        count = (worker_count(-(-nodes // NODE_RUN), cap=NODE_WORKERS_MAX)
+                 if work >= WORKERS_MIN_WORK else 0)
         if count:
             try:
                 pool = WorkerPool(count, _KERNEL, "measure_run",

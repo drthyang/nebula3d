@@ -79,16 +79,16 @@ class PoolFailed(RuntimeError):
     """The pool lost a worker or an answer and has ended; no result is kept."""
 
 
-def worker_count(units: int, policy: RunPolicy | None = None) -> int:
+def worker_count(units: int, policy: RunPolicy | None = None, *, cap: int | None = None) -> int:
     """How many worker processes the policy allows a routine of *units*
     independent units: none (0) where it allows no processes (the browser),
     in lean memory, on one thread (``NEBULA3D_THREADS=1`` is the serial run),
     inside a unit running on a pool's thread, or off POSIX; else the thread
-    budget, at most the cores and the units."""
+    budget, at most the cores, the units and the routine's own *cap*."""
     policy = current_policy() if policy is None else policy
     if not policy.processes or not shared_block.available():
         return 0
-    n = policy.threads_for(units)
+    n = policy.threads_for(units, cap=cap)
     return n if n >= 2 else 0
 
 
