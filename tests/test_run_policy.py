@@ -836,6 +836,79 @@ def test_each_unit_on_a_thread_gets_its_own_copy_of_the_context():
 
 
 @pytest.mark.parametrize("threads", [1, 4])
+def test_a_threaded_routine_inside_a_unit_on_a_pool_runs_serially(clean_env, threads):
+    # On a pool's thread threads_for gives one thread, whatever the policy,
+    # so the threads do not multiply; the serial loop (one thread) and the
+    # caller after the block are as before.
+    seen: list[tuple[int, int, str]] = []
+    lock = threading.Lock()
+
+    def unit(i: int) -> int:
+        with lock:
+            seen.append((current_policy().threads_for(8), RunPolicy(threads=4).threads_for(8),
+                         threading.current_thread().name))
+        return i
+
+    free = (RunPolicy().threads_for(8), RunPolicy(threads=4).threads_for(8))
+    with units_in_order(unit, range(12), threads) as done:
+        assert [r for _, r in done] == list(range(12))
+    assert len(seen) == 12
+    if threads > 1:
+        assert all(name.startswith("nebula3d-unit") for _, _, name in seen)
+        assert {(a, b) for a, b, _ in seen} == {(1, 1)}
+    else:
+        assert {(a, b) for a, b, _ in seen} == {free}
+    assert (RunPolicy().threads_for(8), RunPolicy(threads=4).threads_for(8)) == free
+
+
+@pytest.mark.skipif((os.cpu_count() or 1) < 2, reason="one core: no block threads")
+def test_a_unit_that_calls_orbit_any_starts_no_pool_and_keeps_the_bits(clean_env):
+    from nebula3d import run_policy, symmetry
+    from nebula3d.core import HKLVolume
+    from nebula3d.symmetry import GridSymmetry, parse_symmetry_ops
+
+    shape = (61, 61, 9)
+    ax = np.linspace(-3.0, 3.0, 61)
+    vol = HKLVolume(data=np.zeros(shape), sigma=np.ones(shape), mask=np.ones(shape, dtype=bool),
+                    h_axis=ax, k_axis=ax.copy(), l_axis=np.linspace(-1.0, 1.0, 9),
+                    ub_matrix=np.eye(3))
+    gs = GridSymmetry.for_volume(vol, parse_symmetry_ops("h+k,-h,l; -h,-k,-l"))
+    seeds = [np.random.default_rng(40 + i).random(shape) < 0.02 for i in range(6)]
+    with use_policy(RunPolicy(threads=1)):
+        want = [gs.orbit_any(seed) for seed in seeds]
+    with use_policy(RunPolicy(threads=4)):
+        assert symmetry._block_threads(4) > 1        # outside a unit: on threads
+        on_threads = [gs.orbit_any(seed) for seed in seeds]
+
+    pools: list[int] = []
+    block_threads: list[int] = []
+    lock = threading.Lock()
+    real_pool, real_blocks = run_policy.ThreadPoolExecutor, symmetry._block_threads
+
+    class CountedPool(real_pool):  # type: ignore[misc, valid-type]
+        def __init__(self, *args, **kwargs):
+            with lock:
+                pools.append(kwargs.get("max_workers", args[0] if args else None))
+            super().__init__(*args, **kwargs)
+
+    def counted_blocks(n: int) -> int:
+        got = real_blocks(n)
+        with lock:
+            block_threads.append(got)
+        return got
+
+    clean_env.setattr(run_policy, "ThreadPoolExecutor", CountedPool)
+    clean_env.setattr(symmetry, "_block_threads", counted_blocks)
+    with use_policy(RunPolicy(threads=4)), \
+            units_in_order(lambda i: gs.orbit_any(seeds[i]), range(6), 3) as done:
+        got = [union for _, union in done]
+    assert pools == [3]                               # the units' pool alone
+    assert len(block_threads) == 6 and set(block_threads) == {1}
+    for g, w, t in zip(got, want, on_threads):
+        assert _same_bits(g, w) and _same_bits(g, t)
+
+
+@pytest.mark.parametrize("threads", [1, 4])
 def test_a_units_exception_comes_at_its_item_first_in_order(threads):
     # item 9 fails at once, item 5 later: the loop takes 0-4, then item 5's
     results, log, state, error = _log_units(

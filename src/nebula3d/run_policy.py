@@ -205,10 +205,13 @@ class RunPolicy:
 
     def threads_for(self, units: int, *, cap: int | None = None) -> int:
         """Threads for a routine of *units* independent units: one in lean
-        memory (a thread holds its unit's temporaries) or for fewer than two
-        units; else the fewest of the budget (:attr:`thread_budget`), the
-        cores, the units and the routine's own *cap*."""
-        if self.lean_memory or units < 2:
+        memory (a thread holds its unit's temporaries), for fewer than two
+        units, or inside a unit of :func:`units_in_order` running on a pool's
+        thread (a threaded routine a unit calls runs serially, so the threads
+        do not multiply); else the fewest of the budget
+        (:attr:`thread_budget`), the cores, the units and the routine's own
+        *cap*."""
+        if self.lean_memory or units < 2 or _IN_UNIT.get():
             return 1
         n = min(self.thread_budget, _cores(), int(units))
         if cap is not None:
@@ -225,6 +228,12 @@ class RunPolicy:
 #: The policy handed to the run in progress, per thread and task.
 _POLICY: contextvars.ContextVar[RunPolicy | None] = contextvars.ContextVar(
     "nebula3d_run_policy", default=None)
+
+#: Set in the context a unit of :func:`units_in_order` runs in on a pool's
+#: thread: :meth:`RunPolicy.threads_for` then gives one thread, so a threaded
+#: routine the unit calls runs serially. The serial loop sets nothing.
+_IN_UNIT: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "nebula3d_in_unit", default=False)
 
 
 def current_policy() -> RunPolicy:
@@ -295,7 +304,9 @@ def units_in_order(unit: Callable[[_T], _R], items: Iterable[_T],
     would run it (numpy's ``errstate`` and every other context variable), and
     under the policy in effect where the units are made (:func:`with_policy`).
     What a context variable holds is then reachable from every unit: it must
-    be something no unit writes.
+    be something no unit writes. A threaded routine a unit on the pool calls
+    runs serially (:meth:`RunPolicy.threads_for` gives one thread there), so
+    the threads do not multiply; on one thread nothing changes.
 
     An exception ends the loop where the serial loop would end: a unit's when
     the loop reaches its item (the first in the items' order), or the loop's
@@ -320,10 +331,13 @@ def _results_in_order(pool: ThreadPoolExecutor, run: Callable[[_T], _R], items: 
     """*items* with their results from *pool*, in order, at most *ahead* units
     submitted and not yet handed to the loop (the next is submitted once the
     loop has taken a result and asks for the following one). Each unit runs
-    in a copy of the context of the thread that submits it, the loop's."""
+    in a copy of the context of the thread that submits it, the loop's, marked
+    as a unit's (:data:`_IN_UNIT`)."""
 
     def submit(item: _T) -> Future[_R]:
-        return pool.submit(contextvars.copy_context().run, run, item)
+        context = contextvars.copy_context()
+        context.run(_IN_UNIT.set, True)
+        return pool.submit(context.run, run, item)
 
     started: deque[Future[_R]] = deque(submit(item) for item in items[:ahead])
     for n, item in enumerate(items):

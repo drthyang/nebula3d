@@ -167,6 +167,10 @@ thread count:
   them), under the policy in effect where the units are made. Whatever a
   context variable holds is reachable from every unit, so no unit may write
   it.
+- Nested threaded routines run serially inside a unit: on a pool's thread
+  `threads_for` gives one thread (a unit that calls `orbit_any` runs its
+  blocks in turn), so the threads do not multiply. The serial loop is
+  unchanged. No unit calls one today.
 - Leaving the loop (an exception, a progress callback that stops the run)
   cancels the units not started and waits for the running ones, at most
   `threads`.
