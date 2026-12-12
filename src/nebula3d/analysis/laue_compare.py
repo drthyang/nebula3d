@@ -166,11 +166,12 @@ CORR_LAGS = 8
 CORR_SAMPLE = 1 << 20
 
 #: The working memory the slabs of a pass that run at once may hold together
-#: (bytes): the threads of a pass are capped so that their slabs' working
-#: memory stays within it (:func:`_slab_threads`).  A slab of the class sums
-#: at the default size holds about 0.2 GiB whatever the volume, so they run on
-#: up to 4 or 5 threads; the |Q|-shell passes' slabs about 0.1 GiB.
-SLAB_MEMORY = 1 << 30
+#: (bytes, 7/8 GiB): the threads of a pass are capped so that their slabs'
+#: working memory stays within it (:func:`_slab_threads`).  A slab of the
+#: class sums at the default size holds about 0.2 GiB whatever the volume, so
+#: they run on up to 4 threads; the |Q|-shell passes' slabs about 0.1 GiB, so
+#: they run on up to 8 or 9.
+SLAB_MEMORY = 7 << 27
 
 #: A slab's working memory in the class sums, bytes a voxel of the slab: this
 #: and :data:`_CLASS_SLAB_BYTES_A_MASK` for each mask.  Measured (tracemalloc)
