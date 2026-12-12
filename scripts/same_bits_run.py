@@ -23,7 +23,10 @@ With no ``--input`` the runs are:
   precision the browser build computes in (``RunPolicy.browser()``, applied by
   ``webbridge._browser_settings``);
 - ``second-settings``: the symmetry average, pooled rings, the ``profile``
-  punch footprint and the ``model`` flatten with its Q² term;
+  punch footprint and the ``model`` flatten with its Q² term (the stages after
+  the average share over its orbits, which the defaults do not);
+- ``second-settings-lowmem``: the same in low-memory mode, where the sharing
+  runs in lean memory (``orbit_mean`` in place, one thread);
 - ``preflight``: the records the server computes before a run (UB check, Laue
   comparison, ring survey, Bragg sensing) and the shell floors of ``default``'s
   flattened output.
@@ -170,6 +173,8 @@ DEMO_LEGS: tuple[Leg, ...] = (
     Leg("browser-float32", "pipeline", pipeline_files({}), env={"NEBULA3D_LOW_MEMORY": "1"},
         precision="float32"),
     Leg("second-settings", "pipeline", pipeline_files(SECOND_SETTINGS), settings=SECOND_SETTINGS),
+    Leg("second-settings-lowmem", "pipeline", pipeline_files(SECOND_SETTINGS),
+        settings=SECOND_SETTINGS, env={"NEBULA3D_LOW_MEMORY": "1"}),
     Leg("preflight", "preflight", PREFLIGHT_FILES, floors_of="default"),
 )
 

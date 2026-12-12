@@ -90,10 +90,10 @@ one for the whole run; the stages and helpers read the one in effect,
   `NEBULA3D_THREADS=1` is not a single-core run.
 
   Unset, `NEBULA3D_THREADS` leaves each routine at its own count: the ring
-  test's slab threads, the ring survey's profile threads, the ring
-  stage's planes and the symmetry sharing's blocks up to 8 and the cores, the ring stage's worker processes by
-  their own rule (Linux, large volumes, within 8 GB). A routine with fewer
-  units uses fewer.
+  test's slab threads, the ring survey's profile threads, the ring stage's
+  planes and the symmetry sharing's blocks up to 8 and the cores, the ring
+  stage's worker processes by their own rule (Linux, large volumes, within
+  8 GB). A routine with fewer units uses fewer.
 
   **The old names now mean `NEBULA3D_THREADS`, for every routine it
   covers.** Before it, `NEBULA3D_RING_THREADS` set only the ring test's slab
@@ -179,17 +179,26 @@ thread count:
   1799 MiB on 8 threads where it peaks at 1715 MiB with its planes in turn
   and the same slab threads (+84 MiB), and at 2041 MiB on 12 threads
   against 2019 MiB (+21 MiB: there the ring test's slab threads set the
-  stage's peak). No cap: the counts stay `NEBULA3D_THREADS`'s.
+  stage's peak). No cap: the counts stay `NEBULA3D_THREADS`'s. The
+  symmetry sharing's blocks: an `orbit_mean` unit (8 H planes) holds about
+  51 float64 planes of temporaries and returns at most 8 planes, its
+  means, which the serial loop keeps until the last block too; an
+  `orbit_any` unit (16 H planes) holds about 8 on the row path and about
+  60 on the general path (groups whose operations mix L with H and K) and
+  returns 16 bool planes (2 float64 planes). On one thread `orbit_any`
+  makes each block in its output, with no copy, and `orbit_mean` in lean
+  memory frees a block's maps before the next block is made.
 - The gate: `tests/test_same_bits.py` runs the pipeline at each of
   `THREAD_COUNTS` (1, 2, 4, 8, 12) against the default, but a routine's
   threads are capped at the machine's cores (`threads_for`), so CI's
   runners (4 cores) check up to 4 threads, and CI's same-bits job runs at
   the runner's default. In Pyodide (the wasm32 job) there are no threads:
-  every count is the 1-thread run, so the counts above 1 are skipped there. The higher counts are checked locally, on a machine
-  with that many cores: `NEBULA3D_THREADS=<n> make same-bits BASE=<base>`
-  at 1, 2, 4, 8 and 12 threads, several runs each, stated in the pull
-  request. The routine's own tests hold the counts against the serial loop,
-  bit for bit, with its progress lines.
+  every count is the 1-thread run, so the counts above 1 are skipped
+  there. The higher counts are checked locally, on a machine with that
+  many cores: `NEBULA3D_THREADS=<n> make same-bits BASE=<base>` at 1, 2,
+  4, 8 and 12 threads, several runs each, stated in the pull request. The
+  routine's own tests hold the counts against the serial loop, bit for
+  bit, with its progress lines.
 
 ## Tests and CI
 
@@ -378,7 +387,9 @@ simulated data) through the default pipeline, the same in low-memory mode
 (`NEBULA3D_LOW_MEMORY=1`, the browser build's path), low-memory mode in
 float32 storage precision (the precision the browser computes in), a second
 set of settings (symmetry average, pooled rings, the `profile` punch
-footprint, the `model` flatten with its Q² term), and the preflight records.
+footprint, the `model` flatten with its Q² term; the stages after the average
+share over its orbits), the same in low-memory mode (the sharing in lean
+memory), and the preflight records.
 All of them read one build of the demo, made by the head (a stage records
 the bytes of its input); each side also builds the demo with its own
 package, and that build is compared like any output, so a change to the demo

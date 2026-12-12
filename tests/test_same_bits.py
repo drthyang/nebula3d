@@ -669,7 +669,8 @@ def test_each_run_states_the_files_it_writes(runner):
     legs = {leg.name: leg for leg in runner.DEMO_LEGS}
     for name in ("default", "low-memory", "browser-float32"):
         assert set(legs[name].files) == set(DEFAULT_RUN_FILES), name
-    assert set(legs["second-settings"].files) == {*DEFAULT_RUN_FILES, "{stem}_symmetrized.h5"}
+    for name in ("second-settings", "second-settings-lowmem"):
+        assert set(legs[name].files) == {*DEFAULT_RUN_FILES, "{stem}_symmetrized.h5"}, name
     assert legs["preflight"].files == tuple(f"{r}.json" for r in PREFLIGHT_RECORDS)
     # A volume of one's own: the stages its settings switch on.
     run, preflight = runner.input_legs({"punch_enabled": False, "rings_model": "patched"})
@@ -689,7 +690,7 @@ def test_the_output_check_reports_a_file_missing_or_not_stated(runner, tmp_path,
     out = tmp_path / "out"
     stem = "synthetic_rocksalt_81x81x81"
     expected = runner.expected_files(runner.DEMO_LEGS, stem, shared_input=None)
-    assert SIDE_RECORD in expected and len(expected) == 1 + 4 * 9 + 1 + 5
+    assert SIDE_RECORD in expected and len(expected) == 1 + 5 * 9 + 2 + 5
     own = f"demo-input/raw/{stem}.nxs"
     assert runner.expected_files(runner.DEMO_LEGS, stem, shared_input=None,
                                  own_demo=own) == expected | {own}
@@ -772,14 +773,21 @@ def test_shell_floors_without_a_flattened_output_fail_the_run(runner, tmp_path):
 
 def test_the_runner_holds_every_mode_of_the_demo(runner):
     # scripts/same_bits_run.py's demo runs: native, low-memory, and low-memory
-    # in float32, the browser's precision (webbridge._BROWSER_PRECISION).
+    # in float32, the browser's precision (webbridge._BROWSER_PRECISION); the
+    # second settings (which share over the symmetry average's orbits) native
+    # and in low-memory mode.
     legs = {leg.name: leg for leg in runner.DEMO_LEGS}
     assert set(legs) == {"default", "low-memory", "browser-float32", "second-settings",
-                         "preflight"}
+                         "second-settings-lowmem", "preflight"}
     browser = legs["browser-float32"]
     assert browser.kind == "pipeline" and browser.precision == "float32"
     assert browser.env == {"NEBULA3D_LOW_MEMORY": "1"} and not browser.settings
     assert legs["low-memory"].precision is None and legs["default"].precision is None
+    lean = legs["second-settings-lowmem"]
+    assert lean.kind == "pipeline" and lean.precision is None
+    assert lean.env == {"NEBULA3D_LOW_MEMORY": "1"}
+    assert lean.settings == legs["second-settings"].settings == runner.SECOND_SETTINGS
+    assert lean.settings["symmetry_average_enabled"] is True
     import nebula3d as package
 
     record = runner.side_record()

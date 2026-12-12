@@ -3,12 +3,14 @@
 :meth:`~nebula3d.symmetry.GridSymmetry.orbit_any` and
 :meth:`~nebula3d.symmetry.GridSymmetry.orbit_mean` (its row path: every group
 that maps L to ±L alone) run their blocks of H planes as units of their own
-(:func:`nebula3d.run_policy.units_in_order`): a block reads its inputs and
-writes nothing; the loop writes each block's outputs, ``orbit_mean``'s after
-the last block, since an orbit spans blocks. These tests hold every thread
-count against the serial loop, bit for bit, on a hexagonal, an orthorhombic
-and a cubic group (whose operations that mix L with H and K take the general
-path); check that one thread, the browser's policy and lean memory are the
+(:func:`nebula3d.run_policy.units_in_order`): on threads a block reads its
+inputs and writes nothing, and the loop writes each block's outputs,
+``orbit_mean``'s after the last block, since an orbit spans blocks (on one
+thread ``orbit_any``'s block is made in the union itself). These tests hold
+every thread count against the serial loop, bit for bit, on a hexagonal, an
+orthorhombic and a cubic group (whose operations that mix L with H and K take
+``orbit_any``'s general path, and ``orbit_mean``'s voxel path, which stays
+serial); check that one thread, the browser's policy and lean memory are the
 serial loop on the calling thread (lean memory: ``orbit_mean`` in place, as
 before); that nothing is written while the blocks run; and that an exception
 in a block stops the blocks and leaves the values as the serial loop leaves
@@ -112,11 +114,18 @@ def test_orbit_any_at_every_thread_count_gives_the_serial_bits(serial, group, th
     assert want.sum() > seed.sum()               # the union adds voxels
 
 
+#: The groups whose orbit_mean takes the row path (every operation maps L to
+#: ±L alone), whose blocks go on threads.
+ROW_GROUPS = ("6/mmm", "mmm")
+
+
 @pytest.mark.parametrize("dtype", [np.float64, np.float32])
 @pytest.mark.parametrize("threads", THREADS)
-@pytest.mark.parametrize("group", list(GROUPS))
-def test_orbit_mean_at_every_thread_count_gives_the_serial_bits(serial, group, threads, dtype):
+@pytest.mark.parametrize("group", ROW_GROUPS)
+def test_orbit_mean_rows_at_every_thread_count_give_the_serial_bits(serial, group, threads,
+                                                                    dtype):
     gs = _group(group)
+    assert all(symmetry._l_separate(r) for r, _t in gs.index_ops)
     want, want_n = serial[group][1][dtype]
     got, n = _mean(gs, RunPolicy(threads=threads), dtype)
     assert got.dtype == want.dtype == dtype
@@ -124,6 +133,26 @@ def test_orbit_mean_at_every_thread_count_gives_the_serial_bits(serial, group, t
     assert n == want_n
     values, _ = _values(gs.shape, dtype)
     assert _bits(got) != _bits(values)           # the means changed voxels
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+@pytest.mark.parametrize("threads", THREADS)
+def test_orbit_mean_on_the_voxel_path_runs_serially_at_any_thread_count(monkeypatch, serial,
+                                                                        threads, dtype):
+    # m-3m mixes L with H and K: orbit_mean takes the voxel path, whose chunks
+    # read the means earlier chunks wrote, so it runs in turn whatever the
+    # thread count: no units, and the serial bits.
+    gs = _group("m-3m")
+    assert not all(symmetry._l_separate(r) for r, _t in gs.index_ops)
+
+    def no_units(*args, **kwargs):
+        raise AssertionError("the voxel path made units")
+
+    monkeypatch.setattr(symmetry, "units_in_order", no_units)
+    want, want_n = serial["m-3m"][1][dtype]
+    got, n = _mean(gs, RunPolicy(threads=threads), dtype)
+    assert got.dtype == want.dtype == dtype
+    assert _bits(got) == _bits(want) and n == want_n
 
 
 def test_an_orbit_spans_blocks_and_its_means_are_the_serial_ones():
@@ -238,18 +267,20 @@ class _UnitLog:
 @pytest.mark.parametrize("threads", [1, 4])
 def test_nothing_is_written_while_the_blocks_run(monkeypatch, threads):
     # orbit_mean's blocks read voxels of other blocks (an orbit spans blocks):
-    # the values are as given at every block's start and end, and the means
-    # are written after the last block. orbit_any reads the mask alone.
+    # the values and the voxels to share are as given at every block's start
+    # and end, and the means are written after the last block. orbit_any
+    # reads the mask alone.
     gs = _group("6/mmm")
     values, where = _values(gs.shape)
-    given = _bits(values)
-    log = _UnitLog(lambda: _bits(values) == given)
+    given, sharing = _bits(values), _bits(where)
+    log = _UnitLog(lambda: _bits(values) == given and _bits(where) == sharing)
     monkeypatch.setattr(symmetry, "units_in_order", log.units_in_order)
     with use_policy(RunPolicy(threads=threads)):
         gs.orbit_mean(values, where)
     assert log.started == -(-gs.shape[0] // 8)  # every block of 8 planes
     assert log.checks and all(log.checks)
     assert _bits(values) != given                 # written, after the blocks
+    assert _bits(where) == sharing
     seed = _seed(gs.shape)
     held = _bits(seed)
     log = _UnitLog(lambda: _bits(seed) == held)
