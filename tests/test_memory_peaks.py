@@ -249,16 +249,21 @@ def test_fill_texture_holds_no_volume_sized_array(monkeypatch):
     assert peak_big - peak_small < 0.4 * (big[2].nbytes - small[2].nbytes)
 
 
-def test_symmetry_average_holds_no_volume_sized_array():
+def test_symmetry_average_holds_no_volume_sized_array(monkeypatch):
     # The symmetry average (pipeline stage 0) works a slab of H planes at a
     # time, in place, and touches only each slab's orbit representatives and
     # their images: what it holds is fixed by the slab, not the grid.  On a
     # grid 1.5 times as fine (3.4 times the voxels) the traced peak grows by
     # under 15 % of the float32 data it gained (6 to 9 % measured), on the
     # L-separate path (6/mmm) and the general one (m-3m).  A second volume, or
-    # a volume-sized index array, would be several times that.
+    # a volume-sized index array, would be several times that.  Measured in
+    # low-memory mode, the browser's path, whose heap this bound is for:
+    # natively the slabs run on threads, several slabs' work at once
+    # (tests/test_symmetry_average_threads.py holds that to its own bound).
     from nebula3d.symmetry import GridSymmetry, laue_group, symmetry_average
     from nebula3d.utils import ub_from_lattice
+
+    monkeypatch.setenv("NEBULA3D_LOW_MEMORY", "1")  # one slab at a time, as in the browser
 
     def case(n, laue):
         rng = np.random.default_rng(n)

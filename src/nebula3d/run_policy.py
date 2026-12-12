@@ -66,6 +66,7 @@ COVERED = (
     "the symmetry sharing's blocks of H planes, orbit_any and orbit_mean's row path "
     "(symmetry._block_threads)",
     "the backfill's Laplace batches (bragg_fill._batch_threads)",
+    "the symmetry average's slabs of H planes (symmetry._slab_threads)",
 )
 
 
