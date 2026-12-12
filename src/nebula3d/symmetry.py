@@ -33,14 +33,20 @@ import re
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from nebula3d.core import HKLVolume
-from nebula3d.run_policy import current_policy
+from nebula3d.run_policy import current_policy, units_in_order
 
 _TERM = re.compile(r"([+-]?)(\d*)([hkl])")
+
+#: The H planes of a block of :meth:`GridSymmetry.orbit_any`, a unit of its
+#: own (:func:`_block_threads`).  A multiple of 8: the general path's slabs of
+#: 8 planes lie inside a block where they lay in the volume.
+_ANY_PLANES = 16
 
 #: The Laue classes the NeXus Viewer offers (its ``js/symmetry.js`` PRESETS,
 #: verbatim and in its order): a name and generators in hkl form, trigonal and
@@ -247,13 +253,49 @@ class GridSymmetry:
         The union of *mask*'s images under the group: invariant, and the
         smallest invariant mask that contains *mask*.  Equivalents outside the
         grid do not count.
+
+        A block of :data:`_ANY_PLANES` H planes is a unit of its own
+        (:func:`~nebula3d.run_policy.units_in_order`): it reads *mask* alone
+        and makes its planes of the union, each voxel or-ed with its images in
+        the group's order.  Natively the blocks run on threads
+        (:func:`_block_threads`), each into a block of its own, which the loop
+        writes into the union; with one thread (lean memory, so the browser,
+        and ``NEBULA3D_THREADS=1``) in turn, on this thread, each straight into
+        its planes of the union, with no copy.
         """
         mask = np.asarray(mask, dtype=bool)
         if mask.shape != self.shape:
             raise ValueError(f"mask shape {mask.shape} != grid shape {self.shape}")
-        out = mask.copy()
-        for r, t in self.index_ops[1:]:
-            _or_pullback(out, mask, r, t)
+        ops = self.index_ops[1:]
+        nh, nk, nl = self.shape
+        # Made once for every block, as each path needs them: the L rows of
+        # *mask* (a view of it when it is C-contiguous), and the general
+        # path's (k, l) index planes.
+        rows_in = (mask.reshape(nh * nk, nl) if any(_l_separate(r) for r, _t in ops)
+                   else None)
+        jk = (None if all(_l_separate(r) for r, _t in ops)
+              else np.meshgrid(np.arange(nk), np.arange(nl), indexing="ij"))
+
+        out = np.empty(mask.shape, dtype=bool)
+        blocks = range(0, nh, _ANY_PLANES)
+        threads = _block_threads(len(blocks))
+
+        def block_union(lo: int) -> NDArray[np.bool_] | None:
+            """H planes ``lo`` to ``lo + _ANY_PLANES`` of the union: on threads
+            a block of its own, returned; on one thread made in *out* itself
+            (only this block writes those planes, and no block reads *out*)."""
+            block = (out[lo:lo + _ANY_PLANES] if threads == 1
+                     else np.empty_like(out[lo:lo + _ANY_PLANES]))
+            block[...] = mask[lo:lo + _ANY_PLANES]
+            for r, t in ops:
+                _or_pullback(block, lo, mask, rows_in, jk, r, t)
+            return None if threads == 1 else block
+
+        with units_in_order(block_union, blocks, threads) as done:
+            for lo, block in done:
+                if block is not None:
+                    out[lo:lo + block.shape[0]] = block
+                del block   # before the next block is made
         return out
 
 
@@ -319,51 +361,115 @@ class GridSymmetry:
         means are kept until every block is done (one value per voxel of
         *where*); with *in_place* (the browser's low-memory mode) each block's
         means are written to their whole orbits at once instead, which keeps
-        nothing but takes about twice as long."""
+        nothing but takes about twice as long.
+
+        Kept, a block is a unit of its own
+        (:func:`~nebula3d.run_policy.units_in_order`): it reads *values* and
+        *where*, which nothing writes before every block is done, and returns
+        its means; the loop keeps them in block order and writes each to its
+        own block's voxels.  Natively the blocks run on threads
+        (:func:`_block_threads`); with one thread (``NEBULA3D_THREADS=1``) in
+        turn, on this thread.  In place, a block reads the voxels earlier
+        blocks wrote: the blocks run in turn, on this thread, always."""
+        nh = self.shape[0]
+        if in_place:
+            for lo in range(0, nh, block):
+                got = self._rows_block_mean(values, where, lo, block, keep_maps=True)
+                if got is not None:
+                    _write_orbit_means(values, *got)
+                del got   # before the next block's temporaries
+            return
+
+        def block_means(lo: int) -> tuple[NDArray[np.bool_], NDArray[np.floating]] | None:
+            """The block at H plane ``lo``: its voxels of *where* and their
+            means, or None when it has none."""
+            got = self._rows_block_mean(values, where, lo, block, keep_maps=False)
+            if got is None:
+                return None
+            sel, mean, _maps = got
+            return sel, mean[sel]
+
+        deferred: list[tuple[int, NDArray[np.bool_], NDArray[np.floating]]] = []
+        blocks = range(0, nh, block)
+        with units_in_order(block_means, blocks, _block_threads(len(blocks))) as done:
+            for lo, means in done:
+                if means is not None:
+                    deferred.append((lo, *means))
+        for lo, sel, mean in deferred:
+            values[lo:lo + sel.shape[0]][sel] = mean
+
+    def _rows_block_mean(
+        self, values: NDArray[np.floating], where: NDArray[np.bool_], lo: int, block: int,
+        *, keep_maps: bool,
+    ) -> tuple[NDArray[np.bool_], NDArray[np.floating], list[_RowMap]] | None:
+        """The H planes ``lo`` to ``lo + block`` of :meth:`_orbit_mean_rows`:
+        their voxels of *where* (a view of it), each voxel's orbit mean (the
+        voxel itself where none of its equivalents counts) and, with
+        *keep_maps*, the row maps of each operation.  None when *where* has
+        none of their voxels.  Reads *values* and *where*; writes nothing."""
         nh, nk, nl = self.shape
         j = np.arange(nk)[None, :]
         lidx = np.arange(nl)
-        deferred: list[tuple[int, NDArray[np.bool_], NDArray[np.floating]]] = []
-        for lo in range(0, nh, block):
-            i = np.arange(lo, min(nh, lo + block))[:, None]
-            sel = where[lo:lo + len(i)]
-            if not sel.any():
-                continue
-            total = np.zeros(sel.shape, dtype=np.float64)
-            count = np.zeros(sel.shape, dtype=np.int32)
-            maps = []
-            for r, t in self.index_ops:
-                # i′ = R·i + t with L separate: i′ = R₀₀·i + R₀₁·j + t₀, j′ = R₁₀·i + R₁₁·j + t₁,
-                # l′ = R₂₂·l + t₂.
-                si = r[0, 0] * i + r[0, 1] * j + t[0]
-                sj = r[1, 0] * i + r[1, 1] * j + t[1]
-                sl = r[2, 2] * lidx + t[2]
-                okl = (sl >= 0) & (sl < nl)
-                ok = (si >= 0) & (si < nh) & (sj >= 0) & (sj < nk)
-                rows = values[si[ok], sj[ok]][:, sl[okl]].astype(np.float64)
-                inside = where[si[ok], sj[ok]][:, sl[okl]]
-                use = inside & np.isfinite(rows)
-                tot = total[ok]
-                cnt = count[ok]
-                tot[:, okl] += np.where(use, rows, 0.0)
-                cnt[:, okl] += use
-                total[ok] = tot
-                count[ok] = cnt
-                if in_place:
-                    maps.append((si[ok], sj[ok], sl[okl], ok, okl, inside))
-            mean = np.where(count > 0, total / np.maximum(count, 1),
-                            values[lo:lo + len(i)]).astype(values.dtype)
-            if not in_place:
-                deferred.append((lo, sel, mean[sel]))
-                continue
-            for si_ok, sj_ok, sl_ok, ok, okl, inside in maps:
-                put = sel[ok][:, okl] & inside
-                if not put.any():
-                    continue
-                rr, ll = np.nonzero(put)
-                values[si_ok[rr], sj_ok[rr], sl_ok[ll]] = mean[ok][:, okl][put]
-        for lo, sel, mean in deferred:
-            values[lo:lo + sel.shape[0]][sel] = mean
+        i = np.arange(lo, min(nh, lo + block))[:, None]
+        sel = where[lo:lo + len(i)]
+        if not sel.any():
+            return None
+        total = np.zeros(sel.shape, dtype=np.float64)
+        count = np.zeros(sel.shape, dtype=np.int32)
+        maps: list[_RowMap] = []
+        for r, t in self.index_ops:
+            # i′ = R·i + t with L separate: i′ = R₀₀·i + R₀₁·j + t₀, j′ = R₁₀·i + R₁₁·j + t₁,
+            # l′ = R₂₂·l + t₂.
+            si = r[0, 0] * i + r[0, 1] * j + t[0]
+            sj = r[1, 0] * i + r[1, 1] * j + t[1]
+            sl = r[2, 2] * lidx + t[2]
+            okl = (sl >= 0) & (sl < nl)
+            ok = (si >= 0) & (si < nh) & (sj >= 0) & (sj < nk)
+            rows = values[si[ok], sj[ok]][:, sl[okl]].astype(np.float64)
+            inside = where[si[ok], sj[ok]][:, sl[okl]]
+            use = inside & np.isfinite(rows)
+            tot = total[ok]
+            cnt = count[ok]
+            tot[:, okl] += np.where(use, rows, 0.0)
+            cnt[:, okl] += use
+            total[ok] = tot
+            count[ok] = cnt
+            if keep_maps:
+                maps.append((si[ok], sj[ok], sl[okl], ok, okl, inside))
+        mean = np.where(count > 0, total / np.maximum(count, 1),
+                        values[lo:lo + len(i)]).astype(values.dtype)
+        return sel, mean, maps
+
+
+#: An operation's rows in a block of :meth:`GridSymmetry._orbit_mean_rows`:
+#: the H, K and L indices of the images, the block's rows and L indices whose
+#: images are on the grid, and which of those images are in *where*.
+_RowMap = tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64],
+                NDArray[np.bool_], NDArray[np.bool_], NDArray[np.bool_]]
+
+
+def _write_orbit_means(values: NDArray[np.floating], sel: NDArray[np.bool_],
+                       mean: NDArray[np.floating], maps: list[_RowMap]) -> None:
+    """In place: a block's means (:meth:`GridSymmetry._rows_block_mean`)
+    written to the whole orbits of its voxels of *where*, by each operation
+    in the group's order."""
+    for si_ok, sj_ok, sl_ok, ok, okl, inside in maps:
+        put = sel[ok][:, okl] & inside
+        if not put.any():
+            continue
+        rr, ll = np.nonzero(put)
+        values[si_ok[rr], sj_ok[rr], sl_ok[ll]] = mean[ok][:, okl][put]
+
+
+def _block_threads(n_blocks: int) -> int:
+    """Threads for the symmetry sharing's ``n_blocks`` blocks of H planes
+    (:meth:`GridSymmetry.orbit_any`, and :meth:`GridSymmetry.orbit_mean` on
+    the row path), as the run policy gives a routine of that many units: one
+    in lean memory (the browser, whose Pyodide has none) and with
+    ``NEBULA3D_THREADS=1`` (the serial loop), else up to ``NEBULA3D_THREADS``
+    (default 8) and the CPUs
+    (:meth:`~nebula3d.run_policy.RunPolicy.threads_for`)."""
+    return current_policy().threads_for(n_blocks)
 
 
 def _l_separate(r: NDArray[np.int64]) -> bool:
@@ -380,39 +486,46 @@ def _triplet(m: NDArray[np.int64]) -> str:
 
 
 def _or_pullback(
-    out: NDArray[np.bool_], mask: NDArray[np.bool_],
+    out: NDArray[np.bool_], lo: int, mask: NDArray[np.bool_],
+    rows_in: NDArray[np.bool_] | None, jk: Sequence[NDArray[Any]] | None,
     r: NDArray[np.int64], t: NDArray[np.int64],
 ) -> None:
-    """``out[i] |= mask[R·i + t]`` wherever ``R·i + t`` is on the grid."""
+    """``out[i] |= mask[R·i + t]`` wherever ``R·i + t`` is on the grid, for
+    the H planes ``lo`` to ``lo + len(out)`` (*out*, C-contiguous, holds them).
+
+    *rows_in* is *mask* as L rows (``mask.reshape(nh · nk, nl)``) and *jk* the
+    (k, l) index planes (``np.meshgrid(arange(nk), arange(nl), indexing="ij")``),
+    made by the caller once for all its blocks; made here when None."""
     nh, nk, nl = mask.shape
+    hi = lo + out.shape[0]
     if r[2, 0] == 0 and r[2, 1] == 0 and r[0, 2] == 0 and r[1, 2] == 0:
+        if rows_in is None:
+            rows_in = mask.reshape(nh * nk, nl)
         # L maps to ±L alone (every hexagonal, tetragonal, orthorhombic and
-        # monoclinic operation): gather whole L rows of the (H, K) plane, a
-        # block of H planes at a time so the temporaries stay small.
-        rows_in = mask.reshape(nh * nk, nl)
+        # monoclinic operation): gather whole L rows of the (H, K) plane, the
+        # block's H planes at once so the temporaries stay small.
         j = np.arange(nk)[None, :]
         sl = r[2, 2] * np.arange(nl) + t[2]
         okl = (sl >= 0) & (sl < nl)
-        for lo in range(0, nh, 16):
-            i = np.arange(lo, min(nh, lo + 16))[:, None]
-            si = r[0, 0] * i + r[0, 1] * j + t[0]
-            sj = r[1, 0] * i + r[1, 1] * j + t[1]
-            ok = ((si >= 0) & (si < nh) & (sj >= 0) & (sj < nk)).ravel()
-            rows = rows_in[(si * nk + sj).ravel()[ok]][:, sl[okl]]
-            dst = out[lo:lo + 16].reshape(-1, nl)  # a view: out is C-contiguous
-            sub = dst[ok]
-            sub[:, okl] |= rows
-            dst[ok] = sub
+        i = np.arange(lo, hi)[:, None]
+        si = r[0, 0] * i + r[0, 1] * j + t[0]
+        sj = r[1, 0] * i + r[1, 1] * j + t[1]
+        ok = ((si >= 0) & (si < nh) & (sj >= 0) & (sj < nk)).ravel()
+        rows = rows_in[(si * nk + sj).ravel()[ok]][:, sl[okl]]
+        dst = out.reshape(-1, nl)  # a view: out is C-contiguous
+        sub = dst[ok]
+        sub[:, okl] |= rows
+        dst[ok] = sub
         return
-    # General operation (cubic, rhombohedral axes): H slabs, so the index
-    # arrays stay small.
-    j, k = np.meshgrid(np.arange(nk), np.arange(nl), indexing="ij")
-    for lo in range(0, nh, 8):
-        i = np.arange(lo, min(nh, lo + 8))[:, None, None]
+    # General operation (cubic, rhombohedral axes): H slabs of 8 planes, so
+    # the index arrays stay small.
+    j, k = jk if jk is not None else np.meshgrid(np.arange(nk), np.arange(nl), indexing="ij")
+    for s in range(lo, hi, 8):
+        i = np.arange(s, min(hi, s + 8))[:, None, None]
         src = [r[a, 0] * i + r[a, 1] * j[None] + r[a, 2] * k[None] + t[a] for a in range(3)]
         ok = ((src[0] >= 0) & (src[0] < nh) & (src[1] >= 0) & (src[1] < nk)
               & (src[2] >= 0) & (src[2] < nl))
-        block = out[lo:lo + 8]
+        block = out[s - lo:s - lo + 8]
         block[ok] |= mask[src[0][ok], src[1][ok], src[2][ok]]
 
 

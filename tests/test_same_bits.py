@@ -6,13 +6,15 @@
 First the gate against itself: every kind of difference it must report, each
 planted in a small folder, and the clock fields it must not report. Then the
 pipeline against itself on the demo: run twice, at 1, 2, 4, 8 and 12 threads
-(as far as the cores go) against the default, and in low-memory mode twice.
+(as far as the cores go) against the default, with the defaults and averaged
+over mmm (so the stages share over the orbits), and in low-memory mode twice.
 These hold on today's numerics; a failure here is a finding about the
 pipeline, not a test to loosen.
 """
 
 from __future__ import annotations
 
+import copy
 import importlib.util
 import json
 import os
@@ -25,6 +27,7 @@ import numpy as np
 import pytest
 
 import nebula3d
+from nebula3d import symmetry
 from nebula3d.demo import demo_volume
 from nebula3d.pipeline import PipelineParams, run_pipeline
 from nebula3d.preprocessing import pooled_rings, ring_isotropy
@@ -666,7 +669,8 @@ def test_each_run_states_the_files_it_writes(runner):
     legs = {leg.name: leg for leg in runner.DEMO_LEGS}
     for name in ("default", "low-memory", "browser-float32"):
         assert set(legs[name].files) == set(DEFAULT_RUN_FILES), name
-    assert set(legs["second-settings"].files) == {*DEFAULT_RUN_FILES, "{stem}_symmetrized.h5"}
+    for name in ("second-settings", "second-settings-lowmem"):
+        assert set(legs[name].files) == {*DEFAULT_RUN_FILES, "{stem}_symmetrized.h5"}, name
     assert legs["preflight"].files == tuple(f"{r}.json" for r in PREFLIGHT_RECORDS)
     # A volume of one's own: the stages its settings switch on.
     run, preflight = runner.input_legs({"punch_enabled": False, "rings_model": "patched"})
@@ -686,7 +690,7 @@ def test_the_output_check_reports_a_file_missing_or_not_stated(runner, tmp_path,
     out = tmp_path / "out"
     stem = "synthetic_rocksalt_81x81x81"
     expected = runner.expected_files(runner.DEMO_LEGS, stem, shared_input=None)
-    assert SIDE_RECORD in expected and len(expected) == 1 + 4 * 9 + 1 + 5
+    assert SIDE_RECORD in expected and len(expected) == 1 + 5 * 9 + 2 + 5
     own = f"demo-input/raw/{stem}.nxs"
     assert runner.expected_files(runner.DEMO_LEGS, stem, shared_input=None,
                                  own_demo=own) == expected | {own}
@@ -769,14 +773,21 @@ def test_shell_floors_without_a_flattened_output_fail_the_run(runner, tmp_path):
 
 def test_the_runner_holds_every_mode_of_the_demo(runner):
     # scripts/same_bits_run.py's demo runs: native, low-memory, and low-memory
-    # in float32, the browser's precision (webbridge._BROWSER_PRECISION).
+    # in float32, the browser's precision (webbridge._BROWSER_PRECISION); the
+    # second settings (which share over the symmetry average's orbits) native
+    # and in low-memory mode.
     legs = {leg.name: leg for leg in runner.DEMO_LEGS}
     assert set(legs) == {"default", "low-memory", "browser-float32", "second-settings",
-                         "preflight"}
+                         "second-settings-lowmem", "preflight"}
     browser = legs["browser-float32"]
     assert browser.kind == "pipeline" and browser.precision == "float32"
     assert browser.env == {"NEBULA3D_LOW_MEMORY": "1"} and not browser.settings
     assert legs["low-memory"].precision is None and legs["default"].precision is None
+    lean = legs["second-settings-lowmem"]
+    assert lean.kind == "pipeline" and lean.precision is None
+    assert lean.env == {"NEBULA3D_LOW_MEMORY": "1"}
+    assert lean.settings == legs["second-settings"].settings == runner.SECOND_SETTINGS
+    assert lean.settings["symmetry_average_enabled"] is True
     import nebula3d as package
 
     record = runner.side_record()
@@ -792,13 +803,22 @@ def test_the_runner_holds_every_mode_of_the_demo(runner):
 #: slabs run on threads and the UB check finds its peaks.
 N = 81
 
-#: The thread counts held against the default run: the ring test's slabs and
-#: the ring stage's planes (both passes) run on up to that many, as far as
+#: The thread counts held against the default run: the ring test's slabs, the
+#: ring stage's planes (both passes) and the symmetry sharing's blocks of H
+#: planes (in the run averaged over mmm) run on up to that many, as far as
 #: the machine's cores go (CI's runners have 4: the higher counts are checked
 #: locally with make same-bits, docs/development.md). The switch is
 #: NEBULA3D_THREADS, set here through its old names (NEBULA3D_RING_THREADS,
 #: NEBULA3D_RING_WORKERS).
 THREAD_COUNTS = (1, 2, 4, 8, 12)
+
+#: THREAD_COUNTS as test parameters. Pyodide has no threads: there every count
+#: runs the 1-thread loop, so the counts above 1 would repeat the 1-thread run
+#: and run natively only.
+_THREAD_PARAMS = [pytest.param(threads, marks=pytest.mark.skipif(
+    sys.platform == "emscripten" and threads > 1,
+    reason="Pyodide has one thread: every count is the 1-thread run, held at 1"))
+    for threads in THREAD_COUNTS]
 
 
 def _thread_env(threads: int) -> dict[str, str]:
@@ -858,7 +878,7 @@ def test_the_pipeline_run_twice_is_identical(demo_raw, default_run, tmp_path):
     _assert_identical(default_run, _run(demo_raw, tmp_path / "again"))
 
 
-@pytest.mark.parametrize("threads", THREAD_COUNTS)
+@pytest.mark.parametrize("threads", _THREAD_PARAMS)
 def test_a_thread_count_is_identical_to_the_default(demo_raw, default_run, tmp_path,
                                                    monkeypatch, threads):
     for name, value in _thread_env(threads).items():
@@ -875,12 +895,76 @@ def test_a_thread_count_is_identical_to_the_default(demo_raw, default_run, tmp_p
     assert planes == [min(threads, os.cpu_count() or 1)]
 
 
+def _load_runner(patch: pytest.MonkeyPatch):
+    """scripts/same_bits_run.py, loaded as a module (as the runner fixture)."""
+    script = Path(__file__).resolve().parents[1] / "scripts" / "same_bits_run.py"
+    spec = importlib.util.spec_from_file_location("same_bits_run", script)
+    module = importlib.util.module_from_spec(spec)
+    patch.setitem(sys.modules, spec.name, module)  # its dataclasses look it up
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def symmetric_params() -> PipelineParams:
+    """The runner's second-settings run: the demo averaged over mmm, so the
+    stages after it share over the orbits (GridSymmetry.orbit_any and
+    orbit_mean's row path), which the defaults do not."""
+    patch = pytest.MonkeyPatch()
+    try:
+        runner = _load_runner(patch)
+        return runner.build_params(runner.SECOND_SETTINGS)
+    finally:
+        patch.undo()
+
+
+#: The thread counts the default symmetric run shared its blocks of H planes on.
+_DEFAULT_RUN_BLOCK_THREADS: list[int] = []
+
+
+@pytest.fixture(scope="module")
+def default_symmetric_run(demo_raw, symmetric_params, tmp_path_factory) -> Path:
+    """The symmetric run at the default thread count."""
+    patch = pytest.MonkeyPatch()
+    patch.setattr(symmetry, "_block_threads", _counting_slab_workers(
+        _DEFAULT_RUN_BLOCK_THREADS, symmetry._block_threads))
+    try:
+        out = tmp_path_factory.mktemp("same-bits-symmetric")
+        run_pipeline(demo_raw, copy.deepcopy(symmetric_params), proc_dir=out)
+        return out
+    finally:
+        patch.undo()
+
+
+@pytest.mark.parametrize("threads", _THREAD_PARAMS)
+def test_a_thread_count_shares_over_symmetry_as_the_default(
+        demo_raw, symmetric_params, default_symmetric_run, tmp_path, monkeypatch, threads):
+    for name, value in _thread_env(threads).items():
+        monkeypatch.setenv(name, value)
+    blocks: list[int] = []
+    monkeypatch.setattr(symmetry, "_block_threads",
+                        _counting_slab_workers(blocks, symmetry._block_threads))
+    out = tmp_path / f"symmetric-threads-{threads}"
+    run_pipeline(demo_raw, copy.deepcopy(symmetric_params), proc_dir=out)
+    _assert_identical(default_symmetric_run, out)
+    # The setting was read: the blocks ran on that many threads, as far as the
+    # cores and the blocks go (orbit_any's of 16 planes, orbit_mean's of 8).
+    assert blocks and max(blocks) == min(threads, os.cpu_count() or 1, -(-N // 8))
+
+
 @pytest.mark.skipif(sys.platform == "emscripten" or (os.cpu_count() or 1) < 2,
                     reason="one thread is all there is")
 def test_the_default_run_uses_more_than_one_thread(default_run):
     # Else the comparison above would hold one thread against one thread.
     assert _DEFAULT_RUN_THREADS and max(_DEFAULT_RUN_THREADS) > 1
     assert _DEFAULT_RUN_PLANE_THREADS and min(_DEFAULT_RUN_PLANE_THREADS) > 1
+
+
+@pytest.mark.skipif(sys.platform == "emscripten" or (os.cpu_count() or 1) < 2,
+                    reason="one thread is all there is")
+def test_the_default_symmetric_run_shares_on_more_than_one_thread(default_symmetric_run):
+    # Else the comparison above would hold one thread against one thread.
+    assert _DEFAULT_RUN_BLOCK_THREADS and min(_DEFAULT_RUN_BLOCK_THREADS) > 1
 
 
 def test_the_float32_run_computes_in_float32(runner, demo_raw, tmp_path, monkeypatch):
