@@ -10,14 +10,15 @@
     so nothing can be left behind if the server is stopped or killed.
   - **A worker is a small separate Python** that loads numpy and the
     node's code only: it starts in a few hundredths of a second and holds
-    about 28 MiB of its own. As many as `NEBULA3D_THREADS` (default
+    about 30 MiB of its own. As many as `NEBULA3D_THREADS` (default
     `min(8, cores)`), at most 4: the cap keeps the server's preflight
     within its memory, and beside the Laue comparison, which takes longer,
     more workers would not end the two any sooner.
   - **Small volumes, the browser, low-memory mode and
     `NEBULA3D_THREADS=1` run as before**, with no process. The gate is
-    about a second of the serial loop (25 million voxels read by the widest
-    pass); the demo crystal stays serial at any size (0.14 s at 161³).
+    25 million voxels read by the widest pass, about 1.7 s of the serial
+    check at the demo crystal's rate; the demo stays serial at any size
+    (0.13 s at 161³).
   - **If a worker fails**, the pool is ended and the nodes are measured by
     the serial loop, with the same result and a warning on the server's
     log. Workers end with the check, and with the server.

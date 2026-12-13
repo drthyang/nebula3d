@@ -84,13 +84,12 @@ _RESIDUAL_FLOOR = 1e-4
 #: The size gate of the worker processes (:func:`node_workers`): the voxels
 #: the last pass's nodes read between them (nodes × the voxels of a node's
 #: box, :func:`node_work`) from which a refinement measures its nodes on
-#: worker processes.  A node costs 30 to 45 ns a box voxel in the serial
-#: loop where few nodes hold a peak, so this is about a second of it; the
-#: demo crystal reads 1.6 million at 161³ (0.14 s for the three passes) and
-#: 10 million at 401 × 401 × 301 (0.66 s), and stays serial at any size.
+#: worker processes.  About 1.7 s of the serial check at the demo crystal's
+#: rate: it reads 9.6 million at 401 × 401 × 301 (0.66 s for the three
+#: passes) and 1.4 million at 161³ (0.13 s), and stays serial at any size.
 WORKERS_MIN_WORK = 25_000_000
 #: The most worker processes a refinement starts, whatever the thread
-#: setting: each holds memory of its own while it works (about 28 MiB), and
+#: setting: each holds memory of its own while it works (about 30 MiB), and
 #: the server's UB check runs beside the Laue comparison's threads, inside
 #: the memory ceiling of the server's preflight.  Beside that comparison,
 #: which takes longer, more workers do not end the two any sooner.

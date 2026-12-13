@@ -428,10 +428,10 @@ order, so the refinement is the serial loop's, bit for bit, at any count.
   way (a script, `regrid_dataset`) is the serial loop, as before;
 - **the size gate**: the widest pass reads at least
   `ub_refine.WORKERS_MIN_WORK` (25 million) voxels, counted as its nodes
-  times the voxels of a node's box (`ub_refine.node_work`). The serial loop
-  costs 30 to 45 ns a box voxel where few nodes hold a peak, so the gate is
-  about a second of it. The demo crystal reads 1.6 million at 161³ (0.14 s)
-  and 10 million at 401 × 401 × 301 (0.66 s): it stays serial at any size,
+  times the voxels of a node's box (`ub_refine.node_work`). That is about
+  1.7 s of the serial check at the demo crystal's rate: it reads 9.6 million
+  at 401 × 401 × 301 (0.66 s) and 1.4 million at 161³ (0.13 s). Its node
+  count does not grow with the grid, so it stays serial at any size,
   and a small volume never starts a process.
 
 **What can go wrong ends in the serial loop**, with a `RuntimeWarning` on
@@ -457,7 +457,8 @@ the host decides). `tests/test_worker_pool.py` and
 12 workers, and both checks' records on a shared trimmed copy.
 
 **Memory.** The trimmed copy is the same size wherever it lives. Each worker
-adds about 28 MiB of its own while it works. macOS counts a shared page in
+adds 25 to 35 MiB of its own while it works (17 MiB before; read on the
+synthetic demo at 401 × 401 × 301). macOS counts a shared page in
 every process that touched it, so a worker's own memory is its physical
 footprint less the dirty size of its shared-memory regions (`vmmap
 --summary`), and the preflight's peak with shared pages counted once is the
