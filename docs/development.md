@@ -401,7 +401,11 @@ order, so the refinement is the serial loop's, bit for bit, at any count.
   shared copy and the check runs serially). The workers are handed the
   descriptor as they start. `multiprocessing.shared_memory`, `subprocess`
   and `mmap` are imported inside the functions that use them: Pyodide
-  never imports them.
+  never imports them. **The serial paths import nothing of this**: in lean
+  memory, and natively on a volume below the size gate, a UB check loads
+  `_ub_nodes` (the loop's body, in its own file) and neither `shared_block`
+  nor `worker_pool`, which are imported only where a copy is shared or a
+  pool starts (a test runs each in a fresh process and looks).
 - `server.volumes.working_copy` makes the checks' trimmed copy
   (`trimmed_volume`, and the copy a UB check trims for itself on a
   symmetrised volume) with its data and mask in that memory wherever a UB

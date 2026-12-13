@@ -385,3 +385,37 @@ def test_a_volume_without_a_usable_ub_gets_an_ordinary_copy_and_no_error(crystal
         assert ub_refine.wants_shared(vol) in (False, True)  # an answer, not an error
         copy = vol_mod.working_copy(vol)
     assert copy.data.tobytes() == crystal.data.tobytes()
+
+
+LEAN = '''
+import sys
+import numpy as np
+import nebula3d
+from nebula3d.demo import demo_volume
+from nebula3d.server import volumes
+
+path = sys.argv[1]
+nebula3d.save(demo_volume(41), path)
+from pathlib import Path
+record = volumes.volume_ub_check(Path(path))
+assert record["n_used"] > 3, record["n_used"]
+print(",".join(sorted(m for m in sys.modules if m in (
+    "nebula3d.shared_block", "nebula3d.worker_pool", "nebula3d._worker_main",
+    "multiprocessing.shared_memory", "nebula3d.analysis._ub_nodes"))))
+'''
+
+
+@pytest.mark.parametrize("low_memory", ["1", "0"], ids=["lean memory", "a small volume"])
+def test_the_serial_paths_import_nothing_of_the_pool(tmp_path, low_memory):
+    """In lean memory (the browser's path), and natively on a volume below
+    the size gate, a UB check imports the node's own code and no module of
+    the worker pool or the shared memory: what the serial path loads is what
+    it loaded before, with the loop's body in its own file."""
+    script = tmp_path / "lean.py"
+    script.write_text(textwrap.dedent(LEAN))
+    env = {k: v for k, v in os.environ.items() if k != "NEBULA3D_THREADS"}
+    env.update(PYTHONPATH=str(SRC), NEBULA3D_LOW_MEMORY=low_memory)
+    done = subprocess.run([sys.executable, str(script), str(tmp_path / "demo.nxs")], env=env,
+                          capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "nebula3d.analysis._ub_nodes"

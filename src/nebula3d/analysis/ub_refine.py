@@ -42,6 +42,7 @@ onto its result as a new file.
 from __future__ import annotations
 
 import contextlib
+import sys
 import warnings
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
@@ -313,10 +314,10 @@ class NodeWorkers:
         there are none, or when they failed: they are ended, this and every
         later pass is the serial loop's (the same code, the same answer), and
         a ``RuntimeWarning`` says so."""
-        from nebula3d.worker_pool import PoolFailed
-
         if self._pool is None:
             return None
+        from nebula3d.worker_pool import PoolFailed  # here: the serial loop imports no pool
+
         runs = [(frame, predicted[k:k + NODE_RUN]) for k in range(0, len(predicted), NODE_RUN)]
         try:
             return [got for run in self._pool.map(runs) for got in run]
@@ -387,8 +388,11 @@ def _may_use_workers(vol: HKLVolume) -> bool:
     :func:`node_workers`)."""
     if not _policy_allows_workers():
         return False
-    from nebula3d import shared_block
-
+    # An array is in shared memory only if shared_block made it: where nothing has imported
+    # that module, none is, and the serial path does not import it to find out.
+    shared_block = sys.modules.get("nebula3d.shared_block")
+    if shared_block is None:
+        return False
     return (shared_block.handle(vol.data) is not None
             and shared_block.handle(vol.mask) is not None)
 

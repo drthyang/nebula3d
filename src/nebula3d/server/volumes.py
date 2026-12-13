@@ -210,13 +210,16 @@ def working_copy(vol: HKLVolume) -> HKLVolume:
     it is an ordinary array to every other reader.  Else, and where the
     system has no such memory, an ordinary copy: the same values either way.
     """
-    from nebula3d import shared_block
     from nebula3d.analysis.ub_refine import wants_shared
 
     share = wants_shared(vol)
 
     def copy(a: NDArray) -> NDArray:
-        shared = shared_block.shared_copy(a) if share else None
+        if not share:
+            return a.copy()
+        from nebula3d import shared_block  # on this path only: the others import no such module
+
+        shared = shared_block.shared_copy(a)
         return a.copy() if shared is None else shared
 
     return replace(vol, data=copy(vol.data), sigma=vol.sigma.copy(), mask=copy(vol.mask))
