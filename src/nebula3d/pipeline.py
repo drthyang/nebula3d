@@ -458,8 +458,8 @@ def bragg_profile_from_records(
 def write_bragg_profile_json(profile: dict, out_path: Path) -> None:
     """Write the punch's record *profile* as JSON, compact: no indentation
     and no space after a separator.  The record holds a row for every
-    punched peak, so on a large volume it is tens of MB, and the indentation
-    was a large part of it.  The values are written as before (the same float
+    punched peak, so on a large volume it is large, and the indentation was
+    a large part of it.  The values are written as before (the same float
     text, key order and escapes), so the file parses to the same record."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(profile, separators=(",", ":")), encoding="utf-8")
