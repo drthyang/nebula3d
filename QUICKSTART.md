@@ -11,7 +11,7 @@ interchangeable run modes that share the same UI and the same reduction code:
 
 ## In-browser — no install, fully static
 
-Open the hosted app: **https://drthyang.github.io/nebula3d/**
+Open the hosted app: **https://drthyang.com/nebula3d/**
 
 It is a **fully static** GitHub Pages bundle — no backend — that runs the *real*,
 *complete* `nebula3d` pipeline entirely in your browser via Pyodide. Load your
@@ -91,7 +91,8 @@ reads it from there. A session typically runs top to bottom:
    room for the reply; in a smaller window older results are shortened
    ([docs/pilot.md](docs/pilot.md#guardrails)). On the Pages site, a local
    model also needs CORS: start Ollama with `OLLAMA_ORIGINS` set to
-   `https://drthyang.github.io`, or turn on *Enable CORS* in LM Studio's
+   `https://drthyang.com` (the site's address since it moved from
+   `drthyang.github.io`, which redirects there), or turn on *Enable CORS* in LM Studio's
    server settings. The setup step by step, Safari and troubleshooting:
    [docs/pilot-setup.md](docs/pilot-setup.md).
 

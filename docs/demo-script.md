@@ -119,7 +119,7 @@ the re-baseline is in the README.
 ## Before the interview
 
 - [ ] **CORS for the Pages site with a local model.** Ollama:
-  `OLLAMA_ORIGINS="https://drthyang.github.io" ollama serve`. LM Studio:
+  `OLLAMA_ORIGINS="https://drthyang.com" ollama serve`. LM Studio:
   turn on *Enable CORS* in the server settings. The connection settings'
   hint shows the exact command.
 - [ ] **The model is loaded** with a 32k context (LM Studio: default Context

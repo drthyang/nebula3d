@@ -14,7 +14,7 @@ The symmetry average is the pipeline's optional first stage
 (`symmetry_average`, off by default). Switched on with the sample's Laue
 class, it averages the raw volume over the class before the ring removal and
 writes `<stem>_symmetrized.h5`. It follows the
-[NeXus Viewer](https://drthyang.github.io/neutron-nexus-viewer/), whose export
+[NeXus Viewer](https://drthyang.com/neutron-nexus-viewer/), whose export
 has symmetrized volumes for NEBULA3D until now: a volume averaged here equals
 the one the viewer exports, voxel for voxel.
 

@@ -7,7 +7,7 @@ rings, Bragg peaks and background out, the crystal's own diffuse kept. It runs
 in the browser (Pyodide, nothing uploaded) or natively, with **NEBULA Pilot**,
 an AI agent that checks, runs and tunes the reduction with you.
 
-**Try it in the browser: https://drthyang.github.io/nebula3d/**
+**Try it in the browser: https://drthyang.com/nebula3d/**
 
 ![NEBULA Pilot's Apply cards beside the Reciprocal cleanup page, with the Bragg punch's highlights on the views](docs/media/pilot-apply-cards.jpg)
 
@@ -56,7 +56,7 @@ the selected peak's slices.
 
 ## Quick start
 
-**In the browser:** open the [live site](https://drthyang.github.io/nebula3d/),
+**In the browser:** open the [live site](https://drthyang.com/nebula3d/),
 press **Use demo** on the Configure page, then **Run pipeline** (about 15 s on
 an Apple-silicon laptop). Your own `.nxs`/`.h5` loads the same way and stays
 on your machine.

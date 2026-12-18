@@ -42,7 +42,8 @@ The hosted build runs the **real** `nebula3d` pipeline in the user's browser via
 WebAssembly). Users load **their own** data file; nothing is uploaded, nothing is
 hosted — the privacy-preserving path to a public, fully-functional app.
 
-- Hosted at **https://drthyang.github.io/nebula3d/** (deployed by
+- Hosted at **https://drthyang.com/nebula3d/** (`drthyang.github.io/nebula3d/`
+  redirects there; deployed by
   `.github/workflows/pages.yml` once the CI workflow has passed on `main`; a
   push that breaks tests, lint, types or the frontend build never reaches the
   live site).
@@ -223,7 +224,7 @@ same volume.
 
 ### Import from the NeXus Viewer
 
-The [NeXus Viewer](https://drthyang.github.io/neutron-nexus-viewer/) symmetrizes
+The [NeXus Viewer](https://drthyang.com/neutron-nexus-viewer/) symmetrizes
 and masks Mantid volumes, which this pipeline expects as input. Its **Open in
 NEBULA3D** button opens this app in a new tab as
 `?import=nexus-viewer&id=<uuid>&from=<viewer origin>`, builds the volume as a
@@ -248,15 +249,19 @@ the punch's log line and its assessment):
    parameters from the address bar and answers `nebula3d-import-loaded` (or
    `nebula3d-import-error`), which the viewer shows next to its button.
 
-When the viewer has this app's origin (both on `drthyang.github.io`), it opens
+When the viewer has this app's origin (both on `drthyang.com`), it opens
 the tab with `noopener` and the messages go over the `BroadcastChannel`
 `nebula3d-import:<id>`. Keep it that way: same-site tabs that hold a window
 reference to each other share one renderer process and main thread. With the
 old link, reloading, closing or crashing the viewer could also end a pipeline
 run here. A viewer on another origin (a local dev server) needs the window
 reference, so this app also listens on `window.opener` at the `from` origin.
-`from` must be this app's origin, `https://drthyang.github.io`, or (in
-`npm run dev*` only) localhost. The engine starts booting as soon as the page
+`from` must be this app's origin, the site's (`https://drthyang.com`, or
+`https://drthyang.github.io`, which redirects there), or (in
+`npm run dev*` only) localhost. The viewer opens this app on its own origin; a
+viewer that opened the old address got a tab redirected to `drthyang.com` and
+hung until it took replies from there too (the viewer's
+`js/nebula3d-link.js`). The engine starts booting as soon as the page
 opens, while the viewer is still building the file. `web/src/api/importHandoff.ts` implements the
 protocol (tests in `web/src/api/__tests__/importHandoff.test.ts`) and
 `web/src/components/ViewerImportBanner.tsx` shows the progress. The native API
@@ -349,7 +354,7 @@ both run modes.
 ### Viewer workspace
 
 The slice views (Reciprocal cleanup, Bragg profile, 3D-ΔPDF, Q–R, and the
-Configure page's preview) share one workspace, after the [NeXus Viewer](https://drthyang.github.io/neutron-nexus-viewer/)'s,
+Configure page's preview) share one workspace, after the [NeXus Viewer](https://drthyang.com/neutron-nexus-viewer/)'s,
 so the two apps work the same way; the multi-volume grid has the same header
 and zooms and pans by the same rules.
 

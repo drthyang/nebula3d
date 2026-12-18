@@ -1,5 +1,5 @@
 // Receiving a volume from the NeXus Viewer
-// (https://drthyang.github.io/neutron-nexus-viewer/).
+// (https://drthyang.com/neutron-nexus-viewer/).
 //
 // Its "Open in NEBULA3D" button opens this app as
 //   ?import=nexus-viewer&id=<uuid>&from=<viewer origin>
@@ -14,18 +14,21 @@
 //                   or { type: "nebula3d-import-error", id, message }
 // It travels over either of two links, and this app listens on both:
 //  - the BroadcastChannel `nebula3d-import:<id>`, when the viewer has this app's
-//    origin (both on drthyang.github.io). The viewer then opens this tab with
+//    origin (both on drthyang.com). The viewer then opens this tab with
 //    `noopener`, so the two tabs run in separate browser processes. Tabs of one
 //    site that hold a window reference to each other share a renderer process
 //    and its main thread, so reloading, closing or crashing the viewer would
 //    also stop a pipeline run here.
 //  - window.opener at the `from` origin, for a viewer on another origin (a
 //    local dev server) or an older viewer that keeps a reference to this tab.
-// `from` must be this app's own origin, https://drthyang.github.io, or (in
-// development only) a localhost origin.
+// `from` must be this app's own origin, the site's (https://drthyang.com, or
+// https://drthyang.github.io, which now redirects there), or (in development
+// only) a localhost origin.
 
 export const IMPORT_SCHEMA = "nexus-viewer/1";
-const TRUSTED_ORIGINS = ["https://drthyang.github.io"];
+// The site the viewer and this app are deployed on: drthyang.com, and its old
+// address drthyang.github.io, which redirects there.
+const TRUSTED_ORIGINS = ["https://drthyang.com", "https://drthyang.github.io"];
 
 /** The BroadcastChannel name for import `id` from a viewer on this origin. */
 export function importChannelName(id: string): string {

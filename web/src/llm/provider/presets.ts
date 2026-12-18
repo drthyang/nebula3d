@@ -23,7 +23,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     baseUrl: "http://localhost:11434/v1",
     cloud: false,
     hint: 'Allow this site before starting the server: OLLAMA_ORIGINS="' +
-      (typeof window !== "undefined" ? window.location.origin : "https://drthyang.github.io") +
+      (typeof window !== "undefined" ? window.location.origin : "https://drthyang.com") +
       '" ollama serve (or OLLAMA_ORIGINS="*"). For image assessment, pull a vision model (e.g. llava, llama3.2-vision, qwen2.5vl).',
   },
   {
