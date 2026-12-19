@@ -6689,6 +6689,47 @@ h6.md-h {
   align-items: center;
   gap: 8px 12px;
 }
+/* In a header's display row the colour bar takes the room the row has: 180 px
+   at least, 460 px at most (the range's two number fields and gaps are about
+   220 px more, hence its 680 px), so a pixel of a handle's travel is a finer step.  The bar is
+   linear in the value whatever the scale. */
+.ws-display .ws-display-group {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ws-display .ws-range {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 680px;
+}
+.ws-display .ws-range .levels-bar {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ws-display .ws-range .lv-track {
+  flex: 1 1 180px;
+  width: auto;
+  min-width: 180px;
+  max-width: 460px;
+}
+/* The break after the colour range: nothing, except where one row cannot hold
+   the wider bar and Brightness (a window from 1100 px up to 1360 px; narrower
+   ones have their own rules under "Device layouts").  There the colormap and
+   the colour range keep the first line and the scale, Auto and Brightness
+   take the second. */
+.ws-display-break {
+  display: none;
+}
+@media (min-width: 1100px) and (max-width: 1359px) {
+  .ws-display-break {
+    display: block;
+    flex: 0 0 100%;
+    height: 0;
+  }
+}
 .ws-dim {
   opacity: 0.4;
   pointer-events: none;
@@ -6787,11 +6828,11 @@ h6.md-h {
   gap: 8px;
 }
 .brightness input {
-  width: 96px;
+  width: 150px;
   accent-color: var(--accent);
 }
 .brightness .readout {
-  min-width: 4ch;
+  min-width: 5ch;
 }
 .btn-auto.on {
   color: var(--accent-hi);

@@ -455,8 +455,12 @@ and zooms and pans by the same rules.
   carries from peak to peak. On the Configure preview Auto pools the three
   planes' cuts through the origin, so its planes share one scale, side by
   side or in tabs, that holds still while a cut moves. *Brightness* moves vmax in stops about Auto:
-  right is brighter. Typed or dragged limits hold until *Auto* or a dataset
-  change.
+  right is brighter (±3 stops in steps of 0.02, a 150 px slider). Typed or dragged limits hold until *Auto* or a dataset
+  change. The colour bar takes the room the header's display row has, from
+  180 px to 460 px, and is linear in the value whatever the scale. Where one
+  row cannot hold the wider bar and Brightness (a window from 1100 px up to
+  1360 px wide) the colormap and the colour range keep the first line, and
+  the scale, *Auto* and *Brightness* take the second.
 - **Shared settings**: the reciprocal plane, cut, colour range, scale and zoom
   are shared by Reciprocal cleanup and Q–R; the ΔPDF colour range, colormap
   and zoom by 3D-ΔPDF and Q–R; the grid switch (*HKL grid*, *Unit cell* in real space) by every page. The Configure

@@ -257,11 +257,11 @@ export function BrightnessKnob({
         type="range"
         min={-3}
         max={3}
-        step={0.05}
+        step={0.02}
         value={Math.max(-3, Math.min(3, b))}
         onChange={(e) => onChange(hiForBrightness(autoHi, Number(e.target.value)))}
       />
-      <span className="readout">{b >= 0 ? "+" : "−"}{Math.abs(b).toFixed(1)}</span>
+      <span className="readout">{b >= 0 ? "+" : "−"}{Math.abs(b).toFixed(2)}</span>
     </label>
   );
 }
@@ -350,6 +350,8 @@ export function DisplayBar({
           onChange={onLevels}
         />
       </div>
+      {/* where the header is too narrow for one row, the colour range keeps the first line (index.css) */}
+      <span className="ws-display-break" aria-hidden="true" />
       {scale && onScale && <ScaleControl value={scale} onChange={onScale} />}
       <AutoButton active={lv.isAuto} onClick={onAuto} title={autoTitle} />
       <div className={dim}>
