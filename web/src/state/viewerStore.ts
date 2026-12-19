@@ -68,6 +68,8 @@ interface ViewerState {
   // The Bragg page's peak tiles keep their own scale and limits: a window about
   // one peak spans other values than a whole slice.  The limits are fractions
   // of the selected peak's Auto vmax (components/braggView.ts); null → Auto.
+  // The scale opens on asinh (the NeXus Viewer's default): on a linear scale
+  // Auto's vmax, well under the peak, leaves a saturated dot on black.
   braggScale: ScaleKind;
   braggLevels: { lo: number; hi: number } | null;
   setFixedAxis: (a: FixedAxis) => void;
@@ -97,7 +99,7 @@ export const useViewerStore = create<ViewerState>((set) => ({
   views: {},
   colormap: "inferno",
   divColormap: "RdBu_r",
-  braggScale: "lin",
+  braggScale: "asinh",
   braggLevels: null,
   setFixedAxis: (fixedAxis) => set({ fixedAxis }),
   setCutIndex: (cutIndex) => set({ cutIndex }),

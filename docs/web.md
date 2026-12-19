@@ -450,7 +450,7 @@ and zooms and pans by the same rules.
   97th percentile sits on the ripple and saturates every feature; the
   multi-volume page does the same over every file. On the Bragg profile Auto
   takes the 99th percentile of the three windows about the peak (not the
-  view, so the colours hold while zooming), its scale is its own (lin by
+  view, so the colours hold while zooming), its scale is its own (asinh by
   default), and limits are kept relative to each peak's Auto, so Brightness
   carries from peak to peak. On the Configure preview Auto pools the three
   planes' cuts through the origin, so its planes share one scale, side by

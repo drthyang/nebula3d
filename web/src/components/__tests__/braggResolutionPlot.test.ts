@@ -30,10 +30,13 @@ describe("plotGeometry", () => {
     expect([g.left, g.right]).toEqual([PLOT.left, 600 - PLOT.right]);
   });
 
-  it("keeps a panel's height between 112 and 150 px, and the histogram narrow on a phone", () => {
-    expect(panelHeight(300)).toBe(112);
-    expect(panelHeight(650)).toBe(130);
-    expect(panelHeight(2000)).toBe(150);
+  it("makes a panel 0.4 of the plot's width, between 170 and 240 px, and the histogram narrow on a phone", () => {
+    expect(panelHeight(300)).toBe(170);
+    expect(panelHeight(500)).toBe(200);
+    expect(panelHeight(2000)).toBe(240);
+    // The plot's width on the demo at 1440 × 900 and at 1280 × 800.
+    expect(panelHeight(517)).toBe(207);
+    expect(panelHeight(447)).toBe(179);
     expect(rightMargin(300)).toBeLessThan(rightMargin(600));
   });
 
