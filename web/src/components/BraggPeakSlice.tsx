@@ -11,10 +11,16 @@
 // "HKL grid" on, dashed lines at integer h, k, l.  The raster and the
 // overlay map r.l.u. to pixels with the same viewport (viewport.ts), so the
 // ellipses stay registered to the data at any zoom.
+//
+// A click on a recorded peak on the view's plane (`peaks`, braggHit.ts) is
+// reported with the peaks it hit; over one, the pointer is a hand and a thin
+// ring marks it.  Enter on the focused view reports the peak nearest its
+// centre.  With the Box zoom armed no click is reported (ViewFrame).
 
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { Slice } from "../api/types";
+import { hitFloor, hitTest, HIT_FLOOR_PX, nearestInView, type PlanePeak } from "./braggHit";
 import { ellipseInView, nearestIndex, RLU_GEOM, type Ellipse } from "./braggView";
 import { makeScaler, type Levels, type ScaleKind } from "./colorScale";
 import { HklGrid } from "./UnitCellGrid";
@@ -52,6 +58,10 @@ interface Props {
   // Draw an arrow along Q at the peak, in this colour (the ρ axis's): the
   // peak's own hkl on the view's two axes, away from the origin.
   qColor?: string;
+  // The recorded peaks on this view's plane, and what a click (or Enter) hit:
+  // their `at`s, nearest first (none: empty space), and the place in the window.
+  peaks?: PlanePeak[];
+  onPeaks?: (ats: number[], client: [number, number]) => void;
   children?: ReactNode; // drawn above the fit (the Highlights), in the view's frame
 }
 
@@ -189,7 +199,37 @@ function TileOverlay({
   );
 }
 
+/**
+ * A thin ring round the area a click on this peak responds to (braggHit.ts's
+ * hitTest): its punch ellipse joined with the circle of the click's own reach
+ * about its centre.  The two shapes are stroked and their insides masked out,
+ * so only the outline of their union shows.
+ */
+function HitRing({ peak, viewport }: { peak: PlanePeak; viewport: Viewport }) {
+  const { w, h } = useViewSize();
+  const id = useId();
+  const e = ellipseInView(peak.ellipse, [peak.x, peak.y], viewport, w, h);
+  const shapes = (props: { className?: string; fill?: string }) => (
+    <>
+      <ellipse cx={e.cx} cy={e.cy} rx={e.rx} ry={e.ry} transform={e.angle ? `rotate(${e.angle} ${e.cx} ${e.cy})` : undefined} {...props} />
+      <circle cx={e.cx} cy={e.cy} r={HIT_FLOOR_PX} {...props} />
+    </>
+  );
+  return (
+    <svg className="bragg-overlay" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden="true">
+      <mask id={id} maskUnits="userSpaceOnUse" x={0} y={0} width={w} height={h}>
+        <rect x={0} y={0} width={w} height={h} fill="#fff" />
+        {shapes({ fill: "#000" })}
+      </mask>
+      <g mask={`url(#${CSS.escape(id)})`}>{shapes({ className: "bragg-hit-ring" })}</g>
+    </svg>
+  );
+}
+
 export function BraggPeakSlice({ slice, failed = false, ...p }: Props) {
+  // The peak under the pointer in this view (its `at`), for the hand and the ring.
+  const [over, setOver] = useState(-1);
+  const overPeak = over >= 0 ? p.peaks?.find((k) => k.at === over) : undefined;
   const axes = useMemo(
     () => ({ sx: 1, sy: 1, xLabel: p.xLabel, yLabel: p.yLabel, unit: "r.l.u.", fovUnit: "r.l.u." }),
     [p.xLabel, p.yLabel],
@@ -206,11 +246,33 @@ export function BraggPeakSlice({ slice, failed = false, ...p }: Props) {
       limit={p.limit}
       axes={axes}
       cursor={p.cursor}
-      onCursor={p.onCursor}
+      onCursor={(pt, size) => {
+        p.onCursor(pt);
+        const hit = pt && size && p.peaks?.length ? hitTest(p.peaks, displayToPixel(p.viewport, pt[0], pt[1], size.w, size.h), p.viewport, size.w, size.h)[0] ?? -1 : -1;
+        if (hit !== over) setOver(hit);
+      }}
+      clickable={Boolean(overPeak)}
+      onClick={
+        p.onPeaks && p.peaks
+          ? (c) => p.onPeaks!(hitTest(p.peaks!, c.px, p.viewport, c.w, c.h, hitFloor(c.pointerType)), c.client)
+          : undefined
+      }
+      onActivate={
+        p.onPeaks && p.peaks
+          ? ({ rect }) => {
+              const at = nearestInView(p.peaks!, p.viewport, rect.width, rect.height);
+              const k = p.peaks!.find((q) => q.at === at);
+              if (!k) return;
+              const [x, y] = displayToPixel(p.viewport, k.x, k.y, rect.width, rect.height);
+              p.onPeaks!([at], [rect.left + x, rect.top + y]);
+            }
+          : undefined
+      }
     >
       <TileRaster slice={slice} viewport={p.viewport} lut={p.lut} levels={p.levels} scale={p.scale} soft={p.soft} />
       {p.gridlines && <HklGrid viewport={p.viewport} geom={RLU_GEOM} lut={p.lut} />}
       <TileOverlay centre={p.centre} viewport={p.viewport} fitted={p.fitted} measured={p.measured} floor={p.floor} swept={p.swept} sweptStep={p.sweptStep} qColor={p.qColor} />
+      {overPeak && <HitRing peak={overPeak} viewport={p.viewport} />}
       {p.children}
     </ViewFrame>
   );

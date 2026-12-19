@@ -35,6 +35,35 @@ export const resLimited = (p: BraggPeakWidth, a: number): boolean => Boolean(p.r
 /** Could the peak's width be measured at all? */
 export const measurable = (p: BraggPeakWidth): boolean => p.measured_width_q !== null;
 
+/**
+ * The half-voxel pad floor along one axis, which the record does not hold,
+ * estimated from its resolution-limited flags: midway between the widest
+ * measured width flagged and the narrowest not flagged (the widest flagged
+ * alone when none is unflagged; null when none is flagged).
+ *
+ * Each flag is paired with the width on the axis it was set on.  The flags
+ * are per width axis of the record (nebula3d.pipeline
+ * bragg_profile_from_records): H, K, L in a record on the reciprocal axes,
+ * whose Å⁻¹ widths are along the same axes; ρ, θ, φ in a `spherical` record,
+ * where they say nothing of a width along H, K or L, so that record gives no
+ * H, K, L estimate.
+ */
+export function floorEstimate(peaks: readonly BraggPeakWidth[], axis: number, frame: "q" | "hkl", spherical: boolean): number | null {
+  const hkl = frame === "hkl";
+  if (hkl && spherical) return null;
+  let flaggedMax = -Infinity;
+  let cleanMin = Infinity;
+  for (const p of peaks) {
+    const w = hkl ? measuredHkl(p, axis) : measuredQ(p, axis);
+    if (w == null || !Number.isFinite(w)) continue;
+    if (resLimited(p, axis)) flaggedMax = Math.max(flaggedMax, w);
+    else cleanMin = Math.min(cleanMin, w);
+  }
+  if (flaggedMax > -Infinity && cleanMin < Infinity) return (flaggedMax + cleanMin) / 2;
+  if (flaggedMax > -Infinity) return flaggedMax;
+  return null;
+}
+
 const finite = (v: number | null | undefined): number | null => (v != null && Number.isFinite(v) ? v : null);
 
 // ---- small statistics ----

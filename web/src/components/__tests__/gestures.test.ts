@@ -65,3 +65,21 @@ describe("only what the views do", () => {
     for (const touch of [false, true]) expect(gestureCard({ mac: false, touch }).rows.map((r) => r.id)).toEqual(["zoom", "move", "reset", "box"]);
   });
 });
+
+describe("the Bragg page's own row", () => {
+  it("is left out on the other pages", () => {
+    expect(gestureCard({ mac: true, touch: false }).rows.map((r) => r.id)).toEqual(["zoom", "move", "reset", "box"]);
+    expect(gestureCard({ mac: true, touch: true }).rows.map((r) => r.id)).toEqual(["zoom", "move", "reset", "box"]);
+  });
+
+  it("says a click on a peak opens its card, and Enter on a focused view", () => {
+    const c = gestureCard({ mac: false, touch: false, peak: true });
+    expect(c.rows.map((r) => r.id)).toEqual(["zoom", "move", "reset", "box", "peak"]);
+    expect(row(c, "peak").name).toBe("Peak card");
+    expect(ways(c, "peak")).toEqual(["click a peak", "Enter", "Esc closes"]);
+  });
+
+  it("says a tap on a touch-only device", () => {
+    expect(ways(gestureCard({ mac: true, touch: true, peak: true }), "peak")).toEqual(["tap a peak"]);
+  });
+});

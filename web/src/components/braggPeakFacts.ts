@@ -1,0 +1,212 @@
+// What the Bragg page says of one peak, as rows: the facts and the per-axis
+// widths, split into what stays in sight and what folds behind "More".  Pure,
+// so the peak panel and the card a click on a slice opens read one peak the
+// same way.  A field the record does not hold keeps its row and says so: a
+// row that came and went would read as an oversight.
+
+import type { BraggPeakWidth } from "../api/types";
+import { fittedQ, measurable, measuredQ, resLimited, type PeakStanding } from "./braggPopulation";
+
+/** A width that could not be measured (no positive excess, or too few voxels). */
+export const NOT_MEASURED = "not measured";
+/** A field a record written by an older version does not hold. */
+export const NOT_RECORDED = "not recorded";
+
+export interface Fact {
+  key: string;
+  value: string;
+  missing?: true;
+}
+
+/** A width to three decimals; "—" for one axis without a value. */
+export function fmtWidth(v: number | null | undefined, d = 3): string {
+  if (v == null || !Number.isFinite(v)) return "—";
+  return v.toFixed(d);
+}
+
+/** A number to three significant figures, grouped above a hundred. */
+export function fmtSig(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v)) return "—";
+  return Math.abs(v) >= 100 ? Math.round(v).toLocaleString() : String(Number(v.toPrecision(3)));
+}
+
+/** A centre's H, K and L to three decimals, with a true minus sign and no signed zero. */
+export function centreText(c: readonly number[]): string {
+  return c
+    .map((v) => {
+      const t = v.toFixed(3);
+      return Number(t) === 0 ? "0.000" : t.replace(/^-/, "−");
+    })
+    .join("  ");
+}
+
+const fact = (key: string, value: string | null): Fact => (value == null ? { key, value: NOT_RECORDED, missing: true } : { key, value });
+const num = (v: number | null | undefined, unit = ""): string | null => (v == null || !Number.isFinite(v) ? null : `${fmtSig(v)}${unit}`);
+
+/** The peak's facts: `shown` stay in sight, `more` fold behind "More". */
+export function peakFacts(peak: BraggPeakWidth): { shown: Fact[]; more: Fact[] } {
+  return {
+    shown: [
+      fact("|Q|", Number.isFinite(peak.q_abs) ? `${peak.q_abs.toFixed(3)} Å⁻¹` : null),
+      fact("Peak I", num(peak.intensity)),
+      fact("Significance", num(peak.significance, " σ")),
+    ],
+    more: [
+      fact("Background", num(peak.local_background)),
+      fact("Footprint", peak.fit_kind || null),
+      fact("Found by", peak.found_by ? (peak.found_by === "integer" ? "node test" : peak.found_by) : null),
+    ],
+  };
+}
+
+/** The integer-H guard's default half-width (r.l.u.): PunchParams.integer_h_guard_hkl. The record does not hold the run's own. */
+export const H_GUARD_DEFAULT = 0.12;
+// (With a declared symmetry the guard holds along every image of H under the
+// group: BraggRemover._h_forms, applied in _punch_one.)
+const H_GUARD_NOTE = `Along H, and along H's symmetry images when a symmetry is declared, the hole of a peak on a node is trimmed to ±${H_GUARD_DEFAULT} r.l.u. about the node (the guard's default; a run can set another value or switch it off, and the record does not hold it).`;
+/**
+ * What the recorded punch ellipsoid is to the hole as cut depends on how the
+ * peak's punch was made (nebula3d.analysis.bragg BraggRemover._final_punch),
+ * which the record names per peak as `fit_kind`:
+ *   recorded — a learned footprint ("own", "profile"): punched as recorded,
+ *              then trimmed by the integer-H guard;
+ *   enlarged — the ellipsoid footprint's covariance fit ("tilted") and the
+ *              base ellipsoid of a peak with no fit ("spherical",
+ *              "axis_aligned"): enlarged by the intensity scaling, the φ-tail
+ *              and the margin, none of which the record holds, then trimmed
+ *              by the guard.  None of the three can shrink it (the scaling's
+ *              factor is clipped to [1, max_radius_scale]; the φ-tail and
+ *              the margin are clamped at 0), so the hole is the recorded
+ *              ellipsoid or larger: equal only when all three are off;
+ *   unknown  — any other kind (an older record): the page claims neither.
+ * The row, the slices' legend and their tooltips are worded by it, so the
+ * page never calls the recorded ellipsoid the hole as cut.
+ */
+export type PunchRelation = "recorded" | "enlarged" | "unknown";
+export interface PunchWording {
+  relation: PunchRelation;
+  note: string; // under the row's name
+  rowTitle: string;
+  legend: string; // the slices' legend entry for the drawn ellipse
+  legendTitle: string;
+}
+const RECORDED_KINDS = new Set(["own", "profile"]);
+const ENLARGED_KINDS = new Set(["tilted", "spherical", "axis_aligned"]);
+const ENLARGED_NOTE =
+  "For this peak the hole as cut is this ellipsoid enlarged by the intensity scaling, the φ-tail and the margin, as far as the run set them (none of them can shrink it, and the record holds none of them), and then trimmed by the integer-H guard. ";
+
+export function punchWording(fitKind: string | null | undefined): PunchWording {
+  const kind = fitKind ?? "";
+  const relation: PunchRelation = RECORDED_KINDS.has(kind) ? "recorded" : ENLARGED_KINDS.has(kind) ? "enlarged" : "unknown";
+  const row = "The punch ellipsoid's half-width along each axis";
+  const section = "The punch ellipsoid's section by this plane";
+  if (relation === "recorded") {
+    return {
+      relation,
+      note: "before the H guard",
+      rowTitle: `${row}, pad and floor included, as recorded: before the integer-H guard. ${H_GUARD_NOTE}`,
+      legend: "punch ellipsoid, before the H guard",
+      legendTitle: `${section}, as recorded: before the integer-H guard. ${H_GUARD_NOTE}`,
+    };
+  }
+  if (relation === "enlarged") {
+    return {
+      relation,
+      note: "as recorded: the hole is this or larger",
+      rowTitle: `${row}, as recorded. ${ENLARGED_NOTE}${H_GUARD_NOTE}`,
+      legend: "punch ellipsoid, as recorded: the hole is this or larger",
+      legendTitle: `${section}, as recorded. ${ENLARGED_NOTE}${H_GUARD_NOTE}`,
+    };
+  }
+  const unknown = `The record's fit kind for this peak${kind ? ` (${kind})` : ""} does not say how the hole was cut from it.`;
+  return {
+    relation,
+    note: "as recorded",
+    rowTitle: `${row}, as recorded. ${unknown}`,
+    legend: "punch ellipsoid, as recorded",
+    legendTitle: `${section}, as recorded. ${unknown}`,
+  };
+}
+
+/** The floor's estimates per axis (Å⁻¹) in one line: "—" for an axis without one, or alone when none has one. */
+export function floorText(axes: readonly { i: number; label: string }[], floors: readonly (number | null)[]): string {
+  if (axes.every((a) => floors[a.i] == null)) return "—";
+  return `${axes.map((a) => `${a.label} ${floors[a.i] != null ? floors[a.i]!.toFixed(3) : "—"}`).join(", ")} Å⁻¹`;
+}
+
+/**
+ * The floor the page draws is read off the record, which holds each width's
+ * resolution-limited flag but not the pad it was tested against.
+ */
+export const FLOOR_ESTIMATE_TITLE =
+  "An estimate from the record: midway between the widest width the punch flagged as resolution-limited and the narrowest it did not. " +
+  "The punch tests each width against its own half-voxel pad, which the record does not hold.";
+
+export interface WidthCell {
+  text: string;
+  tone?: "res" | "broad" | "dim"; // at the half-voxel floor · broader than trend · a reference value
+}
+/** One row of the widths table: a cell per axis, or `missing` across the row. */
+export interface WidthRow {
+  key: string;
+  note?: string; // a second line under the name
+  title?: string;
+  cells?: WidthCell[];
+  missing?: string;
+}
+
+const cell = (text: string, tone?: WidthCell["tone"]): WidthCell => (tone ? { text, tone } : { text });
+
+/** The peak's widths per axis (Å⁻¹): `shown` stay in sight, `more` fold behind "More". */
+export function widthRows(peak: BraggPeakWidth, standing: PeakStanding, axes: readonly { i: number }[]): { shown: WidthRow[]; more: WidthRow[] } {
+  const measured = measurable(peak);
+  const punch = punchWording(peak.fit_kind);
+  return {
+    shown: [
+      {
+        key: "Measured",
+        title: "The peak's own width on the same scale, without the pad or the floor",
+        ...(measured
+          ? { cells: axes.map((a) => cell(fmtWidth(measuredQ(peak, a.i)), resLimited(peak, a.i) ? "res" : standing.broad[a.i] ? "broad" : undefined)) }
+          : { missing: NOT_MEASURED }),
+      },
+      {
+        key: "Measured ÷ trend",
+        ...(measured
+          ? { cells: axes.map((a) => cell(standing.ratio[a.i] != null ? `${standing.ratio[a.i]!.toFixed(2)}×` : "—", standing.broad[a.i] ? "broad" : undefined)) }
+          : { missing: NOT_MEASURED }),
+      },
+    ],
+    more: [
+      {
+        // The record holds the punch's ellipsoid, not the hole as cut (punchWording).
+        key: "Punch ellipsoid",
+        note: punch.note,
+        title: punch.rowTitle,
+        cells: axes.map((a) => cell(fmtWidth(fittedQ(peak, a.i)))),
+      },
+      {
+        key: "Trend at this |Q|",
+        title: "The trend of the measured widths (a line through the narrower peaks) at this peak's |Q|",
+        cells: axes.map((a) => cell(fmtWidth(standing.trend[a.i]), "dim")),
+      },
+    ],
+  };
+}
+
+const listOf = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}` : xs[0] ?? "");
+
+/** In one sentence, where the peak's widths stand against the trend at its |Q|. */
+export function peakReading(peak: BraggPeakWidth, s: PeakStanding, axes: readonly { i: number; label: string }[], factor: number): string {
+  const atFloor = axes.filter((a) => resLimited(peak, a.i)).map((a) => a.label);
+  // (no sentence opens with an axis's name: a capital θ or ρ is another letter)
+  const floorNote = atFloor.length ? `At the half-voxel floor along ${listOf(atFloor)}: the grid sets ${atFloor.length > 1 ? "those widths" : "that width"}, not the peak.` : "";
+  if (s.cls === "none") return "No width could be measured for this peak, so it has no place against the trend.";
+  if (s.cls === "broad") {
+    const wide = axes.filter((a) => s.broad[a.i]).map((a) => `${a.label} ${s.ratio[a.i]!.toFixed(1)}×`);
+    return `Broader than the trend at this |Q|: ${wide.join(", ")}. ${floorNote}`.trim();
+  }
+  if (s.cls === "res") return floorNote;
+  if (s.ratio.every((r) => r == null)) return "Too few measured peaks to draw a trend to compare with.";
+  return `Within ${factor}× the trend at this |Q| on every axis: ${axes.map((a) => `${a.label} ${s.ratio[a.i] != null ? `${s.ratio[a.i]!.toFixed(1)}×` : "—"}`).join(", ")}.`;
+}

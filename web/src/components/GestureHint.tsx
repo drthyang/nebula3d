@@ -46,6 +46,14 @@ const ACTION_ICONS: Record<ActionId, ReactNode> = {
       <path d="m9.6 9.6 2 2" />
     </>,
   ),
+  // a peak's ring with the card beside it
+  peak: svg(
+    <>
+      <circle cx="5" cy="10.5" r="2.75" />
+      <rect x="8.5" y="2" width="6" height="6.5" rx="1.25" />
+      <path d="M10.25 4.25h2.5M10.25 6.25h2.5" />
+    </>,
+  ),
 };
 
 const GLYPHS: Record<Glyph, ReactNode> = {
@@ -108,6 +116,22 @@ const GLYPHS: Record<Glyph, ReactNode> = {
     </>,
     14,
   ),
+  // a pointer with one click
+  click: svg(
+    <>
+      <path d="M5 5.5v8l2.2-2 1.6 3.6 1.5-.7-1.6-3.5h2.4Z" />
+      <path d="M6 2.4V.9" />
+    </>,
+    14,
+  ),
+  // a fingertip tapped once
+  tap: svg(
+    <>
+      <circle cx="8" cy="8" r="1.8" />
+      <circle cx="8" cy="8" r="4.6" opacity="0.6" />
+    </>,
+    14,
+  ),
   reset: ACTION_ICONS.reset,
 };
 
@@ -129,11 +153,12 @@ function TokenView({ token }: { token: Token }) {
   }
 }
 
-export function GestureHint() {
+/** `peak`: the page's slices open a peak's card on a click (the Bragg profile page), so the card says so. */
+export function GestureHint({ peak = false }: { peak?: boolean }) {
   const seen = useWorkspaceStore((s) => s.gestureHintSeen);
   const markSeen = useWorkspaceStore((s) => s.markGestureHintSeen);
   const touch = useTouchOnly();
-  const card = gestureCard({ mac: IS_MAC, touch });
+  const card = gestureCard({ mac: IS_MAC, touch, peak });
   const [open, setOpen] = useState(false);
   const [shift, setShift] = useState(0);
   const [maxHeight, setMaxHeight] = useState<number | undefined>(undefined);

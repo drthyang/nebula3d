@@ -7,20 +7,23 @@
 // around it in three orthogonal slices + fit ellipses, zoomed and panned
 // together as one linked view about the peak (components/braggView.ts).
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 
 import { useQueries } from "@tanstack/react-query";
 
 import { fetchSlice } from "../api/client";
 import { useBraggProfile, useDatasets, useMeta } from "../api/hooks";
 import type { BraggPeakWidth, Slice, TailSweepRecord, VolumeMeta } from "../api/types";
+import { PeakFacts, PeakMore, PeakWidths, RunDetails } from "../components/BraggPeakDetails";
+import { FLOOR_ESTIMATE_TITLE, floorText, fmtWidth as fmt, peakReading, punchWording } from "../components/braggPeakFacts";
+import { BraggPeakCard } from "../components/BraggPeakCard";
+import { cardReducer, peaksOnPlane } from "../components/braggHit";
 import { BraggPeakSlice } from "../components/BraggPeakSlice";
 import { BraggPeakTable } from "../components/BraggPeakTable";
 import {
   BROAD_FACTOR,
   CLASS_LABEL,
   defaultPeak,
-  fittedQ,
   hklStr,
   matchesHkl,
   measurable,
@@ -30,7 +33,7 @@ import {
   orderPeaks,
   PEAK_CLASSES,
   peakStanding,
-  resLimited,
+  floorEstimate,
   sameHkl,
   widthTrend,
   type PeakClass,
@@ -91,52 +94,10 @@ function buildAxes(labels?: string[]): WidthAxis[] {
   }));
 }
 
-// Approximate the half-voxel pad floor (not in the payload) from the boundary
-// between resolution-limited and clean measured widths.  `null` when underivable.
-function deriveFloor(peaks: BraggPeakWidth[], axis: number, hkl: boolean): number | null {
-  let flaggedMax = -Infinity;
-  let cleanMin = Infinity;
-  for (const p of peaks) {
-    const w = hkl ? measuredHkl(p, axis) : measuredQ(p, axis);
-    if (w == null || !Number.isFinite(w)) continue;
-    if (resLimited(p, axis)) flaggedMax = Math.max(flaggedMax, w);
-    else cleanMin = Math.min(cleanMin, w);
-  }
-  if (flaggedMax > -Infinity && cleanMin < Infinity) return (flaggedMax + cleanMin) / 2;
-  if (flaggedMax > -Infinity) return flaggedMax;
-  return null;
-}
-
-function fmt(v: number | null, d = 3): string {
-  if (v == null || !Number.isFinite(v)) return "—";
-  return v.toFixed(d);
-}
 // The peaks' classes a Pilot check lists (examine/overlays.ts): counted on the plot.
 const FOOTPRINTS: ClassId[] = ["fpRes", "fpBroad", "fpNone"];
 
 const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const listOf = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}` : xs[0] ?? "");
-
-/** A number to three significant figures, grouped above a hundred. */
-function fmtSig(v: number | null | undefined): string {
-  if (v == null || !Number.isFinite(v)) return "—";
-  return Math.abs(v) >= 100 ? Math.round(v).toLocaleString() : String(Number(v.toPrecision(3)));
-}
-
-/** In one sentence, where the peak's widths stand against the trend at its |Q|. */
-function reading(peak: BraggPeakWidth, s: PeakStanding, axes: WidthAxis[], factor: number): string {
-  const atFloor = axes.filter((a) => resLimited(peak, a.i)).map((a) => a.label);
-  // (no sentence opens with an axis's name: a capital θ or ρ is another letter)
-  const floorNote = atFloor.length ? `At the half-voxel floor along ${listOf(atFloor)}: the grid sets ${atFloor.length > 1 ? "those widths" : "that width"}, not the peak.` : "";
-  if (s.cls === "none") return "No width could be measured for this peak, so it has no place against the trend.";
-  if (s.cls === "broad") {
-    const wide = axes.filter((a) => s.broad[a.i]).map((a) => `${a.label} ${s.ratio[a.i]!.toFixed(1)}×`);
-    return `Broader than the trend at this |Q|: ${wide.join(", ")}. ${floorNote}`.trim();
-  }
-  if (s.cls === "res") return floorNote;
-  if (s.ratio.every((r) => r == null)) return "Too few measured peaks to draw a trend to compare with.";
-  return `Within ${factor}× the trend at this |Q| on every axis: ${axes.map((a) => `${a.label} ${s.ratio[a.i] != null ? `${s.ratio[a.i]!.toFixed(1)}×` : "—"}`).join(", ")}.`;
-}
 
 // ---------------------------------------------------------------------------
 // Selected peak — where it stands, intensity slices + fit ellipses, widths
@@ -186,6 +147,9 @@ function SelectedPeak({
   outline,
   legend,
   onStep,
+  standings,
+  selectedAt,
+  onSelect,
 }: {
   overlay?: (i: number, viewport: Viewport) => ReactNode; // the Highlights over tile i, at its view
   legend?: (i: number) => ReactNode; // their legend inside tile i when it is the large one
@@ -205,6 +169,9 @@ function SelectedPeak({
   scale: ScaleKind;
   soft: number;
   onStep: (by: -1 | 1) => void; // to the peak before or after in the table's order
+  standings: PeakStanding[]; // every listed peak's, for the card a click on a slice opens
+  selectedAt: number; // the selected peak's place in `peaks`
+  onSelect: (at: number) => void;
 }) {
   const centre = peak.center_hkl;
   const gridlines = useDpdfStore((s) => s.gridlines);
@@ -234,7 +201,21 @@ function SelectedPeak({
   const resetView = () => setLink({ peak: peakKey, offset: NO_OFFSET, zoom: 1 });
   const [cursor, setCursor] = useState<Hkl | null>(null);
 
-  const floorHkl = axes.map((a) => deriveFloor(peaks, a.i, true));
+  // A click on a recorded peak in a slice opens its card (braggHit.ts,
+  // BraggPeakCard.tsx).  The card belongs to the view it was opened on: a
+  // zoom, a pan or another selected peak closes it.
+  const viewKey = `${peakKey}|${offset.join(",")}|${half}`;
+  const [card, dispatchCard] = useReducer(cardReducer, null);
+  // Once the view is another the card's state is dropped, so a reset back to
+  // the view it was opened on does not bring it back (cardReducer).
+  useEffect(() => dispatchCard({ type: "view", view: viewKey }), [viewKey]);
+  const openCard = card && card.view === viewKey ? card : null; // (not shown in the render before that effect)
+  const onPlane = (t: Tile) => peaksOnPlane(peaks, t, fixedValue(centre, t), steps ? steps[3 - t.xa - t.ya] : 0);
+
+  // The record's width axes are ρ, θ, φ for the spherical punch (the page's axes are labelled from it).
+  const spherical = axes[0].label === "ρ";
+  // (none from a spherical record, whose flags are ρ, θ and φ's: floorEstimate)
+  const floorHkl = axes.map((a) => floorEstimate(peaks, a.i, "hkl", spherical));
   const ell = (xa: number, ya: number, src: (p: BraggPeakWidth, a: number) => number | null): Ellipse | null => {
     const rx = src(peak, xa), ry = src(peak, ya);
     return rx != null && ry != null ? { rx: Math.abs(rx), ry: Math.abs(ry) } : null;
@@ -247,18 +228,12 @@ function SelectedPeak({
   // shows that direction (the peak's own hkl, on the tile's two axes).
   const qColor = axes[0].label === "ρ" ? axes[0].color : undefined;
 
-  const facts: [string, string][] = [
-    ["|Q|", `${peak.q_abs.toFixed(3)} Å⁻¹`],
-    ["Peak I", fmtSig(peak.intensity)],
-    ["Background", fmtSig(peak.local_background)],
-    ...(peak.significance != null ? [["Significance", `${fmtSig(peak.significance)} σ`] as [string, string]] : []),
-    ["Footprint", peak.fit_kind || "—"],
-    ...(peak.found_by ? [["Found by", peak.found_by === "integer" ? "node test" : peak.found_by] as [string, string]] : []),
-  ];
-
+  // What the drawn ellipse is to this peak's hole, by its fit kind.
+  const punch = punchWording(peak.fit_kind);
   const glow = useGlow("bragg", "punch");
+  const panel = useRef<HTMLDivElement>(null);
   return (
-    <div className={`bragg-panel bragg-detail${layout.mode === "grid" ? " bragg-detail--sticky" : ""}${glow ? " ai-glow" : ""}`}>
+    <div ref={panel} tabIndex={-1} className={`bragg-panel bragg-detail${layout.mode === "grid" ? " bragg-detail--sticky" : ""}${glow ? " ai-glow" : ""}`}>
       <div className="bragg-panel-head bragg-peak-head">
         <span className="bragg-eyebrow">Peak</span>
         <span className="bragg-sel-hkl">{hklStr(peak.center_hkl)}</span>
@@ -268,12 +243,9 @@ function SelectedPeak({
           <button type="button" title="The peak after this one in the table's order" aria-label="Next peak" onClick={() => onStep(1)}>›</button>
         </span>
       </div>
-      <div className="bragg-facts">
-        {facts.map(([key, value]) => (
-          <div key={key} className="bragg-fact"><span className="bragg-stat-eyebrow">{key}</span><span className="bragg-fact-v">{value}</span></div>
-        ))}
-      </div>
-      <p className={`bragg-reading${standing.cls === "broad" ? " bragg-reading--broad" : ""}`}>{reading(peak, standing, axes, factor)}</p>
+      {/* the result first: where the peak stands, then the three facts kept in sight */}
+      <p className={`bragg-reading${standing.cls === "broad" ? " bragg-reading--broad" : ""}`}>{peakReading(peak, standing, axes, factor)}</p>
+      <PeakFacts peak={peak} />
 
       <Workspace
         className="bragg-ws"
@@ -315,6 +287,8 @@ function SelectedPeak({
                   swept={sweptOn(t)}
                   sweptStep={steps ? [steps[t.xa], steps[t.ya]] : undefined}
                   qColor={qColor}
+                  peaks={onPlane(t)}
+                  onPeaks={(ats, at) => dispatchCard({ type: "open", ats, at, view: viewKey })}
                 >
                   {overlay?.(i, tileViewport(centre, offset, half, t))}
                 </BraggPeakSlice>
@@ -326,9 +300,11 @@ function SelectedPeak({
       />
 
       <div className="bragg-leg-row">
-        <span className="bragg-leg"><i className="bragg-ell-leg-fit" />punch</span>
+        <span className="bragg-leg" title={punch.legendTitle}><i className="bragg-ell-leg-fit" />{punch.legend}</span>
         <span className="bragg-leg"><i className="bragg-ell-leg-meas" />measured</span>
-        <span className="bragg-leg"><i className="bragg-ell-leg-floor" />|Q|-floor</span>
+        {TILES.some((t) => floorEll(t.xa, t.ya)) && (
+          <span className="bragg-leg" title={FLOOR_ESTIMATE_TITLE}><i className="bragg-ell-leg-floor" />|Q|-floor (estimate)</span>
+        )}
         {qColor && (
           <span className="bragg-leg" title="The direction of Q at this peak, on the slice's two axes: the ρ width is measured along it">
             <i className="bragg-q-leg" style={{ color: qColor }}>→</i>Q
@@ -339,27 +315,32 @@ function SelectedPeak({
             <i className="bragg-r2-leg" />tail sweep
           </span>
         )}
-        <span className="bragg-leg bragg-hover">
-          {cursor ? `H ${cursor[0].toFixed(3)} · K ${cursor[1].toFixed(3)} · L ${cursor[2].toFixed(3)}` : ""}
-        </span>
+      </div>
+      {/* the pointer's H, K, L on a line of its own, kept when empty, so nothing below moves on hover */}
+      <div className="bragg-hover" aria-live="off">
+        {cursor ? `H ${cursor[0].toFixed(3)} · K ${cursor[1].toFixed(3)} · L ${cursor[2].toFixed(3)}` : ""}
       </div>
 
-      <div className="bragg-widths" role="table" aria-label="Widths of the selected peak, Å⁻¹">
-        <span className="bragg-widths-key">Å⁻¹</span>
-        {axes.map((a) => <span key={a.i} className="bragg-widths-head" style={{ color: a.color }}>{a.label}</span>)}
-        <span className="bragg-widths-key" title="The half-width of the hole the punch cut along each axis, pad and floor included">Punch radius</span>
-        {axes.map((a) => <span key={a.i}>{fmt(fittedQ(peak, a.i))}</span>)}
-        <span className="bragg-widths-key" title="The peak's own width on the same scale, without the pad or the floor">Measured</span>
-        {axes.map((a) => (
-          <span key={a.i} className={resLimited(peak, a.i) ? "is-res" : standing.broad[a.i] ? "is-broad" : ""}>{fmt(measuredQ(peak, a.i))}</span>
-        ))}
-        <span className="bragg-widths-key" title="The trend of the measured widths (a line through the narrower peaks) at this peak's |Q|">Trend at this |Q|</span>
-        {axes.map((a) => <span key={a.i} className="is-dim">{fmt(standing.trend[a.i])}</span>)}
-        <span className="bragg-widths-key">Measured ÷ trend</span>
-        {axes.map((a) => (
-          <span key={a.i} className={standing.broad[a.i] ? "is-broad" : ""}>{standing.ratio[a.i] != null ? `${standing.ratio[a.i]!.toFixed(2)}×` : "—"}</span>
-        ))}
-      </div>
+      <PeakWidths peak={peak} standing={standing} axes={axes} />
+      <PeakMore peak={peak} standing={standing} axes={axes} />
+      {openCard && (
+        <BraggPeakCard
+          key={`${openCard.ats.join(",")}@${openCard.at.join(",")}`}
+          items={openCard.ats.filter((at) => peaks[at] && standings[at]).map((at) => ({ at, peak: peaks[at], standing: standings[at] }))}
+          axes={axes}
+          factor={factor}
+          at={openCard.at}
+          selectedAt={selectedAt}
+          onShow={(at) => {
+            dispatchCard({ type: "close" });
+            onSelect(at);
+            // The slices are drawn again for that peak, so the one that had
+            // focus is gone: focus goes to this panel, which now describes it.
+            panel.current?.focus({ preventScroll: true });
+          }}
+          onClose={() => dispatchCard({ type: "close" })}
+        />
+      )}
     </div>
   );
 }
@@ -455,7 +436,7 @@ export function BraggProfileViewer() {
       q: qs.length ? ([Math.min(...qs), Math.max(...qs)] as const) : null,
     };
   }, [peaks, axes]);
-  const floorQ = useMemo(() => axes.map((a) => deriveFloor(peaks, a.i, false)), [peaks, axes]);
+  const floorQ = useMemo(() => axes.map((a) => floorEstimate(peaks, a.i, "q", axes[0].label === "ρ")), [peaks, axes]);
 
   const lat = meta.data?.lattice;
   const grid = meta.data?.shape;
@@ -573,6 +554,8 @@ export function BraggProfileViewer() {
           />
         }
         end={<LayoutControl state={layout} dispatch={dispatchLayout} />}
+        peakCard
+        rangeLine
         displays={[
           {
             colormap,
@@ -629,23 +612,10 @@ export function BraggProfileViewer() {
                   its own in the table.
                 </HelpTip>
               </div>
-              <div className="bragg-sum-kv">
-                <span className="bragg-stat-eyebrow">Median width · Å⁻¹</span>
-                <span className="bragg-stat-medrow">
-                  {axes.map((a) => (
-                    <span key={a.i} className="bragg-stat-med">
-                      <span style={{ color: a.color }}>{a.label}</span> {fmt(stats.median[a.i])}
-                    </span>
-                  ))}
-                </span>
-              </div>
-              <div className="bragg-sum-kv">
-                <span className="bragg-stat-eyebrow">|Q| range</span>
-                <span className="bragg-stat-med">{stats.q ? `${stats.q[0].toFixed(1)}–${stats.q[1].toFixed(1)} Å⁻¹` : "—"}</span>
-              </div>
             </div>
 
-            {ubTurn && (
+            {/* in sight only when the punch found a turn; otherwise under "Run details" */}
+            {ubTurn?.found && (
               <p className={`bragg-ub-line${ubTurn.tone === "warn" ? " bragg-ub-line--warn" : ""}`}>
                 <span className="bragg-ub-key">UB turn</span>
                 {ubTurn.line}
@@ -685,6 +655,9 @@ export function BraggProfileViewer() {
                   soft={lv.soft}
                   sweep={profile?.tail_sweep}
                   onStep={stepPeak}
+                  standings={standings}
+                  selectedAt={selected}
+                  onSelect={select}
                   outline={hl.outlined[BRAGG]}
                   legend={(i) => tileDraws[i] && <ViewLegend shown={hl.shown} stage={BRAGG} counts={tileDraws[i]!.counts} notes={tileDraws[i]!.notes} />}
                   overlay={(i, viewport) => {
@@ -721,17 +694,25 @@ export function BraggProfileViewer() {
               />
             </div>
 
-            <div className="bragg-meta">
-              {([
+            <RunDetails
+              items={[
+                ["Median width", <>{axes.map((a) => <span key={a.i} className="bragg-run-med"><span style={{ color: a.color }}>{a.label}</span> {fmt(stats.median[a.i])}</span>)} Å⁻¹</>],
+                ["|Q| range", stats.q ? `${stats.q[0].toFixed(1)}–${stats.q[1].toFixed(1)} Å⁻¹` : "—"],
                 ["Source", dataset?.raw_name ?? "—"],
                 ["Punch", punchSettings],
-                ["Floor", floorQ.every((f) => f != null) ? `${axes.map((a) => `${a.label} ${floorQ[a.i]!.toFixed(3)}`).join(", ")} Å⁻¹` : "—"],
+                ["Floor (estimate)", floorText(axes, floorQ)],
                 ...(lat && lat.a != null ? [["Lattice", `a ${cell(lat.a)}${lat.b != null ? `, b ${cell(lat.b)}` : ""}${lat.c != null ? `, c ${cell(lat.c)} Å` : ""}`] as [string, string]] : []),
                 ...(grid ? [["Grid", grid.join(" × ")] as [string, string]] : []),
-              ] as [string, string][]).map(([key, value]) => (
-                <div key={key} className="bragg-meta-item"><span className="bragg-meta-key">{key}</span><span className="bragg-meta-val">{value}</span></div>
-              ))}
-            </div>
+              ]}
+            >
+              {ubTurn && !ubTurn.found && (
+                <p className="bragg-ub-line">
+                  <span className="bragg-ub-key">UB turn</span>
+                  {ubTurn.line}
+                  <HelpTip>{ubTurn.detail}</HelpTip>
+                </p>
+              )}
+            </RunDetails>
           </>
         )}
       </div>
