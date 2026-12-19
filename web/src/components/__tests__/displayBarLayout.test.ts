@@ -54,7 +54,7 @@ describe("the display bar's colour range", () => {
         colormaps: ["inferno"],
         onColormap: () => {},
         lut: new Uint8ClampedArray(256 * 4),
-        lv: { levels: { lo: 0, hi: 1 }, auto: { lo: 0, hi: 1 }, soft: 0.1, domain: [0, 1.6], hist: new Float32Array(8), isAuto: true },
+        lv: { levels: { lo: 0, hi: 1 }, auto: { lo: 0, hi: 1, soft: 0.1 }, soft: 0.1, domain: [0, 1.6], hist: new Float32Array(8), isAuto: true },
         onLevels: () => {},
         onAuto: () => {},
         scale: "asinh",
