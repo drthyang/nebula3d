@@ -314,10 +314,10 @@ def bragg_profile_from_records(
     voxel_q = [ub[:, j] * steps[j] for j in range(3)]
     rows = []
     for idx, peak in enumerate(peaks):
-        if peak.shape_hkl is not None:
-            shape = np.asarray(peak.shape_hkl, dtype=float)
-            fit_kind = (getattr(peak, "footprint_kind", None)
-                        or ("profile" if getattr(peak, "profile_shape", False) else "tilted"))
+        if peak.footprint is not None:
+            # The peak's own footprint: "tilted" (the covariance fit), "profile" or "own".
+            shape = np.asarray(peak.footprint.shape, dtype=float)
+            fit_kind = peak.footprint.kind
         elif is_spherical:
             # Fixed spherical punch: report the *real* per-peak ellipsoid so the
             # principal widths/directions follow Q̂ (ρ) and the two transverse axes.
@@ -341,7 +341,8 @@ def bragg_profile_from_records(
         # the half-voxel pad / base floor.  ``None`` when the peak is unmeasurable.
         # The core is measured once: these widths are the covariance's
         # (measure_peak_sigmas), and the spherical frame below projects it.
-        cov_hkl_meas = remover.measure_peak_covariance(vol, tuple(peak.center_hkl))
+        cov_hkl_meas = remover.measure_peak_covariance(
+            vol, tuple(peak.center_hkl), inputs.footprints)
         sigmas = axis_sigmas(cov_hkl_meas)
         if sigmas is not None:
             measured_width_hkl = [n_sigma * s for s in sigmas]
@@ -2293,7 +2294,8 @@ class _PunchLog(PunchLog):
                 "profile-matched punch: too few bright peaks to learn the Bragg "
                 "profile; every peak gets the ellipsoid punch")
         elif p.punch_footprint == "own":
-            own = sum(1 for r in peak_records if getattr(r, "footprint_kind", None) == "own")
+            own = sum(1 for r in peak_records
+                      if r.footprint is not None and r.footprint.kind == "own")
             self._say(
                 f"own-width punch: {own:,} of {len(peak_records):,} peaks punched to their "
                 f"own measured width, the rest to the "

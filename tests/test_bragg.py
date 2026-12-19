@@ -14,6 +14,7 @@ from nebula3d.analysis.delta_pdf import (
     compute_delta_pdf,
     invert_delta_pdf,
 )
+from nebula3d.analysis.footprint import Footprint, Footprints, Place
 from nebula3d.core import HKLVolume
 
 
@@ -209,8 +210,8 @@ def test_integer_peak_fit_records_subvoxel_center_and_anisotropic_shape():
     peak = remover.detect(vol).peaks[0]
     assert peak.source_node_hkl == (1, 0, 0)
     assert abs(peak.center_hkl[0] - 1.07) < 0.04
-    assert peak.shape_hkl is not None
-    extent = np.sqrt(np.diag(np.linalg.inv(peak.shape_hkl)))
+    assert peak.footprint is not None and peak.footprint.kind == "tilted"
+    extent = peak.footprint.extent
     assert extent[2] > extent[0]  # the fitted punch reaches further along L
 
     keep = remover.build_mask(vol)
@@ -446,9 +447,18 @@ def test_phi_tail_uses_ub_metric_ring_tangent():
         [0.0, 3.0, 1.2],
         [0.0, 0.4, 0.7],
     ])
-    direction = BraggRemover._kl_ring_directions(vol, (0.0, 1.0, 1.0))
-    assert direction is not None
-    krad, lrad, ktan, ltan = direction
+    # A round hole of radius r with a φ-tail folded in at (0, 1, 1): the tail adds
+    # ((r + tail)² − r²)·t̂·t̂ᵀ to the radius matrix r²·I, t̂ the ring tangent used.
+    at, r, tail = (0.0, 1.0, 1.0), 0.10, 0.06
+    voxel = tuple(int(np.argmin(np.abs(a - x))) for a, x in
+                  zip((vol.h_axis, vol.k_axis, vol.l_axis), at))
+    cut = Footprints(vol, BraggRemover(phi_tail_hkl=tail)).cut(
+        Footprint("tilted", np.eye(3) / r**2, False), Place(at, voxel))
+    grown, vecs = np.linalg.eigh(np.linalg.inv(cut.footprint.shape) - r**2 * np.eye(3))
+    np.testing.assert_allclose(grown, [0.0, 0.0, (r + tail) ** 2 - r**2], atol=1e-12)
+    tangent = vecs[:, -1]
+    assert abs(float(tangent[0])) < 1e-9  # in the K-L plane
+    ktan, ltan = float(tangent[1]), float(tangent[2])
 
     # The metric-aware tangent is perpendicular to grad(|Q|^2), not simply
     # (-L, K).  For this skewed UB those are measurably different directions.

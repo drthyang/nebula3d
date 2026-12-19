@@ -34,7 +34,7 @@ from nebula3d.pipeline import PunchParams, _node_test_record, bragg_remover, pun
 from nebula3d.symmetry import GridSymmetry, laue_group
 from nebula3d.validation import build, case_named
 
-STEPS = ("_detect", "_punch_centers", "_punch_incident_beam", "_symmetric_keep",
+STEPS = ("_detect", "_carve", "_punch_incident_beam", "_symmetric_keep",
          "_sweep_tails")
 
 
@@ -131,17 +131,23 @@ def _check_sequence(calls: list[_Call], vol: HKLVolume, shared: bool) -> None:
     names = [c.name for c in calls]
     assert names == [n for n in STEPS if shared or n != "_symmetric_keep"]
     detect, centres, *rest = calls
-    assert all(c.remover is detect.remover and c.args[0] is vol for c in calls)
+    assert all(c.remover is detect.remover for c in calls)
+    assert all(c.args[0] is vol for c in (detect, *rest))
     peaks, reference, _ = detect.out
-    # The centres: punched on a keep-mask of all True, with the detection's reference.
-    assert centres.args[2] is peaks and centres.kwargs["reference"] == reference
-    assert centres.out is centres.args[1]
-    previous = centres.out
+    # The centres: carved out of a keep-mask of all True (in place), at the
+    # detection's peaks with its reference, by the footprints the detection used.
+    keep, carved, footprints = centres.args
+    assert carved is peaks and centres.kwargs["reference"] == reference
+    assert footprints is detect.args[1]
+    finals = centres.out
+    assert len(finals) == len(peaks) and all(f.final for f in finals)
+    previous = keep
     for step in rest:
         assert step.args[1] is previous
         previous = step.out[0] if step.name == "_sweep_tails" else step.out
+    # The sweep: on the same peaks, with the footprints round 1 cut there.
     sweep = calls[-1]
-    assert sweep.args[2] is peaks and sweep.args[3] == reference
+    assert sweep.args[2] is peaks and sweep.args[3] is finals
 
 
 def _reports(result: PunchResult, vol: HKLVolume) -> dict[str, Any]:

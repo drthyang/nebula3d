@@ -22,6 +22,7 @@ from nebula3d.analysis.bragg import (
     _monotone_profile,
     _profile_reach,
 )
+from nebula3d.analysis.footprint import spherical_frame
 from nebula3d.core import HKLVolume
 from nebula3d.pipeline import PunchParams, punch_bragg
 
@@ -50,10 +51,8 @@ def _lattice(nodes, amp, seed: int = 11) -> HKLVolume:
     data = BG + NOISE * rng.standard_normal((n, n, n))
     ub = RS * np.eye(3)
     w = int(np.ceil(0.5 / (RS * STEP)))
-    frame_of = BraggRemover()._spherical_frame
-    proto = HKLVolume.from_arrays(np.zeros((2, 2, 2)), (-1, 1), (-1, 1), (-1, 1), ub_matrix=ub)
     for node in nodes:
-        frame = frame_of(proto, tuple(float(v) for v in node))
+        frame = spherical_frame(ub, tuple(float(v) for v in node))
         r_mat = np.column_stack(frame)
         idx = _index(node)
         sl = tuple(slice(max(0, i - w), min(n, i + w + 1)) for i in idx)
@@ -141,11 +140,11 @@ def test_learned_profile_finds_the_tail_axis(lattice):
     assert theta == pytest.approx(DECAY * np.log(TAIL / 1e-3), rel=0.2)
     # the core is Gaussian: ρ̂ reach ~ σ √(2 ln 1000), the voxel-sampled σ
     assert rho == pytest.approx(CORE * np.sqrt(2 * np.log(1e3)), rel=0.35)
-    assert all(p.profile_shape for p in peaks)
+    assert all(p.footprint.kind == "profile" and p.footprint.final for p in peaks)
 
 
 def _punched_at(r: BraggRemover, vol: HKLVolume, node, axis: int, dist: float) -> bool:
-    frame = r._spherical_frame(vol, tuple(float(v) for v in node))
+    frame = spherical_frame(vol.ub_matrix, tuple(float(v) for v in node))
     hkl = np.asarray(node, float) + np.linalg.solve(vol.ub_matrix, dist * frame[axis])
     keep = r.build_mask(vol)
     return not keep[_index(hkl)]
@@ -168,8 +167,8 @@ def test_weak_peak_gets_the_resolution_floor(lattice):
     peaks = r.detect(lattice).peaks
     weak = next(p for p in peaks if p.source_node_hkl == WEAK_NODE)
     floor = np.asarray(r.punch_spherical_radii)
-    m_q = lattice.ub_matrix @ np.linalg.inv(weak.shape_hkl) @ lattice.ub_matrix.T
-    frame = np.column_stack(r._spherical_frame(lattice, weak.center_hkl))
+    m_q = lattice.ub_matrix @ np.linalg.inv(weak.footprint.shape) @ lattice.ub_matrix.T
+    frame = np.column_stack(spherical_frame(lattice.ub_matrix, weak.center_hkl))
     radii = np.sqrt(np.diag(frame.T @ m_q @ frame))
     assert np.all(radii >= floor - 1e-9)
     assert np.all(radii <= 1.15 * floor)
@@ -182,7 +181,7 @@ def test_too_few_peaks_falls_back_to_the_ellipsoid():
     found = r.detect(vol)
     peaks, profile = found.peaks, found.footprint
     assert profile is None
-    assert peaks and not any(p.profile_shape for p in peaks)
+    assert peaks and all(p.footprint is None for p in peaks)
     ellipsoid = dataclasses.replace(r, punch_footprint="ellipsoid")
     assert np.array_equal(r.build_mask(vol), ellipsoid.build_mask(vol))
 

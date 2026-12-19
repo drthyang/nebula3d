@@ -234,9 +234,9 @@ def _frame_floor(
     vol: HKLVolume, node: NDArray[np.float64], basis: NDArray[np.float64], radii: Sequence[float]
 ) -> NDArray[np.float64] | None:
     """The resolution ellipsoid's section by the plane (radius matrix, plane Q), at *node*."""
-    from nebula3d.analysis.bragg import BraggRemover
+    from nebula3d.analysis.footprint import spherical_frame
 
-    frame = BraggRemover._spherical_frame(vol, (float(node[0]), float(node[1]), float(node[2])))
+    frame = spherical_frame(vol.ub_matrix, (float(node[0]), float(node[1]), float(node[2])))
     if frame is None:
         return None
     # A_Q = Σ v̂·v̂ᵀ / r² over (ρ̂, θ̂, φ̂) with their radii r (Å⁻¹); its section by the plane
@@ -252,7 +252,7 @@ def _peaks(
     from scipy import ndimage
     from scipy.linalg import eigh
 
-    from nebula3d.analysis.bragg import _clip_ellipsoid
+    from nebula3d.analysis.footprint import clip_ellipsoid
 
     ub = np.asarray(vol.ub_matrix, dtype=float)
     radii = tuple(punch.punch_spherical_radii or (0.097, 0.072, 0.115))
@@ -377,8 +377,8 @@ def _peaks(
                     continue
                 # the constrained fit: clipped to lie inside cap²·floor (the floor's radii
                 # × max_radius_scale), then to contain floor
-                con = _clip_ellipsoid(
-                    _clip_ellipsoid(unc, cap2 * floor, upper=True), floor, upper=False
+                con = clip_ellipsoid(
+                    clip_ellipsoid(unc, cap2 * floor, upper=True), floor, upper=False
                 )
                 # The fit reaches past its cap on some axis: the generalized
                 # eigenvalues of (unc, cap) above 1.

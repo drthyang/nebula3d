@@ -4,19 +4,19 @@
 """The punch's windows by broadcasting instead of ``np.meshgrid``.
 
 The punch builds the H, K and L coordinates of a small window around every
-node, peak and punch: ``_core_moments``, ``_peak_significance``,
-``_background_shell``, ``_broader_than_bragg``, ``_punch_one`` and
-``_punch_origin_ellipsoid``.  They take them from ``bragg._window_axes``,
-three arrays that broadcast to the window instead of ``np.meshgrid``'s three
-window-sized copies; every use is elementwise, so each voxel gets the same
-operands in the same order, except ``_core_moments``' sums of products with
-its weights, which it makes C-ordered first, as meshgrid's products were.
-Held here, against ``np.meshgrid`` patched back in: the coordinates; the
-quadratic forms (plain, stretched into a capsule, and the axis-aligned radii
-with their φ-tail) as floats, bit for bit, on windows whose offsets hold signed
-zeros and whose matrices are tilted, diagonal or have zeros; each of the six
-functions' results; the moments with Fortran-ordered weights; and the punch's
-output on the
+node, peak and punch: the detection's ``_core_moments``,
+``_peak_significance``, ``_background_shell`` and ``_broader_than_bragg``, and
+the footprint module's cuts (``Footprints.cut``).  They take them from
+``footprint.window_axes``, three arrays that broadcast to the window instead of
+``np.meshgrid``'s three window-sized copies; every use is elementwise, so each
+voxel gets the same operands in the same order, except ``_core_moments``' sums
+of products with its weights, which it makes C-ordered first, as meshgrid's
+products were.  Held here, against ``np.meshgrid`` patched back in: the
+coordinates; the quadratic forms (plain, stretched into a capsule, and the
+axis-aligned radii with their φ-tail) as floats, bit for bit, on windows whose
+offsets hold signed zeros and whose matrices are tilted, diagonal or have
+zeros; each window function's results; the moments with Fortran-ordered
+weights; and the punch's output on the
 demo, on the dev case with a turned UB with the rotation-aware round 1 (the
 capsule and the tail sweep), in the Q frame and with the direct beam punched
 as an HKL ellipsoid and as the legacy φ-tailed box.
@@ -31,8 +31,9 @@ import numpy as np
 import pytest
 
 from nebula3d import pipeline
-from nebula3d.analysis import bragg
+from nebula3d.analysis import bragg, footprint
 from nebula3d.analysis.bragg import BraggRemover
+from nebula3d.analysis.footprint import Footprint, Footprints, Place
 from nebula3d.core import HKLVolume
 from nebula3d.demo import demo_volume
 from nebula3d.pipeline import PunchParams, bragg_remover
@@ -44,6 +45,13 @@ _VOLUMES: dict[str, HKLVolume] = {}
 
 def _meshgrid(h: np.ndarray, k: np.ndarray, l: np.ndarray) -> tuple[np.ndarray, ...]:
     return tuple(np.meshgrid(h, k, l, indexing="ij"))
+
+
+def _with_axes(monkeypatch: pytest.MonkeyPatch, axes: Any) -> None:
+    """*axes* in place of ``window_axes``, for the footprint module and for the
+    detection (which imports it by name)."""
+    monkeypatch.setattr(footprint, "window_axes", axes)
+    monkeypatch.setattr(bragg, "window_axes", axes)
 
 
 def _volume(name: str) -> HKLVolume:
@@ -92,7 +100,7 @@ def _offsets(rng: np.random.Generator) -> list[tuple[np.ndarray, ...]]:
 def test_the_window_axes_broadcast_to_meshgrid() -> None:
     rng = np.random.default_rng(1)
     for h, k, l in _offsets(rng):
-        open_ = bragg._window_axes(h, k, l)
+        open_ = footprint.window_axes(h, k, l)
         full = _meshgrid(h, k, l)
         shape = full[0].shape
         assert np.broadcast_shapes(*(x.shape for x in open_)) == shape
@@ -101,13 +109,13 @@ def test_the_window_axes_broadcast_to_meshgrid() -> None:
 
 
 def _quad(dh: Any, dk: Any, dl: Any, a: np.ndarray) -> Any:
-    # bragg._ellipsoid_inside's form, written as it is there
+    # footprint.ellipsoid_inside's form, written as it is there
     return (a[0, 0] * dh * dh + a[1, 1] * dk * dk + a[2, 2] * dl * dl
             + 2.0 * a[0, 1] * dh * dk + 2.0 * a[0, 2] * dh * dl + 2.0 * a[1, 2] * dk * dl)
 
 
 def _capsule(dh: Any, dk: Any, dl: Any, a: np.ndarray, s: np.ndarray) -> Any:
-    # misorientation.capsule_inside's floats, written as they are there
+    # footprint.capsule_inside's floats, written as they are there
     a_s = a @ s
     sas = float(s @ a_s)
     quad = _quad(dh, dk, dl, a)
@@ -117,7 +125,7 @@ def _capsule(dh: Any, dk: Any, dl: Any, a: np.ndarray, s: np.ndarray) -> Any:
 
 
 def _radii_tail(dh: Any, dk: Any, dl: Any) -> Any:
-    # the axis-aligned radii and the legacy φ-tail of _punch_one, as written there
+    # the axis-aligned radii and the legacy φ-tail of a box's cut, as written there
     rh, rk, rl, krad, lrad, ktan, ltan = 0.21, 0.13, 0.17, 0.6, 0.8, -0.8, 0.6
     d_rad = dk * krad + dl * lrad
     d_tan = dk * ktan + dl * ltan
@@ -128,19 +136,20 @@ def _radii_tail(dh: Any, dk: Any, dl: Any) -> Any:
 def test_the_window_floats_are_meshgrids() -> None:
     rng = np.random.default_rng(2)
     for offsets in _offsets(rng):
-        open_, full = bragg._window_axes(*offsets), _meshgrid(*offsets)
+        open_, full = footprint.window_axes(*offsets), _meshgrid(*offsets)
         for a in _matrices(rng):
             q_open, q_full = _quad(*open_, a), _quad(*full, a)
             assert _same(q_open, q_full)
-            assert _same(bragg._ellipsoid_inside(*open_, shape_matrix=a),
-                         bragg._ellipsoid_inside(*full, shape_matrix=a))
+            assert _same(footprint.ellipsoid_inside(*open_, shape_matrix=a),
+                         footprint.ellipsoid_inside(*full, shape_matrix=a))
             for s in (rng.normal(size=3) * 0.05, np.array([0.0, 0.03, -0.0])):
                 assert _same(_capsule(*open_, a, s), _capsule(*full, a, s))
-                assert _same(bragg.capsule_inside(*open_, a, s), bragg.capsule_inside(*full, a, s))
+                assert _same(footprint.capsule_inside(*open_, a, s),
+                             footprint.capsule_inside(*full, a, s))
         assert _same(_radii_tail(*open_), _radii_tail(*full))
         r = (0.2, 0.15, 0.3)
-        assert _same(bragg._ellipsoid_inside(*open_, radii=r),
-                     bragg._ellipsoid_inside(*full, radii=r))
+        assert _same(footprint.ellipsoid_inside(*open_, radii=r),
+                     footprint.ellipsoid_inside(*full, radii=r))
 
 
 def _peak_voxels(vol: HKLVolume, rem: BraggRemover) -> list[tuple[int, int, int]]:
@@ -170,17 +179,24 @@ def _results(rem: BraggRemover, vol: HKLVolume, idx: tuple[int, int, int]) -> li
     out.append(rem._background_shell(vol, idx))
     out.append([rem._broader_than_bragg(vol, idx, noise) for noise in (0.5, 1e-3)])
     out.append(rem._measure_core(vol, centre))
-    a = rem._active_shape_matrix(vol, centre)
+    # The cuts: the node ellipsoid guarded about its node (under the group's H
+    # forms), the same stretched into a capsule, a box with a φ-tail, and a box
+    # centred exactly at the origin.
+    forms = (None if rem.symmetry_ops is None
+             else GridSymmetry.for_volume(vol, rem.symmetry_ops).h_forms())
+    fp = Footprints(vol, rem, h_forms=forms, integer_h_guard_hkl=0.05)
     radii = (0.2, 0.25, 0.15)
-    keep = np.ones(vol.shape, dtype=bool)
-    rem._punch_one(vol, keep, idx, radii, 0.0, center_hkl=centre, shape_matrix=a,
-                   h_guard=((round(centre[0]), round(centre[1]), round(centre[2])), 0.05))
-    rem._punch_one(vol, keep, idx, radii, 0.0, center_hkl=centre, shape_matrix=a,
-                   stretch_hkl=(0.05, -0.02, 0.0))
-    rem._punch_one(vol, keep, idx, radii, 0.12)
-    out.append(keep)
-    keep2 = rem._punch_origin_ellipsoid(vol, np.ones(vol.shape, dtype=bool), 0.3, 0.2, 0.25)
-    out.append(keep2)
+    node = fp.size(centre)
+    hole = Footprint.box(radii) if node is None else Footprint.fixed(node.shape)
+    origin = tuple(int(np.argmin(np.abs(a))) for a in (vol.h_axis, vol.k_axis, vol.l_axis))
+    for item in (
+            (hole, Place(centre, idx, node=tuple(round(c) for c in centre)), False),
+            (hole, Place(centre, idx, stretch=(0.05, -0.02, 0.0)), False),
+            (Footprint.box(radii, 0.12), Place(centre, idx), False),
+            (Footprint.box((0.3, 0.2, 0.25)), Place((0.0, 0.0, 0.0), origin), False)):
+        keep = np.ones(vol.shape, dtype=bool)
+        fp.carve(keep, [item])
+        out.append(keep)
     return out
 
 
@@ -195,7 +211,7 @@ def test_each_window_function_is_the_same_with_meshgrid(
             rem.symmetry_ops = ops
         for idx in _peak_voxels(vol, rem):
             got = _results(rem, vol, idx)
-            monkeypatch.setattr(bragg, "_window_axes", _meshgrid)
+            _with_axes(monkeypatch, _meshgrid)
             want = _results(rem, vol, idx)
             monkeypatch.undo()
             for i, (g, w) in enumerate(zip(got, want, strict=True)):
@@ -224,7 +240,7 @@ def test_the_moments_are_meshgrids_whatever_the_weights_order(
         box = rem._box(vol, idx, (3, 3, 3))
         monkeypatch.setattr(np, "where", fortran_where)
         got = rem._core_moments(vol, idx, bg, box)
-        monkeypatch.setattr(bragg, "_window_axes", _meshgrid)
+        _with_axes(monkeypatch, _meshgrid)
         want = rem._core_moments(vol, idx, bg, box)
         monkeypatch.undo()
         assert _same(got, want), idx
@@ -254,16 +270,16 @@ CASES = {
 @pytest.mark.parametrize("case", list(CASES))
 def test_the_punch_is_the_same_with_meshgrid(case: str, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[int] = []
-    real = bragg._window_axes
+    real = footprint.window_axes
 
     def spy(*axes: np.ndarray) -> Any:
         calls.append(1)
         return real(*axes)
 
-    monkeypatch.setattr(bragg, "_window_axes", spy)
+    _with_axes(monkeypatch, spy)
     got = _punch(case, CASES[case])
     assert len(calls) > 100
-    monkeypatch.setattr(bragg, "_window_axes", _meshgrid)
+    _with_axes(monkeypatch, _meshgrid)
     want = _punch(case, CASES[case])
     assert got[0] == want[0]
     assert got[1] == want[1]

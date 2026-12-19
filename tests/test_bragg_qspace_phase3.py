@@ -13,9 +13,9 @@ import pytest
 
 from nebula3d.analysis.bragg import (
     BraggRemover,
-    _clip_ellipsoid,
     _core_variance_fraction,
 )
+from nebula3d.analysis.footprint import Footprint, Footprints, Place, clip_ellipsoid
 from nebula3d.core import HKLVolume
 from nebula3d.pipeline import PunchParams, punch_bragg
 
@@ -28,16 +28,30 @@ def _extent(shape_matrix, u):
     return float(np.sqrt(u @ np.linalg.inv(shape_matrix) @ u))
 
 
+def _finished(vol, remover, shape, at):
+    """A covariance footprint of shape matrix *shape* as the punch cuts it at
+    *at* under *remover*'s settings (intensity scale, φ-tail, margin): its
+    final shape matrix."""
+    voxel = tuple(int(np.argmin(np.abs(a - x))) for a, x in
+                  zip((vol.h_axis, vol.k_axis, vol.l_axis), at))
+    cut = Footprints(vol, remover).cut(Footprint("tilted", shape, False), Place(at, voxel))
+    return cut.footprint.shape
+
+
+def _node_ellipsoid(vol, remover, at):
+    """The shape matrix of the node ellipsoid at *at*, by *remover*'s settings."""
+    return Footprints(vol, remover).size(at).shape
+
+
 def test_fold_phi_tail_inflates_tangent_only():
     """Folding the φ-tail grows the half-extent along the local ring tangent by
     ≈ φ and leaves the orthogonal extents unchanged (a rank-1 modification)."""
     vol = HKLVolume.from_arrays(np.zeros((11, 11, 11)), (-1, 1), (-1, 1), (-1, 1),
                                 ub_matrix=UB_DIAG)
-    rem = BraggRemover()
     a = np.diag([1 / 0.10**2, 1 / 0.10**2, 1 / 0.10**2])  # isotropic r = 0.10
     # at hkl = (0, 1, 0) the K-L ring tangent is the L direction (diagonal metric)
     phi = 0.06
-    a2 = rem._fold_phi_tail(vol, a, (0.0, 1.0, 0.0), phi)
+    a2 = _finished(vol, BraggRemover(phi_tail_hkl=phi), a, (0.0, 1.0, 0.0))
 
     assert _extent(a2, (0, 0, 1)) == pytest.approx(0.10 + phi, abs=1e-6)  # tangent +φ
     assert _extent(a2, (0, 1, 0)) == pytest.approx(0.10, abs=1e-6)        # radial same
@@ -89,7 +103,8 @@ def test_covariance_fit_records_a_shape_matrix():
     vol = _gaussian_peak_vol(cov)
     rec = next(r for r in _cov_remover().detect(vol).peaks
                if abs(r.center_hkl[0] - 1.0) < 0.2)
-    assert rec.shape_hkl is not None and rec.shape_hkl.shape == (3, 3)
+    assert rec.footprint is not None and rec.footprint.kind == "tilted"
+    assert rec.footprint.shape.shape == (3, 3) and not rec.footprint.final
 
 
 def test_position_only_fit_moves_the_centre_and_keeps_the_frame_punch():
@@ -99,7 +114,7 @@ def test_position_only_fit_moves_the_centre_and_keeps_the_frame_punch():
     vol = _gaussian_peak_vol(cov, center=(1.013, 0.0, 0.0))
     rec = next(r for r in _cov_remover(integer_optimize_shape=False)
                .detect(vol).peaks if abs(r.center_hkl[0] - 1.0) < 0.2)
-    assert rec.shape_hkl is None
+    assert rec.footprint is None
     assert rec.center_hkl[0] == pytest.approx(1.013, abs=0.005)
 
 
@@ -175,13 +190,13 @@ def test_clip_ellipsoid_floor_contains_both_and_ceiling_lies_inside_both():
     rng = np.random.default_rng(3)
     for _ in range(20):
         m, ref = _rand_spd(rng), _rand_spd(rng)
-        lo = _clip_ellipsoid(m, ref, upper=False)
-        hi = _clip_ellipsoid(m, ref, upper=True)
+        lo = clip_ellipsoid(m, ref, upper=False)
+        hi = clip_ellipsoid(m, ref, upper=True)
         for big, small in ((lo, ref), (lo, m), (ref, hi), (m, hi)):
             assert np.linalg.eigvalsh(big - small).min() > -1e-9
     m, ref = _rand_spd(rng), _rand_spd(rng)
     grown = ref + m  # already contains ref → a floor leaves it alone
-    np.testing.assert_allclose(_clip_ellipsoid(grown, ref, upper=False), grown,
+    np.testing.assert_allclose(clip_ellipsoid(grown, ref, upper=False), grown,
                                rtol=1e-9, atol=1e-12)
 
 
@@ -191,8 +206,8 @@ def test_clip_ellipsoid_is_the_same_in_any_linear_frame():
     t = rng.normal(size=(3, 3)) + 2 * np.eye(3)
     m, ref = _rand_spd(rng), _rand_spd(rng)
     for upper in (False, True):
-        direct = _clip_ellipsoid(t @ m @ t.T, t @ ref @ t.T, upper=upper)
-        mapped = t @ _clip_ellipsoid(m, ref, upper=upper) @ t.T
+        direct = clip_ellipsoid(t @ m @ t.T, t @ ref @ t.T, upper=upper)
+        mapped = t @ clip_ellipsoid(m, ref, upper=upper) @ t.T
         np.testing.assert_allclose(direct, mapped, rtol=1e-8, atol=1e-12)
 
 
@@ -257,9 +272,9 @@ def test_fit_follows_a_tilt_in_q_on_an_anisotropic_metric():
     vol = _q_peak_vol([((1.0, 0.0, 0.0), cov_q, 100.0)])
     rem = _fit_remover(integer_fit_unconstrained=True)
     rec = _node_record(rem, vol)
-    assert rec.shape_hkl is not None
+    assert rec.footprint is not None
     ub_inv = np.linalg.inv(UB_DIAG)
-    lam, vecs = np.linalg.eigh(ub_inv.T @ rec.shape_hkl @ ub_inv)  # A in Q
+    lam, vecs = np.linalg.eigh(ub_inv.T @ rec.footprint.shape @ ub_inv)  # A in Q
     assert _angle_deg(vecs[:, 0], u) < 3.0  # longest punch axis = peak's
 
     cov_hkl = rem.measure_peak_covariance(vol, rec.center_hkl)
@@ -275,8 +290,8 @@ def test_wider_peak_contains_the_floor_and_reaches_its_own_extent():
     vol = _q_peak_vol([((1.0, 0.0, 0.0), cov_q, 100.0)])
     rem = _fit_remover()
     rec = _node_record(rem, vol)
-    floor = np.linalg.inv(rem._spherical_shape_matrix(vol, rec.center_hkl))
-    punch = np.linalg.inv(rec.shape_hkl)
+    floor = np.linalg.inv(_node_ellipsoid(vol, rem, rec.center_hkl))
+    punch = np.linalg.inv(rec.footprint.shape)
     assert np.linalg.eigvalsh(punch - floor).min() > -1e-12  # contains the floor
     m_q = UB_DIAG @ punch @ UB_DIAG.T
     assert float(np.sqrt(u @ m_q @ u)) >= 2.5 * 0.08 * 0.95
@@ -287,7 +302,7 @@ def test_resolution_limited_peak_gets_exactly_the_resolution_ellipsoid():
     rem = _fit_remover()
     rec = _node_record(rem, vol)
     np.testing.assert_allclose(
-        rec.shape_hkl, rem._spherical_shape_matrix(vol, rec.center_hkl),
+        rec.footprint.shape, _node_ellipsoid(vol, rem, rec.center_hkl),
         rtol=1e-9, atol=1e-9)
 
 
@@ -320,14 +335,10 @@ def test_peak_too_weak_for_its_noise_gets_the_resolution_ellipsoid():
     vol = _q_peak_vol([((1.0, 0.0, 0.0), 0.03**2 * np.eye(3), 0.5)],
                       noise=0.1, seed=7)
     rem = _fit_remover(min_intensity=0.0, min_prominence=0.0)
-    idx = tuple(int(np.argmin(np.abs(a - x))) for a, x in
-                zip((vol.h_axis, vol.k_axis, vol.l_axis), (1.0, 0.0, 0.0)))
-    _, shape = rem._fit_integer_peak(vol, idx, 0.5)
-    assert shape is None
-    strong = _fit_remover(min_intensity=0.0, min_prominence=0.0)._fit_integer_peak(
-        _q_peak_vol([((1.0, 0.0, 0.0), 0.03**2 * np.eye(3), 5.0)], noise=0.1, seed=7),
-        idx, 0.5)
-    assert strong[1] is not None
+    assert _node_record(rem, vol).footprint is None
+    strong = _node_record(rem, _q_peak_vol(
+        [((1.0, 0.0, 0.0), 0.03**2 * np.eye(3), 5.0)], noise=0.1, seed=7))
+    assert strong.footprint is not None and strong.footprint.kind == "tilted"
 
 
 def test_margin_grows_each_principal_radius_in_q():
@@ -341,7 +352,7 @@ def test_margin_grows_each_principal_radius_in_q():
     radii = np.array([0.15, 0.08, 0.05])
     a_q = r_mat @ np.diag(1 / radii**2) @ r_mat.T
     vol = _q_peak_vol([])
-    a = BraggRemover._inflate_q_isotropic(vol, UB_DIAG.T @ a_q @ UB_DIAG, 0.02)
+    a = _finished(vol, BraggRemover(margin=0.02), UB_DIAG.T @ a_q @ UB_DIAG, (1.0, 0.0, 0.0))
     ub_inv = np.linalg.inv(UB_DIAG)
     m_q = np.linalg.inv(ub_inv.T @ a @ ub_inv)
     for axis, r in zip(r_mat.T, radii):

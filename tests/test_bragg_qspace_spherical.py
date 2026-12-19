@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 
 from nebula3d.analysis.bragg import BraggRemover
+from nebula3d.analysis.footprint import Footprints
 from nebula3d.core import HKLVolume
 
 # Reuse the Phase-2 reference UB (metric diagonal to ~0.5%) and its clean diagonal.
@@ -38,6 +39,11 @@ def _single_peak_vol(ub, center=(1.0, 0.0, 0.0), shape=(61, 61, 61),
     return vol
 
 
+def _node_ellipsoid(remover, vol, at):
+    """The shape matrix of the node ellipsoid at *at*, by *remover*'s settings."""
+    return Footprints(vol, remover).size(at).shape
+
+
 def _remover(**kw):
     base = dict(
         mode="integer", min_intensity=10.0, min_prominence=0.5,
@@ -56,7 +62,7 @@ def _remover(**kw):
 def test_spherical_frame_is_orthonormal_with_radial_along_q():
     vol = _single_peak_vol(UB_REFERENCE)
     center = (1.0, 0.4, -0.3)
-    rho_hat, theta_hat, phi_hat = BraggRemover._spherical_frame(vol, center)
+    rho_hat, theta_hat, phi_hat = Footprints(vol, BraggRemover()).frame(center)
     q = vol.ub_matrix @ np.asarray(center)
     # radial axis is exactly Q̂
     np.testing.assert_allclose(rho_hat, q / np.linalg.norm(q), atol=1e-12)
@@ -71,7 +77,9 @@ def test_spherical_frame_is_orthonormal_with_radial_along_q():
 
 def test_spherical_frame_none_at_origin():
     vol = _single_peak_vol(UB_REFERENCE)
-    assert BraggRemover._spherical_frame(vol, (0.0, 0.0, 0.0)) is None
+    fp = Footprints(vol, BraggRemover())
+    assert fp.frame((0.0, 0.0, 0.0)) is None
+    assert fp.size((0.0, 0.0, 0.0)) is None  # and no node ellipsoid there
 
 
 def test_spherical_shape_radial_axis_is_softest_or_stiffest_as_set():
@@ -82,7 +90,7 @@ def test_spherical_shape_radial_axis_is_softest_or_stiffest_as_set():
     rrho, rtheta, rphi = 0.20, 0.06, 0.10
     rem = _remover(punch_frame="spherical",
                    punch_spherical_radii=(rrho, rtheta, rphi))
-    a_hkl = rem._spherical_shape_matrix(vol, center)
+    a_hkl = _node_ellipsoid(rem, vol, center)
     ub = vol.ub_matrix
     ub_inv = np.linalg.inv(ub)
     a_q = ub_inv.T @ a_hkl @ ub_inv  # A_hkl = UBᵀ A_Q UB → A_Q = (UB⁻ᵀ) A_hkl (UB⁻¹)
@@ -99,12 +107,11 @@ def test_spherical_shape_radial_axis_is_softest_or_stiffest_as_set():
 def test_spherical_requires_radii():
     vol = _single_peak_vol(UB_DIAG)
     with pytest.raises(ValueError):
-        _remover(punch_frame="spherical",
-                 punch_spherical_radii=None)._spherical_shape_matrix(vol, (1.0, 0, 0))
+        _node_ellipsoid(_remover(punch_frame="spherical", punch_spherical_radii=None),
+                        vol, (1.0, 0, 0))
     with pytest.raises(ValueError):
-        _remover(punch_frame="spherical",
-                 punch_spherical_radii=(0.1, 0.0, 0.1))._spherical_shape_matrix(
-            vol, (1.0, 0, 0))
+        _node_ellipsoid(_remover(punch_frame="spherical",
+                                 punch_spherical_radii=(0.1, 0.0, 0.1)), vol, (1.0, 0, 0))
 
 
 def test_default_library_frame_is_spherical():
@@ -120,8 +127,8 @@ def test_orientation_differs_between_peaks_with_same_radii():
     vol = _single_peak_vol(UB_REFERENCE)
     rem = _remover(punch_frame="spherical",
                    punch_spherical_radii=(0.20, 0.06, 0.10))
-    a1 = rem._spherical_shape_matrix(vol, (1.0, 0.0, 0.0))
-    a2 = rem._spherical_shape_matrix(vol, (0.0, 1.0, 0.3))
+    a1 = _node_ellipsoid(rem, vol, (1.0, 0.0, 0.0))
+    a2 = _node_ellipsoid(rem, vol, (0.0, 1.0, 0.3))
     # same radii, different Q directions → genuinely different oriented ellipsoids
     assert not np.allclose(a1, a2, atol=1e-6)
 
@@ -131,7 +138,7 @@ def test_pole_peak_returns_finite_spd_matrix():
     vol = _single_peak_vol(UB_DIAG)
     rem = _remover(punch_frame="spherical",
                    punch_spherical_radii=(0.20, 0.06, 0.10))
-    a = rem._spherical_shape_matrix(vol, (0.0, 0.0, 1.0))  # along c* for diagonal UB
+    a = _node_ellipsoid(rem, vol, (0.0, 0.0, 1.0))  # along c* for diagonal UB
     assert np.all(np.isfinite(a))
     assert np.all(np.linalg.eigvalsh(a) > 0)
 
@@ -144,9 +151,8 @@ def test_isotropic_spherical_equals_q_sphere():
     """rρ=rθ=rφ=ρ → A = (UBᵀUB)/ρ² and the mask equals the q-frame Q-sphere."""
     rho = 0.12
     vol = _single_peak_vol(UB_REFERENCE)
-    a = _remover(punch_frame="spherical",
-                 punch_spherical_radii=(rho, rho, rho))._spherical_shape_matrix(
-        vol, (1.0, 0.0, 0.0))
+    a = _node_ellipsoid(_remover(punch_frame="spherical",
+                                 punch_spherical_radii=(rho, rho, rho)), vol, (1.0, 0.0, 0.0))
     np.testing.assert_allclose(a, (UB_REFERENCE.T @ UB_REFERENCE) / rho**2, rtol=1e-10)
 
     keep_sph = _remover(punch_frame="spherical",

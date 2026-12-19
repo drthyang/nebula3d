@@ -25,6 +25,7 @@ import pytest
 from nebula3d import pipeline
 from nebula3d.analysis import bragg
 from nebula3d.analysis.bragg import BraggRemover
+from nebula3d.analysis.footprint import grid_steps, spherical_frame
 from nebula3d.core import HKLVolume
 from nebula3d.demo import demo_volume
 from nebula3d.pipeline import PunchParams, bragg_remover
@@ -64,7 +65,7 @@ def _as_it_was(vol: HKLVolume, remover: BraggRemover, center: tuple[float, float
     """A row's measured fields from the two calls the record made before."""
     ub = vol.ub_matrix
     n_sigma = max(float(remover.integer_fit_radius_n_sigma), 0.0)
-    steps = tuple(abs(s) for s in BraggRemover._steps(vol))
+    steps = tuple(abs(s) for s in grid_steps(vol))
     pad_hkl = tuple(0.5 * s for s in steps)
     voxel_q = [ub[:, j] * steps[j] for j in range(3)]
     sigmas = _old_sigmas(remover, vol, center)
@@ -104,9 +105,10 @@ def test_each_peak_is_measured_once_and_the_record_is_the_two_calls(
     measured: list[tuple[float, float, float]] = []
     real = BraggRemover._measure_core
 
-    def spy(self: BraggRemover, v: HKLVolume, center: tuple[float, float, float]) -> Any:
+    def spy(self: BraggRemover, v: HKLVolume, center: tuple[float, float, float],
+            *more: Any) -> Any:
         measured.append(tuple(center))
-        return real(self, v, center)
+        return real(self, v, center, *more)
 
     monkeypatch.setattr(BraggRemover, "_measure_core", spy)
     record = pipeline.bragg_profile_from_records(vol, remover, peaks, found.footprint)
@@ -118,7 +120,7 @@ def test_each_peak_is_measured_once_and_the_record_is_the_two_calls(
     for peak, row in zip(peaks, record["peaks"], strict=True):
         center = tuple(peak.center_hkl)
         want = _as_it_was(vol, remover, center,
-                          BraggRemover._spherical_frame(vol, center) if spherical else None)
+                          spherical_frame(vol.ub_matrix, center) if spherical else None)
         for name, value in want.items():
             assert _bits(row[name]) == _bits(value), (center, name)
         some_measured += row["measured_width_hkl"] is not None

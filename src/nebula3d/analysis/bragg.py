@@ -34,14 +34,26 @@ from __future__ import annotations
 
 import dataclasses
 import functools
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
-from nebula3d.analysis.misorientation import Misorientation, capsule_inside, diagnose
+from nebula3d.analysis.footprint import (
+    Footprint,
+    Footprints,
+    Measured,
+    Place,
+    bounding_radii,
+    ellipsoid_inside,
+    grid_steps,
+    shape_from_q_radii,
+    spherical_frame,
+    window_axes,
+)
+from nebula3d.analysis.misorientation import Misorientation, diagnose
 from nebula3d.analysis.tail_sweep import (
     SETTINGS as TAIL_SWEEP_SETTINGS,
 )
@@ -55,8 +67,7 @@ from nebula3d.core import HKLVolume, q_bin_indices, q_magnitude_from_axes
 from nebula3d.modulation import Modulation, h_planes, protected_mask
 from nebula3d.run_policy import current_policy
 from nebula3d.symmetry import GridSymmetry
-from nebula3d.utils.lean import cross3, median_1d
-from nebula3d.utils.reciprocal_space import reciprocal_axes_orthogonal
+from nebula3d.utils.lean import median_1d
 from nebula3d.utils.sorting import stable_argsort_small
 
 
@@ -76,20 +87,17 @@ class _PeakPunch:
     il: int
     intensity: float
     center_hkl: tuple[float, float, float]
-    # Per-peak 3×3 HKL shape matrix A (punch where δᵀAδ ≤ 1), set by the
-    # covariance fit; ``None`` punches the punch-frame ellipsoid.
-    shape_hkl: NDArray[np.float64] | None = None
+    # The peak's own footprint (:mod:`nebula3d.analysis.footprint`): the
+    # covariance fit's (not final: the punch scales it with the intensity
+    # and adds the margin), or the profile-matched or own-width one (final,
+    # margin included: punched as it is, without intensity scaling).
+    # ``None`` punches the punch-frame ellipsoid.
+    footprint: Footprint | None = None
     source_node_hkl: tuple[int, int, int] | None = None
     local_background: float = float("nan")
     # Integrated excess over the resolution aperture in standard errors (see
     # ``BraggRemover._peak_significance``); NaN when not computed.
     significance: float = float("nan")
-    # ``shape_hkl`` is the final profile-matched footprint (margin included):
-    # punched as is, without intensity scaling.
-    profile_shape: bool = False
-    # Which final footprint ``shape_hkl`` is: "profile" (the shared Bragg
-    # profile) or "own" (the peak's own measured width); None otherwise.
-    footprint_kind: str | None = None
     # Which pass found it: "integer" (the node test, or every node when no
     # test is set) or "search".  A search peak at a node the node test left to
     # the search keeps "search" and takes that node as ``source_node_hkl``
@@ -106,74 +114,6 @@ class _PeakPunch:
 
     def as_tuple(self) -> tuple[int, int, int, float]:
         return self.ih, self.ik, self.il, self.intensity
-
-
-def _window_axes(
-    h: NDArray[np.float64], k: NDArray[np.float64], l: NDArray[np.float64],
-) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
-    """A window's H, K and L coordinates as arrays of shapes (n, 1, 1),
-    (1, m, 1) and (1, 1, p), which broadcast to the window's (n, m, p).
-
-    ``np.meshgrid(h, k, l, indexing="ij")``'s values without its three
-    window-sized copies.  Their uses in the punch are elementwise (+, −, ×, ÷,
-    powers, comparisons, clip), so each voxel's result has the same operands in
-    the same order: the same bits, and the arrays they end in have the window's
-    shape.  One use is not elementwise: :meth:`BraggRemover._core_moments` sums
-    products of the axes with its weights, a sum in the product's memory
-    order; meshgrid's products were C-ordered whatever the weights' order, and
-    a broadcast product takes the weights' order, so the weights are made
-    C-ordered there.  Boolean selections (``win[mask]``) take C order anyway.
-    Every value there is finite (axes, offsets, shape matrices, the excess over
-    the background), so which loop numpy picks for broadcast operands cannot
-    change a NaN's bits either.
-    """
-    return h[:, None, None], k[None, :, None], l[None, None, :]
-
-
-def _ellipsoid_inside(
-    dh: NDArray[np.float64],
-    dk: NDArray[np.float64],
-    dl: NDArray[np.float64],
-    *,
-    radii: tuple[float, float, float] | None = None,
-    shape_matrix: NDArray[np.float64] | None = None,
-) -> NDArray[np.bool_]:
-    """Boolean mask of voxels inside the punch quadratic form ``δᵀ A δ ≤ 1``.
-
-    ``δ = (dh, dk, dl)`` are HKL offsets from the peak centre.  This is the
-    single punch-shape kernel; the shape ``A`` is given one of two equivalent
-    ways:
-
-    - ``radii=(rh, rk, rl)`` — an axis-aligned ellipsoid, ``A = diag(1/r²)``.
-      Evaluated with the historical ``(d/r)²`` arithmetic so the punch is
-      *bit-identical* to the pre-Q-space kernel (the diagonal fast path).
-    - ``shape_matrix`` — a general 3×3 symmetric (SPD) ``A`` in HKL coordinates,
-      e.g. ``UBᵀ M UB`` for a Q-space resolution ellipsoid ``M`` (the
-      forward-looking general path; see ``ROADMAP.md`` → Phase 6).
-
-    Exactly one of ``radii`` / ``shape_matrix`` must be supplied.  The two
-    descriptions agree to floating-point tolerance when ``A = diag(1/r²)``; the
-    diagonal fast path is kept because it reproduces the old result exactly,
-    while general ``A`` may flip a voxel sitting exactly on the ``quad == 1``
-    boundary (different arithmetic path).
-    """
-    if (radii is None) == (shape_matrix is None):
-        raise ValueError("supply exactly one of radii / shape_matrix")
-    if radii is not None:
-        rh, rk, rl = radii
-        quad = (dh / rh) ** 2 + (dk / rk) ** 2 + (dl / rl) ** 2
-    else:
-        a = shape_matrix
-        assert a is not None  # narrowed by the xor check above
-        # δᵀAδ written out for a symmetric A: Σᵢ Aᵢᵢ·δᵢ² + 2·Σᵢ<ⱼ Aᵢⱼ·δᵢ·δⱼ,
-        # δ = (dh, dk, dl) in r.l.u.
-        quad = (
-            a[0, 0] * dh * dh + a[1, 1] * dk * dk + a[2, 2] * dl * dl
-            + 2.0 * a[0, 1] * dh * dk
-            + 2.0 * a[0, 2] * dh * dl
-            + 2.0 * a[1, 2] * dk * dl
-        )
-    return quad <= 1.0
 
 
 def _core_variance_fraction(frac: float) -> float:
@@ -194,34 +134,6 @@ def _core_variance_fraction(frac: float) -> float:
     # regularised lower incomplete gamma function (scipy's gammainc)
     x = -float(np.log(frac))  # c / 2
     return float(gammainc(2.5, x) / gammainc(1.5, x))
-
-
-def _clip_ellipsoid(
-    m: NDArray[np.float64],
-    ref: NDArray[np.float64],
-    *,
-    upper: bool,
-) -> NDArray[np.float64]:
-    """Clip ellipsoid ``m`` to contain ``ref`` (floor) or lie inside it (``upper``).
-
-    Both are radius matrices: the ellipsoid is ``xᵀm⁻¹x ≤ 1``, so ``m = A⁻¹ =
-    R diag(r²) Rᵀ``.  In the frame where ``ref`` is the unit sphere, ``m``'s
-    principal radii below 1 are raised to 1 (floor) or those above 1 lowered to
-    1 (ceiling).  ``m`` is unchanged wherever it already complies, and the
-    result is the same in any linear frame (HKL or Q).
-    """
-    w, v = np.linalg.eigh(ref)
-    w = np.clip(w, np.finfo(np.float64).tiny, None)
-    # ref = V·diag(w)·Vᵀ gives ref^½ = V·diag(√w)·Vᵀ and ref^−½ = V·diag(1/√w)·Vᵀ
-    half = (v * np.sqrt(w)) @ v.T
-    ihalf = (v / np.sqrt(w)) @ v.T
-    # m in the frame where ref is the unit sphere: ref^−½·m·ref^−½ = U·diag(λ)·Uᵀ, λ = its squared
-    # principal radii there (clipped at 1 from above or below)
-    lam, u = np.linalg.eigh(ihalf @ m @ ihalf)
-    lam = np.minimum(lam, 1.0) if upper else np.maximum(lam, 1.0)
-    # back to the original frame: ref^½·U·diag(λ)·Uᵀ·ref^½, then symmetrised
-    out = half @ ((u * lam) @ u.T) @ half
-    return np.asarray(0.5 * (out + out.T), dtype=np.float64)
 
 
 def _profile_reach(
@@ -404,7 +316,8 @@ class ProfileInputs:
     bounding box of the base ellipsoid, the grid's steps (signed), the
     spherical punch's shape matrix and frame at a peak centre, and the legacy
     H planes the search leaves alone (a mask that broadcasts to the volume,
-    made when called)."""
+    made when called).  ``footprints`` are the punch's own on that volume,
+    which the first four are read through and the record measures by."""
 
     base_radii: tuple[float, float, float]
     steps: tuple[float, float, float]
@@ -413,18 +326,27 @@ class ProfileInputs:
         [tuple[float, float, float]],
         tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]] | None]
     search_excluded_h: Callable[[], NDArray[np.bool_]]
+    footprints: Footprints
 
     @classmethod
-    def of(cls, remover: BraggRemover, vol: HKLVolume) -> ProfileInputs:
-        """The inputs *remover* gives a record of its peaks on *vol*."""
+    def of(cls, remover: BraggRemover, vol: HKLVolume,
+           fp: Footprints | None = None) -> ProfileInputs:
+        """The inputs *remover* gives a record of its peaks on *vol*, read
+        through *fp*, its footprints there (bound here when not given)."""
+        fp = fp if fp is not None else remover._bind(vol)  # noqa: SLF001 - the remover's own module
+
+        def node_ellipsoid(center: tuple[float, float, float]) -> NDArray[np.float64] | None:
+            f = fp.size(center)
+            return None if f is None else f.shape
+
         return cls(
-            base_radii=remover._fit_base_radii(vol),  # noqa: SLF001 - the remover's own module
-            steps=remover._steps(vol),  # noqa: SLF001
-            spherical_shape_matrix=functools.partial(
-                remover._spherical_shape_matrix, vol),  # noqa: SLF001
-            spherical_frame=functools.partial(remover._spherical_frame_at, vol),  # noqa: SLF001
+            base_radii=fp.box_extent,
+            steps=fp.steps,
+            spherical_shape_matrix=node_ellipsoid,
+            spherical_frame=fp.frame,
             search_excluded_h=functools.partial(
-                remover._search_excluded_h_mask, vol))  # noqa: SLF001
+                remover._search_excluded_h_mask, vol),  # noqa: SLF001
+            footprints=fp)
 
 
 @dataclass(frozen=True, eq=False)
@@ -828,9 +750,10 @@ class BraggRemover:
     # built from the UB metric.  ``"spherical"`` (default) sizes the punch in the
     # *local* spherical frame at each peak — (rρ, rθ, rφ) with rρ along Q̂, rφ
     # along the azimuthal (a*–b* plane) tangent ẑ×Q̂ (ẑ = c*) and rθ along the
-    # polar tangent Q̂×φ̂ — rebuilt per peak (see ``_spherical_frame``).  ``"q"``
-    # uses one Q-sphere or fixed a*/b*/c* radii (see ``_q_shape_matrix``).  The
-    # covariance fit floors at this ellipsoid and tilts with the measured peak.
+    # polar tangent Q̂×φ̂ — rebuilt per peak (see ``footprint.spherical_frame``).
+    # ``"q"`` uses one Q-sphere or fixed a*/b*/c* radii.  The covariance fit
+    # floors at this ellipsoid and tilts with the measured peak.  The footprint
+    # module (``nebula3d.analysis.footprint``) builds them all.
     punch_frame: str = "spherical"
     punch_q_radius: float | None = None  # isotropic, Å^-1  (A = g / ρ²)
     punch_q_radii: tuple[float, float, float] | None = None  # per a*,b*,c*, Å^-1
@@ -863,10 +786,6 @@ class BraggRemover:
     symmetry_ops: tuple[NDArray[np.int64], ...] | None = None
     _symmetry_cache: dict[tuple[object, ...], GridSymmetry] = dataclasses.field(
         default_factory=dict, init=False, repr=False, compare=False)
-    # The last spherical frame computed (``_spherical_frame_at``): the UB
-    # array, its bytes, the centre's bytes and the frame.
-    _last_frame: tuple[Any, bytes, bytes, Any] | None = dataclasses.field(
-        default=None, init=False, repr=False, compare=False)
     # The voxels the search leaves alone on a grid (``_search_protected``).
     _protected_cache: dict[tuple[object, ...], NDArray[np.bool_] | None] = dataclasses.field(
         default_factory=dict, init=False, repr=False, compare=False)
@@ -922,230 +841,6 @@ class BraggRemover:
                 f"supercell={self.supercell!r}: three positive integers, e.g. (2, 2, 2)")
         self.supercell = (int(cell[0]), int(cell[1]), int(cell[2]))
 
-    @staticmethod
-    def _shape_matrix_from_q_radii(
-        vol: HKLVolume,
-        radii_q: tuple[float, float, float],
-    ) -> NDArray[np.float64]:
-        """HKL shape matrix for Q radii along a*, b*, c*.
-
-        The punch is ``δhklᵀ A δhkl ≤ 1`` (see :func:`_ellipsoid_inside`).  With
-        radii (ra, rb, rc) (Å^-1) and the reciprocal metric ``G* = UBᵀ·UB``,
-        ``A_ij = G*_ij / (rᵢ·rⱼ)``: ``A = D·G*·D`` with ``D = diag(1/rᵢ)``, the
-        ellipsoid ``|UB·D·δhkl| ≤ 1``.  It reaches rᵢ along each reciprocal
-        axis (``A_ii = |a*ᵢ|²/rᵢ²``), and with equal radii it is ``G*/r²``, the
-        sphere ``|δQ| ≤ r`` that ``punch_q_radius`` punches, on any cell.
-
-        Where the axes are at right angles ``G*`` is diagonal and that is the
-        ellipsoid with principal radii (ra, rb, rc) along them, built as
-        ``Pᵀ diag(1/r²) P`` with ``P = ê·UB`` (``ê`` = unit reciprocal-axis
-        directions), the form kept there.  On an oblique cell (hexagonal,
-        monoclinic) ``P`` would add the projections on the unit axes as if
-        those were orthogonal, and the punch would stop short of the radii:
-        at 0.89 of them along a* and b* at 60°, for equal radii.
-        """
-        ra, rb, rc = (float(r) for r in radii_q)
-        if min(ra, rb, rc) <= 0:
-            raise ValueError("Q-space radii must be positive")
-        ub = vol.ub_matrix
-        if not reciprocal_axes_orthogonal(ub):
-            # A_ij = G*_ij / (rᵢ·rⱼ) (r.l.u.⁻²): δ = t·eᵢ meets the surface at t·|a*ᵢ| = rᵢ, and
-            # equal radii give (UBᵀ·UB) / r², as the Q-sphere of _q_shape_matrix.
-            r = np.array([ra, rb, rc], dtype=np.float64)
-            return np.asarray((ub.T @ ub) / np.outer(r, r), dtype=np.float64)
-        unit = ub / np.linalg.norm(ub, axis=0)  # columns = unit recip-axis dirs
-        # P·δhkl = (â*·δQ, b̂*·δQ, ĉ*·δQ): the projections of δQ = UB·δhkl (Å⁻¹) on the unit
-        # reciprocal axes
-        p = unit.T @ ub
-        d = np.diag([1.0 / ra**2, 1.0 / rb**2, 1.0 / rc**2])
-        return p.T @ d @ p
-
-    def _q_shape_matrix(
-        self,
-        vol: HKLVolume,
-        *,
-        scale: float = 1.0,
-        margin_q: float = 0.0,
-    ) -> NDArray[np.float64] | None:
-        """HKL shape matrix ``A`` for the ``"q"`` frame, or ``None`` in the spherical one.
-
-        The punch is ``δhklᵀ A δhkl ≤ 1`` (see :func:`_ellipsoid_inside`).  With
-        the metric ``g = UBᵀUB``:
-
-        - ``punch_q_radius`` ρ (Å^-1, isotropic) → ``A = g / ρ²`` — a true Q-sphere
-          ``|δQ| ≤ ρ`` for any crystal system.
-        - ``punch_q_radii`` (ra, rb, rc) (Å^-1, the punch's reach along the
-          reciprocal axes a*, b*, c*) → ``A_ij = g_ij / (rᵢ·rⱼ)``
-          (:meth:`_shape_matrix_from_q_radii`), the anisotropic generalisation:
-          equal radii give the Q-sphere above.
-
-        ``scale`` applies intensity scaling; ``margin_q`` is an additive Q-space
-        guard band (Å^-1) applied after scaling, matching the web Bragg controls.
-        """
-        if str(self.punch_frame).lower() != "q":
-            return None
-        ub = vol.ub_matrix
-        scale = max(0.0, float(scale))
-        margin_q = max(0.0, float(margin_q))
-        if self.punch_q_radii is not None:
-            radii = tuple(
-                float(r) * scale + margin_q for r in self.punch_q_radii
-            )
-            return self._shape_matrix_from_q_radii(vol, radii)  # type: ignore[arg-type]
-        if self.punch_q_radius is not None:
-            rho = float(self.punch_q_radius) * scale + margin_q
-            if rho <= 0:
-                raise ValueError("punch_q_radius must be positive")
-            return (ub.T @ ub) / rho**2
-        raise ValueError('punch_frame="q" requires punch_q_radius or punch_q_radii')
-
-    @staticmethod
-    def _spherical_frame(
-        vol: HKLVolume,
-        center_hkl: tuple[float, float, float],
-    ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]] | None:
-        """Orthonormal Cartesian-Q spherical frame ``(ρ̂, θ̂, φ̂)`` at a peak.
-
-        With ``UB`` mapping hkl→Q (Å⁻¹) and the **polar axis = c\\*** (Qz):
-
-        - ``ρ̂ = Q/|Q|`` — radial (longitudinal, the |Q| / Δd-d direction).
-        - ``φ̂ = (ẑ × ρ̂)/|ẑ × ρ̂|`` — azimuthal tangent in the a\\*–b\\* plane
-          (the powder-ring tangent; ``ẑ`` = unit c\\*).
-        - ``θ̂ = φ̂ × ρ̂`` — polar tangent (completes a right-handed frame,
-          ``ρ̂ × θ̂ = φ̂``; the ellipsoid is invariant to the axis sign anyway).
-
-        Returns ``None`` if the peak is at the origin (no radial direction).  When
-        ``Q̂ ∥ ẑ`` the azimuth is degenerate, so ``φ̂`` is built from a\\* instead;
-        the two transverse axes are then an arbitrary (but orthonormal) basis of
-        the plane ⊥ Q̂, which is the physically correct behaviour (a peak on the
-        pole has no distinguished azimuth).
-        """
-        ub = vol.ub_matrix
-        q = ub @ np.asarray(center_hkl, dtype=float)
-        nq = float(np.linalg.norm(q))
-        if nq <= 0 or not np.isfinite(nq):
-            return None
-        rho_hat = q / nq
-        z = ub[:, 2] / max(float(np.linalg.norm(ub[:, 2])), 1e-300)  # unit c*
-        # cross3 = np.cross for two float64 3-vectors, without its wrapper
-        phi = cross3(z, rho_hat)
-        if float(np.linalg.norm(phi)) < 1e-8:  # Q̂ ∥ c* → azimuth degenerate
-            a = ub[:, 0] / max(float(np.linalg.norm(ub[:, 0])), 1e-300)  # unit a*
-            phi = cross3(a, rho_hat)
-        npn = float(np.linalg.norm(phi))
-        if npn < 1e-12:  # pathological: pick any perpendicular
-            phi = cross3(np.array([1.0, 0.0, 0.0]), rho_hat)
-            npn = float(np.linalg.norm(phi))
-            if npn < 1e-12:
-                phi = cross3(np.array([0.0, 1.0, 0.0]), rho_hat)
-                npn = float(np.linalg.norm(phi))
-        phi_hat = phi / npn
-        theta_hat = cross3(phi_hat, rho_hat)
-        return rho_hat, theta_hat, phi_hat
-
-    def _spherical_frame_at(
-        self,
-        vol: HKLVolume,
-        center_hkl: tuple[float, float, float],
-    ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]] | None:
-        """:meth:`_spherical_frame`, kept for the last centre asked.
-
-        The node test asks for the frame at a node's voxel up to four times in
-        a row (the background shell, the significance, the width test, the
-        fit), and the record twice at a peak's centre.  The frame depends on
-        the UB matrix and the centre alone; it is computed again unless both
-        are the last call's: the same UB array (kept, so it cannot be another
-        array at the same address) holding the same bytes, and a centre of the
-        same bits (−0.0 is not 0.0 here).  The arrays returned are the kept
-        ones, shared by every caller, so they are read-only: a write raises
-        instead of changing every later frame at that centre.
-        """
-        ub = vol.ub_matrix
-        c = np.asarray(center_hkl, dtype=float).tobytes()
-        u = np.asarray(ub).tobytes()
-        last = self._last_frame
-        if last is not None and last[0] is ub and last[1] == u and last[2] == c:
-            return last[3]
-        frame = self._spherical_frame(vol, center_hkl)
-        if frame is not None:
-            for v in frame:
-                v.flags.writeable = False
-        self._last_frame = (ub, u, c, frame)
-        return frame
-
-    def _spherical_shape_matrix(
-        self,
-        vol: HKLVolume,
-        center_hkl: tuple[float, float, float],
-        *,
-        scale: float = 1.0,
-        margin_q: float = 0.0,
-    ) -> NDArray[np.float64] | None:
-        """HKL shape matrix ``A`` (``δhklᵀAδhkl ≤ 1``) for the spherical punch.
-
-        Builds ``A_Q = R diag(1/rρ², 1/rθ², 1/rφ²) Rᵀ`` with ``R = [ρ̂ θ̂ φ̂]`` at
-        this peak, then ``A = UBᵀ A_Q UB``.  ``scale`` multiplies the radii;
-        ``margin_q`` (Å⁻¹) is added to each radius after scaling — same contract as
-        :meth:`_q_shape_matrix`.  Returns ``None`` at the origin (frame undefined).
-
-        Isotropic ``rρ=rθ=rφ=ρ`` reduces to ``A = (UBᵀUB)/ρ²`` (a true Q-sphere),
-        identical to the q-frame isotropic punch.
-        """
-        if self.punch_spherical_radii is None:
-            raise ValueError(
-                'punch_frame="spherical" requires punch_spherical_radii'
-            )
-        scale = max(0.0, float(scale))
-        margin_q = max(0.0, float(margin_q))
-        radii = tuple(float(r) * scale + margin_q for r in self.punch_spherical_radii)
-        if min(radii) <= 0:
-            raise ValueError("spherical radii must be positive")
-        frame = self._spherical_frame_at(vol, center_hkl)
-        if frame is None:
-            return None
-        r_mat = np.column_stack(frame)  # columns ρ̂, θ̂, φ̂
-        d = np.diag([1.0 / r**2 for r in radii])
-        a_q = r_mat @ d @ r_mat.T
-        ub = vol.ub_matrix
-        return np.asarray(ub.T @ a_q @ ub, dtype=np.float64)
-
-    def _active_shape_matrix(
-        self,
-        vol: HKLVolume,
-        center_hkl: tuple[float, float, float],
-        *,
-        scale: float = 1.0,
-        margin_q: float = 0.0,
-    ) -> NDArray[np.float64] | None:
-        """Per-peak punch shape matrix for the active frame, or ``None``.
-
-        Dispatches on ``punch_frame``: ``"q"`` → the global a\\*/b\\*/c\\* ellipsoid
-        (``center_hkl`` ignored); ``"spherical"`` → the per-peak spherical frame,
-        ``None`` at the origin (frame undefined).
-        """
-        frame = str(self.punch_frame).lower()
-        if frame == "spherical":
-            return self._spherical_shape_matrix(
-                vol, center_hkl, scale=scale, margin_q=margin_q)
-        if frame == "q":
-            return self._q_shape_matrix(vol, scale=scale, margin_q=margin_q)
-        return None
-
-    @staticmethod
-    def _ellipsoid_bounding_radii(
-        shape_matrix: NDArray[np.float64],
-    ) -> tuple[float, float, float]:
-        """HKL half-extents of ``δᵀAδ ≤ 1`` (for local-window sizing).
-
-        The extent along HKL axis ``i`` is ``sqrt((A⁻¹)_ii)``.
-        """
-        inv = np.linalg.inv(shape_matrix)
-        return (
-            float(np.sqrt(max(inv[0, 0], 0.0))),
-            float(np.sqrt(max(inv[1, 1], 0.0))),
-            float(np.sqrt(max(inv[2, 2], 0.0))),
-        )
-
     def _h_guard_for(
         self, peak: _PeakPunch,
     ) -> tuple[tuple[float, float, float], float] | None:
@@ -1172,6 +867,19 @@ class BraggRemover:
         gs = self._grid_symmetry(vol)
         return (np.array([1, 0, 0]),) if gs is None else gs.h_forms()
 
+    def _bind(self, vol: HKLVolume) -> Footprints:
+        """The footprints of *vol*'s grid under these settings as they are
+        now (:class:`~nebula3d.analysis.footprint.Footprints`): made once by
+        :meth:`punch` and :meth:`detect` and handed to their steps."""
+        return Footprints(vol, self, h_forms=self._h_forms(vol))
+
+    @staticmethod
+    def _place(peak: _PeakPunch) -> Place:
+        """Where *peak*'s footprint is cut: its centre and voxel, its
+        intensity, round 1's stretch and the node its integer-H guard is about."""
+        return Place(peak.center_hkl, (peak.ih, peak.ik, peak.il), peak.intensity,
+                     peak.stretch_hkl, peak.source_node_hkl)
+
     def _symmetric_keep(
         self, vol: HKLVolume, keep: NDArray[np.bool_],
     ) -> NDArray[np.bool_]:
@@ -1184,92 +892,6 @@ class BraggRemover:
         if gs is None:
             return keep
         return ~gs.orbit_any(~keep)
-
-    def _fit_base_radii(self, vol: HKLVolume) -> tuple[float, float, float]:
-        """The HKL bounding box of the base Q ellipsoid.
-
-        The axis-aligned fallback (a peak where the frame is undefined)
-        punches it, and the default direct-beam punch is twice it.  In the
-        spherical frame it is taken at a representative off-pole point along
-        a* — the bounding-box scale depends on the radii and orientation, not
-        on |Q|.
-        """
-        if str(self.punch_frame).lower() == "spherical":
-            a = self._spherical_shape_matrix(vol, (1.0, 0.0, 0.0))
-        else:
-            a = self._q_shape_matrix(vol)
-        if a is None:
-            raise ValueError("the punch ellipsoid is undefined for this UB matrix")
-        return self._ellipsoid_bounding_radii(a)
-
-    def _shape_from_q_covariance(
-        self,
-        vol: HKLVolume,
-        cov_hkl: NDArray[np.float64],
-        floor_hkl: NDArray[np.float64],
-        ceiling_hkl: NDArray[np.float64],
-        *,
-        constrain: bool = True,
-    ) -> NDArray[np.float64]:
-        """HKL punch shape ``A`` from a peak's HKL covariance, sized in Q.
-
-        The principal axes come from ``Σ_Q = UB·C·UBᵀ`` (Å⁻²), where the metric
-        is physical; an eigen-decomposition in HKL would skew them by the
-        |a*|:|b*|:|c*| ratios.  Each principal radius is
-        ``integer_fit_radius_n_sigma``·σ plus half a voxel along that Q axis.
-        With ``constrain`` the ellipsoid is clipped to lie inside
-        ``ceiling_hkl`` and then to contain ``floor_hkl`` (radius matrices,
-        ``A⁻¹``; see :func:`_clip_ellipsoid`), so it is never smaller than the
-        resolution.  Returns ``A = UBᵀ·M_Q⁻¹·UB``.
-        """
-        ub = vol.ub_matrix
-        n_sigma = max(float(self.integer_fit_radius_n_sigma), 0.0)
-        lam, u = np.linalg.eigh(ub @ cov_hkl @ ub.T)
-        # Half the voxel along each principal axis (columns = one grid step
-        # along H, K, L in Q) — the same pad the profile's resolution flag uses.
-        voxel_q = ub * np.abs(np.asarray(self._steps(vol)))
-        # padᵢ = ½·√Σⱼ (ûᵢ·vⱼ)², vⱼ = column j of voxel_q (Å⁻¹), ûᵢ = principal axis i of Σ_Q
-        pad = 0.5 * np.sqrt(((u.T @ voxel_q) ** 2).sum(axis=1))
-        # rᵢ = n_σ·√λᵢ + padᵢ (Å⁻¹), λᵢ = the eigenvalues of Σ_Q = UB·C·UBᵀ (Å⁻²)
-        r = n_sigma * np.sqrt(np.clip(lam, 0.0, None)) + pad
-        r = np.maximum(r, np.finfo(np.float64).eps)
-        # radius matrix in Q: M_Q = U·diag(r²)·Uᵀ, the ellipsoid δQᵀ·M_Q⁻¹·δQ ≤ 1
-        m_q = (u * r**2) @ u.T
-        if constrain:
-            # the ceiling and floor radius matrices taken from HKL to Q: UB·M_hkl·UBᵀ
-            m_q = _clip_ellipsoid(m_q, ub @ ceiling_hkl @ ub.T, upper=True)
-            m_q = _clip_ellipsoid(m_q, ub @ floor_hkl @ ub.T, upper=False)
-        a = ub.T @ np.linalg.inv(m_q) @ ub
-        return np.asarray(0.5 * (a + a.T), dtype=np.float64)
-
-    def _fit_ceiling(self, floor_hkl: NDArray[np.float64]) -> NDArray[np.float64]:
-        """Radius matrix the covariance fit may not exceed (HKL)."""
-        if self.integer_fit_max_radius_hkl is not None:
-            return np.diag([float(r) ** 2 for r in self.integer_fit_max_radius_hkl])
-        # radius matrix (squared radii) × max_radius_scale²: every radius × max_radius_scale
-        return floor_hkl * float(self.max_radius_scale) ** 2
-
-    def _window_around(
-        self,
-        vol: HKLVolume,
-        idx: tuple[int, int, int],
-        radius_hkl: NDArray[np.float64],
-    ) -> tuple[slice, slice, slice]:
-        """Grid window around voxel ``idx`` covering ellipsoid ``radius_hkl``.
-
-        The ellipsoid's HKL bounding box plus one voxel, so the window has the
-        same extent in Å⁻¹ along every axis.  A fixed r.l.u. window spans
-        |a*|/|c*| times more Q along a* than along c*, and truncates peaks along
-        the short reciprocal axis.
-        """
-        steps = np.abs(np.asarray(self._steps(vol)))
-        # half-extent of the ellipsoid along HKL axis i: √(Mᵢᵢ), M = A⁻¹ the radius matrix (r.l.u.²)
-        half = np.sqrt(np.clip(np.diag(radius_hkl), 0.0, None))
-        out = []
-        for i, n, h, s in zip(idx, vol.shape, half, steps):
-            w = int(np.ceil(h / s)) + 1
-            out.append(slice(max(0, i - w), min(n, i + w + 1)))
-        return out[0], out[1], out[2]
 
     def _core_moments(
         self,
@@ -1323,7 +945,7 @@ class BraggRemover:
         wsum = float(weights.sum())
         if wsum <= 0:
             return None
-        coords = _window_axes(vol.h_axis[sh], vol.k_axis[sk], vol.l_axis[sl])
+        coords = window_axes(vol.h_axis[sh], vol.k_axis[sk], vol.l_axis[sl])
         # The products below are summed in their memory order. With meshgrid's
         # C-ordered copies they came out C-ordered whatever the weights' order;
         # with broadcast axes they take the weights' order, so the weights are
@@ -1341,90 +963,6 @@ class BraggRemover:
                 cov[i, j] = cov[j, i] = float((weights * d[i] * d[j]).sum() / wsum)
         return mean, cov / _core_variance_fraction(frac)
 
-    def _fold_phi_tail(
-        self,
-        vol: HKLVolume,
-        shape_matrix: NDArray[np.float64],
-        center_hkl: tuple[float, float, float],
-        phi_tail: float,
-    ) -> NDArray[np.float64]:
-        """Inflate ``A`` along the local K-L ring tangent by ``phi_tail`` (a rank-1
-        modification of the covariance), replacing the legacy union-of-ellipsoids.
-
-        The half-extent of ``δᵀAδ ≤ 1`` along unit ``u`` is ``sqrt(uᵀ A⁻¹ u)``;
-        adding ``(2·h_t·φ + φ²)·t̂t̂ᵀ`` to ``A⁻¹`` grows the tangential half-extent
-        from ``h_t`` to ``h_t + φ`` and leaves orthogonal extents unchanged.
-        """
-        if phi_tail <= 0:
-            return shape_matrix
-        rt = self._kl_ring_directions(vol, center_hkl)
-        if rt is None:
-            return shape_matrix
-        _, _, ktan, ltan = rt
-        t = np.array([0.0, ktan, ltan])  # unit K-L tangent (H component 0)
-        cov = np.linalg.inv(shape_matrix)
-        h_t = float(np.sqrt(max(float(t @ cov @ t), 0.0)))
-        tau = 2.0 * h_t * phi_tail + phi_tail * phi_tail
-        return np.asarray(np.linalg.inv(cov + tau * np.outer(t, t)), dtype=np.float64)
-
-    @staticmethod
-    def _axis_hkl_margins_from_q_margin(
-        vol: HKLVolume,
-        margin_q: float,
-    ) -> tuple[float, float, float]:
-        """Axis-aligned HKL margins equivalent to a Q-space guard band."""
-        margin_q = max(0.0, float(margin_q))
-        if margin_q <= 0:
-            return 0.0, 0.0, 0.0
-        # |a*|, |b*|, |c*| (Å⁻¹ per r.l.u.) = the column norms of UB;
-        # margin (r.l.u.) = margin_q / |axis*|
-        q_per_hkl = np.linalg.norm(vol.ub_matrix, axis=0)
-        return tuple(
-            float(margin_q / q) if q > 0 and np.isfinite(q) else 0.0
-            for q in q_per_hkl
-        )  # type: ignore[return-value]
-
-    @staticmethod
-    def _inflate_q_isotropic(
-        vol: HKLVolume,
-        shape_matrix: NDArray[np.float64],
-        margin_q: float,
-    ) -> NDArray[np.float64]:
-        """Grow each principal radius (taken in Q) by a Q-space margin."""
-        margin_q = max(0.0, float(margin_q))
-        if margin_q <= 0:
-            return shape_matrix
-        ub = vol.ub_matrix
-        ub_inv = np.linalg.inv(ub)
-        # A_Q = UB⁻ᵀ·A·UB⁻¹ = V·diag(λ)·Vᵀ (δQᵀ·A_Q·δQ ≤ 1); each principal radius 1/√λᵢ (Å⁻¹) grows
-        # by margin_q, and A' = UBᵀ·V·diag(1/r²)·Vᵀ·UB takes it back to HKL
-        lam, vecs = np.linalg.eigh(ub_inv.T @ shape_matrix @ ub_inv)  # A in Q
-        radii = 1.0 / np.sqrt(np.clip(lam, 1e-300, None)) + margin_q
-        a = ub.T @ ((vecs / radii**2) @ vecs.T) @ ub
-        return np.asarray(0.5 * (a + a.T), dtype=np.float64)
-
-    def _inflate_for_frame(
-        self,
-        vol: HKLVolume,
-        shape_matrix: NDArray[np.float64],
-        margin: float,
-    ) -> NDArray[np.float64]:
-        """Inflate a punch shape by the Å⁻¹ margin (both frames size in Q)."""
-        return self._inflate_q_isotropic(vol, shape_matrix, margin)
-
-    @staticmethod
-    def _steps(vol: HKLVolume) -> tuple[float, float, float]:
-        def step(axis: NDArray) -> float:
-            if axis.size < 2:
-                return 1.0
-            return float(axis[1] - axis[0])
-
-        return (
-            step(vol.h_axis),
-            step(vol.k_axis),
-            step(vol.l_axis),
-        )
-
     def _detect_half_widths(self, vol: HKLVolume) -> tuple[int, int, int]:
         """Voxel half-widths of the detection window along H, K, L.
 
@@ -1433,7 +971,7 @@ class BraggRemover:
         where it cannot reach a neighbouring node's peak.  Otherwise
         ``detect_window_hkl`` is the half-width in r.l.u. along every axis.
         """
-        steps = np.abs(np.asarray(self._steps(vol)))
+        steps = np.abs(np.asarray(grid_steps(vol)))
         if self.detect_window_q is None:
             w = self.detect_window_hkl / steps
             return tuple(max(1, int(round(float(x)))) for x in w)  # type: ignore[return-value]
@@ -1459,6 +997,7 @@ class BraggRemover:
         idx: tuple[int, int, int],
         local_bg: float,
         noise: float,
+        fp: Footprints | None = None,
     ) -> float:
         """Integrated excess at voxel ``idx`` in standard errors.
 
@@ -1472,18 +1011,19 @@ class BraggRemover:
         """
         center = (float(vol.h_axis[idx[0]]), float(vol.k_axis[idx[1]]),
                   float(vol.l_axis[idx[2]]))
-        a = self._active_shape_matrix(
-            vol, center, scale=max(float(self.significance_aperture), 1e-6))
-        if a is None:
+        fp = fp if fp is not None else self._bind(vol)
+        aperture = fp.size(center, scale=max(float(self.significance_aperture), 1e-6))
+        if aperture is None:
             return float("inf")
-        steps = np.abs(np.asarray(self._steps(vol)))
-        ext = self._ellipsoid_bounding_radii(a)
+        a = aperture.shape
+        steps = np.abs(np.asarray(fp.steps))
+        ext = aperture.extent
         half = tuple(int(np.floor(e / s + 1e-9)) for e, s in zip(ext, steps))
         sl = self._box(vol, idx, half)  # type: ignore[arg-type]
-        hh, kk, ll = _window_axes(vol.h_axis[sl[0]] - center[0],
-                                  vol.k_axis[sl[1]] - center[1],
-                                  vol.l_axis[sl[2]] - center[2])
-        inside = _ellipsoid_inside(hh, kk, ll, shape_matrix=a)
+        hh, kk, ll = window_axes(vol.h_axis[sl[0]] - center[0],
+                                 vol.k_axis[sl[1]] - center[1],
+                                 vol.l_axis[sl[2]] - center[2])
+        inside = ellipsoid_inside(hh, kk, ll, shape_matrix=a)
         inside[idx[0] - sl[0].start, idx[1] - sl[1].start, idx[2] - sl[2].start] = True
         win = vol.data[sl]
         use = inside & vol.mask[sl] & np.isfinite(win)
@@ -1556,7 +1096,7 @@ class BraggRemover:
         min_per_bin = 20
         ub = vol.ub_matrix
         # Q length of one voxel step along H, K, L: |a*|·ΔH, |b*|·ΔK, |c*|·ΔL (Å⁻¹)
-        qvox = np.linalg.norm(ub, axis=0) * np.abs(np.asarray(self._steps(vol)))
+        qvox = np.linalg.norm(ub, axis=0) * np.abs(np.asarray(grid_steps(vol)))
         rmax = max(float(self.profile_max_radius_q), float(qvox.max()))
         half = tuple(int(h) for h in np.ceil(rmax / qvox))
         step = 0.5 * float(qvox.min())
@@ -1589,7 +1129,7 @@ class BraggRemover:
             ok = vol.mask[sl] & np.isfinite(win)
             if ok.mean() < 0.9:
                 continue
-            frame = self._spherical_frame(vol, (float(c[0]), float(c[1]), float(c[2])))
+            frame = spherical_frame(ub, (float(c[0]), float(c[1]), float(c[2])))
             if frame is None:
                 continue
             grids = np.meshgrid(*(a[s_] - v for a, s_, v in zip(axes, sl, c)),
@@ -1658,85 +1198,6 @@ class BraggRemover:
         return _BraggProfile(q_centers=q_centers, distances=dist, profiles=profiles,
                              n_peaks=tuple(counts), raw=raw, from_search=from_search)
 
-    def _with_profile_shape(
-        self, vol: HKLVolume, rec: _PeakPunch, profile: _BraggProfile,
-    ) -> _PeakPunch:
-        """*rec* with its profile-matched footprint as ``shape_hkl``.
-
-        Along each of the peak's ρ̂, θ̂, φ̂ the radius is where its predicted
-        tail — its excess times the profile — falls to ``profile_n_sigma`` ×
-        the local noise, floored at the punch-frame (resolution) radii, capped
-        at ``profile_max_radius_q``, plus ``margin``.  Unchanged where the
-        frame is undefined (the origin).
-        """
-        frame = self._spherical_frame(vol, rec.center_hkl)
-        if frame is None:
-            return rec
-        idx = (rec.ih, rec.ik, rec.il)
-        bg = rec.local_background
-        if not np.isfinite(bg):
-            stats = self._window_stats(vol, idx)
-            bg = stats[0] if stats is not None else float("nan")
-        amp = float(rec.intensity) - float(bg)
-        noise = self._window_noise(vol, idx)
-        # the profile value at which the predicted tail amp·profile(d) meets the noise:
-        # level = n_σ·noise / amp
-        level = (float(self.profile_n_sigma) * noise / amp
-                 if amp > 0 and np.isfinite(noise) and noise > 0 else np.inf)
-        q_abs = float(np.linalg.norm(vol.ub_matrix @ np.asarray(rec.center_hkl)))
-        floor = np.asarray(self.punch_spherical_radii or (0.097, 0.072, 0.115), float)
-        reach = profile.radii(q_abs, level)
-        radii = np.minimum(np.maximum(reach, floor),
-                           max(float(self.profile_max_radius_q), float(floor.max())))
-        radii = radii + max(0.0, float(self.margin))
-        r_mat = np.column_stack(frame)
-        # A_Q = R·diag(1/r²)·Rᵀ, R = [ρ̂ θ̂ φ̂], radii r in Å⁻¹; A = UBᵀ·A_Q·UB in HKL
-        a_q = (r_mat / radii**2) @ r_mat.T
-        ub = vol.ub_matrix
-        shape = np.asarray(ub.T @ a_q @ ub, dtype=np.float64)
-        return dataclasses.replace(rec, shape_hkl=0.5 * (shape + shape.T),
-                                   profile_shape=True, footprint_kind="profile")
-
-    def _with_own_width(
-        self, vol: HKLVolume, rec: _PeakPunch, profile: _BraggProfile | None,
-        reference: NDArray[np.float64],
-    ) -> _PeakPunch:
-        """*rec* punched to its own width (``punch_footprint="own"``).
-
-        Along H, K and L the peak's line-cut FWHM (at least *reference*, the
-        Bragg width) gives a Gaussian σ; the radius is where that Gaussian of
-        the peak's excess falls to ``profile_n_sigma`` × the local noise, at
-        least half the FWHM, capped at ``profile_max_radius_q``, plus
-        ``margin`` (both in Å⁻¹, taken along each axis).  A peak whose width
-        cannot be measured on every axis keeps the profile footprint.
-        """
-        idx = (rec.ih, rec.ik, rec.il)
-        fwhm = self._line_fwhm(vol, idx, interpolate=True)
-        if not np.all(np.isfinite(fwhm)):
-            return self._with_profile_shape(vol, rec, profile) if profile is not None else rec
-        width = np.maximum(fwhm, reference)
-        bg = rec.local_background
-        if not np.isfinite(bg):
-            stats = self._window_stats(vol, idx)
-            bg = stats[0] if stats is not None else float("nan")
-        amp = float(rec.intensity) - float(bg)
-        noise = self._window_noise(vol, idx)
-        level = (float(self.profile_n_sigma) * noise
-                 if np.isfinite(noise) and noise > 0 else np.nan)
-        # Gaussian σ = FWHM / (2·√(2 ln 2)); amp·exp(−r²/2σ²) = level at r = σ·√(2·ln(amp/level)),
-        # per H, K, L axis in r.l.u.
-        sigma = width / (2.0 * np.sqrt(2.0 * np.log(2.0)))
-        reach = (sigma * np.sqrt(2.0 * np.log(amp / level))
-                 if np.isfinite(level) and amp > level else 0.5 * width)
-        # |a*|, |b*|, |c*| in Å⁻¹ per r.l.u.: the cap and the margin (Å⁻¹) divided by them
-        # are in r.l.u.
-        q_per_rlu = np.linalg.norm(np.asarray(vol.ub_matrix, dtype=np.float64), axis=0)
-        cap = float(self.profile_max_radius_q) / q_per_rlu
-        radii = np.minimum(np.maximum(reach, 0.5 * width), np.maximum(cap, 0.5 * width))
-        radii = radii + max(0.0, float(self.margin)) / q_per_rlu
-        return dataclasses.replace(rec, shape_hkl=np.diag(1.0 / radii**2),
-                                   profile_shape=True, footprint_kind="own")
-
     def _bragg_width(self, vol: HKLVolume, integer: list[_PeakPunch]) -> NDArray[np.float64] | None:
         """Median line-cut FWHM (r.l.u., per H/K/L axis) of the strongest
         integer peaks, at least one voxel; None when too few were found."""
@@ -1752,23 +1213,50 @@ class BraggRemover:
 
     def _footprints(
         self, vol: HKLVolume, peaks: list[_PeakPunch], profile: _BraggProfile | None,
-        reference: NDArray[np.float64] | None = None,
+        reference: NDArray[np.float64] | None = None, *, fp: Footprints | None = None,
     ) -> list[_PeakPunch]:
-        """The final footprint of each peak, by ``punch_footprint``."""
-        if self.punch_footprint == "own":
-            if reference is None:
-                reference = np.array([
-                    abs(float(a[1] - a[0])) if len(a) > 1 else 0.0
-                    for a in (vol.h_axis, vol.k_axis, vol.l_axis)])
-            return [self._with_own_width(vol, p, profile, reference) for p in peaks]
-        return self._profile_footprints(vol, peaks, profile)
+        """The final footprint of each peak, by ``punch_footprint``.
 
-    def _profile_footprints(
-        self, vol: HKLVolume, peaks: list[_PeakPunch], profile: _BraggProfile | None,
-    ) -> list[_PeakPunch]:
-        if profile is None:
+        ``"own"``: each peak punched to its own width, its line-cut FWHM along
+        H, K and L against *reference*, the Bragg width (a voxel without
+        one); a peak whose width cannot be measured on every axis keeps the
+        profile footprint.  Otherwise the profile-matched footprint, when a
+        *profile* was learned.  What is measured is here; the footprint it
+        gives is :meth:`Footprints.size
+        <nebula3d.analysis.footprint.Footprints.size>`'s.
+        """
+        own = self.punch_footprint == "own"
+        if not own and profile is None:
             return peaks
-        return [self._with_profile_shape(vol, p, profile) for p in peaks]
+        if own and reference is None:
+            reference = np.array([
+                abs(float(a[1] - a[0])) if len(a) > 1 else 0.0
+                for a in (vol.h_axis, vol.k_axis, vol.l_axis)])
+        fp = fp if fp is not None else self._bind(vol)
+        return [self._with_footprint(vol, fp, p, profile, reference if own else None)
+                for p in peaks]
+
+    def _with_footprint(
+        self, vol: HKLVolume, fp: Footprints, rec: _PeakPunch,
+        profile: _BraggProfile | None, reference: NDArray[np.float64] | None,
+    ) -> _PeakPunch:
+        """*rec* with its final footprint: by its own width when *reference*
+        is given and the width is measured on every axis, else by *profile*;
+        unchanged when neither gives one (no profile, or the origin, where the
+        profile's frame is undefined)."""
+        idx = (rec.ih, rec.ik, rec.il)
+        fwhm = None if reference is None else self._line_fwhm(vol, idx, interpolate=True)
+        if profile is None and (fwhm is None or not np.all(np.isfinite(fwhm))):
+            return rec
+        bg = rec.local_background
+        if not np.isfinite(bg):
+            stats = self._window_stats(vol, idx)
+            bg = stats[0] if stats is not None else float("nan")
+        amp = float(rec.intensity) - float(bg)
+        noise = self._window_noise(vol, idx)
+        footprint = fp.size(rec.center_hkl, Measured(
+            amp=amp, noise=noise, fwhm=fwhm, reference=reference, profile=profile))
+        return rec if footprint is None else dataclasses.replace(rec, footprint=footprint)
 
     def enumerate_bragg(self, vol: HKLVolume) -> list[tuple[int, int, int]]:
         """Integer (h,k,l) nodes of the parent lattice within the grid extent.
@@ -1804,7 +1292,7 @@ class BraggRemover:
         return self._detect(vol)[0]
 
     def _detect(
-        self, vol: HKLVolume,
+        self, vol: HKLVolume, fp: Footprints | None = None,
     ) -> tuple[list[_PeakPunch], float, _BraggProfile | None]:
         """Detected peaks, the intensity-scaling reference, and the learned profile.
 
@@ -1826,29 +1314,31 @@ class BraggRemover:
         # cannot measure, so it learns the profile too.
         learn = self.punch_footprint in {"profile", "own"}
         profile: _BraggProfile | None = None
+        fp = fp if fp is not None else self._bind(vol)
         # This detection's reports only: a pass it does not run reports nothing.
         self._node_report.clear()
         self._search_report.clear()
         self._rotation_report.clear()
         if self.mode == "integer":
-            peaks = self._detect_integer(vol, rejected)
+            peaks = self._detect_integer(vol, rejected, fp=fp)
             turn = self._diagnose_rotation(vol, peaks)
             if learn:
                 profile = self._learn_profile(vol, peaks)
-                peaks = self._footprints(vol, peaks, profile, self._bragg_width(vol, peaks))
+                peaks = self._footprints(vol, peaks, profile, self._bragg_width(vol, peaks),
+                                         fp=fp)
             peaks = self._stretch(vol, peaks, turn)
         elif self.mode in {"auto", "search"}:
-            peaks = self._detect_search(vol, rejected)
+            peaks = self._detect_search(vol, rejected, fp=fp)
             self._diagnose_rotation(vol, [])
             if learn:
                 profile = self._learn_profile(vol, peaks)
-                peaks = self._footprints(vol, peaks, profile)
+                peaks = self._footprints(vol, peaks, profile, fp=fp)
         elif self.mode == "both":
             # Sequential: punch the integer Bragg first, then search on the
             # residual.  With the strong integer peaks already masked out, the
             # per-|Q|-shell statistics are no longer inflated by them, so the
             # off-integer satellites stand out as clean outliers.
-            found = self._detect_integer(vol, rejected)
+            found = self._detect_integer(vol, rejected, fp=fp)
             # The nodes the node test could not judge, left to the search.
             left: list[tuple[int, int, int]] = list(self._node_report.get("nodes", []))
             reference = self._bragg_width(vol, found) if learn else None
@@ -1859,24 +1349,25 @@ class BraggRemover:
             integer = found
             if learn:
                 profile = self._learn_profile(vol, found)
-                integer = self._footprints(vol, found, profile, reference)
+                integer = self._footprints(vol, found, profile, reference, fp=fp)
             integer = self._stretch(vol, integer, turn)
-            keep = self._punch_centers(
-                vol, np.ones(vol.shape, dtype=bool), integer,
-                reference=self._scaling_reference(integer, rejected))
+            keep = np.ones(vol.shape, dtype=bool)
+            self._carve(keep, integer, fp,
+                        reference=self._scaling_reference(integer, rejected))
             keep = self._symmetric_keep(vol, keep)
             residual = dataclasses.replace(vol, mask=vol.mask & keep)
+            # The residual has the volume's grid and UB: the same footprints.
             search = self._claim_left_nodes(vol, self._sharp_only(
-                vol, residual, self._detect_search(residual, rejected), integer), left)
+                vol, residual, self._detect_search(residual, rejected, fp=fp), integer), left)
             claimed = [p for p in search if p.source_node_hkl is not None]
             if learn and claimed:
                 # The search's Bragg peaks at the left nodes are Bragg peaks
                 # like the node test's: the profile is learned from both.
                 profile = self._learn_profile(vol, found + claimed)
-                integer = self._stretch(vol, self._footprints(vol, found, profile, reference),
-                                        turn)
+                integer = self._stretch(
+                    vol, self._footprints(vol, found, profile, reference, fp=fp), turn)
             if learn:
-                search = self._footprints(vol, search, profile, reference)
+                search = self._footprints(vol, search, profile, reference, fp=fp)
             peaks = integer + search
         else:
             raise ValueError(f"Unknown mode: {self.mode!r}")
@@ -1957,17 +1448,15 @@ class BraggRemover:
         return out
 
     def _node_holes(
-        self, vol: HKLVolume, peaks: list[_PeakPunch], reference: float | None,
+        self, peaks: list[_PeakPunch], finals: list[Footprint],
     ) -> list[NodeHole]:
-        """The Bragg nodes' round-1 punches, for the tail sweep."""
-        r_base = self._fit_base_radii(vol)
-        ref = (reference if reference is not None else self._scaling_reference(peaks)
-               ) if self.intensity_scale else None
+        """The Bragg nodes' round-1 punches, for the tail sweep: *finals*
+        are the footprints round 1 cut at *peaks* (:meth:`_carve`)."""
         out = []
-        for p in peaks:
+        for p, final in zip(peaks, finals, strict=True):
             if p.source_node_hkl is None:
                 continue
-            a, _, _ = self._final_punch(vol, p, ref, r_base)
+            a = final.shape
             if a is None:
                 continue
             h, k, l = p.source_node_hkl
@@ -1982,12 +1471,13 @@ class BraggRemover:
         vol: HKLVolume,
         keep: NDArray[np.bool_],
         peaks: list[_PeakPunch],
-        reference: float | None,
+        finals: list[Footprint],
         turn: Misorientation | None,
     ) -> tuple[NDArray[np.bool_], TailSweep]:
         """Round 2 (``tail_sweep``) on the round-1 *keep*, along the *turn*
         the detection diagnosed: the keep-mask with the tails added to the
-        holes, and the sweep's record.  Runs
+        holes, and the sweep's record.  *finals* are the footprints round 1
+        cut at *peaks*.  Runs
         with ``"on"`` whenever a rotation was fitted, with ``"auto"`` only
         when it is active; *keep* comes back unchanged otherwise.  On
         symmetrised data no rotation is fitted, so it never runs there."""
@@ -2000,7 +1490,7 @@ class BraggRemover:
             sweep = not_run(setting, turn.status)
         else:
             sweep = sweep_tails(
-                vol, keep, self._node_holes(vol, peaks, reference), turn.vector(),
+                vol, keep, self._node_holes(peaks, finals), turn.vector(),
                 z_gate=float(self.min_significance) if self.min_significance is not None else 5.0,
                 setting=setting, protect=self._search_protected(vol),
                 h_forms=self._h_forms(vol))
@@ -2176,7 +1666,8 @@ class BraggRemover:
         return ih, ik, il
 
     def _detect_integer(
-        self, vol: HKLVolume, rejected: list[float] | None = None,
+        self, vol: HKLVolume, rejected: list[float] | None = None, *,
+        fp: Footprints | None = None,
     ) -> list[_PeakPunch]:
         """Peaks at integer (h,k,l) nodes.
 
@@ -2226,6 +1717,7 @@ class BraggRemover:
         data, valid = vol.data, (vol.mask & np.isfinite(vol.data))
         by_significance = self.integer_detect == "significance"
         self._node_report.clear()
+        fp = fp if fp is not None else self._bind(vol)
         # The nodes examined (a measured window) and those whose background
         # shell holds under _SHELL_MIN_VOXELS measured voxels (the guard).
         examined = 0
@@ -2302,7 +1794,7 @@ class BraggRemover:
                     continue
                 # robust σ of the window: 1.4826·MAD, MAD = median |I − median| (= σ for a Gaussian)
                 noise = float(np.nanmedian(np.abs(wv - local_bg))) * 1.4826
-                shell = self._background_shell(vol, (ph, pk, pl))
+                shell = self._background_shell(vol, (ph, pk, pl), fp)
                 shell_bg = None
                 if shell is not None:  # None only at the origin (no frame)
                     if shell.size >= _SHELL_MIN_VOXELS:
@@ -2316,14 +1808,14 @@ class BraggRemover:
                         if leave_to_search:
                             continue
                 z = self._peak_significance(
-                    vol, (ph, pk, pl), local_bg if shell_bg is None else shell_bg, noise)
+                    vol, (ph, pk, pl), local_bg if shell_bg is None else shell_bg, noise, fp)
                 if not z >= self._window_threshold(int(wval.sum())):
                     continue
                 if (self.integer_max_shell_fraction is not None
-                        and self._broader_than_bragg(vol, (ph, pk, pl), noise)):
+                        and self._broader_than_bragg(vol, (ph, pk, pl), noise, fp)):
                     continue
                 out.append(self._integer_record(
-                    vol, (h, k, l), (ph, pk, pl), peak, local_bg, z))
+                    vol, (h, k, l), (ph, pk, pl), peak, local_bg, z, fp))
                 continue
 
             # Relative path: small-but-sharp peak, prominent in LOCAL-MAD units.
@@ -2354,22 +1846,22 @@ class BraggRemover:
             z = float("nan")
             if self.min_significance is not None:
                 noise = float(np.nanmedian(np.abs(wv - local_bg))) * 1.4826
-                z = self._peak_significance(vol, (ph, pk, pl), local_bg, noise)
+                z = self._peak_significance(vol, (ph, pk, pl), local_bg, noise, fp)
                 if z < float(self.min_significance):
                     if rejected is not None:
                         rejected.append(peak)
                     continue
             out.append(self._integer_record(
-                vol, (h, k, l), (ph, pk, pl), peak, local_bg, z))
+                vol, (h, k, l), (ph, pk, pl), peak, local_bg, z, fp))
         if by_significance:
             self._node_report.update(
                 examined=examined, under_floor=len(under_floor), nodes=under_floor,
                 min_voxels=_SHELL_MIN_VOXELS, voxel_q=self.voxel_edge_q(vol),
-                needs_q=self.node_test_limit(vol), left_to_search=leave_to_search)
+                needs_q=self.node_test_limit(vol, fp), left_to_search=leave_to_search)
         return out
 
     def _background_shell(
-        self, vol: HKLVolume, idx: tuple[int, int, int],
+        self, vol: HKLVolume, idx: tuple[int, int, int], fp: Footprints | None = None,
     ) -> NDArray[np.float64] | None:
         """The measured voxels between 1× and 2× the resolution ellipsoid around
         voxel *idx*: the peak's own background, as in a peak-integration
@@ -2379,18 +1871,21 @@ class BraggRemover:
         the origin, where the frame is undefined."""
         center = (float(vol.h_axis[idx[0]]), float(vol.k_axis[idx[1]]),
                   float(vol.l_axis[idx[2]]))
-        a = self._active_shape_matrix(vol, center)
-        if a is None:
+        fp = fp if fp is not None else self._bind(vol)
+        node = fp.size(center)
+        if node is None:
             return None
-        steps = np.abs(np.asarray(self._steps(vol)))
+        a = node.shape
+        assert a is not None  # a node ellipsoid has its shape
+        steps = np.abs(np.asarray(fp.steps))
         # A/4 is the ellipsoid with every radius doubled: δᵀ(A/4)δ ≤ 1 ⇔ δᵀAδ ≤ 4,
         # the shell's outer edge
-        ext = self._ellipsoid_bounding_radii(a / 4.0)
+        ext = bounding_radii(a / 4.0)
         half = tuple(int(np.floor(e / s + 1e-9)) for e, s in zip(ext, steps))
         sl = self._box(vol, idx, half)  # type: ignore[arg-type]
-        hh, kk, ll = _window_axes(vol.h_axis[sl[0]] - center[0],
-                                  vol.k_axis[sl[1]] - center[1],
-                                  vol.l_axis[sl[2]] - center[2])
+        hh, kk, ll = window_axes(vol.h_axis[sl[0]] - center[0],
+                                 vol.k_axis[sl[1]] - center[1],
+                                 vol.l_axis[sl[2]] - center[2])
         quad = (a[0, 0] * hh * hh + a[1, 1] * kk * kk + a[2, 2] * ll * ll
                 + 2.0 * a[0, 1] * hh * kk + 2.0 * a[0, 2] * hh * ll
                 + 2.0 * a[1, 2] * kk * ll)
@@ -2405,17 +1900,17 @@ class BraggRemover:
         ∛(|det UB|·ΔH·ΔK·ΔL), the step itself on a cubic grid.  What counts
         when voxels are counted in a Q-volume, as the node test's background
         shell counts them (:meth:`node_test_limit`)."""
-        steps = np.abs(np.asarray(BraggRemover._steps(vol), dtype=np.float64))
+        steps = np.abs(np.asarray(grid_steps(vol), dtype=np.float64))
         det = abs(float(np.linalg.det(np.asarray(vol.ub_matrix, dtype=np.float64))))
         return float((det * float(np.prod(steps))) ** (1.0 / 3.0))
 
-    def node_test_limit(self, vol: HKLVolume) -> float:
+    def node_test_limit(self, vol: HKLVolume, fp: Footprints | None = None) -> float:
         """The largest voxel (Å⁻¹, :meth:`voxel_edge_q`) whose grid gives the
         node test's background shell ``_SHELL_MIN_VOXELS`` voxels, on average
         over the directions of Q.
 
         The shell runs from 1× to 2× the resolution ellipsoid R (the punch
-        frame's, :meth:`_active_shape_matrix`): (2³ − 1) times R's Q-volume
+        frame's node ellipsoid): (2³ − 1) times R's Q-volume
         V_R, which is (4π/3)·rρ·rθ·rφ in the spherical frame.  It holds
         ``_SHELL_MIN_VOXELS`` voxels when a voxel's Q-volume is at most
         7·V_R / ``_SHELL_MIN_VOXELS``: (7π/6)·rρ·rθ·rφ for 8, so a cubic
@@ -2425,9 +1920,12 @@ class BraggRemover:
         voxels either way near the limit, which the test checks at each node
         (:meth:`_detect_integer`).
         """
-        a = self._active_shape_matrix(vol, (1.0, 0.0, 0.0))
-        if a is None:  # never off the origin: the frame is defined at (1, 0, 0)
+        fp = fp if fp is not None else self._bind(vol)
+        node = fp.size((1.0, 0.0, 0.0))
+        if node is None:  # never off the origin: the frame is defined at (1, 0, 0)
             raise ValueError("the punch ellipsoid is undefined for this UB matrix")
+        a = node.shape
+        assert a is not None  # a node ellipsoid has its shape
         det_ub = abs(float(np.linalg.det(np.asarray(vol.ub_matrix, dtype=np.float64))))
         # R's Q-volume: (4π/3)/√det A in H, K, L, times |det UB| into Q.
         v_r = 4.0 / 3.0 * np.pi * det_ub / float(np.sqrt(np.linalg.det(a)))
@@ -2435,6 +1933,7 @@ class BraggRemover:
 
     def _broader_than_bragg(
         self, vol: HKLVolume, idx: tuple[int, int, int], noise: float,
+        fp: Footprints | None = None,
     ) -> bool:
         """Whether the excess at voxel *idx* is resolvably broader than a Bragg peak.
 
@@ -2449,17 +1948,20 @@ class BraggRemover:
         """
         center = (float(vol.h_axis[idx[0]]), float(vol.k_axis[idx[1]]),
                   float(vol.l_axis[idx[2]]))
-        a = self._active_shape_matrix(vol, center)
-        if a is None:
+        fp = fp if fp is not None else self._bind(vol)
+        node = fp.size(center)
+        if node is None:
             return False
-        steps = np.abs(np.asarray(self._steps(vol)))
+        a = node.shape
+        assert a is not None  # a node ellipsoid has its shape
+        steps = np.abs(np.asarray(fp.steps))
         # A/16: every radius × 4 (δᵀAδ ≤ 16), the far shell's outer edge
-        ext = self._ellipsoid_bounding_radii(a / 16.0)
+        ext = bounding_radii(a / 16.0)
         half = tuple(int(np.floor(e / s + 1e-9)) for e, s in zip(ext, steps))
         sl = self._box(vol, idx, half)  # type: ignore[arg-type]
-        hh, kk, ll = _window_axes(vol.h_axis[sl[0]] - center[0],
-                                  vol.k_axis[sl[1]] - center[1],
-                                  vol.l_axis[sl[2]] - center[2])
+        hh, kk, ll = window_axes(vol.h_axis[sl[0]] - center[0],
+                                 vol.k_axis[sl[1]] - center[1],
+                                 vol.l_axis[sl[2]] - center[2])
         quad = (a[0, 0] * hh * hh + a[1, 1] * kk * kk + a[2, 2] * ll * ll
                 + 2.0 * a[0, 1] * hh * kk + 2.0 * a[0, 2] * hh * ll
                 + 2.0 * a[1, 2] * kk * ll)
@@ -2522,6 +2024,7 @@ class BraggRemover:
         peak: float,
         local_bg: float,
         z: float,
+        fp: Footprints | None = None,
     ) -> _PeakPunch:
         """The punch record of an accepted integer-node peak at voxel *idx*,
         with its fitted centre and shape when those are optimised."""
@@ -2531,11 +2034,12 @@ class BraggRemover:
             float(vol.k_axis[pk]),
             float(vol.l_axis[pl]),
         )
-        shape_hkl = None
+        footprint = None
         fitted = False
         if self.integer_optimize_position or self.integer_optimize_shape:
             voxel = center_hkl
-            center_hkl, shape_hkl = self._fit_integer_peak(vol, idx, local_bg)
+            center_hkl, footprint = self._fit_integer_peak(
+                vol, idx, local_bg, fp if fp is not None else self._bind(vol))
             # The fit returns the voxel's own centre when it cannot measure the peak.
             fitted = center_hkl != voxel
             ph = int(np.argmin(np.abs(vol.h_axis - center_hkl[0])))
@@ -2543,7 +2047,7 @@ class BraggRemover:
             pl = int(np.argmin(np.abs(vol.l_axis - center_hkl[2])))
         return _PeakPunch(
             ih=ph, ik=pk, il=pl, intensity=peak,
-            center_hkl=center_hkl, shape_hkl=shape_hkl,
+            center_hkl=center_hkl, footprint=footprint,
             source_node_hkl=node, local_background=local_bg,
             significance=z, centre_fitted=fitted,
         )
@@ -2553,24 +2057,25 @@ class BraggRemover:
         vol: HKLVolume,
         idx: tuple[int, int, int],
         local_bg: float,
-    ) -> tuple[tuple[float, float, float], NDArray[np.float64] | None]:
+        fp: Footprints,
+    ) -> tuple[tuple[float, float, float], Footprint | None]:
         """Fit an integer-node peak's centre and tilted punch ellipsoid in Q.
 
         ``idx`` is the peak's brightest voxel.  The core moments are taken in a
         window ``max_radius_scale``× the resolution ellipsoid (see
-        :meth:`_core_moments`), and the shape is built in Q, floored at the
-        resolution ellipsoid at the fitted centre (see
-        :meth:`_shape_from_q_covariance`).  Returns ``(center, shape)``;
-        ``shape`` is ``None`` unless ``integer_optimize_shape``, and the centre
-        is the voxel's when the peak cannot be measured.
+        :meth:`_core_moments`), and the footprint is the covariance's, built
+        in Q and floored at the resolution ellipsoid at the fitted centre
+        (:meth:`Footprints.size <nebula3d.analysis.footprint.Footprints.size>`).
+        Returns ``(center, footprint)``; the footprint is ``None`` unless
+        ``integer_optimize_shape``, and the centre is the voxel's when the
+        peak cannot be measured.
         """
         voxel_hkl = (float(vol.h_axis[idx[0]]), float(vol.k_axis[idx[1]]),
                      float(vol.l_axis[idx[2]]))
-        a_voxel = self._active_shape_matrix(vol, voxel_hkl)
-        if a_voxel is None:
+        ceiling = fp.ceiling(voxel_hkl)
+        if ceiling is None:
             return voxel_hkl, None
-        window = self._window_around(
-            vol, idx, self._fit_ceiling(np.linalg.inv(a_voxel)))
+        window = fp.window(idx, ceiling)
         moments = self._core_moments(vol, idx, local_bg, window)
         if moments is None:
             return voxel_hkl, None
@@ -2578,14 +2083,7 @@ class BraggRemover:
         center = (float(mean[0]), float(mean[1]), float(mean[2]))
         if not self.integer_optimize_shape:
             return center, None
-        a_floor = self._active_shape_matrix(vol, center)
-        if a_floor is None:
-            return center, None
-        floor = np.linalg.inv(a_floor)
-        shape = self._shape_from_q_covariance(
-            vol, cov, floor, self._fit_ceiling(floor),
-            constrain=not self.integer_fit_unconstrained)
-        return center, shape
+        return center, fp.size(center, Measured(cov=cov))
 
     @staticmethod
     def _q_shell_thresholds(
@@ -2688,7 +2186,8 @@ class BraggRemover:
         return bin_idx, meds, scales, counts
 
     def _detect_search(
-        self, vol: HKLVolume, rejected: list[float] | None = None,
+        self, vol: HKLVolume, rejected: list[float] | None = None, *,
+        fp: Footprints | None = None,
     ) -> list[_PeakPunch]:
         """Peaks found as sharp |Q|-shell outliers (mode-agnostic to hkl).
 
@@ -2705,6 +2204,7 @@ class BraggRemover:
         from scipy import ndimage
 
         self._search_report.clear()
+        fp = fp if fp is not None else self._bind(vol)
         measured = vol.mask & np.isfinite(vol.data)
         protected = self._search_protected(vol)
         valid = measured if protected is None else measured & ~protected
@@ -2774,7 +2274,7 @@ class BraggRemover:
                 if stats is None:
                     continue
                 bg, noise = stats
-                z = self._peak_significance(vol, idx, bg, noise)
+                z = self._peak_significance(vol, idx, bg, noise, fp)
                 if z < float(self.min_significance):
                     if rejected is not None:
                         rejected.append(float(vol.data[idx]))
@@ -2838,16 +2338,11 @@ class BraggRemover:
             out = out | self.search_protect.mask(vol, self._grid_symmetry(vol), self.supercell)
         return out
 
-    def _scale_factor(self, peak: float, ref: float) -> float:
-        if not self.intensity_scale or not np.isfinite(peak) or ref <= 0:
-            return 1.0
-        # radius multiplier: (I / I_ref)^⅓ clipped to [1, max_radius_scale]
-        return float(np.clip((peak / ref) ** (1.0 / 3.0), 1.0, self.max_radius_scale))
-
-    def detect(self, vol: HKLVolume) -> Detection:
+    def detect(self, vol: HKLVolume, fp: Footprints | None = None) -> Detection:
         """The punch's first step alone: the peaks it would punch, and what
-        the detection reported (see :class:`Detection`)."""
-        peaks, reference, footprint = self._detect(vol)
+        the detection reported (see :class:`Detection`).  *fp* are the
+        footprints of *vol* under these settings (bound here when not given)."""
+        peaks, reference, footprint = self._detect(vol, fp)
         rotation = self._rotation_report
         return Detection(
             peaks=peaks, reference=reference, footprint=footprint,
@@ -2867,13 +2362,15 @@ class BraggRemover:
         rather than ``n_peaks × whole_volume``.
         """
         log = log if log is not None else PunchLog()
-        found = self.detect(vol)
+        # The footprints of this grid under these settings, bound once.
+        fp = self._bind(vol)
+        found = self.detect(vol, fp)
         log.detected(found)
         # No search peak's footprint takes a voxel its search left alone.
-        keep = self._punch_centers(
-            vol, np.ones(vol.shape, dtype=bool), found.peaks, reference=found.reference,
-            protect=self._search_protected(vol))
-        keep = self._punch_incident_beam(vol, keep)
+        keep = np.ones(vol.shape, dtype=bool)
+        finals = self._carve(keep, found.peaks, fp, reference=found.reference,
+                             protect=self._search_protected(vol))
+        keep = self._punch_incident_beam(vol, keep, fp)
         shared = None
         if self.symmetry_ops is not None:
             before = int((vol.mask & ~keep).sum())
@@ -2883,105 +2380,44 @@ class BraggRemover:
         # Round 2: the tails a turned UB leaves (tail_sweep); never on
         # symmetrised data, so the orbit sharing above is not undone.
         round1 = keep
-        keep, sweep = self._sweep_tails(vol, keep, found.peaks, found.reference, found.turn)
+        keep, sweep = self._sweep_tails(vol, keep, found.peaks, finals, found.turn)
         log.swept(sweep)
         return PunchResult(keep=keep, round1=round1, found=found, shared=shared, sweep=sweep,
-                           profile_inputs=ProfileInputs.of(self, vol))
+                           profile_inputs=ProfileInputs.of(self, vol, fp))
 
     def build_mask(self, vol: HKLVolume) -> NDArray[np.bool_]:
         """Return a keep-mask (True = valid, False = punched Bragg voxel):
         the keep-mask of :meth:`punch`."""
         return self.punch(vol).keep
 
-    def _punch_centers(
+    def _carve(
         self,
-        vol: HKLVolume,
         keep: NDArray[np.bool_],
         peaks: list[_PeakPunch],
+        fp: Footprints,
         *,
         reference: float | None = None,
         protect: NDArray[np.bool_] | None = None,
-    ) -> NDArray[np.bool_]:
-        """Punch an anisotropic, intensity-scaled ellipsoid at each peak centre,
-        in place on *keep* (local windows only).
+    ) -> list[Footprint]:
+        """Punch each peak's footprint out of *keep*, in place (local windows
+        only): its own, or the punch-frame ellipsoid, scaled with the
+        intensity (:meth:`Footprints.carve
+        <nebula3d.analysis.footprint.Footprints.carve>`).  Returns the final
+        footprints, one per peak.
 
         *reference* is the intensity-scaling reference (:meth:`_detect` returns
         it); ``None`` takes it from *peaks* alone.  *protect* (the volume's
         shape, :meth:`_search_protected`) is what no search peak's footprint
         takes; the integer pass's peaks are punched whole.
         """
-        # The Q ellipsoid's HKL bounding box: the fallback where the punch
-        # frame is undefined (a peak at the origin).
-        r_base = self._fit_base_radii(vol)
-
         ref = (reference if reference is not None else self._scaling_reference(peaks)
                ) if self.intensity_scale else None
-        # The H forms the guard applies to: the group's, the same at every peak.
-        h_forms = self._h_forms(vol)
-
-        for peak_rec in peaks:
-            a, radii, phi_tail = self._final_punch(vol, peak_rec, ref, r_base)
-            self._punch_one(
-                vol, keep, (peak_rec.ih, peak_rec.ik, peak_rec.il), radii, phi_tail,
-                center_hkl=peak_rec.center_hkl,
-                h_guard=self._h_guard_for(peak_rec), shape_matrix=a,
-                protect=protect if peak_rec.found_by == "search" else None,
-                stretch_hkl=peak_rec.stretch_hkl, h_forms=h_forms)
-        return keep
-
-    def _final_punch(
-        self,
-        vol: HKLVolume,
-        peak_rec: _PeakPunch,
-        ref: float | None,
-        r_base: tuple[float, float, float],
-    ) -> tuple[NDArray[np.float64] | None, tuple[float, float, float], float]:
-        """A peak's punch as :meth:`_punch_centers` makes it: its shape matrix
-        (``None`` for the axis-aligned fallback), the HKL half-extents of its
-        window, and the φ-tail of the fallback.  *ref* is the intensity
-        scaling's reference (``None`` without scaling), *r_base* the base
-        ellipsoid's HKL bounding box (:meth:`_fit_base_radii`)."""
-        s = self._scale_factor(peak_rec.intensity, ref if ref is not None else 1.0)
-
-        # (1) Profile-matched footprint (final as recorded), or the
-        #     covariance fit (either frame): tilted ellipsoid with the
-        #     φ-tail and margin folded into the matrix.
-        if peak_rec.shape_hkl is not None:
-            # the covariance fit's A / s²: every radius × s (the intensity scaling), and its
-            # φ-tail (r.l.u.) × s too; a profile footprint is punched as recorded
-            a = peak_rec.shape_hkl if peak_rec.profile_shape else self._inflate_for_frame(
-                vol,
-                self._fold_phi_tail(
-                    vol, peak_rec.shape_hkl / (s * s), peak_rec.center_hkl,
-                    max(0.0, float(self.phi_tail_hkl)) * s),
-                self.margin)
-            return a, self._ellipsoid_bounding_radii(a), 0.0
-
-        # (2) No per-peak fit (search peaks, shape fit off, peaks too weak
-        #     to measure): the base ellipsoid + Q-space margin + folded
-        #     φ-tail.  ``_active_shape_matrix`` is per-peak in the spherical
-        #     frame.
-        _a = self._active_shape_matrix(
-            vol, peak_rec.center_hkl, scale=s, margin_q=self.margin)
-        if _a is not None:  # None only when the frame is undefined (origin)
-            a = self._fold_phi_tail(
-                vol, _a, peak_rec.center_hkl,
-                max(0.0, float(self.phi_tail_hkl)) * s)
-            return a, self._ellipsoid_bounding_radii(a), 0.0
-
-        # (3) Frame undefined (origin): the base's HKL bounding box,
-        #     axis-aligned, with the union φ-tail.
-        rh_base, rk_base, rl_base = r_base
-        mh, mk, ml = self._axis_hkl_margins_from_q_margin(vol, self.margin)
-        radii = (
-            rh_base * s + mh,
-            rk_base * s + mk,
-            rl_base * s + ml,
-        )
-        return None, radii, max(0.0, float(self.phi_tail_hkl)) * s
+        return fp.carve(
+            keep, ((p.footprint, self._place(p), p.found_by == "search") for p in peaks),
+            reference=ref, protect=protect)
 
     def _incident_beam_base_shape(
-        self, vol: HKLVolume
+        self, vol: HKLVolume, fp: Footprints,
     ) -> NDArray[np.float64] | None:
         """HKL shape matrix of the fixed direct-beam punch (the fit floor)."""
         if self.incident_beam_q_radii is not None:
@@ -2991,7 +2427,7 @@ class BraggRemover:
             )
             if min(radii_q) <= 0:
                 return None
-            return self._shape_matrix_from_q_radii(vol, radii_q)  # type: ignore[arg-type]
+            return shape_from_q_radii(vol.ub_matrix, radii_q)  # type: ignore[arg-type]
         if self.incident_beam_ellipsoid_radii_hkl is not None:
             radii = tuple(max(0.0, float(r)) for r in self.incident_beam_ellipsoid_radii_hkl)
         elif self.incident_beam_sphere_radius_hkl is not None:
@@ -2999,7 +2435,7 @@ class BraggRemover:
             radii = (r, r, r)
         elif self.incident_beam_radii is None:
             m = self.incident_beam_margin
-            radii = tuple(2.0 * r + m for r in self._fit_base_radii(vol))
+            radii = tuple(2.0 * r + m for r in fp.box_extent)
         else:
             radii = tuple(float(r) + self.incident_beam_margin
                           for r in self.incident_beam_radii)
@@ -3007,28 +2443,29 @@ class BraggRemover:
             return None
         return np.diag([1.0 / (r * r) for r in radii])
 
-    def _fit_incident_beam_shape(
-        self, vol: HKLVolume
-    ) -> NDArray[np.float64] | None:
+    def _fit_incident_beam(
+        self, vol: HKLVolume, fp: Footprints,
+    ) -> tuple[Footprints, Footprint] | None:
         """Fit a tilted covariance ellipsoid to the direct-beam remnant.
 
-        Returns an origin-centred HKL shape matrix ``A`` (``δᵀAδ ≤ 1``) built in
-        Q from the core's second moments about the origin (see
-        :meth:`_core_moments`, :meth:`_shape_from_q_covariance`).  It contains
-        the fixed direct-beam punch and lies inside ``max_radius_scale``× it.
-        ``None`` when the origin is unusable, so the caller falls back to the
-        fixed punch.
+        The footprint is origin-centred, built in Q from the core's second
+        moments about the origin (see :meth:`_core_moments`).  It contains the
+        fixed direct-beam punch and lies inside ``max_radius_scale``× it.  It
+        comes with the footprints it is cut by: the direct beam's own, with
+        its φ-tail (``incident_beam_phi_tail_hkl``), no margin and no
+        intensity scale.  ``None`` when the origin is unusable, so the caller
+        falls back to the fixed punch.
         """
         center = self._incident_beam_center(vol)
         if center is None:
             return None
-        base = self._incident_beam_base_shape(vol)
+        base = self._incident_beam_base_shape(vol, fp)
         if base is None:
             return None
         floor = np.linalg.inv(base)
         # radius matrix × max_radius_scale²: every radius × max_radius_scale
         ceiling = floor * float(self.max_radius_scale) ** 2
-        window = self._window_around(vol, center, ceiling)
+        window = fp.window(center, ceiling)
         sh, sk, sl = window
         win = vol.data[sh, sk, sl]
         valid = vol.mask[sh, sk, sl] & np.isfinite(win)
@@ -3044,19 +2481,23 @@ class BraggRemover:
                                      about=(0.0, 0.0, 0.0))
         if moments is None:
             return None
-        shape = self._shape_from_q_covariance(vol, moments[1], floor, ceiling)
-        tail = max(0.0, float(self.incident_beam_phi_tail_hkl))
-        if tail > 0:
-            shape = self._fold_phi_tail(vol, shape, (0.0, 0.0, 0.0), tail)
-        return shape
+        beam = Footprints(vol, self, margin=0.0, intensity_scale=False,
+                          phi_tail_hkl=self.incident_beam_phi_tail_hkl)
+        footprint = beam.size((0.0, 0.0, 0.0), Measured(
+            cov=moments[1], floor=floor, ceiling=ceiling, constrain=True))
+        return None if footprint is None else (beam, footprint)
 
-    def _punch_incident_beam(self, vol: HKLVolume, keep: NDArray[np.bool_]) -> NDArray[np.bool_]:
+    def _punch_incident_beam(
+        self, vol: HKLVolume, keep: NDArray[np.bool_], fp: Footprints | None = None,
+    ) -> NDArray[np.bool_]:
         if not self._punches_incident_beam():
             return keep
+        fp = fp if fp is not None else self._bind(vol)
         if self.incident_beam_fit_covariance:
-            shape = self._fit_incident_beam_shape(vol)
-            if shape is not None:
-                return self._punch_origin_shape_matrix(vol, keep, shape)
+            fitted = self._fit_incident_beam(vol, fp)
+            if fitted is not None:
+                beam, footprint = fitted
+                return self._punch_origin(vol, keep, beam, footprint)
             # fit unavailable (masked origin / no excess) → fixed-radii fallback
         if self.incident_beam_q_radii is not None:
             radii_q = tuple(
@@ -3065,20 +2506,20 @@ class BraggRemover:
             )
             if min(radii_q) <= 0:
                 return keep
-            shape = self._shape_matrix_from_q_radii(vol, radii_q)  # type: ignore[arg-type]
-            return self._punch_origin_shape_matrix(vol, keep, shape)
+            shape = shape_from_q_radii(vol.ub_matrix, radii_q)  # type: ignore[arg-type]
+            return self._punch_origin(vol, keep, fp, Footprint.fixed(shape))
         if self.incident_beam_ellipsoid_radii_hkl is not None:
             rh, rk, rl = (max(0.0, float(r))
                           for r in self.incident_beam_ellipsoid_radii_hkl)
-            return self._punch_origin_ellipsoid(vol, keep, rh, rk, rl)
+            return self._punch_origin_ellipsoid(vol, keep, fp, rh, rk, rl)
         if self.incident_beam_sphere_radius_hkl is not None:
             r = max(0.0, float(self.incident_beam_sphere_radius_hkl))
-            return self._punch_origin_ellipsoid(vol, keep, r, r, r)
+            return self._punch_origin_ellipsoid(vol, keep, fp, r, r, r)
         center = self._incident_beam_center(vol)
         if center is None:
             return keep
         if self.incident_beam_radii is None:
-            rh, rk, rl = self._fit_base_radii(vol)
+            rh, rk, rl = fp.box_extent
             radii = (
                 2.0 * rh + self.incident_beam_margin,
                 2.0 * rk + self.incident_beam_margin,
@@ -3089,36 +2530,32 @@ class BraggRemover:
                 float(r) + self.incident_beam_margin for r in self.incident_beam_radii
             )
             radii = (rh, rk, rl)
-        return self._punch_one(
-            vol, keep, center, radii,
-            max(0.0, float(self.incident_beam_phi_tail_hkl)),
-        )
+        # About the centre of the voxel nearest the origin, with the beam's φ-tail.
+        ih, ik, il = center
+        at = (float(vol.h_axis[ih]), float(vol.k_axis[ik]), float(vol.l_axis[il]))
+        tail = max(0.0, float(self.incident_beam_phi_tail_hkl))
+        fp.carve(keep, [(Footprint.box(radii, tail), Place(at, center), False)])
+        return keep
 
-    def _punch_origin_shape_matrix(
-        self,
+    @staticmethod
+    def _punch_origin(
         vol: HKLVolume,
         keep: NDArray[np.bool_],
-        shape_matrix: NDArray[np.float64],
+        fp: Footprints,
+        footprint: Footprint,
     ) -> NDArray[np.bool_]:
-        """Punch an origin-centred ellipsoid described by ``δhklᵀAδhkl ≤ 1``."""
+        """Punch *footprint* centred exactly at the origin, by *fp*."""
         ih = int(np.argmin(np.abs(vol.h_axis)))
         ik = int(np.argmin(np.abs(vol.k_axis)))
         il = int(np.argmin(np.abs(vol.l_axis)))
-        radii = self._ellipsoid_bounding_radii(shape_matrix)
-        return self._punch_one(
-            vol,
-            keep,
-            (ih, ik, il),
-            radii,
-            0.0,
-            center_hkl=(0.0, 0.0, 0.0),
-            shape_matrix=shape_matrix,
-        )
+        fp.carve(keep, [(footprint, Place((0.0, 0.0, 0.0), (ih, ik, il)), False)])
+        return keep
 
     def _punch_origin_ellipsoid(
         self,
         vol: HKLVolume,
         keep: NDArray[np.bool_],
+        fp: Footprints,
         rh: float,
         rk: float,
         rl: float,
@@ -3126,146 +2563,11 @@ class BraggRemover:
         """Punch an anisotropic HKL ellipsoid centred exactly at the origin."""
         if rh <= 0 or rk <= 0 or rl <= 0:
             return keep
-        dh, dk, dl = self._steps(vol)
-        nh, nk, nl = vol.shape
-        ih = int(np.argmin(np.abs(vol.h_axis)))
-        ik = int(np.argmin(np.abs(vol.k_axis)))
-        il = int(np.argmin(np.abs(vol.l_axis)))
-        wh = int(np.ceil(rh / abs(dh)))
-        wk = int(np.ceil(rk / abs(dk)))
-        wl = int(np.ceil(rl / abs(dl)))
-        hs, he = max(0, ih - wh), min(nh, ih + wh + 1)
-        ks, ke = max(0, ik - wk), min(nk, ik + wk + 1)
-        ls, le = max(0, il - wl), min(nl, il + wl + 1)
-        HH, KK, LL = _window_axes(vol.h_axis[hs:he], vol.k_axis[ks:ke], vol.l_axis[ls:le])
-        ellipsoid = _ellipsoid_inside(HH, KK, LL, radii=(rh, rk, rl))
-        keep[hs:he, ks:ke, ls:le] &= ~ellipsoid
-        return keep
-
-    def _punch_one(
-        self,
-        vol: HKLVolume,
-        keep: NDArray[np.bool_],
-        center: tuple[int, int, int],
-        radii: tuple[float, float, float],
-        phi_tail: float,
-        center_hkl: tuple[float, float, float] | None = None,
-        h_guard: tuple[tuple[float, float, float], float] | None = None,
-        shape_matrix: NDArray[np.float64] | None = None,
-        protect: NDArray[np.bool_] | None = None,
-        stretch_hkl: tuple[float, float, float] | None = None,
-        h_forms: Sequence[NDArray[np.int64]] | None = None,
-    ) -> NDArray[np.bool_]:
-        """Punch one ellipsoid, optionally stretched along the local K-L tangent.
-
-        ``shape_matrix`` (Q-space mode) overrides the axis-aligned ``radii``
-        ellipsoid with the general quadratic form ``δhklᵀ A δhkl ≤ 1``; ``radii``
-        is then only the HKL bounding box used to size the local window, and the
-        φ-tail is not added.  ``protect`` (the volume's shape) holds the voxels
-        the punch leaves alone.  ``stretch_hkl`` (with ``shape_matrix``) sweeps
-        the ellipsoid along ±that HKL vector
-        (:func:`~nebula3d.analysis.misorientation.capsule_inside`): the
-        rotation-aware round 1.  ``h_forms`` are :meth:`_h_forms`'s, for a
-        caller that punches many peaks (computed here when not given).
-        """
-        dh, dk, dl = self._steps(vol)
-        nh, nk, nl = vol.shape
-        ih, ik, il = center
-        rh, rk, rl = radii
-        stretch = (None if stretch_hkl is None or shape_matrix is None
-                   else np.asarray(stretch_hkl, dtype=np.float64))
-        if stretch is not None:
-            rh, rk, rl = rh + abs(stretch[0]), rk + abs(stretch[1]), rl + abs(stretch[2])
-        if center_hkl is None:
-            ch, ck, cl = float(vol.h_axis[ih]), float(vol.k_axis[ik]), float(vol.l_axis[il])
-        else:
-            ch, ck, cl = center_hkl
-        radial_tangent = self._kl_ring_directions(vol, (ch, ck, cl))
-        if phi_tail > 0 and radial_tangent is not None:
-            krad, lrad, ktan, ltan = radial_tangent
-            wk_extra = abs(ktan) * phi_tail
-            wl_extra = abs(ltan) * phi_tail
-        else:
-            wk_extra = wl_extra = 0.0
-        wh, wk, wl = (
-            int(np.ceil(rh / abs(dh))),
-            int(np.ceil((rk + wk_extra) / abs(dk))),
-            int(np.ceil((rl + wl_extra) / abs(dl))),
-        )
-        hs, he = max(0, ih - wh), min(nh, ih + wh + 1)
-        ks, ke = max(0, ik - wk), min(nk, ik + wk + 1)
-        ls, le = max(0, il - wl), min(nl, il + wl + 1)
-        HH, KK, LL = _window_axes(vol.h_axis[hs:he], vol.k_axis[ks:ke], vol.l_axis[ls:le])
-        dH, dK, dL = HH - ch, KK - ck, LL - cl
-        if stretch is not None and shape_matrix is not None:
-            punch = capsule_inside(dH, dK, dL, shape_matrix, stretch)
-        elif shape_matrix is not None:
-            punch = _ellipsoid_inside(dH, dK, dL, shape_matrix=shape_matrix)
-        else:
-            punch = _ellipsoid_inside(dH, dK, dL, radii=(rh, rk, rl))
-        if shape_matrix is None and phi_tail > 0 and radial_tangent is not None:
-            krad, lrad, ktan, ltan = radial_tangent
-            # legacy φ-tail (axis-aligned punch only): a second ellipsoid in the K-L
-            # radial/tangent frame,
-            # (δH/rh)² + (d_rad/R)² + (d_tan/T)² ≤ 1 with d_rad = δK·krad + δL·lrad,
-            # d_tan = δK·ktan + δL·ltan (r.l.u.), R = √((krad·rk)² + (lrad·rl)²),
-            # T = √((ktan·rk)² + (ltan·rl)²) + phi_tail
-            d_rad = dK * krad + dL * lrad
-            d_tan = dK * ktan + dL * ltan
-            radial_half = max(float(np.hypot(krad * rk, lrad * rl)), 1e-12)
-            tangent_half = max(float(np.hypot(ktan * rk, ltan * rl)) + phi_tail, 1e-12)
-            phi_ell = (
-                (dH / rh) ** 2
-                + (d_rad / radial_half) ** 2
-                + (d_tan / tangent_half) ** 2
-            )
-            punch |= phi_ell <= 1.0
-        if h_guard is not None:
-            node, half_width = h_guard
-            for form in self._h_forms(vol) if h_forms is None else h_forms:
-                offset: NDArray[np.float64] | float = 0.0
-                # offset = f·(hkl − node), f = the H form (an integer row: H, or its image
-                # under the symmetry); the punch keeps to |offset| ≤ half_width (r.l.u.)
-                for c, grid, n0 in zip(form, (HH, KK, LL), node):
-                    if c:
-                        d = grid - n0
-                        offset = offset + (d if c == 1 else float(c) * d)
-                punch &= np.abs(offset) <= max(float(half_width), 0.0)
-        if protect is not None:
-            punch &= ~protect[hs:he, ks:ke, ls:le]
-        keep[hs:he, ks:ke, ls:le] &= ~punch
-        return keep
-
-    @staticmethod
-    def _kl_ring_directions(
-        vol: HKLVolume,
-        hkl: tuple[float, float, float],
-    ) -> tuple[float, float, float, float] | None:
-        """Metric-aware radial and tangent unit vectors in the displayed K-L plane.
-
-        Powder rings are constant-|Q| contours, with
-        ``Q = UB @ hkl`` and ``|Q|² = hkl @ (UB.T @ UB) @ hkl``.  On a fixed-H
-        ``0kl`` slice, the local radial direction in K-L coordinates is the K/L
-        gradient of |Q|²; the ring tangent is perpendicular to that gradient.
-        For an orthonormal UB this reduces to the familiar ``radial=(K,L)``,
-        ``tangent=(-L,K)``.
-        """
-        metric = vol.ub_matrix.T @ vol.ub_matrix
-        x = np.asarray(hkl, dtype=float)
-        # ∂|Q|²/∂(h, k, l) = 2·g·hkl, g = UBᵀ·UB; its (K, L) part, normalised, is the in-plane
-        # normal of the constant-|Q| contour, and (−lrad, krad) its tangent
-        grad = 2.0 * (metric @ x)
-        krad, lrad = float(grad[1]), float(grad[2])
-        radial_norm = float(np.hypot(krad, lrad))
-        if radial_norm <= 0:
-            return None
-        krad /= radial_norm
-        lrad /= radial_norm
-        ktan, ltan = -lrad, krad
-        return krad, lrad, ktan, ltan
+        return self._punch_origin(vol, keep, fp, Footprint.box((rh, rk, rl)))
 
     def _measure_core(
         self, vol: HKLVolume, center_hkl: tuple[float, float, float],
+        fp: Footprints | None = None,
     ) -> tuple[NDArray[np.float64], NDArray[np.float64]] | None:
         """Core moments of the peak at ``center_hkl``, as the covariance fit takes them.
 
@@ -3291,11 +2593,12 @@ class BraggRemover:
         loc = np.unravel_index(int(np.argmax(np.where(wval, win, -np.inf))),
                                win.shape)
         idx = (hs + int(loc[0]), ks + int(loc[1]), ls + int(loc[2]))
-        a = self._active_shape_matrix(vol, center_hkl)
-        if a is None:
+        fp = fp if fp is not None else self._bind(vol)
+        ceiling = fp.ceiling(center_hkl)
+        if ceiling is None:
             window = (slice(hs, he), slice(ks, ke), slice(ls, le))
         else:
-            window = self._window_around(vol, idx, self._fit_ceiling(np.linalg.inv(a)))
+            window = fp.window(idx, ceiling)
         return self._core_moments(vol, idx, local_bg, window)
 
     def measure_peak_sigmas(
@@ -3319,6 +2622,7 @@ class BraggRemover:
 
     def measure_peak_covariance(
         self, vol: HKLVolume, center_hkl: tuple[float, float, float],
+        fp: Footprints | None = None,
     ) -> NDArray[np.float64] | None:
         """Full intensity-weighted HKL covariance (rlu²) of the peak.
 
@@ -3327,9 +2631,11 @@ class BraggRemover:
         shape can be **rotated into any frame** — e.g. projected onto the spherical
         (ρ̂, θ̂, φ̂) unit vectors for the spherical-frame width readout.  Same core,
         window and cut correction as the covariance fit; no pad/floor.  Returns
-        ``None`` when the peak is unmeasurable.
+        ``None`` when the peak is unmeasurable.  *fp* are the footprints of
+        *vol* under these settings, for a caller that measures many peaks
+        (bound here when not given).
         """
-        moments = self._measure_core(vol, center_hkl)
+        moments = self._measure_core(vol, center_hkl, fp)
         return None if moments is None else moments[1]
 
     def apply(self, vol: HKLVolume) -> HKLVolume:

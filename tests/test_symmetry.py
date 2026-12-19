@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 
 from nebula3d.analysis.bragg import BraggRemover
+from nebula3d.analysis.footprint import Footprint, Footprints, Place
 from nebula3d.core import HKLVolume
 from nebula3d.pipeline import PipelineParams, PunchParams, load_input, punch_bragg
 from nebula3d.preprocessing.sampling import trim_coverage_edge
@@ -244,17 +245,43 @@ def test_integer_h_guard_holds_along_every_direction_equivalent_to_h():
                zip((vol.h_axis, vol.k_axis, vol.l_axis), node))
     hh, kk, ll = np.meshgrid(vol.h_axis, vol.k_axis, vol.l_axis, indexing="ij")
     ball = (hh - 1) ** 2 + (kk - 1) ** 2 + ll**2 <= 0.45**2  # inside the radii below
-    guard = ((1.0, 1.0, 0.0), w)
-    radii = (0.5, 0.5, 0.5)
-    got_plain = ~plain._punch_one(vol, np.ones(_SHAPE, dtype=bool), ic, radii, 0.0,
-                                  center_hkl=(1.0, 1.0, 0.0), h_guard=guard)
-    got_sym = ~sym._punch_one(vol, np.ones(_SHAPE, dtype=bool), ic, radii, 0.0,
-                              center_hkl=(1.0, 1.0, 0.0), h_guard=guard)
+    # A hole of half-extents 0.5 about the node, guarded about it, cut by each
+    # remover's own footprints (its group's H forms with them).
+    hole = (Footprint.box((0.5, 0.5, 0.5)), Place((1.0, 1.0, 0.0), ic, node=node), False)
+
+    def punched(remover: BraggRemover) -> np.ndarray:
+        keep = np.ones(_SHAPE, dtype=bool)
+        forms = (None if remover.symmetry_ops is None
+                 else GridSymmetry.for_volume(vol, remover.symmetry_ops).h_forms())
+        Footprints(vol, remover, h_forms=forms).carve(keep, [hole])
+        return ~keep
+
+    got_plain, got_sym = punched(plain), punched(sym)
     in_h = np.abs(hh - 1) <= w
     prism = in_h & (np.abs(kk - 1) <= w) & (np.abs(hh + kk - 2) <= w)
     np.testing.assert_array_equal(got_plain & ball, ball & in_h)
     np.testing.assert_array_equal(got_sym & ball, ball & prism)
     assert (got_plain & ~in_h).sum() == 0 and (got_sym & ~prism).sum() == 0
+
+
+def test_the_punch_guards_every_node_under_its_symmetrys_forms():
+    # The same guard through the remover's own punch: every integer node gets a
+    # Q-sphere wide enough to hold the 0.45 r.l.u. ball about it (the largest
+    # |UB·δ| for |δ| = 1 is 1.11 Å⁻¹ here), clipped by the guard about that
+    # node. Inside the ball about (1, 1, 0) only voxels of that node's slab, or
+    # with 6/m of its prism, can be punched, and all of them are.
+    vol = _hex_volume()
+    w = 0.12
+    plain = BraggRemover(integer_h_guard_hkl=w, punch_frame="q", punch_q_radius=0.55,
+                         punch_incident_beam=False)
+    sym = dataclasses.replace(plain, symmetry_ops=parse_symmetry_ops(SIX_M))
+    hh, kk, ll = np.meshgrid(vol.h_axis, vol.k_axis, vol.l_axis, indexing="ij")
+    ball = (hh - 1) ** 2 + (kk - 1) ** 2 + ll**2 <= 0.45**2
+    in_h = np.abs(hh - 1) <= w
+    prism = in_h & (np.abs(kk - 1) <= w) & (np.abs(hh + kk - 2) <= w)
+    assert (ball & in_h & ~prism).any()
+    np.testing.assert_array_equal(~plain.build_mask(vol) & ball, ball & in_h)
+    np.testing.assert_array_equal(~sym.build_mask(vol) & ball, ball & prism)
 
 
 def test_symmetry_off_leaves_the_punch_unchanged():

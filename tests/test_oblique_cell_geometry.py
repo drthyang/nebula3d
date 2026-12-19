@@ -22,6 +22,7 @@ from nebula3d.analysis import bragg_sense
 from nebula3d.analysis.bragg import BraggRemover
 from nebula3d.analysis.bragg_qa import refill_test
 from nebula3d.analysis.bragg_sense import sense_bragg
+from nebula3d.analysis.footprint import Footprint, spherical_frame
 from nebula3d.analysis.tail_sweep import NodeHole, sweep_tails, voxel_q
 from nebula3d.core import HKLVolume
 from nebula3d.pipeline import PunchParams, bragg_profile_from_records
@@ -264,9 +265,9 @@ def _q_ellipsoid_record(ub: np.ndarray, semi_axes: tuple[float, float, float],
     along the orthonormal columns of *frame*: A_Q = F·diag(1/r²)·Fᵀ, and in
     H K L, A = UBᵀ·A_Q·UB."""
     a_q = (frame / np.asarray(semi_axes) ** 2) @ frame.T
-    return SimpleNamespace(shape_hkl=ub.T @ a_q @ ub, center_hkl=centre, intensity=100.0,
-                           local_background=1.0, significance=50.0, source_node_hkl=(1, 0, 0),
-                           footprint_kind="ellipsoid")
+    return SimpleNamespace(footprint=Footprint.fixed(ub.T @ a_q @ ub, kind="ellipsoid"),
+                           center_hkl=centre, intensity=100.0,
+                           local_background=1.0, significance=50.0, source_node_hkl=(1, 0, 0))
 
 
 def _principal_q(cell: tuple[float, ...], semi_axes, frame) -> list[float]:
@@ -417,7 +418,7 @@ def _floor_extents(vol: HKLVolume, node: np.ndarray, ax: int, ay: int,
     ellipsoid is A = UBᵀ·A_Q·UB with A_Q = Σ v̂·v̂ᵀ/r² over (ρ̂, θ̂, φ̂); its
     section is the 2×2 block S of A on the plane's axes, dᵀ·S·d = 1, and
     coordinate i reaches √((S⁻¹)_ii)."""
-    frame = BraggRemover._spherical_frame(vol, tuple(float(c) for c in node))
+    frame = spherical_frame(vol.ub_matrix, tuple(float(c) for c in node))
     a_q = sum(np.outer(v, v) / r**2 for v, r in zip(frame, radii))
     a_hkl = vol.ub_matrix.T @ a_q @ vol.ub_matrix
     reach = np.linalg.inv(a_hkl[np.ix_([ax, ay], [ax, ay])])
