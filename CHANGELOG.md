@@ -4,6 +4,59 @@
 
 Nothing yet. Full entries go in `changes/unreleased/`.
 
+## 0.7.0 — 2026-12-19
+
+Since 0.6.0. The full entries are in `changes/0.7.0/`.
+
+- Console: on the **Bragg profile** page a click or tap on a peak in a slice
+  opens its card; the peak slices open on *asinh*, the width panels are
+  taller, and the details are behind **More** and **Run details**; the row
+  *Punch ellipsoid* says what the recorded ellipsoid is to the hole as cut;
+  a punch ellipse that could be drawn turned by 90° is fixed
+  ([bragg-profile-page](changes/0.7.0/bragg-profile-page.md)).
+- Fix: the site moved to `drthyang.com`; the import from the NeXus Viewer and
+  a local model on the live site work there again
+  ([site-moved-to-drthyang-com](changes/0.7.0/site-moved-to-drthyang-com.md)).
+- Changed: one thread setting, **`NEBULA3D_THREADS`** (default
+  `min(8, cores)`; 1 runs serially), and one run policy
+  (`nebula3d.run_policy`) for how a run trades memory, sampling, precision
+  and cores; `NEBULA3D_RING_THREADS` and `NEBULA3D_RING_WORKERS` are now
+  read as `NEBULA3D_THREADS`, with changed meanings
+  ([run-policy](changes/0.7.0/run-policy.md)).
+- Changed: the Bragg punch's record (`*_braggpunched_profile.json`) is
+  written as one line of compact JSON, with the same values
+  ([compact-profile-json](changes/0.7.0/compact-profile-json.md)).
+- Speed, the same bits: the ring removal's planes on threads; on the demo
+  the ring stage takes 2.5 s instead of 3.9 s
+  ([ring-planes-on-threads](changes/0.7.0/ring-planes-on-threads.md)).
+- Speed, the same bits: the symmetry average's slabs on threads
+  ([symmetry-average-on-threads](changes/0.7.0/symmetry-average-on-threads.md)).
+- Speed, the same bits: the symmetry sharing's blocks of H planes on threads
+  ([symmetry-sharing-on-threads](changes/0.7.0/symmetry-sharing-on-threads.md)).
+- Speed, the same bits: the backfill's Laplace batches on threads, on
+  volumes with more than one batch
+  ([backfill-batches-on-threads](changes/0.7.0/backfill-batches-on-threads.md)).
+- Speed, the same records: the preflight reads the raw volume once, the Laue
+  comparison's slabs run on threads, and the UB check and the comparison run
+  side by side; on the demo 4.5 s instead of 6.4 s
+  ([preflight-one-read-laue-threads](changes/0.7.0/preflight-one-read-laue-threads.md)).
+- Speed, the same record: the UB check on a large volume measures its nodes
+  on worker processes
+  ([ub-check-worker-processes](changes/0.7.0/ub-check-worker-processes.md)).
+- Speed, the same bits: the Bragg punch does the same arithmetic fewer
+  times; on the demo the punch stage takes 0.29 s instead of 0.57 s
+  ([punch-faster](changes/0.7.0/punch-faster.md)).
+- Speed, the same bits: the ring shell tests, the ring survey and the shell
+  floors sort by radix
+  ([shell-tests-and-floors-faster](changes/0.7.0/shell-tests-and-floors-faster.md)).
+- Tidy-up: one driver for the Bragg punch (`BraggRemover.punch`); nothing
+  computed or written changes
+  ([punch-driver](changes/0.7.0/punch-driver.md)).
+- Tidy-up: one module for the hole a Bragg peak gets
+  (`nebula3d.analysis.footprint`) and a `GLOSSARY.md` of the punch's words;
+  nothing computed or written changes
+  ([footprint-module](changes/0.7.0/footprint-module.md)).
+
 ## 0.6.0 — 2026-12-10
 
 Since 0.5.0. The full entries are in `changes/0.6.0/`.
