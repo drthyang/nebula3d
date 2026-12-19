@@ -23,7 +23,7 @@ Where a peak's Gaussian falls to `profile_n_sigma` × the noise.
 _Avoid_: Tail length
 
 **Cap**:
-The largest radius a measured footprint may have, `profile_max_radius_q`.
+The upper bound on a peak's reach, `profile_max_radius_q`: it limits how far the tail of a bright, narrow peak is followed. It does not bound a peak's own half width or the node ellipsoid: a peak wider than twice the cap is punched to its half width, and under the profile footprint a cap set below the node ellipsoid's radii gives way to them.
 _Avoid_: Ceiling, maximum radius
 
 **Margin**:

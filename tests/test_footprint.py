@@ -97,7 +97,7 @@ def _punched(fp: Footprints, vol: HKLVolume, items: list, **more: Any) -> np.nda
     return ~keep
 
 
-def _q_reach(shape: np.ndarray, ub: np.ndarray, direction: tuple[float, float, float]) -> float:
+def _q_distance(shape: np.ndarray, ub: np.ndarray, direction: tuple[float, float, float]) -> float:
     """How far (Å⁻¹) the hole ``δᵀ·shape·δ ≤ 1`` reaches along the hkl
     *direction* d: δ = t·d meets the surface at t = 1/√(dᵀ·shape·d), a
     distance t·|UB·d| in Q."""
@@ -108,13 +108,13 @@ def _q_reach(shape: np.ndarray, ub: np.ndarray, direction: tuple[float, float, f
 class _Profile:
     """A learned profile that reaches fixed distances, and records what it was asked."""
 
-    def __init__(self, reach: tuple[float, float, float]) -> None:
-        self.reach = np.asarray(reach, dtype=np.float64)
+    def __init__(self, distances: tuple[float, float, float]) -> None:
+        self.distances = np.asarray(distances, dtype=np.float64)
         self.asked: list[tuple[float, float]] = []
 
     def radii(self, q_abs: float, level: float) -> np.ndarray:
         self.asked.append((q_abs, level))
-        return self.reach
+        return self.distances
 
 
 # ---------------------------------------------------------------------------
@@ -139,9 +139,9 @@ def test_the_settings_are_read_once_and_an_override_replaces_a_field():
     fp = Footprints(vol, settings)
     wide = Footprints(vol, settings, punch_spherical_radii=(0.2, 0.2, 0.2))
     settings.punch_spherical_radii = (0.3, 0.3, 0.3)  # after binding: not read again
-    np.testing.assert_allclose(fp.size((2.0, 0.0, 0.0)).reach,
+    np.testing.assert_allclose(fp.size((2.0, 0.0, 0.0)).extent,
                                (R_RHO / A, R_PHI / A, R_THETA / A), rtol=1e-12)
-    np.testing.assert_allclose(wide.size((2.0, 0.0, 0.0)).reach, (0.25, 0.25, 0.25), rtol=1e-12)
+    np.testing.assert_allclose(wide.size((2.0, 0.0, 0.0)).extent, (0.25, 0.25, 0.25), rtol=1e-12)
 
 
 def test_the_steps_are_the_grids_and_one_for_an_axis_of_one_voxel():
@@ -195,15 +195,16 @@ def test_cubic_node_ellipsoid_is_the_closed_form():
     at = (2.0, 0.0, 0.0)
     f = fp.size(at)
     # At (2, 0, 0): ρ̂ along H, φ̂ along K, θ̂ along L, each r.l.u. being |a*| Å⁻¹.
-    reach = (R_RHO / A, R_PHI / A, R_THETA / A)
+    extent = (R_RHO / A, R_PHI / A, R_THETA / A)
     assert (f.kind, f.final) == ("resolution", False)
-    np.testing.assert_allclose(f.shape, np.diag([1.0 / r**2 for r in reach]), rtol=1e-12, atol=1e-9)
-    np.testing.assert_allclose(f.reach, reach, rtol=1e-12)
+    np.testing.assert_allclose(f.shape, np.diag([1.0 / r**2 for r in extent]),
+                               rtol=1e-12, atol=1e-9)
+    np.testing.assert_allclose(f.extent, extent, rtol=1e-12)
     assert fp.size((0.0, 0.0, 0.0)) is None  # no radial direction at the origin
 
     d = _offsets(vol, at)
-    expected = _inside((d[..., 0] / reach[0]) ** 2 + (d[..., 1] / reach[1]) ** 2
-                       + (d[..., 2] / reach[2]) ** 2)
+    expected = _inside((d[..., 0] / extent[0]) ** 2 + (d[..., 1] / extent[1]) ** 2
+                       + (d[..., 2] / extent[2]) ** 2)
     np.testing.assert_array_equal(_punched(fp, vol, [(f, _place(vol, at), False)]), expected)
     # no footprint at all is the node ellipsoid too
     np.testing.assert_array_equal(_punched(fp, vol, [(None, _place(vol, at), False)]), expected)
@@ -211,7 +212,7 @@ def test_cubic_node_ellipsoid_is_the_closed_form():
 
 def test_the_aperture_scales_every_radius_of_the_node_ellipsoid():
     fp = Footprints(_volume(CUBIC), _settings())
-    np.testing.assert_allclose(fp.size((2.0, 0.0, 0.0), scale=0.5).reach,
+    np.testing.assert_allclose(fp.size((2.0, 0.0, 0.0), scale=0.5).extent,
                                (0.5 * R_RHO / A, 0.5 * R_PHI / A, 0.5 * R_THETA / A), rtol=1e-12)
 
 
@@ -225,13 +226,14 @@ def test_cubic_profile_footprint_is_the_closed_form():
     assert profile.asked == [(pytest.approx(2 * A), pytest.approx(0.05))]
     # ρ: 0.30 capped at 0.25; θ: 0.05 floored at the resolution's 0.072; φ: 0.20; each + 0.01
     radii_q = (0.25 + 0.01, R_THETA + 0.01, 0.20 + 0.01)  # ρ̂ (H), θ̂ (L), φ̂ (K)
-    reach = (radii_q[0] / A, radii_q[2] / A, radii_q[1] / A)
+    extent = (radii_q[0] / A, radii_q[2] / A, radii_q[1] / A)
     assert (f.kind, f.final) == ("profile", True)
-    np.testing.assert_allclose(f.shape, np.diag([1.0 / r**2 for r in reach]), rtol=1e-12, atol=1e-9)
+    np.testing.assert_allclose(f.shape, np.diag([1.0 / r**2 for r in extent]),
+                               rtol=1e-12, atol=1e-9)
 
     d = _offsets(vol, at)
-    expected = _inside((d[..., 0] / reach[0]) ** 2 + (d[..., 1] / reach[1]) ** 2
-                       + (d[..., 2] / reach[2]) ** 2)
+    expected = _inside((d[..., 0] / extent[0]) ** 2 + (d[..., 1] / extent[1]) ** 2
+                       + (d[..., 2] / extent[2]) ** 2)
     np.testing.assert_array_equal(_punched(fp, vol, [(f, _place(vol, at), False)]), expected)
 
 
@@ -242,7 +244,7 @@ def test_profile_floor_beats_a_cap_below_it_and_no_excess_asks_for_the_whole_pro
     f = fp.size((2.0, 0.0, 0.0), Measured(amp=0.0, noise=2.0, profile=profile))
     assert profile.asked[0][1] == np.inf  # no excess: the level no profile reaches
     # the cap is never under the largest resolution radius: 0.30 → 0.115, 0.05 → 0.072, 0.20 → 0.115
-    np.testing.assert_allclose(f.reach, (R_PHI / A, R_PHI / A, R_THETA / A), rtol=1e-12)
+    np.testing.assert_allclose(f.extent, (R_PHI / A, R_PHI / A, R_THETA / A), rtol=1e-12)
     # no frame at the origin: no profile footprint
     assert fp.size((0.0, 0.0, 0.0), Measured(amp=120.0, noise=2.0, profile=profile)) is None
 
@@ -258,7 +260,7 @@ def test_cubic_own_width_footprint_is_the_closed_form():
     f = fp.size(at, Measured(amp=96.0, noise=2.0, fwhm=fwhm, reference=np.full(3, 0.05)))
     assert (f.kind, f.final) == ("own", True)
     np.testing.assert_allclose(f.shape, np.diag(1.0 / fwhm**2), rtol=1e-12)
-    np.testing.assert_allclose(f.reach, fwhm, rtol=1e-12)
+    np.testing.assert_allclose(f.extent, fwhm, rtol=1e-12)
 
     d = _offsets(vol, at)
     expected = _inside((d[..., 0] / 0.11) ** 2 + (d[..., 1] / 0.21) ** 2 + (d[..., 2] / 0.32) ** 2)
@@ -299,9 +301,9 @@ def test_hexagonal_equal_radii_are_the_q_sphere_in_both_frames(frame):
     np.testing.assert_allclose(f.shape, metric / r**2, rtol=1e-12, atol=1e-9)
     # The sphere's bounding box along H is wider than r/|a*|: the plane of constant H that
     # touches it is r from the centre along its normal, which is at 30° to a*.
-    assert f.reach[0] == pytest.approx(r / (A * np.sin(np.radians(60.0))), rel=1e-12)
-    assert f.reach[0] == pytest.approx(1.1547 * r / A, rel=1e-4)
-    assert f.reach[2] == pytest.approx(r / C, rel=1e-12)
+    assert f.extent[0] == pytest.approx(r / (A * np.sin(np.radians(60.0))), rel=1e-12)
+    assert f.extent[0] == pytest.approx(1.1547 * r / A, rel=1e-4)
+    assert f.extent[2] == pytest.approx(r / C, rel=1e-12)
 
     # Brute force: δQ = δh·a* + δk·b* + δl·c* written out, |δQ| ≤ r.
     d = _offsets(vol, at)
@@ -329,19 +331,19 @@ def test_hexagonal_own_width_is_diagonal_in_hkl_today():
     THY-113 P0-A changes this form deliberately, in ``Footprints._own``."""
     shape, r = _hexagonal_own_width()
     np.testing.assert_allclose(shape, np.diag([1 / 0.2**2, 1 / 0.2**2, 1 / 0.3**2]), rtol=1e-12)
-    assert _q_reach(shape, HEXAGONAL, (1, 0, 0)) == pytest.approx(r, rel=1e-12)
-    assert _q_reach(shape, HEXAGONAL, (0, 1, 0)) == pytest.approx(r, rel=1e-12)
+    assert _q_distance(shape, HEXAGONAL, (1, 0, 0)) == pytest.approx(r, rel=1e-12)
+    assert _q_distance(shape, HEXAGONAL, (0, 1, 0)) == pytest.approx(r, rel=1e-12)
     # along a* + b* (length A·√3): δh = δk = 0.2/√2, so r·√(3/2); along a* − b* (length A): r/√2
-    assert _q_reach(shape, HEXAGONAL, (1, 1, 0)) == pytest.approx(r * np.sqrt(1.5), rel=1e-12)
-    assert _q_reach(shape, HEXAGONAL, (1, -1, 0)) == pytest.approx(r / np.sqrt(2.0), rel=1e-12)
+    assert _q_distance(shape, HEXAGONAL, (1, 1, 0)) == pytest.approx(r * np.sqrt(1.5), rel=1e-12)
+    assert _q_distance(shape, HEXAGONAL, (1, -1, 0)) == pytest.approx(r / np.sqrt(2.0), rel=1e-12)
 
 
 @pytest.mark.xfail(strict=True, reason="THY-113 P0-A: the own-width footprint is diagonal in "
                    "hkl; the metric form reaches r along a* + b* and a* − b* alike")
 def test_hexagonal_own_width_of_equal_q_widths_is_round_in_the_plane():
     shape, r = _hexagonal_own_width()
-    assert _q_reach(shape, HEXAGONAL, (1, 1, 0)) == pytest.approx(r, rel=1e-9)
-    assert _q_reach(shape, HEXAGONAL, (1, -1, 0)) == pytest.approx(r, rel=1e-9)
+    assert _q_distance(shape, HEXAGONAL, (1, 1, 0)) == pytest.approx(r, rel=1e-9)
+    assert _q_distance(shape, HEXAGONAL, (1, -1, 0)) == pytest.approx(r, rel=1e-9)
 
 
 # ---------------------------------------------------------------------------
@@ -349,8 +351,8 @@ def test_hexagonal_own_width_of_equal_q_widths_is_round_in_the_plane():
 # ---------------------------------------------------------------------------
 
 
-def _own_reach(fwhm: float, amp: float, noise: float, **settings: Any) -> float:
-    """The own-width reach (r.l.u.) along H on the cubic cell, the same width on every axis."""
+def _own_radius(fwhm: float, amp: float, noise: float, **settings: Any) -> float:
+    """The own-width footprint's radius (r.l.u.) on the cubic cell, the same width on every axis."""
     fp = Footprints(_volume(CUBIC), _settings(**settings))
     f = fp.size((2.0, 0.0, 0.0), Measured(amp=amp, noise=noise, fwhm=np.full(3, fwhm),
                                           reference=np.full(3, 0.01)))
@@ -368,29 +370,29 @@ def test_own_width_reach_is_where_the_gaussian_meets_the_noise_level():
     assert x[np.argmax(peak < amp / 2)] == pytest.approx(fwhm / 2, abs=2e-6)
     crossing = float(x[np.argmax(peak < level)])
     assert 0.24 < crossing < 0.27  # past half the width, inside the cap (0.5/A = 0.625)
-    assert _own_reach(fwhm, amp, noise) == pytest.approx(crossing, abs=2e-6)
+    assert _own_radius(fwhm, amp, noise) == pytest.approx(crossing, abs=2e-6)
 
 
 def test_own_width_clamps_cap_and_margin():
     half = 0.11
     # no excess over the level, or little: never under half the width
-    assert _own_reach(0.22, 12.0, 4.0) == pytest.approx(half, rel=1e-12)  # amp = level
-    assert _own_reach(0.22, 5.0, 4.0) == pytest.approx(half, rel=1e-12)  # amp < level
-    assert _own_reach(0.22, 18.0, 4.0) == pytest.approx(half, rel=1e-12)  # 1.5 × level: 0.38·w
+    assert _own_radius(0.22, 12.0, 4.0) == pytest.approx(half, rel=1e-12)  # amp = level
+    assert _own_radius(0.22, 5.0, 4.0) == pytest.approx(half, rel=1e-12)  # amp < level
+    assert _own_radius(0.22, 18.0, 4.0) == pytest.approx(half, rel=1e-12)  # 1.5 × level: 0.38·w
     # no usable noise: half the width
-    assert _own_reach(0.22, 500.0, 0.0) == pytest.approx(half, rel=1e-12)
-    assert _own_reach(0.22, 500.0, float("nan")) == pytest.approx(half, rel=1e-12)
+    assert _own_radius(0.22, 500.0, 0.0) == pytest.approx(half, rel=1e-12)
+    assert _own_radius(0.22, 500.0, float("nan")) == pytest.approx(half, rel=1e-12)
     # A wide and very bright peak: the cap, 0.5 Å⁻¹ = 0.5/|a*| r.l.u.  (Width 0.4: σ = 0.17,
     # and 1e9 over a level of 12 is reached at 6.0 σ = 1.03, past the cap's 0.625.)
-    assert _own_reach(0.4, 1e9, 4.0) == pytest.approx(0.5 / A, rel=1e-12)
-    assert _own_reach(0.4, 1e9, 4.0, profile_max_radius_q=0.3) == pytest.approx(0.3 / A, rel=1e-12)
+    assert _own_radius(0.4, 1e9, 4.0) == pytest.approx(0.5 / A, rel=1e-12)
+    assert _own_radius(0.4, 1e9, 4.0, profile_max_radius_q=0.3) == pytest.approx(0.3 / A, rel=1e-12)
     # the margin (Å⁻¹) is added after the cap, and a negative one is none
-    assert _own_reach(0.4, 1e9, 4.0, margin=0.04) == pytest.approx((0.5 + 0.04) / A, rel=1e-12)
-    assert _own_reach(0.22, 12.0, 4.0, margin=0.04) == pytest.approx(half + 0.04 / A, rel=1e-12)
-    assert _own_reach(0.22, 12.0, 4.0, margin=-1.0) == pytest.approx(half, rel=1e-12)
+    assert _own_radius(0.4, 1e9, 4.0, margin=0.04) == pytest.approx((0.5 + 0.04) / A, rel=1e-12)
+    assert _own_radius(0.22, 12.0, 4.0, margin=0.04) == pytest.approx(half + 0.04 / A, rel=1e-12)
+    assert _own_radius(0.22, 12.0, 4.0, margin=-1.0) == pytest.approx(half, rel=1e-12)
     # a peak wider than twice the cap keeps half its width: the cap does not cut under it
-    assert _own_reach(1.6, 1e9, 4.0) == pytest.approx(0.8, rel=1e-12)
-    assert _own_reach(1.6, 12.0, 4.0, margin=0.04) == pytest.approx(0.8 + 0.04 / A, rel=1e-12)
+    assert _own_radius(1.6, 1e9, 4.0) == pytest.approx(0.8, rel=1e-12)
+    assert _own_radius(1.6, 12.0, 4.0, margin=0.04) == pytest.approx(0.8 + 0.04 / A, rel=1e-12)
 
 
 def test_own_width_is_at_least_the_reference_width_and_per_axis_in_q():
@@ -400,12 +402,12 @@ def test_own_width_is_at_least_the_reference_width_and_per_axis_in_q():
     fwhm, reference = np.array([0.10, 0.50, 0.10]), np.full(3, 0.4)
     f = fp.size((2.0, 0.0, 0.0), Measured(amp=12.0, noise=4.0, fwhm=fwhm, reference=reference))
     # widths max(fwhm, reference) = (0.4, 0.5, 0.4); amp = level, so half of each, plus the margin
-    np.testing.assert_allclose(f.reach, (0.2 + 0.04 / A, 0.25 + 0.04 / A, 0.2 + 0.04 / 0.4),
+    np.testing.assert_allclose(f.extent, (0.2 + 0.04 / A, 0.25 + 0.04 / A, 0.2 + 0.04 / 0.4),
                                rtol=1e-12)
     # Bright enough to pass the cap on every axis (1e30 over 12: 11.5 σ = 1.96 r.l.u. for a
     # width of 0.4, past 0.5/0.4 = 1.25 along L): the cap and the margin, per axis.
     bright = fp.size((2.0, 0.0, 0.0), Measured(amp=1e30, noise=4.0, fwhm=fwhm, reference=reference))
-    np.testing.assert_allclose(bright.reach, (0.54 / A, 0.54 / A, 0.54 / 0.4), rtol=1e-12)
+    np.testing.assert_allclose(bright.extent, (0.54 / A, 0.54 / A, 0.54 / 0.4), rtol=1e-12)
 
 
 def test_a_width_not_measured_on_every_axis_takes_the_next_rule():
@@ -503,7 +505,7 @@ def test_covariance_footprint_at_the_origin_needs_its_own_floor():
     assert fp.size((0.0, 0.0, 0.0), Measured(cov=cov)) is None  # no node ellipsoid there
     floor, ceiling = np.diag(np.square((0.1, 0.1, 0.1))), np.diag(np.square((0.3, 0.3, 0.3)))
     f = fp.size((0.0, 0.0, 0.0), Measured(cov=cov, floor=floor, ceiling=ceiling, constrain=True))
-    np.testing.assert_allclose(f.reach, (0.1, 0.3, 0.15), rtol=1e-9)
+    np.testing.assert_allclose(f.extent, (0.1, 0.3, 0.15), rtol=1e-9)
 
 
 def test_the_ceiling_and_the_window_it_gives():
@@ -546,16 +548,16 @@ def test_intensity_scales_every_radius_by_its_cube_root(intensity, reference, fa
     at = (2.0, 0.0, 0.0)
     node = _finished(at, None, intensity, reference, intensity_scale=True)
     assert (node.kind, node.final) == ("resolution", True)
-    np.testing.assert_allclose(node.reach, factor * FLOOR, rtol=1e-9)
+    np.testing.assert_allclose(node.extent, factor * FLOOR, rtol=1e-9)
     tilted = _finished(at, Footprint("tilted", TILTED, False), intensity, reference,
                        intensity_scale=True)
     assert (tilted.kind, tilted.final) == ("tilted", True)
-    np.testing.assert_allclose(tilted.reach, factor * np.array([0.2, 0.25, 0.15]), rtol=1e-9)
+    np.testing.assert_allclose(tilted.extent, factor * np.array([0.2, 0.25, 0.15]), rtol=1e-9)
 
 
 def test_without_the_setting_intensity_scales_nothing():
     for reference in (100.0, None):
-        np.testing.assert_allclose(_finished((2.0, 0.0, 0.0), None, 800.0, reference).reach,
+        np.testing.assert_allclose(_finished((2.0, 0.0, 0.0), None, 800.0, reference).extent,
                                    FLOOR, rtol=1e-12)
 
 
@@ -569,14 +571,14 @@ def test_the_intensity_scale_without_its_reference_raises():
 
 def test_the_margin_adds_to_every_radius_in_q():
     at, m = (2.0, 0.0, 0.0), 0.02
-    np.testing.assert_allclose(_finished(at, None, margin=m).reach, FLOOR + m / A, rtol=1e-9)
-    np.testing.assert_allclose(_finished(at, Footprint("tilted", TILTED, False), margin=m).reach,
+    np.testing.assert_allclose(_finished(at, None, margin=m).extent, FLOOR + m / A, rtol=1e-9)
+    np.testing.assert_allclose(_finished(at, Footprint("tilted", TILTED, False), margin=m).extent,
                                np.array([0.2, 0.25, 0.15]) + m / A, rtol=1e-9)
     # after the intensity scale, not scaled with it
     np.testing.assert_allclose(
-        _finished(at, None, 800.0, 100.0, margin=m, intensity_scale=True).reach,
+        _finished(at, None, 800.0, 100.0, margin=m, intensity_scale=True).extent,
         2.0 * FLOOR + m / A, rtol=1e-9)
-    np.testing.assert_allclose(_finished(at, None, margin=-1.0).reach, FLOOR, rtol=1e-12)
+    np.testing.assert_allclose(_finished(at, None, margin=-1.0).extent, FLOOR, rtol=1e-12)
 
 
 def test_the_tail_grows_only_the_ring_tangent():
@@ -588,10 +590,10 @@ def test_the_tail_grows_only_the_ring_tangent():
     # with the intensity scale the tail is scaled too
     f = _finished(at, Footprint("tilted", TILTED, False), 800.0, 100.0, phi_tail_hkl=t,
                   intensity_scale=True)
-    np.testing.assert_allclose(f.reach, (0.4, 0.5, 0.3 + 2.0 * t), rtol=1e-9)
+    np.testing.assert_allclose(f.extent, (0.4, 0.5, 0.3 + 2.0 * t), rtol=1e-9)
     # At (2, 0, 1) the tangent is K.
     f = _finished((2.0, 0.0, 1.0), Footprint("tilted", TILTED, False), phi_tail_hkl=t)
-    np.testing.assert_allclose(f.reach, (0.2, 0.25 + t, 0.15), rtol=1e-9)
+    np.testing.assert_allclose(f.extent, (0.2, 0.25 + t, 0.15), rtol=1e-9)
 
 
 def test_where_the_frame_is_undefined_the_footprint_is_the_base_ellipsoids_box():
@@ -599,15 +601,15 @@ def test_where_the_frame_is_undefined_the_footprint_is_the_base_ellipsoids_box()
     at = (0.0, 0.0, 0.0)
     fp = Footprints(vol, _settings(margin=0.02, intensity_scale=True))
     # The base ellipsoid is the node ellipsoid at (1, 0, 0): along H, K, L as at (2, 0, 0).
-    np.testing.assert_allclose(fp.box_reach, FLOOR, rtol=1e-12)
+    np.testing.assert_allclose(fp.box_extent, FLOOR, rtol=1e-12)
     cut = fp.cut(None, _place(vol, at, intensity=800.0), reference=100.0)
     f = cut.footprint
     assert (f.kind, f.shape, f.final) == ("box", None, True)
-    reach = 2.0 * FLOOR + 0.02 / A
-    np.testing.assert_allclose(f.reach, reach, rtol=1e-12)
+    extent = 2.0 * FLOOR + 0.02 / A
+    np.testing.assert_allclose(f.extent, extent, rtol=1e-12)
     d = _offsets(vol, at)
-    expected = _inside((d[..., 0] / reach[0]) ** 2 + (d[..., 1] / reach[1]) ** 2
-                       + (d[..., 2] / reach[2]) ** 2)
+    expected = _inside((d[..., 0] / extent[0]) ** 2 + (d[..., 1] / extent[1]) ** 2
+                       + (d[..., 2] / extent[2]) ** 2)
     np.testing.assert_array_equal(
         _punched(fp, vol, [(None, _place(vol, at, intensity=800.0), False)], reference=100.0),
         expected)
@@ -620,7 +622,7 @@ def test_a_box_with_a_tail_is_the_union_with_the_ring_tangent_ellipsoid():
     fp = Footprints(vol, _settings())
     at = (2.0, 1.0, 0.0)
     f = Footprint.box((0.11, 0.11, 0.11), tail=0.1)
-    assert (f.kind, f.final, f.reach, f.tail) == ("box", True, (0.11, 0.11, 0.11), 0.1)
+    assert (f.kind, f.final, f.extent, f.tail) == ("box", True, (0.11, 0.11, 0.11), 0.1)
     d = _offsets(vol, at)
     ball = _inside((d[..., 0] ** 2 + d[..., 1] ** 2 + d[..., 2] ** 2) / 0.11**2)
     long = _inside((d[..., 0] / 0.11) ** 2 + (d[..., 1] / 0.11) ** 2 + (d[..., 2] / 0.21) ** 2)

@@ -24,7 +24,7 @@ settings, read once.  On the binding:
 - :meth:`Footprints.carve` — a batch of them cleared from a keep-mask.
 
 Units: radius settings, the margin and the cap are in Å⁻¹; tails, guards,
-offsets, reaches and segments in r.l.u.; a shape matrix ``A`` is symmetric
+offsets, extents and segments in r.l.u.; a shape matrix ``A`` is symmetric
 positive definite in r.l.u.⁻², the hole ``δᵀAδ ≤ 1`` about the centre.
 
 numpy only, and no state outside a binding: the browser build imports it as it
@@ -411,7 +411,7 @@ class Footprint:
     shape: NDArray[np.float64] | None
     final: bool
     tail: float = 0.0
-    _reach: tuple[float, float, float] | None = dataclasses.field(default=None, repr=False)
+    _extent: tuple[float, float, float] | None = dataclasses.field(default=None, repr=False)
 
     @classmethod
     def box(cls, radii: tuple[float, float, float], tail: float = 0.0) -> Footprint:
@@ -425,16 +425,16 @@ class Footprint:
         return cls(kind, shape, True)
 
     @property
-    def reach(self) -> tuple[float, float, float]:
+    def extent(self) -> tuple[float, float, float]:
         """Half-extents along H, K and L (r.l.u.): the bounding box of the
         hole about its centre.  Read-only; worked out from ``shape`` when
         first asked."""
-        reach = self._reach
-        if reach is None:
-            assert self.shape is not None  # a box is made with its reach
-            reach = bounding_radii(self.shape)
-            object.__setattr__(self, "_reach", reach)
-        return reach
+        extent = self._extent
+        if extent is None:
+            assert self.shape is not None  # a box is made with its extent
+            extent = bounding_radii(self.shape)
+            object.__setattr__(self, "_extent", extent)
+        return extent
 
 
 @dataclass(frozen=True, eq=False)
@@ -529,7 +529,7 @@ class Footprints:
         # The last spherical frame computed (``frame``): the UB array, its
         # bytes, the centre's bytes and the frame.
         self._last_frame: tuple[Any, bytes, bytes, Frame | None] | None = None
-        self._box_reach: tuple[float, float, float] | None = None
+        self._box_extent: tuple[float, float, float] | None = None
 
     # -- reading the binding ------------------------------------------------
 
@@ -539,7 +539,7 @@ class Footprints:
         return self._steps
 
     @property
-    def box_reach(self) -> tuple[float, float, float]:
+    def box_extent(self) -> tuple[float, float, float]:
         """The HKL bounding box of the base Q ellipsoid.
 
         The axis-aligned fallback (a peak where the frame is undefined)
@@ -548,15 +548,15 @@ class Footprints:
         a* — the bounding-box scale depends on the radii and orientation, not
         on |Q|.
         """
-        if self._box_reach is None:
+        if self._box_extent is None:
             if str(self._s.punch_frame).lower() == "spherical":
                 a = self._spherical_shape_matrix((1.0, 0.0, 0.0))
             else:
                 a = self._q_shape_matrix()
             if a is None:
                 raise ValueError("the punch ellipsoid is undefined for this UB matrix")
-            self._box_reach = bounding_radii(a)
-        return self._box_reach
+            self._box_extent = bounding_radii(a)
+        return self._box_extent
 
     def frame(self, center_hkl: tuple[float, float, float]) -> Frame | None:
         """:func:`spherical_frame` at *center_hkl*, kept for the last centre asked.
@@ -843,7 +843,7 @@ class Footprints:
 
         # (3) Frame undefined (origin): the base's HKL bounding box,
         #     axis-aligned, with the union φ-tail.
-        rh_base, rk_base, rl_base = self.box_reach
+        rh_base, rk_base, rl_base = self.box_extent
         mh, mk, ml = self._axis_hkl_margins_from_q_margin(self._s.margin)
         radii = (
             rh_base * s + mh,
@@ -858,14 +858,14 @@ class Footprints:
         :func:`capsule_inside`, the rotation-aware round 1).
 
         A shape matrix cuts the general quadratic form ``δhklᵀ A δhkl ≤ 1``;
-        the reach is then only the HKL bounding box used to size the local
+        the extent is then only the HKL bounding box used to size the local
         window, and the φ-tail is not added.  A box cuts the axis-aligned
-        ellipsoid of its reach, with its φ-tail along the local K-L tangent.
+        ellipsoid of its extent, with its φ-tail along the local K-L tangent.
         """
         dh, dk, dl = self._steps
         nh, nk, nl = self._grid_shape
         ih, ik, il = place.voxel
-        rh, rk, rl = final.reach
+        rh, rk, rl = final.extent
         shape_matrix = final.shape
         phi_tail = final.tail
         stretch = (None if place.stretch is None or shape_matrix is None
