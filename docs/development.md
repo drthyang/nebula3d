@@ -420,9 +420,11 @@ order, so the refinement is the serial loop's, bit for bit, at any count.
   (`worker_pool.worker_count`): never in the browser, in lean memory, with
   `NEBULA3D_THREADS=1`, or inside a unit running on a pool's thread. The
   count is the thread budget (`NEBULA3D_THREADS`, default `min(8, cores)`),
-  **at most 4** (`ub_refine.NODE_WORKERS_MAX`) and one for each run of
-  nodes. The cap is for memory, not cores: each worker holds memory of its
-  own, and the server's UB check runs beside the Laue comparison's threads,
+  **at most 4** (`ub_refine.NODE_WORKERS_MAX`), **at most 3 where the
+  thread setting is above 8** (`NODE_WORKERS_MAX_ABOVE_8_THREADS`: the Laue
+  comparison then runs on more threads and holds more memory of its own),
+  and one for each run of nodes. The cap is for memory, not cores: each
+  worker holds memory of its own, and the server's UB check runs beside the Laue comparison's threads,
   inside the memory ceiling of the server's preflight. Beside that
   comparison, which takes longer, more workers do not end the two any
   sooner; a UB check asked for alone would be faster with more. There is no

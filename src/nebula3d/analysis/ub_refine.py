@@ -95,6 +95,11 @@ WORKERS_MIN_WORK = 25_000_000
 #: the memory ceiling of the server's preflight.  Beside that comparison,
 #: which takes longer, more workers do not end the two any sooner.
 NODE_WORKERS_MAX = 4
+#: The same where the thread setting is above 8 (``NEBULA3D_THREADS``; the
+#: default is at most 8): the Laue comparison beside the check then runs on
+#: more threads and holds more memory of its own, and one worker fewer keeps
+#: the two inside the preflight's memory ceiling.
+NODE_WORKERS_MAX_ABOVE_8_THREADS = 3
 #: The nodes a worker process measures in one task.
 NODE_RUN = 32
 #: The node's own code, which a worker process loads by its path.
@@ -349,8 +354,10 @@ def node_workers(vol: HKLVolume, *, cell: tuple[int, int, int] = (1, 1, 1), q_mi
     - the widest pass reads at least :data:`WORKERS_MIN_WORK` voxels
       (:func:`node_work`): a small volume stays serial.
 
-    As many as the policy's threads, at most :data:`NODE_WORKERS_MAX` and
-    one for each run of :data:`NODE_RUN` nodes.  They are ended when the
+    As many as the policy's threads, at most :data:`NODE_WORKERS_MAX`
+    (:data:`NODE_WORKERS_MAX_ABOVE_8_THREADS` where the thread setting is
+    above 8, :func:`node_workers_max`) and one for each run of
+    :data:`NODE_RUN` nodes.  They are ended when the
     block is left, however it is left.
     """
     pool = None
@@ -358,7 +365,7 @@ def node_workers(vol: HKLVolume, *, cell: tuple[int, int, int] = (1, 1, 1), q_mi
         from nebula3d.worker_pool import PoolUnavailable, WorkerPool, worker_count
 
         nodes, work = node_work(vol, cell=cell, q_min=q_min, q_max=q_max, reach=reach)
-        count = (worker_count(-(-nodes // NODE_RUN), cap=NODE_WORKERS_MAX)
+        count = (worker_count(-(-nodes // NODE_RUN), cap=node_workers_max())
                  if work >= WORKERS_MIN_WORK else 0)
         if count:
             try:
@@ -373,6 +380,18 @@ def node_workers(vol: HKLVolume, *, cell: tuple[int, int, int] = (1, 1, 1), q_mi
     finally:
         if pool is not None:
             pool.close()
+
+
+def node_workers_max() -> int:
+    """The most worker processes a refinement starts under the policy in
+    force: :data:`NODE_WORKERS_MAX`, or
+    :data:`NODE_WORKERS_MAX_ABOVE_8_THREADS` where its thread setting is
+    above 8."""
+    from nebula3d.run_policy import current_policy
+
+    if current_policy().thread_budget > 8:
+        return NODE_WORKERS_MAX_ABOVE_8_THREADS
+    return NODE_WORKERS_MAX
 
 
 def _policy_allows_workers() -> bool:

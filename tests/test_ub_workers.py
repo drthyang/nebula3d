@@ -122,16 +122,20 @@ def test_the_refinement_is_the_serial_loops_at_any_worker_count(crystal, serial,
     assert _gone(pools["pids"][0])
 
 
-@pytest.mark.parametrize("threads", [2, 3, 4, 8, 12])
-def test_the_policys_threads_are_the_worker_count_up_to_the_cap(crystal, serial, pools, threads):
+@pytest.mark.parametrize(("threads", "workers"),
+                         [(2, 2), (3, 3), (4, 4), (8, 4), (9, 3), (10, 3), (12, 3), (16, 3)])
+def test_the_policys_threads_are_the_worker_count_up_to_the_cap(crystal, serial, pools,
+                                                                threads, workers):
     """As many workers as the thread setting, at most ``NODE_WORKERS_MAX``
-    (4): the preflight's memory, not the cores, bounds them."""
+    (4), and at most ``NODE_WORKERS_MAX_ABOVE_8_THREADS`` (3) where the
+    setting is above 8: the preflight's memory, not the cores, bounds them."""
     assert ub_refine.NODE_WORKERS_MAX == 4
+    assert ub_refine.NODE_WORKERS_MAX_ABOVE_8_THREADS == 3
     assert ub_refine.node_work(crystal)[0] > 4 * ub_refine.NODE_RUN  # the runs do not bound it
     with use_policy(RunPolicy(threads=threads)):
         got = ub_refine.refine_ub(_shared(crystal), fit="both")
     assert _bits(got) == _bits(serial)
-    assert [len(p) for p in pools["pids"]] == [min(threads, 4)]
+    assert [len(p) for p in pools["pids"]] == [workers]
 
 
 def test_few_nodes_start_no_more_workers_than_runs(crystal, serial, pools, monkeypatch):

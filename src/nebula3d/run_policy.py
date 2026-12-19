@@ -70,7 +70,7 @@ COVERED = (
     "the Laue comparison's slabs, the class sums and the |Q|-shell passes, within their "
     "memory budget (laue_compare._slab_threads)",
     "the UB check's worker processes, on a volume past its size gate, at most "
-    "ub_refine.NODE_WORKERS_MAX (ub_refine.node_workers)",
+    "ub_refine.node_workers_max (ub_refine.node_workers)",
 )
 
 
