@@ -33,8 +33,6 @@ Punch → backfill (``nebula3d.analysis.backfill_bragg``) → ΔPDF.
 from __future__ import annotations
 
 import dataclasses
-import functools
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -308,46 +306,6 @@ class Detection:
     centred: int
 
 
-@dataclass(frozen=True)
-class ProfileInputs:
-    """What a record of the punched peaks (``pipeline.bragg_profile_from_records``)
-    takes from the remover that punched them, for one volume: the HKL
-    bounding box of the base ellipsoid, the grid's steps (signed), the
-    spherical punch's shape matrix and frame at a peak centre, and the legacy
-    H planes the search leaves alone (a mask that broadcasts to the volume,
-    made when called).  ``footprints`` are the punch's own on that volume,
-    which the first four are read through and the record measures by."""
-
-    base_radii: tuple[float, float, float]
-    steps: tuple[float, float, float]
-    spherical_shape_matrix: Callable[[tuple[float, float, float]], NDArray[np.float64] | None]
-    spherical_frame: Callable[
-        [tuple[float, float, float]],
-        tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]] | None]
-    search_excluded_h: Callable[[], NDArray[np.bool_]]
-    footprints: Footprints
-
-    @classmethod
-    def of(cls, remover: BraggRemover, vol: HKLVolume,
-           fp: Footprints | None = None) -> ProfileInputs:
-        """The inputs *remover* gives a record of its peaks on *vol*, read
-        through *fp*, its footprints there (bound here when not given)."""
-        fp = fp if fp is not None else remover._bind(vol)  # noqa: SLF001 - the remover's own module
-
-        def node_ellipsoid(center: tuple[float, float, float]) -> NDArray[np.float64] | None:
-            f = fp.size(center)
-            return None if f is None else f.shape
-
-        return cls(
-            base_radii=fp.box_extent,
-            steps=fp.steps,
-            spherical_shape_matrix=node_ellipsoid,
-            spherical_frame=fp.frame,
-            search_excluded_h=functools.partial(
-                remover._search_excluded_h_mask, vol),  # noqa: SLF001
-            footprints=fp)
-
-
 @dataclass(frozen=True, eq=False)
 class PunchResult:
     """The punch (:meth:`BraggRemover.punch`): the keep-mask (True = valid,
@@ -355,15 +313,15 @@ class PunchResult:
     round 2, the tail sweep (the same array when the sweep added nothing);
     ``shared`` the voxels the symmetry sharing punched beyond round 1's own,
     among the measured ones (None without a symmetry); ``sweep`` round 2's
-    record; ``profile_inputs`` what a record of the peaks takes from the
-    remover."""
+    record; ``footprints`` the footprints the punch sized and cut by, which
+    a record of the peaks reads them through."""
 
     keep: NDArray[np.bool_]
     round1: NDArray[np.bool_]
     found: Detection
     shared: int | None
     sweep: TailSweep
-    profile_inputs: ProfileInputs
+    footprints: Footprints
 
 
 class PunchLog:
@@ -2291,6 +2249,12 @@ class BraggRemover:
             return np.zeros(vol.shape, dtype=bool)
         return protected_mask(planes, vol)
 
+    def search_excluded_h(self, vol: HKLVolume) -> NDArray[np.bool_]:
+        """The voxels the legacy H planes (``search_exclude_h_*``) keep from
+        the search: a mask that broadcasts to the volume's shape, for a record
+        of what the search was left to read."""
+        return self._search_excluded_h_mask(vol)
+
     def _search_protected(self, vol: HKLVolume) -> NDArray[np.bool_] | None:
         """The voxels the search leaves alone (:meth:`_search_excluded_mask`) as
         a view of the volume's shape, or None when nothing is protected; cached
@@ -2357,7 +2321,7 @@ class BraggRemover:
         keep, sweep = self._sweep_tails(vol, keep, found.peaks, finals, found.turn, fp)
         log.swept(sweep)
         return PunchResult(keep=keep, round1=round1, found=found, shared=shared, sweep=sweep,
-                           profile_inputs=ProfileInputs.of(self, vol, fp))
+                           footprints=fp)
 
     def build_mask(self, vol: HKLVolume) -> NDArray[np.bool_]:
         """Return a keep-mask (True = valid, False = punched Bragg voxel):
@@ -2384,6 +2348,10 @@ class BraggRemover:
         shape, :meth:`_search_protected`) is what no search peak's footprint
         takes; the integer pass's peaks are punched whole.
         """
+        # The base ellipsoid's box, the fallback where the punch frame is undefined
+        # (a peak at the origin): asked for first, as always, so unusable radii
+        # raise here whatever the peaks.
+        _ = fp.box_extent
         ref = (reference if reference is not None else self._scaling_reference(peaks)
                ) if self.intensity_scale else None
         return fp.carve(

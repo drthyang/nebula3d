@@ -10,7 +10,7 @@ frame computed: the node test asks for the frame at a node's voxel up to four
 times in a row, the record twice at a peak.  Held here: the kept frame is the
 computed one bit for bit; it is computed again for a centre of other bits
 (−0.0 against 0.0) and for a UB changed in place; its arrays, shared by every
-caller, are read-only (also as the record's ``ProfileInputs`` hands them on);
+caller, are read-only;
 and the punch's whole output (keep-mask, peaks, reports, the profile record)
 is the same with both switched back to ``np.cross`` and a frame computed at
 every call, on the demo with its mmm symmetry and on the dev case with a
@@ -26,7 +26,7 @@ import numpy as np
 import pytest
 
 from nebula3d import pipeline
-from nebula3d.analysis import bragg, footprint
+from nebula3d.analysis import footprint
 from nebula3d.analysis.footprint import Footprints
 from nebula3d.core import HKLVolume
 from nebula3d.demo import demo_volume
@@ -111,8 +111,7 @@ def test_the_kept_frame_is_read_only() -> None:
     c = (2.0, -1.0, 1.0)
     fp = Footprints(vol, rem)
     want = footprint.spherical_frame(vol.ub_matrix, c)
-    for frame in (fp.frame(c),
-                  bragg.ProfileInputs.of(rem, vol).spherical_frame(c)):
+    for frame in (fp.frame(c), fp.frame(c)):   # computed, then kept
         assert frame is not None
         for v in frame:
             assert not v.flags.writeable
