@@ -60,10 +60,10 @@ describe("the peak card", () => {
 });
 
 describe("the card of a peak the ellipsoid footprint fitted", () => {
-  it("says its hole is cut larger than the recorded ellipsoid", () => {
+  it("says its hole is the recorded ellipsoid or larger", () => {
     const t = text(body(peak({ fit_kind: "tilted" })));
     expect(t).toContain("Punch ellipsoid");
-    expect(t).toContain("as recorded: the hole is cut larger");
+    expect(t).toContain("as recorded: the hole is this or larger");
     expect(t).not.toContain("before the H guard");
   });
 });

@@ -33,9 +33,10 @@
     symmetry is declared) the hole of a peak on a node is trimmed afterwards
     to ±0.12 r.l.u. about the node (the integer-H guard's default). For the
     *ellipsoid* footprint's fitted peaks and for peaks with no fit of their
-    own it reads *as recorded: the hole is cut larger*: the hole is that
+    own it reads *as recorded: the hole is this or larger*: the hole is that
     ellipsoid enlarged by the intensity scaling, the φ-tail and the margin,
-    which the record does not hold, and then trimmed by the guard. The row
+    as far as the run set them (none can shrink it, and the record holds
+    none of them), and then trimmed by the guard. The row
     was never the hole as cut. The plot's *floor* is labelled an estimate:
     it is read off the record's resolution-limited flags, and the record
     does not hold the pad each width was tested against; *Run details* gives

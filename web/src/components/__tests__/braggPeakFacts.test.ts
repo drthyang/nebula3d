@@ -196,7 +196,7 @@ describe("what the recorded punch ellipsoid is to the hole as cut, by the peak's
   // recorded; a covariance fit ("tilted", the ellipsoid footprint) and the base ellipsoid of a peak with no fit
   // ("spherical", "axis_aligned") are enlarged by the intensity scaling, the φ-tail and the margin first.
   const ENLARGED =
-    "For this peak the hole as cut is this ellipsoid enlarged by the intensity scaling, the φ-tail and the margin, which the record does not hold, and then trimmed by the integer-H guard. ";
+    "For this peak the hole as cut is this ellipsoid enlarged by the intensity scaling, the φ-tail and the margin, as far as the run set them (none of them can shrink it, and the record holds none of them), and then trimmed by the integer-H guard. ";
 
   it("is the hole before the H guard for a learned footprint: own, profile", () => {
     for (const kind of ["own", "profile"]) {
@@ -208,12 +208,14 @@ describe("what the recorded punch ellipsoid is to the hole as cut, by the peak's
     }
   });
 
-  it("is smaller than the hole for the ellipsoid footprint's fitted peaks and for peaks with no fit", () => {
+  // The scaling's factor is clipped to [1, max_radius_scale], and the φ-tail and the margin are clamped at 0:
+  // the hole is never smaller than the recorded ellipsoid, and equal to it only when all three are off.
+  it("is never larger than the hole for the ellipsoid footprint's fitted peaks and for peaks with no fit", () => {
     for (const kind of ["tilted", "spherical", "axis_aligned"]) {
       const w = punchWording(kind);
       expect(w.relation).toBe("enlarged");
-      expect(w.note).toBe("as recorded: the hole is cut larger");
-      expect(w.legend).toBe("punch ellipsoid, as recorded: the hole is cut larger");
+      expect(w.note).toBe("as recorded: the hole is this or larger");
+      expect(w.legend).toBe("punch ellipsoid, as recorded: the hole is this or larger");
       expect(w.rowTitle).toBe("The punch ellipsoid's half-width along each axis, as recorded. " + ENLARGED + GUARD);
       expect(w.legendTitle).toBe("The punch ellipsoid's section by this plane, as recorded. " + ENLARGED + GUARD);
       expect(w.note).not.toMatch(/before the H guard/);
@@ -237,8 +239,9 @@ describe("what the recorded punch ellipsoid is to the hole as cut, by the peak's
       return widthRows(p, standingOf(p), AXES).more[0];
     };
     expect(row("own").note).toBe("before the H guard");
-    expect(row("tilted").note).toBe("as recorded: the hole is cut larger");
-    expect(row("spherical").title).toContain("enlarged by the intensity scaling, the φ-tail and the margin");
+    expect(row("tilted").note).toBe("as recorded: the hole is this or larger");
+    expect(row("spherical").title).toContain("enlarged by the intensity scaling, the φ-tail and the margin, as far as the run set them (none of them can shrink it");
+    expect(row("tilted").note).not.toMatch(/is cut larger/); // equal when the scaling, the tail and the margin are all off
     expect(row("tilted").key).toBe("Punch ellipsoid");
   });
 });

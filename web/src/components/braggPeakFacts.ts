@@ -74,7 +74,10 @@ const H_GUARD_NOTE = `Along H, and along H's symmetry images when a symmetry is 
  *              base ellipsoid of a peak with no fit ("spherical",
  *              "axis_aligned"): enlarged by the intensity scaling, the φ-tail
  *              and the margin, none of which the record holds, then trimmed
- *              by the guard.  The hole is larger than the recorded ellipsoid;
+ *              by the guard.  None of the three can shrink it (the scaling's
+ *              factor is clipped to [1, max_radius_scale]; the φ-tail and
+ *              the margin are clamped at 0), so the hole is the recorded
+ *              ellipsoid or larger: equal only when all three are off;
  *   unknown  — any other kind (an older record): the page claims neither.
  * The row, the slices' legend and their tooltips are worded by it, so the
  * page never calls the recorded ellipsoid the hole as cut.
@@ -90,7 +93,7 @@ export interface PunchWording {
 const RECORDED_KINDS = new Set(["own", "profile"]);
 const ENLARGED_KINDS = new Set(["tilted", "spherical", "axis_aligned"]);
 const ENLARGED_NOTE =
-  "For this peak the hole as cut is this ellipsoid enlarged by the intensity scaling, the φ-tail and the margin, which the record does not hold, and then trimmed by the integer-H guard. ";
+  "For this peak the hole as cut is this ellipsoid enlarged by the intensity scaling, the φ-tail and the margin, as far as the run set them (none of them can shrink it, and the record holds none of them), and then trimmed by the integer-H guard. ";
 
 export function punchWording(fitKind: string | null | undefined): PunchWording {
   const kind = fitKind ?? "";
@@ -109,9 +112,9 @@ export function punchWording(fitKind: string | null | undefined): PunchWording {
   if (relation === "enlarged") {
     return {
       relation,
-      note: "as recorded: the hole is cut larger",
+      note: "as recorded: the hole is this or larger",
       rowTitle: `${row}, as recorded. ${ENLARGED_NOTE}${H_GUARD_NOTE}`,
-      legend: "punch ellipsoid, as recorded: the hole is cut larger",
+      legend: "punch ellipsoid, as recorded: the hole is this or larger",
       legendTitle: `${section}, as recorded. ${ENLARGED_NOTE}${H_GUARD_NOTE}`,
     };
   }
