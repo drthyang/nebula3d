@@ -211,10 +211,7 @@ export function BraggResolution({ peaks, axes, trends, standings, factor, onFact
         </span>
       </div>
       <div className="bragg-legend">
-        <span className="bragg-leg"><i className="bragg-g bragg-g--clean" />as the trend</span>
-        <span className="bragg-leg"><i className="bragg-g bragg-g--res" />resolution-limited</span>
-        <span className="bragg-leg"><i className="bragg-g bragg-g--broad" />broader than trend</span>
-        <span className="bragg-leg"><i className="bragg-g bragg-g--none" />not measured</span>
+        {/* the four class marks are the summary row's chips, with the same symbols */}
         <span className="bragg-leg" title="A straight line through the lower quartile of the widths in bins of |Q|: it follows the narrower peaks"><i className="bragg-leg-trend" />trend</span>
         <span className="bragg-leg"><i className="bragg-leg-over" />{factor}× the trend</span>
         <span className="bragg-leg"><i className="bragg-leg-floor" />half-voxel floor</span>
