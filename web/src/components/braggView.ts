@@ -131,13 +131,20 @@ export function fittedEllipse(peak: BraggPeakWidth, ix: number, iy: number): Ell
     }
     // [[a, b], [b, c]] is M's block on (ix, iy), with eigenvalues
     // λ₁,₂ = (a + c)/2 ± √(((a − c)/2)² + b²).  The semi-axes are 1/√λ: rx (from λ₁, the larger)
-    // is the shorter one and lies along λ₁'s eigenvector (b, λ₁ − a).
+    // is the shorter one and lies along λ₁'s eigenvector, which is both
+    // (b, λ₁ − a) and (λ₁ − c, b).  The one used is the one whose own
+    // component, λ₁ − a = (c − a)/2 + d or λ₁ − c = (a − c)/2 + d, is a sum of
+    // two non-negative terms: the other is a difference that rounding decides
+    // when b is zero or near it (an ellipsoid along H, K and L), and its sign
+    // then turned the drawn ellipse by 90°.
     const half = (a + c) / 2;
     const d = Math.sqrt(((a - c) / 2) ** 2 + b * b);
     const l1 = half + d, l2 = half - d;
     if (l1 > 0 && l2 > 0) {
+      const [vx, vy] = a >= c ? [(a - c) / 2 + d, b] : [b, (c - a) / 2 + d];
       // SVG y points down, so negate the y-component of the eigenvector.
-      const angle = (Math.atan2(-(l1 - a), b) * 180) / Math.PI;
+      // (a circle, a = c and b = 0, has no direction: angle 0.)
+      const angle = vx === 0 && vy === 0 ? 0 : (Math.atan2(-vy, vx) * 180) / Math.PI;
       return { rx: 1 / Math.sqrt(l1), ry: 1 / Math.sqrt(l2), angle };
     }
   }
