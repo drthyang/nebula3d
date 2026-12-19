@@ -101,7 +101,7 @@ export function WorkspaceHeader({
       </div>
       {rows}
       {hasDisplay && (
-        <div id={rowId} className={`ws-row ws-display${open ? "" : " ws-display--folded"}`}>
+        <div id={rowId} className={`ws-row ws-display${displays!.length > 1 ? " ws-display--multi" : ""}${open ? "" : " ws-display--folded"}`}>
           {displays!.map((d, i) => (
             <DisplayBar key={i} {...d} />
           ))}

@@ -9,6 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { BrightnessKnob, DisplayBar } from "../DisplayBar";
+import { WorkspaceHeader } from "../WorkspaceHeader";
 
 interface Fs {
   readFileSync(p: URL, e: "utf8"): string;
@@ -42,7 +43,7 @@ describe("the display bar's colour range", () => {
   it("gives the colour range a line of its own from 1100 px up to 1360 px", async () => {
     const sheet = await css();
     const block = /@media \(min-width: 1100px\) and \(max-width: 1359px\)\s*\{([\s\S]*?\n)\}/.exec(sheet)?.[1] ?? "";
-    expect(rule(block, ".ws-display-break")).toMatch(/display:\s*block/);
+    expect(rule(block, ".ws-display:not(.ws-display--multi) .ws-display-break")).toMatch(/display:\s*block/);
     // hidden everywhere else
     expect(rule(sheet, ".ws-display-break")).toMatch(/display:\s*none/);
   });
@@ -66,6 +67,31 @@ describe("the display bar's colour range", () => {
     expect(at("ws-display-break")).toBeGreaterThan(at("ws-range"));
     expect(at("ws-display-break")).toBeLessThan(at('aria-label="Scale"'));
     expect(at("Brightness")).toBeGreaterThan(at("ws-display-break"));
+  });
+});
+
+describe("a header with two display bars (Q–R)", () => {
+  const bar = {
+    colormap: "inferno",
+    colormaps: ["inferno"],
+    onColormap: () => {},
+    lut: new Uint8ClampedArray(256 * 4),
+    lv: { levels: { lo: 0, hi: 1 }, auto: { lo: 0, hi: 1, soft: 0.1 }, soft: 0.1, domain: [0, 1.6] as [number, number], hist: new Float32Array(8), isAuto: true },
+    onLevels: () => {},
+    onAuto: () => {},
+  };
+  const header = (n: number) => renderToStaticMarkup(createElement(WorkspaceHeader, { displays: Array.from({ length: n }, () => bar) }));
+
+  it("is marked, and a header with one bar is not", () => {
+    expect(header(2)).toContain("ws-display--multi");
+    expect(header(1)).not.toContain("ws-display--multi");
+  });
+
+  it("has no forced line break: its bars wrap only when they must, as before", async () => {
+    const sheet = await css();
+    const block = /@media \(min-width: 1100px\) and \(max-width: 1359px\)\s*\{([\s\S]*?\n)\}/.exec(sheet)?.[1] ?? "";
+    expect(rule(block, ".ws-display:not(.ws-display--multi) .ws-display-break")).toMatch(/display:\s*block/);
+    expect(block).not.toMatch(/(^|\n)\s*\.ws-display-break\s*\{/);
   });
 });
 

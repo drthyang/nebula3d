@@ -460,7 +460,8 @@ and zooms and pans by the same rules.
   180 px to 460 px, and is linear in the value whatever the scale. Where one
   row cannot hold the wider bar and Brightness (a window from 1100 px up to
   1360 px wide) the colormap and the colour range keep the first line, and
-  the scale, *Auto* and *Brightness* take the second.
+  the scale, *Auto* and *Brightness* take the second; the Q–R page, with two
+  bars, has no such break, and its bars wrap only when they must.
 - **Shared settings**: the reciprocal plane, cut, colour range, scale and zoom
   are shared by Reciprocal cleanup and Q–R; the ΔPDF colour range, colormap
   and zoom by 3D-ΔPDF and Q–R; the grid switch (*HKL grid*, *Unit cell* in real space) by every page. The Configure
