@@ -423,7 +423,7 @@ the brightest holes had a tail leaking on one side.
 2. *Make the template* (`_bragg_template`). Per axis this is the Gaussian
    fitted to the core, or the measured profile where it reaches further. A
    halo common to every direction is kept (see *The halo* below).
-3. *Size each peak* (`Footprints.size`, the profile rule). Along each of its ρ̂, θ̂, φ̂ the
+3. *Size each peak* (`_with_profile_shape`). Along each of its ρ̂, θ̂, φ̂ the
    radius is where its predicted tail, the peak excess × the profile
    (interpolated in |Q|), falls to `profile_n_sigma` × the local noise. That
    noise is the median `sigma` in the detection window.
@@ -513,7 +513,7 @@ was nearly isotropic in Q on the cell it was tuned for, and an HKL-axis
 ellipsoid shears relative to the resolution ellipsoid on oblique cells. That frame was removed;
 `punch_frame="hkl"` now raises.
 
-**A single quadratic-form kernel** `δhklᵀ A δhkl ≤ 1` (`footprint.ellipsoid_inside`)
+**A single quadratic-form kernel** `δhklᵀ A δhkl ≤ 1` (`_ellipsoid_inside`)
 covers every shape:
 
 | Shape spec | `A` |
