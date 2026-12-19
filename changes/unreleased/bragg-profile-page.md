@@ -1,0 +1,37 @@
+- **Bragg profile page: slices that show the peak, taller width panels, less
+  text in sight, and a card on a clicked peak.** No reported number changes,
+  and NEBULA Pilot's tools and text are as they were.
+  - **Colour.** The peak slices open on *asinh* (was *lin*, where Auto's vmax,
+    well under the peak, left a saturated dot on black); *lin* and *log* are
+    one click away. On every page the colour bar takes the room its header row
+    has, from 180 px to 460 px (was 180 px), and stays linear in the value;
+    *Brightness* is a 150 px slider in steps of 0.02 stops (was 96 px, 0.05)
+    and reads to two decimals. In a window from 1100 px up to 1360 px wide the
+    colormap and the colour range keep the first line and the scale, *Auto*
+    and *Brightness* take the second; the Q–R page, with two bars, wraps only
+    when it must, as before.
+  - **Width panels.** Each of the three stacked panels is 0.4 of the plot's
+    width high, 170–240 px (was a fifth, 112–150 px): 207 px in a 1440 × 900
+    window and 179 px at 1280 × 800.
+  - **Information.** The selected peak's panel gives the sentence on its
+    widths first, then \|Q\|, intensity and significance, the slices, and the
+    measured width and measured ÷ trend per axis. Background, footprint, which
+    pass found it, the punch radius and the trend are behind **More**. The
+    median widths, the \|Q\| range, the source, the punch's settings, the
+    floor, the lattice and the grid are one closed line at the foot, **Run
+    details**; the *UB turn* line stays under the summary when the punch found
+    a turn and is under *Run details* otherwise. The plot's legend keeps the
+    trend, its multiple and the floor (the class marks are the summary's
+    chips). A field the record does not hold keeps its row: *not recorded*,
+    or *not measured* for the widths of a peak that could not be measured.
+  - **Click a peak.** A click or tap on a recorded peak in one of the three
+    slices opens its card beside the click: hkl and class, the sentence, its
+    centre, facts and widths. The record holds no fit-quality number, so the
+    card shows class, significance (σ) and measured ÷ trend under those names.
+    The pointer becomes a hand over a peak that can be clicked, and a thin
+    ring outlines the area that responds: the peak's punch ellipse, and never
+    less than 10 px about its centre (22 px for a finger). Peaks too close to
+    tell apart are listed to pick from. *Show this peak* makes it the page's
+    peak. Enter on a focused slice opens the card of the peak nearest the
+    centre of the view; Esc closes it. With *Box zoom* armed no card opens.
+    The other pages' slices are unchanged.

@@ -1449,7 +1449,8 @@ input[type="range"]::-moz-range-track {
 .bragg-widths > .bragg-widths-missing { grid-column: span 3; text-align: left; font: 500 11.5px system-ui; color: #8b94a3; }
 /* A click on a recorded peak in a slice: the ring under the pointer, and the
    card (BraggPeakCard.tsx), in the window beside the click. */
-.bragg-hit-ring { fill: none; stroke: #fff; stroke-width: 1; stroke-opacity: 0.85; vector-effect: non-scaling-stroke; pointer-events: none; }
+/* stroked 2.4 px on the edge with the inside masked out (BraggPeakSlice's HitRing): 1.2 px shows, outside the hit area */
+.bragg-hit-ring { fill: none; stroke: #fff; stroke-width: 2.4; stroke-opacity: 0.85; pointer-events: none; }
 .bragg-card-pop {
   position: fixed;
   z-index: 60;

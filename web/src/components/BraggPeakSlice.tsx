@@ -17,7 +17,7 @@
 // ring marks it.  Enter on the focused view reports the peak nearest its
 // centre.  With the Box zoom armed no click is reported (ViewFrame).
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { Slice } from "../api/types";
 import { hitFloor, hitTest, HIT_FLOOR_PX, nearestInView, type PlanePeak } from "./braggHit";
@@ -199,20 +199,29 @@ function TileOverlay({
   );
 }
 
-/** A thin ring over the peak a click would open: its punch ellipse, never smaller than the click's own reach. */
+/**
+ * A thin ring round the area a click on this peak responds to (braggHit.ts's
+ * hitTest): its punch ellipse joined with the circle of the click's own reach
+ * about its centre.  The two shapes are stroked and their insides masked out,
+ * so only the outline of their union shows.
+ */
 function HitRing({ peak, viewport }: { peak: PlanePeak; viewport: Viewport }) {
   const { w, h } = useViewSize();
+  const id = useId();
   const e = ellipseInView(peak.ellipse, [peak.x, peak.y], viewport, w, h);
+  const shapes = (props: { className?: string; fill?: string }) => (
+    <>
+      <ellipse cx={e.cx} cy={e.cy} rx={e.rx} ry={e.ry} transform={e.angle ? `rotate(${e.angle} ${e.cx} ${e.cy})` : undefined} {...props} />
+      <circle cx={e.cx} cy={e.cy} r={HIT_FLOOR_PX} {...props} />
+    </>
+  );
   return (
     <svg className="bragg-overlay" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden="true">
-      <ellipse
-        cx={e.cx}
-        cy={e.cy}
-        rx={Math.max(HIT_FLOOR_PX, e.rx)}
-        ry={Math.max(HIT_FLOOR_PX, e.ry)}
-        className="bragg-hit-ring"
-        transform={e.angle ? `rotate(${e.angle} ${e.cx} ${e.cy})` : undefined}
-      />
+      <mask id={id} maskUnits="userSpaceOnUse" x={0} y={0} width={w} height={h}>
+        <rect x={0} y={0} width={w} height={h} fill="#fff" />
+        {shapes({ fill: "#000" })}
+      </mask>
+      <g mask={`url(#${CSS.escape(id)})`}>{shapes({ className: "bragg-hit-ring" })}</g>
     </svg>
   );
 }
