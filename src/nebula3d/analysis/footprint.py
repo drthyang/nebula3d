@@ -40,7 +40,7 @@ node ellipsoid through them; they are not a second way to size a hole.
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, NamedTuple, Protocol
 
@@ -493,7 +493,10 @@ class Footprints:
     afterwards does not change this binding, and one without a field raises
     ``TypeError`` naming it.  *override* replaces fields by name.  *h_forms*
     are the forms the integer-H guard applies to (H alone when None; with a
-    symmetry the group's, ``GridSymmetry.h_forms``).
+    symmetry the group's, ``GridSymmetry.h_forms``), or a function that makes
+    them: it is called when a guard is first cut, once, so a binding that
+    cuts no guarded hole (a detection's measurements, a record) never pays
+    for them (a matrix inverse per operation of the group).
 
     A changed UB or changed settings need a new binding.
     """
@@ -503,7 +506,8 @@ class Footprints:
         vol: HKLVolume,
         settings: object,
         *,
-        h_forms: Sequence[NDArray[np.int64]] | None = None,
+        h_forms: (Sequence[NDArray[np.int64]]
+                  | Callable[[], Sequence[NDArray[np.int64]]] | None) = None,
         **override: object,
     ) -> None:
         unknown = sorted(set(override) - set(_SETTING_NAMES))
@@ -525,8 +529,8 @@ class Footprints:
         self._axes = (vol.h_axis, vol.k_axis, vol.l_axis)
         self._grid_shape = vol.shape
         self._steps = grid_steps(vol)
-        self._h_forms: tuple[NDArray[np.int64], ...] = (
-            (np.array([1, 0, 0]),) if h_forms is None else tuple(h_forms))
+        self._h_forms_given = h_forms
+        self._h_forms: tuple[NDArray[np.int64], ...] | None = None
         # The last spherical frame computed (``frame``): the UB array, its
         # bytes, the centre's bytes and the frame.
         self._last_frame: tuple[Any, bytes, bytes, Frame | None] | None = None
@@ -957,6 +961,17 @@ class Footprints:
             body = capsule_inside(dh, dk, dl, a, np.zeros(3))
         return Cut(box, body, self._guard(grids, place), final)
 
+    def _forms(self) -> tuple[NDArray[np.int64], ...]:
+        """The forms the integer-H guard applies to: made when first asked
+        (the first guarded cut), then kept."""
+        if self._h_forms is None:
+            given = self._h_forms_given
+            if given is None:
+                self._h_forms = (np.array([1, 0, 0]),)
+            else:
+                self._h_forms = tuple(given() if callable(given) else given)
+        return self._h_forms
+
     def _guard(
         self, grids: Sequence[NDArray[np.float64]], place: Place,
     ) -> NDArray[np.bool_] | None:
@@ -968,7 +983,7 @@ class Footprints:
         node = (float(h), float(k), float(l))
         half_width = float(self._s.integer_h_guard_hkl)
         out: NDArray[np.bool_] | None = None
-        for form in self._h_forms:
+        for form in self._forms():
             offset: NDArray[np.float64] | float = 0.0
             # offset = f·(hkl − node), f = the H form (an integer row: H, or its image
             # under the symmetry); the punch keeps to |offset| ≤ half_width (r.l.u.)

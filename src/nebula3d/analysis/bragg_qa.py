@@ -265,11 +265,13 @@ def detection_significance(
     r = remover or BraggRemover()
     out = np.full(len(centers_hkl), np.nan)
     axes = (vol.h_axis, vol.k_axis, vol.l_axis)
+    footprints = r._bind(vol)  # noqa: SLF001 - one binding for every centre
     for j, c in enumerate(centers_hkl):
         idx = tuple(int(np.argmin(np.abs(a - float(v)))) for a, v in zip(axes, c))
         stats = r._window_stats(vol, idx)  # type: ignore[arg-type]  # noqa: SLF001
         if stats is not None:
-            out[j] = r._peak_significance(vol, idx, *stats)  # type: ignore[arg-type]  # noqa: SLF001
+            out[j] = r._peak_significance(  # noqa: SLF001
+                vol, idx, *stats, footprints)  # type: ignore[arg-type]
     return out
 
 

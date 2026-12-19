@@ -821,8 +821,10 @@ class BraggRemover:
     def _bind(self, vol: HKLVolume) -> Footprints:
         """The footprints of *vol*'s grid under these settings as they are
         now (:class:`~nebula3d.analysis.footprint.Footprints`): made once by
-        :meth:`punch` and :meth:`detect` and handed to their steps."""
-        return Footprints(vol, self, h_forms=self._h_forms(vol))
+        :meth:`punch` and :meth:`detect` and handed to their steps.  The H
+        forms of the guard (:meth:`_h_forms`) are made when the binding first
+        cuts a guarded hole, once: a caller that only measures makes none."""
+        return Footprints(vol, self, h_forms=lambda: self._h_forms(vol))
 
     @staticmethod
     def _place(peak: _PeakPunch) -> Place:
