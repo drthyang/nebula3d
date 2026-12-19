@@ -184,7 +184,7 @@ def trimmed_volume(path: Path, vol: HKLVolume, mtime: float,
         hit = held()  # made since this caller looked
         if hit is not None:
             return hit
-        own = replace(vol, data=vol.data.copy(), sigma=vol.sigma.copy(), mask=vol.mask.copy())
+        own = working_copy(vol)
         n = trim_coverage_edge(own, key[-1])
         for a in (own.data, own.sigma, own.mask):
             a.flags.writeable = False
@@ -196,6 +196,33 @@ def trimmed_volume(path: Path, vol: HKLVolume, mtime: float,
 
     hit = held()
     return hit if hit is not None else _flights.run(("trimmed", key), make)
+
+
+def working_copy(vol: HKLVolume) -> HKLVolume:
+    """A copy of *vol* (its data, σ and mask) for a check to trim and read.
+
+    Where a UB check of the volume would measure its nodes on worker
+    processes (:func:`nebula3d.analysis.ub_refine.wants_shared`: natively, on
+    more than one thread, a volume past the size gate), the copy's data and
+    mask are made in shared memory with no name
+    (:func:`nebula3d.shared_block.shared_copy`), which the workers map: the
+    copy **is** the block they read, so they add no copy of the volume, and
+    it is an ordinary array to every other reader.  Else, and where the
+    system has no such memory, an ordinary copy: the same values either way.
+    """
+    from nebula3d.analysis.ub_refine import wants_shared
+
+    share = wants_shared(vol)
+
+    def copy(a: NDArray) -> NDArray:
+        if not share:
+            return a.copy()
+        from nebula3d import shared_block  # on this path only: the others import no such module
+
+        shared = shared_block.shared_copy(a)
+        return a.copy() if shared is None else shared
+
+    return replace(vol, data=copy(vol.data), sigma=vol.sigma.copy(), mask=copy(vol.mask))
 
 
 #: The edge layers the UB check trims (the pipeline's ``edge_trim`` default).
@@ -680,8 +707,7 @@ def _ub_check_in_turn(path: Path, cell: tuple[int, int, int], q_max: float | Non
     cached = load_volume(path)
 
     def own() -> HKLVolume:
-        return replace(cached, data=cached.data.copy(), sigma=cached.sigma.copy(),
-                       mask=cached.mask.copy())
+        return working_copy(cached)
 
     def trimmed(sym: GridSymmetry | None) -> tuple[HKLVolume, int]:
         """The cached volume's trimmed copy: the one the checks share where

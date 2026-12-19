@@ -75,7 +75,7 @@ one for the whole run; the stages and helpers read the one in effect,
 
   | variable | default | what it does |
   |---|---|---|
-  | `NEBULA3D_THREADS` | `min(8, cores)` | the threads of the routines it covers (below), and a cap on the ring stage's worker processes; `1` runs those routines serially; a value that is not a whole number of at least 1 stops the run |
+  | `NEBULA3D_THREADS` | `min(8, cores)` | the threads of the routines it covers (below), the UB check's worker processes, and a cap on the ring stage's worker processes; `1` runs those routines serially; a value that is not a whole number of at least 1 stops the run |
   | `NEBULA3D_RING_THREADS`, `NEBULA3D_RING_WORKERS` | unset | old names of `NEBULA3D_THREADS`, read when it is unset (the smaller one when both are), with their old values: `NEBULA3D_RING_WORKERS` at 0 or below is the serial run, as 1; a value of either that is no count is ignored, with a warning saying what is used instead |
   | `NEBULA3D_LOW_MEMORY` | `0` | `1`: lean memory and the thinner sample, the browser's path |
 
@@ -88,7 +88,8 @@ one for the whole run; the stages and helpers read the one in effect,
   average's slabs of H planes (`symmetry.symmetry_average`: the pipeline's
   stage, and the regrid that symmetrises, `analysis/ub_regrid`), the Laue
   comparison's slabs (`laue_compare`: the class sums and the |Q|-shell
-  passes, within a memory budget, below), and the ring
+  passes, within a memory budget, below), the UB check's worker processes
+  (`ub_refine.node_workers`, below), and the ring
   stage's worker processes (`pipeline`; the per-plane ring models). It
   does not cover the 3D FFTs (`scipy.fft` with `workers=-1`) or BLAS: they
   use every core whatever it says, so `NEBULA3D_THREADS=1` is not a
@@ -98,7 +99,8 @@ one for the whole run; the stages and helpers read the one in effect,
   test's slab threads, the ring survey's profile threads, the ring stage's
   planes, the symmetry sharing's blocks, the backfill's batches, the
   symmetry average's slabs and the Laue comparison's slabs up to 8
-  and the cores, the ring stage's worker processes by their own rule
+  and the cores, the UB check's worker processes up to 4, the ring
+  stage's worker processes by their own rule
   (Linux, large volumes, within 8 GB). A routine with fewer units uses
   fewer, and the Laue comparison's slabs no more than its memory budget
   holds.
@@ -135,7 +137,8 @@ lean memory, and gives the same bits either way.
 A thread or a worker process does not inherit the policy in effect: hand a
 unit of work to a thread as `with_policy(unit)`, and send the policy to a
 worker process with its work (the ring stage's workers get it in their init
-arguments; the server's job process gets the server's). Read the policy in
+arguments; the server's job process gets the server's; a `worker_pool`
+worker runs a numpy-only kernel that reads no policy, below). Read the policy in
 the routine, not at import, so a policy handed to a call is the one used.
 
 A routine whose units go on threads keeps its serial loop and runs it
@@ -362,6 +365,121 @@ exists, the preflight's `grain_check` step (between the two) runs while the
 comparison still computes; and a run stopped during the UB check leaves the
 comparison to finish on the server, which keeps its result for the next
 request (as a comparison whose request was dropped always did).
+
+### Worker processes for the UB check's nodes
+
+`refine_ub` measures the Bragg nodes three times (out to 1/3, 2/3 and all of
+the |Q| range), each node from the volume alone, in a loop of Python calling
+numpy on small arrays. Threads do not speed that up (one interpreter lock);
+processes do. On a volume past the size gate the nodes are measured on
+worker processes, one set for the three passes, and gathered in the nodes'
+order, so the refinement is the serial loop's, bit for bit, at any count.
+
+**The parts**
+
+- `analysis/_ub_nodes.py` is the node's own code (`measure_node`, the
+  windowed centroid): the serial loop calls it, and a worker runs the same
+  file. **It imports numpy and nothing else, the package included** (a test
+  holds that), and a pass's shared values (its *frame*) are a plain `dict`.
+- `worker_pool.WorkerPool` starts the workers, hands each a run of
+  `ub_refine.NODE_RUN` (32) nodes at a time, and returns the results in the
+  runs' order. A worker is a fresh Python, `sys.executable -I
+  _worker_main.py`: it imports the standard library, numpy and the kernel
+  file by its path, takes the host's `sys.path` first (so it finds the
+  host's numpy, and the pool does not start if it finds another), and talks
+  over its standard input and output. It never imports the package or the
+  host's `__main__`, so a script without a main guard is safe, a worker
+  starts in a few hundredths of a second and holds about 17 MiB of its own
+  before it works (a process that imports the package: 0.35 s and 75 MiB).
+  The host's numpy error state goes with each task, and a warning a
+  worker's numpy gives is given again in the host, in the nodes' order,
+  through the host's filters.
+- `shared_block.shared_copy` gives a copy of an array in **shared memory
+  that has no name**: `os.memfd_create` on Linux; on macOS a POSIX
+  shared-memory object unlinked as soon as it is made (its descriptor is
+  the private `SharedMemory._fd`; where a Python has none, there is no
+  shared copy and the check runs serially). The workers are handed the
+  descriptor as they start. `multiprocessing.shared_memory`, `subprocess`
+  and `mmap` are imported inside the functions that use them: Pyodide
+  never imports them. **The serial paths import nothing of this**: in lean
+  memory, and natively on a volume below the size gate, a UB check loads
+  `_ub_nodes` (the loop's body, in its own file) and neither `shared_block`
+  nor `worker_pool`, which are imported only where a copy is shared or a
+  pool starts (a test runs each in a fresh process and looks).
+- `server.volumes.working_copy` makes the checks' trimmed copy
+  (`trimmed_volume`, and the copy a UB check trims for itself on a
+  symmetrised volume) with its data and mask in that memory wherever a UB
+  check of the volume could use workers. **The trimmed copy is the block the
+  workers read**: they add no copy of the volume, and the turns of the two
+  checks (`CheckTurn`) hold as many copies as before. To the Laue
+  comparison it is an ordinary read-only array.
+
+**When a pool starts** (`ub_refine.node_workers`), all of:
+
+- the run policy allows processes and more than one thread
+  (`worker_pool.worker_count`): never in the browser, in lean memory, with
+  `NEBULA3D_THREADS=1`, or inside a unit running on a pool's thread. The
+  count is the thread budget (`NEBULA3D_THREADS`, default `min(8, cores)`),
+  **at most 4** (`ub_refine.NODE_WORKERS_MAX`), **at most 3 where the
+  thread setting is above 8** (`NODE_WORKERS_MAX_ABOVE_8_THREADS`: the Laue
+  comparison then runs on more threads and holds more memory of its own),
+  and one for each run of nodes. The cap is for memory, not cores: each
+  worker holds memory of its own, and the server's UB check runs beside the Laue comparison's threads,
+  inside the memory ceiling of the server's preflight. Beside that
+  comparison, which takes longer, more workers do not end the two any
+  sooner; a UB check asked for alone would be faster with more. There is no
+  setting for the cap. **The cap is per check, not per server**: each UB
+  check running at once starts its own workers (checks of several files,
+  or several checks of one file asked for together), and the memory
+  ceiling was measured for one preflight;
+- the volume's data and mask are in shared memory already. Only the
+  server's checks hold them so: `refine_ub` on a volume loaded any other
+  way (a script, `regrid_dataset`) is the serial loop, as before;
+- **the size gate**: the widest pass reads at least
+  `ub_refine.WORKERS_MIN_WORK` (25 million) voxels, counted as its nodes
+  times the voxels of a node's box (`ub_refine.node_work`). That is about
+  1.7 s of the serial check at the demo crystal's rate: it reads 9.6 million
+  at 401 × 401 × 301 (0.66 s) and 1.4 million at 161³ (0.13 s). Its node
+  count does not grow with the grid, so it stays serial at any size,
+  and a small volume never starts a process.
+
+**What can go wrong ends in the serial loop**, with a `RuntimeWarning` on
+the server's log and the same record (nothing of it reaches a record or a
+tool result):
+
+- the pool cannot start (`PoolUnavailable`): not POSIX, a frozen or
+  embedded Python (`sys.frozen`, no `sys.executable`), a worker that fails
+  to start within 30 s, or one that finds another numpy;
+- a worker is lost, its kernel raises, or it does not answer a task within
+  300 s (`PoolFailed`): the pool is killed, and this pass and the later
+  ones are measured by the serial loop (an error of the kernel's own is
+  then raised by that loop, as before). So a worker that hangs holds the
+  check for up to 300 s before the serial loop takes over.
+
+**Nothing is left behind.** A worker ends when its input ends, and only the
+host holds the other end: the pool closing, the refinement raising, the
+host terminated (`SIGTERM`, which runs none of its clean-up) or killed
+(`SIGKILL`) all end the workers. The shared memory never had a name, so
+there is none to unlink: the system frees it when the last process mapping
+it ends. Workers ignore `SIGINT` (Ctrl-C reaches the whole process group;
+the host decides). One limit: a worker notices that its host is gone only
+at its next read or write, so a worker that **hangs** inside a task would
+outlive a host that was killed (`SIGKILL`). The node's code, numpy on small
+arrays, has no way to hang that is known. `tests/test_worker_pool.py` and
+`tests/test_ub_workers.py` hold each of these, the bits at 1, 2, 4, 8 and
+12 workers, and both checks' records on a shared trimmed copy.
+
+**Memory.** The trimmed copy is the same size wherever it lives. Each worker
+adds 25 to 35 MiB of its own while it works (17 MiB before; read on the
+synthetic demo at 401 × 401 × 301). macOS counts a shared page in
+every process that touched it, so a worker's own memory is its physical
+footprint less the dirty size of its shared-memory regions (`vmmap
+--summary`), and the preflight's peak with shared pages counted once is the
+host's resident peak plus the workers' own.
+
+**A kernel for this pool** is one file that imports numpy (or scipy) only,
+with a function `(arrays, payload) -> result` whose result pickles. It gets
+no run policy and can start no pool.
 
 ## Tests and CI
 

@@ -41,14 +41,25 @@ onto its result as a new file.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import contextlib
+import math
+import sys
+import warnings
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from numpy.typing import NDArray
 
+from nebula3d.analysis._ub_nodes import Frame, measure_node
+from nebula3d.analysis._ub_nodes import windowed_centre as _windowed_centre  # noqa: F401
 from nebula3d.core import HKLVolume
 from nebula3d.symmetry import GridSymmetry, _group_closure
+
+if TYPE_CHECKING:
+    from nebula3d.worker_pool import WorkerPool
 
 FITS = ("orientation", "lattice", "both", "symmetric")
 
@@ -71,6 +82,29 @@ UB_TURN = 0.05
 
 #: Distances from the nodes below this (Å⁻¹) are never rejected as outliers.
 _RESIDUAL_FLOOR = 1e-4
+
+#: The size gate of the worker processes (:func:`node_workers`): the voxels
+#: the last pass's nodes read between them (nodes × the voxels of a node's
+#: box, :func:`node_work`) from which a refinement measures its nodes on
+#: worker processes.  About 1.7 s of the serial check at the demo crystal's
+#: rate: it reads 9.6 million at 401 × 401 × 301 (0.66 s for the three
+#: passes) and 1.4 million at 161³ (0.13 s), and stays serial at any size.
+WORKERS_MIN_WORK = 25_000_000
+#: The most worker processes a refinement starts, whatever the thread
+#: setting: each holds memory of its own while it works (about 30 MiB), and
+#: the server's UB check runs beside the Laue comparison's threads, inside
+#: the memory ceiling of the server's preflight.  Beside that comparison,
+#: which takes longer, more workers do not end the two any sooner.
+NODE_WORKERS_MAX = 4
+#: The same where the thread setting is above 8 (``NEBULA3D_THREADS``; the
+#: default is at most 8): the Laue comparison beside the check then runs on
+#: more threads and holds more memory of its own, and one worker fewer keeps
+#: the two inside the preflight's memory ceiling.
+NODE_WORKERS_MAX_ABOVE_8_THREADS = 3
+#: The nodes a worker process measures in one task.
+NODE_RUN = 32
+#: The node's own code, which a worker process loads by its path.
+_KERNEL = Path(__file__).with_name("_ub_nodes.py")
 
 _TWO_PI = 2.0 * np.pi
 
@@ -212,35 +246,13 @@ def symmetry_break(vol: HKLVolume, ops: Ops, *, n_sample: int = 200_000,
     return float(np.sqrt(diff2 / total2)) if total2 > 0 else float("nan")
 
 
-def measure_centres(
-    vol: HKLVolume,
-    *,
-    ub: NDArray[np.floating] | None = None,
-    cell: tuple[int, int, int] = (1, 1, 1),
-    q_min: float = 0.0,
-    q_max: float | None = None,
-    reach: float = 0.25,
-    min_significance: float = 10.0,
-) -> Centres:
-    """Each Bragg node's peak and its centre.
-
-    The nodes are the integer HKL that are multiples of *cell* (``(2, 2, 2)``
-    for a volume indexed on a doubled cell whose odd nodes hold no Bragg
-    peaks), with |Q| between *q_min* and *q_max*.  Each node's peak is the
-    brightest measured voxel within *reach* (Å⁻¹) of where *ub* puts the node
-    (the volume's own UB by default); the shell out to twice *reach* gives
-    the local background and noise (median and 1.4826·MAD).  The peak counts
-    when it stands *min_significance* noise sigmas above the background, and
-    the box must hold the shell and the centring window.
-
-    The centre is a windowed centroid (SExtractor's windowed positions): the
-    background-subtracted centroid under a Gaussian window, isotropic in Q and
-    :data:`WINDOW_VOXELS` voxels wide, moved onto the centroid until it stops
-    moving.  A centroid of the voxels above a threshold exaggerates a peak's
-    offset from the voxel it peaks in (by a third, on a peak a voxel or two
-    wide), and the offsets grow steadily across the lattice when the cell is
-    off, so the fit would inherit the error; the window's does not.
-    """
+def _pass(
+    vol: HKLVolume, ub: NDArray[np.floating] | None, cell: tuple[int, int, int], q_min: float,
+    q_max: float | None, reach: float, min_significance: float,
+) -> tuple[Frame, NDArray[np.int64], NDArray[np.float64]]:
+    """What the nodes of one pass of :func:`measure_centres` share (their
+    frame), the nodes to search, and where *ub* predicts each in the volume's
+    HKL."""
     if reach <= 0:
         raise ValueError("reach must be positive")
     ub_vol = np.asarray(vol.ub_matrix, dtype=np.float64)
@@ -274,39 +286,245 @@ def measure_centres(
             & (q_node <= (np.inf if q_max is None else q_max)))
     nodes, predicted = nodes[keep], predicted[keep]
 
+    frame: Frame = {"axes": axes, "start": start, "step": step, "half": half, "ub_vol": ub_vol,
+                    "inv_vol": inv_vol, "reach": reach, "width": width,
+                    "min_significance": min_significance}
+    return frame, nodes, predicted
+
+
+def node_work(vol: HKLVolume, *, cell: tuple[int, int, int] = (1, 1, 1), q_min: float = 0.0,
+              q_max: float | None = None, reach: float = 0.25) -> tuple[int, int]:
+    """The nodes a pass of :func:`measure_centres` searches out to *q_max*,
+    and the voxels it reads for them: the nodes times the voxels of a node's
+    box.  The second is the measure of the size gate
+    (:data:`WORKERS_MIN_WORK`); both from the volume's own UB."""
+    frame, nodes, _predicted = _pass(vol, None, cell, q_min, q_max, reach, 0.0)
+    box = np.floor(2.0 * frame["half"] / frame["step"]) + 1.0
+    return len(nodes), int(len(nodes) * float(np.prod(box)))
+
+
+class NodeWorkers:
+    """The worker processes of one refinement (:func:`node_workers`), or none."""
+
+    def __init__(self, pool: WorkerPool | None = None) -> None:
+        self._pool = pool
+
+    @property
+    def count(self) -> int:
+        """The worker processes measuring now (0: the serial loop)."""
+        return 0 if self._pool is None else self._pool.workers
+
+    def measure(self, frame: Frame, predicted: NDArray[np.float64]) -> list[Any] | None:
+        """:func:`~nebula3d.analysis._ub_nodes.measure_node` for each node
+        predicted at *predicted*, in their order, by the workers; None when
+        there are none, or when they failed: they are ended, this and every
+        later pass is the serial loop's (the same code, the same answer), and
+        a ``RuntimeWarning`` says so."""
+        if self._pool is None:
+            return None
+        from nebula3d.worker_pool import PoolFailed  # here: the serial loop imports no pool
+
+        runs = [(frame, predicted[k:k + NODE_RUN]) for k in range(0, len(predicted), NODE_RUN)]
+        try:
+            return [got for run in self._pool.map(runs) for got in run]
+        except PoolFailed as exc:
+            self._pool = None
+            warnings.warn("UB refinement: the worker processes ended "
+                          f"({str(exc).strip().splitlines()[-1]}); the nodes are measured "
+                          "serially instead, with the same result", RuntimeWarning, stacklevel=2)
+            return None
+
+
+@contextlib.contextmanager
+def node_workers(vol: HKLVolume, *, cell: tuple[int, int, int] = (1, 1, 1), q_min: float = 0.0,
+                 q_max: float | None = None, reach: float = 0.25) -> Iterator[NodeWorkers]:
+    """Worker processes that measure nodes of *vol* for the block
+    (:class:`nebula3d.worker_pool.WorkerPool`), or none: the serial loop.
+    The arguments are the refinement's, *q_max* its widest pass's.
+
+    Processes only where all of these hold; else none, and nothing starts:
+
+    - the run policy allows them (:func:`nebula3d.worker_pool.worker_count`):
+      not in the browser, not in lean memory, not on one thread
+      (``NEBULA3D_THREADS=1`` is the serial run), not inside another unit;
+    - *vol*'s data and mask are in shared memory already
+      (:func:`nebula3d.shared_block.shared_copy`), so the workers map them
+      and no copy is made for them.  The server's checks hold their trimmed
+      copy so (:func:`nebula3d.server.volumes.trimmed_volume`); a volume
+      loaded any other way is measured serially;
+    - the widest pass reads at least :data:`WORKERS_MIN_WORK` voxels
+      (:func:`node_work`): a small volume stays serial.
+
+    As many as the policy's threads, at most :data:`NODE_WORKERS_MAX`
+    (:data:`NODE_WORKERS_MAX_ABOVE_8_THREADS` where the thread setting is
+    above 8, :func:`node_workers_max`) and one for each run of
+    :data:`NODE_RUN` nodes.  They are ended when the
+    block is left, however it is left.
+    """
+    pool = None
+    if _may_use_workers(vol):
+        from nebula3d.worker_pool import PoolUnavailable, WorkerPool, worker_count
+
+        nodes, work = node_work(vol, cell=cell, q_min=q_min, q_max=q_max, reach=reach)
+        count = (worker_count(-(-nodes // NODE_RUN), cap=node_workers_max())
+                 if work >= WORKERS_MIN_WORK else 0)
+        if count:
+            try:
+                pool = WorkerPool(count, _KERNEL, "measure_run",
+                                  {"data": vol.data, "mask": vol.mask})
+            except PoolUnavailable as exc:
+                warnings.warn("UB refinement: no worker processes "
+                              f"({str(exc).strip().splitlines()[-1]}); the nodes are measured "
+                              "serially", RuntimeWarning, stacklevel=2)
+    try:
+        yield NodeWorkers(pool)
+    finally:
+        if pool is not None:
+            pool.close()
+
+
+def node_workers_max() -> int:
+    """The most worker processes a refinement starts under the policy in
+    force: :data:`NODE_WORKERS_MAX`, or
+    :data:`NODE_WORKERS_MAX_ABOVE_8_THREADS` where its thread setting is
+    above 8."""
+    from nebula3d.run_policy import current_policy
+
+    if current_policy().thread_budget > 8:
+        return NODE_WORKERS_MAX_ABOVE_8_THREADS
+    return NODE_WORKERS_MAX
+
+
+def _policy_allows_workers() -> bool:
+    from nebula3d.run_policy import current_policy
+
+    policy = current_policy()
+    return policy.processes and policy.threads_for(2) >= 2
+
+
+def _may_use_workers(vol: HKLVolume) -> bool:
+    """Whether the policy allows worker processes at all and *vol*'s data and
+    mask are in shared memory (the two cheap conditions of
+    :func:`node_workers`)."""
+    if not _policy_allows_workers():
+        return False
+    # An array is in shared memory only if shared_block made it: where nothing has imported
+    # that module, none is, and the serial path does not import it to find out.
+    shared_block = sys.modules.get("nebula3d.shared_block")
+    if shared_block is None:
+        return False
+    return (shared_block.handle(vol.data) is not None
+            and shared_block.handle(vol.mask) is not None)
+
+
+def _node_work_at_most(vol: HKLVolume) -> int:
+    """An upper bound of ``node_work(vol)[1]``, from the axes' ends alone:
+    no node is listed, so the cost does not grow with the volume's extent.
+
+    With the volume's own UB a node is predicted at its own HKL, and
+    :func:`_pass` keeps it where its box lies inside the axes: along each
+    axis, the integers from ``start + half`` to ``stop - half``.  Their
+    counts multiply, less the origin, which the pass drops.  The ends are
+    taken a little wide (the rounding of the predictions), and the origin is
+    dropped only where it is inside by as much: so the bound is the measure
+    itself unless an end falls on an integer, where it may count a layer of
+    nodes more.
+    The box's size is :func:`_pass`'s, by the same arithmetic.  0 where the
+    axes do not ascend or a number is not finite: the pass keeps no node
+    there.
+    """
+    reach = 0.25  # node_work's, and the refinement's default
+    ub_vol = np.asarray(vol.ub_matrix, dtype=np.float64)
+    inv_vol = np.linalg.inv(ub_vol)
+    axes = [np.asarray(a, dtype=np.float64) for a in (vol.h_axis, vol.k_axis, vol.l_axis)]
+    start = np.array([a[0] for a in axes])
+    step = np.array([(a[-1] - a[0]) / (a.size - 1) if a.size > 1 else 1.0 for a in axes])
+    stop = np.array([a[-1] for a in axes])
+    width = WINDOW_VOXELS * abs(float(np.linalg.det(ub_vol * step[None, :]))) ** (1 / 3)
+    outer = max(2.0 * reach, reach + 3.0 * width)
+    half = outer * np.linalg.norm(inv_vol, axis=1)
+    if not (np.isfinite([start, stop, step, half]).all() and (step > 0).all()):
+        return 0
+    slack = 1e-6 * (1.0 + float(np.abs([start, stop]).max()))
+    nodes = 1
+    for lo, hi in zip(start + half, stop - half):
+        nodes *= max(0, math.floor(hi + slack) - math.ceil(lo - slack) + 1)
+    if ((start + half <= -slack) & (stop - half >= slack)).all():
+        nodes -= 1  # the origin
+    box = np.floor(2.0 * half / step) + 1.0
+    return int(nodes * float(np.prod(box)))
+
+
+def wants_shared(vol: HKLVolume) -> bool:
+    """Whether a copy of *vol* made for a UB check belongs in shared memory
+    (:func:`nebula3d.shared_block.shared_copy`): where the policy allows
+    worker processes and a check of the volume could pass the size gate, by
+    its widest search (every node, out to the box's corner).  A small volume,
+    the browser, lean memory and one thread say no, and the copy is an
+    ordinary one.
+
+    The answer is from the axes' ends (:func:`_node_work_at_most`), without
+    listing the nodes: the gate's own measure (:func:`node_work`) except
+    where an axis's end falls on a node's box to within rounding, where it
+    may say yes for a volume just under the gate (a shared copy and no
+    pool: the same values).  Never raises: a volume whose nodes cannot be
+    counted (no usable UB, an empty axis) says no, since the copy is also
+    made for other checks.
+    """
+    try:
+        return _policy_allows_workers() and _node_work_at_most(vol) >= WORKERS_MIN_WORK
+    except Exception:  # noqa: BLE001 - whatever the volume, the copy is made: an ordinary one
+        return False
+
+
+def measure_centres(
+    vol: HKLVolume,
+    *,
+    ub: NDArray[np.floating] | None = None,
+    cell: tuple[int, int, int] = (1, 1, 1),
+    q_min: float = 0.0,
+    q_max: float | None = None,
+    reach: float = 0.25,
+    min_significance: float = 10.0,
+    workers: NodeWorkers | None = None,
+) -> Centres:
+    """Each Bragg node's peak and its centre.
+
+    The nodes are the integer HKL that are multiples of *cell* (``(2, 2, 2)``
+    for a volume indexed on a doubled cell whose odd nodes hold no Bragg
+    peaks), with |Q| between *q_min* and *q_max*.  Each node's peak is the
+    brightest measured voxel within *reach* (Å⁻¹) of where *ub* puts the node
+    (the volume's own UB by default); the shell out to twice *reach* gives
+    the local background and noise (median and 1.4826·MAD).  The peak counts
+    when it stands *min_significance* noise sigmas above the background, and
+    the box must hold the shell and the centring window.
+
+    The centre is a windowed centroid (SExtractor's windowed positions): the
+    background-subtracted centroid under a Gaussian window, isotropic in Q and
+    :data:`WINDOW_VOXELS` voxels wide, moved onto the centroid until it stops
+    moving.  A centroid of the voxels above a threshold exaggerates a peak's
+    offset from the voxel it peaks in (by a third, on a peak a voxel or two
+    wide), and the offsets grow steadily across the lattice when the cell is
+    off, so the fit would inherit the error; the window's does not.
+
+    Each node is measured from the volume alone.  With *workers*
+    (:func:`node_workers`) the nodes are measured on its worker processes,
+    by the same code, and gathered in the nodes' order: the same result.
+    """
+    frame, nodes, predicted = _pass(vol, ub, cell, q_min, q_max, reach, min_significance)
+    # Each node from the volume alone (_ub_nodes.measure_node), on the worker processes when
+    # the refinement has them (the same code, gathered in the nodes' order), else here.
+    gathered = workers.measure(frame, predicted) if workers is not None else None
+    measured: Iterable[Any] = gathered if gathered is not None else (
+        measure_node(vol.data, vol.mask, frame, centre) for centre in predicted)
     found_nodes, found_hkl, found_excess, found_z = [], [], [], []
-    for node, centre in zip(nodes, predicted):
-        lo = np.ceil((centre - half - start) / step - 1e-9).astype(int)
-        hi = np.floor((centre + half - start) / step + 1e-9).astype(int) + 1
-        box = (slice(int(lo[0]), int(hi[0])), slice(int(lo[1]), int(hi[1])),
-               slice(int(lo[2]), int(hi[2])))
-        sub = np.asarray(vol.data[box], dtype=np.float64)
-        coords = [axes[i][box[i]] - centre[i] for i in range(3)]
-        # ΔQ = UB_vol·(hkl − predicted) for every voxel of the box (Å⁻¹); dist = |ΔQ|.
-        qv = np.stack(np.meshgrid(*coords, indexing="ij"), axis=-1) @ ub_vol.T
-        dist = np.linalg.norm(qv, axis=-1)
-        measured = np.asarray(vol.mask[box], dtype=bool) & np.isfinite(sub)
-        inner = measured & (dist <= reach)
-        shell = measured & (dist > reach) & (dist <= 2.0 * reach)
-        if not inner.any() or int(shell.sum()) < 7:
-            continue
-        vals = sub[shell]
-        bg = float(np.median(vals))
-        # Robust σ of the shell: 1.4826·MAD (= σ for a normal distribution); z = excess / σ.
-        noise = 1.4826 * float(np.median(np.abs(vals - bg)))
-        top = np.unravel_index(int(np.argmax(np.where(inner, sub, -np.inf))), sub.shape)
-        excess = float(sub[top]) - bg
-        z = excess / noise if noise > 0 else (np.inf if excess > 0 else 0.0)
-        if excess <= 0 or z < min_significance:
-            continue
-        found = _windowed_centre(qv[measured], sub[measured] - bg, qv[top], width, reach)
-        if found is None:
+    for node, got in zip(nodes, measured):
+        if got is None:
             continue
         found_nodes.append(node)
-        # Centre in the volume's HKL: predicted + UB_vol⁻¹·ΔQ_centre.
-        found_hkl.append(centre + inv_vol @ found)
-        found_excess.append(excess)
-        found_z.append(z)
+        found_hkl.append(got[0])
+        found_excess.append(got[1])
+        found_z.append(got[2])
     return Centres(
         nodes=np.array(found_nodes, dtype=np.int64).reshape(-1, 3),
         hkl=np.array(found_hkl, dtype=np.float64).reshape(-1, 3),
@@ -314,53 +532,6 @@ def measure_centres(
         significance=np.array(found_z, dtype=np.float64),
         n_searched=len(nodes),
     )
-
-
-def _windowed_centre(q: NDArray[np.float64], excess: NDArray[np.float64],
-                     start: NDArray[np.float64], width: float,
-                     reach: float) -> NDArray[np.float64] | None:
-    """The fixed point of the centroid of *excess* at *q* under a Gaussian
-    window of σ *width* centred on it, from *start*; the window is cut at
-    three σ.  None when the window's weight is not positive, or the centre
-    moves more than *reach* from *start* or does not settle.
-
-    Each round reads only the voxels within three σ and a margin of one σ of
-    where the candidates were last gathered, gathering them again once the
-    centre moves farther than the margin: the window never holds a voxel
-    outside them, and they keep their order, so the result is the one a pass
-    over every voxel of *q* gives, to the bit, in a fraction of the time (the
-    node's box holds many times the window's voxels)."""
-    x = np.asarray(start, dtype=np.float64).copy()
-    margin = width
-    gather = (3.0 * width + margin) ** 2 * (1.0 + 1e-6)
-
-    def candidates(at: NDArray[np.float64]) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-        dc = q - at
-        keep = np.sum(dc * dc, axis=1) <= gather
-        return q[keep], excess[keep]
-
-    at = x.copy()
-    q_near, e_near = candidates(at)
-    for _round in range(100):
-        if float(np.linalg.norm(x - at)) > margin:
-            at = x.copy()
-            q_near, e_near = candidates(at)
-        # One round: w_i = e_i·exp(−|d_i|² / (2σ²)) for |d_i| ≤ 3σ, d_i = q_i − x (e_i the
-        # background-subtracted value, σ = width);  x ← x + Σ w_i·d_i / Σ w_i.
-        d = q_near - x
-        r2 = np.sum(d * d, axis=1)
-        near = r2 <= 9.0 * width * width
-        w = e_near[near] * np.exp(-r2[near] / (2.0 * width * width))
-        total = float(w.sum())
-        if total <= 0:
-            return None
-        shift = (w[:, None] * d[near]).sum(axis=0) / total
-        x = x + shift
-        if float(np.linalg.norm(x - start)) > reach:
-            return None
-        if float(np.linalg.norm(shift)) < 1e-6 * width:
-            return x
-    return None
 
 
 def fit_ub(
@@ -594,16 +765,20 @@ def refine_ub(
     history: list[RefinePass] = []
     result: UBFit | None = None
     centres: Centres | None = None
-    for i in range(passes):
-        limit = top * (i + 1) / passes
-        centres = measure_centres(vol, ub=ub, cell=cell, q_min=q_min, q_max=limit,
-                                  reach=reach, min_significance=min_significance)
-        result = fit_ub(centres.hkl, centres.nodes, vol.ub_matrix, fit=fit, ops=ops,
-                        reject=reject, keep_within=half_voxel)
-        ub = result.ub
-        history.append(RefinePass(q_max=limit, n_found=len(centres.nodes),
-                                  n_used=result.n_used, rms_start=result.rms_start,
-                                  rms=result.rms, angle_deg=result.angle_deg))
+    # One set of worker processes for the passes, where the volume is large enough and
+    # shared (node_workers); else, and whenever they fail, the serial loop.
+    with node_workers(vol, cell=cell, q_min=q_min, q_max=top, reach=reach) as workers:
+        for i in range(passes):
+            limit = top * (i + 1) / passes
+            centres = measure_centres(vol, ub=ub, cell=cell, q_min=q_min, q_max=limit,
+                                      reach=reach, min_significance=min_significance,
+                                      workers=workers)
+            result = fit_ub(centres.hkl, centres.nodes, vol.ub_matrix, fit=fit, ops=ops,
+                            reject=reject, keep_within=half_voxel)
+            ub = result.ub
+            history.append(RefinePass(q_max=limit, n_found=len(centres.nodes),
+                                      n_used=result.n_used, rms_start=result.rms_start,
+                                      rms=result.rms, angle_deg=result.angle_deg))
     assert result is not None and centres is not None
     return Refinement(fit=result, centres=centres, passes=tuple(history),
                       symmetry_break=broken)
