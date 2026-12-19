@@ -11,6 +11,7 @@ export interface UbTurnText {
   line: string; // the one plain line
   detail: string; // behind "?"
   tone: "warn" | "plain";
+  found: boolean; // the record holds a turn (swept or under half a voxel): the line belongs in sight
 }
 
 const deg = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "–" : v.toFixed(d));
@@ -43,26 +44,28 @@ export function ubTurnText(m: Misorientation | null | undefined, sweep?: TailSwe
           ? ` The tail sweep is ${sweep.setting}.`
           : "";
       const swept = sweep?.ran && sweep.n_voxels ? `; tails swept at ${sweep.counts.swept ?? 0} nodes` : "";
-      return { line: `UB turned ${turn}${swept}. Refine the UB in the reduction.`, detail: `${fit}${r1}${r2} ${REMEDY}`, tone: "warn" };
+      return { line: `UB turned ${turn}${swept}. Refine the UB in the reduction.`, detail: `${fit}${r1}${r2} ${REMEDY}`, tone: "warn", found: true };
     }
     case "unresolved":
-      return { line: `UB turned ${turn}, under half a voxel: nothing to sweep.`, detail: `${fit} Below half a voxel it moves no voxel into or out of a hole. ${REMEDY}`, tone: "plain" };
+      return { line: `UB turned ${turn}, under half a voxel: nothing to sweep.`, detail: `${fit} Below half a voxel it moves no voxel into or out of a hole. ${REMEDY}`, tone: "plain", found: true };
     case "not_explained":
       return {
         line: `Peak offsets are not one UB turn (explains ${pct(m.r2)}).`,
         detail: `${fit} A rotation explains under half of the offsets, so its direction is not trusted: the punch stays as it was.`,
         tone: "plain",
+        found: false,
       };
     case "not_significant":
-      return { line: `No UB turn found (${turn}).`, detail: `${fit} No rotation beyond chance: the punch stays as it was.`, tone: "plain" };
+      return { line: `No UB turn found (${turn}).`, detail: `${fit} No rotation beyond chance: the punch stays as it was.`, tone: "plain", found: false };
     case "symmetrised":
       return {
         line: "UB turn not readable on symmetrised data.",
         detail: "Symmetrising turns a misorientation into rings around the nodes, not shifts: read it on the unsymmetrised volume (ub_check).",
         tone: "plain",
+        found: false,
       };
     default:
-      return { line: "Too few strong peaks to check the UB.", detail: `The rotation needs at least ${m.rules?.min_peaks ?? 8} strong peaks with fitted centres; ${m.n_peaks} were found.`, tone: "plain" };
+      return { line: "Too few strong peaks to check the UB.", detail: `The rotation needs at least ${m.rules?.min_peaks ?? 8} strong peaks with fitted centres; ${m.n_peaks} were found.`, tone: "plain", found: false };
   }
 }
 

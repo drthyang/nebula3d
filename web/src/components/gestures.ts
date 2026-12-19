@@ -9,6 +9,10 @@
 //            wheel, which scrolls the page (or zooms, when it cannot scroll)
 //   reset  — double-click (and double-tap on a touch screen), 0, Reset zoom
 //   box    — the Box zoom button, then one drag; Esc or a second press puts it away
+//   peak   — on the Bragg profile page only: a click (or tap) on a recorded
+//            peak in a slice opens its card (ViewFrame's onClick), Enter on a
+//            focused view opens the card of the peak nearest its centre, Esc
+//            closes it
 //   read   — on touch, a tap (or a sideways drag) reads values, and one finger
 //            scrolls the page over a view (touch-action: pan-y)
 // Touch-only devices get the touch gestures; everything else the mouse,
@@ -22,6 +26,8 @@ export type Glyph =
   | "double-click"
   | "two-finger"
   | "double-tap"
+  | "click"
+  | "tap"
   | "reset";
 
 export type Token =
@@ -33,7 +39,7 @@ export type Token =
 /** One way to do an action, e.g. [⌘] + scroll. */
 export type Way = Token[];
 
-export type ActionId = "zoom" | "move" | "reset" | "box";
+export type ActionId = "zoom" | "move" | "reset" | "box" | "peak";
 
 export interface GestureRow {
   id: ActionId;
@@ -64,8 +70,8 @@ const button = (label: string): Token => ({ t: "button", label });
 /** The modifier key cap: ⌘ on Apple platforms, Ctrl elsewhere. */
 export const modKey = (mac: boolean): Token => (mac ? key("⌘", "Command") : key("Ctrl"));
 
-/** The card for this device. */
-export function gestureCard({ mac, touch }: { mac: boolean; touch: boolean }): GestureCard {
+/** The card for this device; `peak` adds the Bragg profile page's own row. */
+export function gestureCard({ mac, touch, peak = false }: { mac: boolean; touch: boolean; peak?: boolean }): GestureCard {
   if (touch) {
     return {
       rows: [
@@ -73,6 +79,7 @@ export function gestureCard({ mac, touch }: { mac: boolean; touch: boolean }): G
         { id: "move", name: "Move", ways: [[glyph("two-finger", "two-finger drag")]] },
         { id: "reset", name: "Reset", ways: [[glyph("double-tap", "double-tap")], [button("↺ Reset zoom")]] },
         { id: "box", name: "Box zoom", ways: [[button("Box zoom"), text("then"), glyph("drag", "drag a box")], [text("tap it again to cancel")]] },
+        ...(peak ? [{ id: "peak" as const, name: "Peak card", ways: [[glyph("tap", "tap a peak")]] }] : []),
       ],
       note: "A tap reads the values under it; one finger scrolls the page. Press and hold a control to read what it does.",
     };
@@ -91,6 +98,7 @@ export function gestureCard({ mac, touch }: { mac: boolean; touch: boolean }): G
       },
       { id: "reset", name: "Reset", ways: [[glyph("double-click", "double-click")], [key("0")], [button("↺ Reset zoom")]] },
       { id: "box", name: "Box zoom", ways: [[button("Box zoom"), text("then"), glyph("drag", "drag a box")], [key("Esc"), text("cancels")]] },
+      ...(peak ? [{ id: "peak" as const, name: "Peak card", ways: [[glyph("click", "click a peak")], [key("Enter")], [key("Esc"), text("closes")]] }] : []),
     ],
     note: "Keys act on the focused view (click it or Tab to it).",
   };

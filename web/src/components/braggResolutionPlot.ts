@@ -15,8 +15,8 @@ export const LOG_DECADES = 3;
 /** The histogram's margin: narrower on a plot under 380 px wide (a phone), where the panels need the room. */
 export const rightMargin = (w: number): number => (w < 380 ? 50 : PLOT.right);
 
-/** A panel's height for a plot `w` px wide: a fifth of the width, 112–150 px. */
-export const panelHeight = (w: number): number => Math.round(Math.min(150, Math.max(112, w * 0.2)));
+/** A panel's height for a plot `w` px wide: 0.4 of the width, 170–240 px. */
+export const panelHeight = (w: number): number => Math.round(Math.min(240, Math.max(170, w * 0.4)));
 
 export interface Panel {
   y0: number; // top (px)

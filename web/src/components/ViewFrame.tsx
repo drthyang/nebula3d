@@ -3,7 +3,9 @@
 // point goes to onCursor, and the crosshair follows it in every linked view.
 // A plain left click or drag does nothing, unless the one-shot box-zoom tool is
 // armed (state/workspaceStore.ts): then a drag zooms into the box and puts the
-// tool away (Esc on the view cancels it).
+// tool away (Esc on the view cancels it).  A page may take the plain click
+// (`onClick`, off by default: the Bragg page's peak card); with the box zoom
+// armed the press is the box's and no click is reported (viewClick.ts).
 // Zoom and pan need no mode, as on an embedded map ("cooperative" gestures):
 //   wheel    — when the page around the view can scroll, a plain wheel (or a
 //              two-finger scroll) scrolls the page and a hint says "Use Ctrl +
@@ -32,6 +34,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useWorkspaceStore } from "../state/workspaceStore";
 import { Kbd } from "./Kbd";
+import { CLICK_PX, isViewClick } from "./viewClick";
 import { IS_MAC } from "./usePlatform";
 import { ViewSizeContext, type ViewSize } from "./viewSize";
 import {
@@ -104,8 +107,24 @@ interface Props {
   onReset?: () => void;
   axes: AxisSpec;
   cursor: [number, number] | null; // display point under the pointer in any linked view
-  onCursor?: (p: [number, number] | null) => void;
+  onCursor?: (p: [number, number] | null, size?: ViewSize) => void; // `size`: the view's, with a point from this view
+  // A plain click or tap (no drag, no pan button, the box zoom not armed): the
+  // view pixel, the pointer's place in the window and its kind.  Not sent for
+  // the second tap of a double-tap, which resets the view.
+  onClick?: (hit: ViewClick) => void;
+  // Enter on the focused view.
+  onActivate?: (view: { rect: DOMRect; el: HTMLElement }) => void;
+  // The pointer is over something a click acts on: a hand, not the crosshair.
+  clickable?: boolean;
   children: ReactNode;
+}
+
+export interface ViewClick {
+  px: [number, number]; // in the view (CSS px)
+  client: [number, number]; // in the window
+  w: number; // the view's size
+  h: number;
+  pointerType: string;
 }
 
 type Drag = { x0: number; y0: number; v0: Viewport; moved: boolean; pan: boolean };
@@ -121,6 +140,9 @@ export function ViewFrame({
   axes,
   cursor,
   onCursor,
+  onClick,
+  onActivate,
+  clickable = false,
   children,
 }: Props) {
   const mode = useWorkspaceStore((s) => s.clickMode);
@@ -272,7 +294,7 @@ export function ViewFrame({
       // A touch has no hover: the tap itself reads the values under it.
       if (e.pointerType !== "mouse") {
         const { w, h } = rect();
-        onCursor?.(pixelToDisplay(viewport, p[0], p[1], w, h));
+        onCursor?.(pixelToDisplay(viewport, p[0], p[1], w, h), { w, h });
       }
     }
   };
@@ -294,10 +316,10 @@ export function ViewFrame({
       return;
     }
     const pt = pixelToDisplay(viewport, p[0], p[1], w, h);
-    onCursor?.(pt);
+    onCursor?.(pt, { w, h });
     const dr = drag.current;
     if (!dr) return;
-    dr.moved ||= Math.hypot(p[0] - dr.x0, p[1] - dr.y0) > 4;
+    dr.moved ||= Math.hypot(p[0] - dr.x0, p[1] - dr.y0) > CLICK_PX;
     if (!dr.moved) return;
     if (dr.pan) emit(panBy(dr.v0, p[0] - dr.x0, p[1] - dr.y0, w, h));
     else if (mode === "box") setBox([dr.x0, dr.y0, p[0], p[1]]);
@@ -329,16 +351,21 @@ export function ViewFrame({
     }
     setBox(null);
     // A second tap close to the first, in time and place: back to the full view.
+    let doubleTap = false;
     if (e.pointerType === "touch" && !dr.moved) {
       const now = performance.now();
       const prev = lastTap.current;
       if (prev && now - prev.t < DOUBLE_TAP_MS && Math.hypot(p[0] - prev.x, p[1] - prev.y) < DOUBLE_TAP_PX) {
         lastTap.current = null;
         tapReset.current = now;
+        doubleTap = true;
         reset();
       } else {
         lastTap.current = { t: now, x: p[0], y: p[1] };
       }
+    }
+    if (onClick && !doubleTap && (e.pointerType !== "mouse" || e.button === 0) && isViewClick(dr, mode)) {
+      onClick({ px: p, client: [e.clientX, e.clientY], w, h, pointerType: e.pointerType });
     }
   };
 
@@ -370,6 +397,7 @@ export function ViewFrame({
     if (e.key === "+" || e.key === "=") zoomCentre(0.5);
     else if (e.key === "-" || e.key === "_") zoomCentre(2);
     else if (e.key === "0") reset();
+    else if (e.key === "Enter" && onActivate && e.target === e.currentTarget) onActivate({ rect: ref.current!.getBoundingClientRect(), el: ref.current! });
     else if (pan[e.key]) onViewport(settle(panBy(viewport, pan[e.key][0], pan[e.key][1], w, h)));
     else return;
     e.preventDefault();
@@ -385,7 +413,7 @@ export function ViewFrame({
   return (
     <div
       ref={ref}
-      className={`vf${mode === "box" ? " vf--box" : ""}`}
+      className={`vf${mode === "box" ? " vf--box" : clickable ? " vf--hit" : ""}`}
       tabIndex={0}
       onKeyDown={onKeyDown}
       onPointerDown={onPointerDown}
