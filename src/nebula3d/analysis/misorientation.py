@@ -400,32 +400,3 @@ def diagnose(
                               n_rejected=len(h) - fit.n_used)
     node_q = np.asarray(all_nodes, dtype=np.float64).reshape(-1, 3) @ ub.T
     return judge(fit, ub, node_q, voxel_q, len(h) - fit.n_used)
-
-
-def capsule_inside(
-    dh: NDArray[np.float64],
-    dk: NDArray[np.float64],
-    dl: NDArray[np.float64],
-    shape_matrix: NDArray[np.float64],
-    segment: NDArray[np.float64],
-) -> NDArray[np.bool_]:
-    """Voxels within the ellipsoid ``δᵀAδ ≤ 1`` swept along ±*segment* (HKL).
-
-    The punch stretched along a direction: δ is inside when
-    ``min over t ∈ [−1, 1] of (δ − t·s)ᵀ A (δ − t·s) ≤ 1``, the minimum at
-    ``t* = clip(sᵀAδ / sᵀAs, −1, 1)``.  The union of the ellipsoid moved
-    from −s to +s, exactly, with no widening across s.
-    """
-    a = np.asarray(shape_matrix, dtype=np.float64)
-    s = np.asarray(segment, dtype=np.float64)
-    a_s = a @ s
-    sas = float(s @ a_s)
-    # (δ − t·s)ᵀ·A·(δ − t·s) = δᵀAδ − 2t·sᵀAδ + t²·sᵀAs, with quad = δᵀAδ, proj = sᵀAδ,
-    # sas = sᵀAs, evaluated at t* = clip(proj / sas, −1, 1).
-    quad = (a[0, 0] * dh * dh + a[1, 1] * dk * dk + a[2, 2] * dl * dl
-            + 2.0 * a[0, 1] * dh * dk + 2.0 * a[0, 2] * dh * dl + 2.0 * a[1, 2] * dk * dl)
-    if not sas > 0:
-        return quad <= 1.0
-    proj = a_s[0] * dh + a_s[1] * dk + a_s[2] * dl
-    t = np.clip(proj / sas, -1.0, 1.0)
-    return quad - 2.0 * t * proj + t * t * sas <= 1.0

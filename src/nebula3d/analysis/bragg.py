@@ -58,7 +58,6 @@ from nebula3d.analysis.tail_sweep import (
     SETTINGS as TAIL_SWEEP_SETTINGS,
 )
 from nebula3d.analysis.tail_sweep import (
-    NodeHole,
     TailSweep,
     not_run,
     sweep_tails,
@@ -841,16 +840,6 @@ class BraggRemover:
                 f"supercell={self.supercell!r}: three positive integers, e.g. (2, 2, 2)")
         self.supercell = (int(cell[0]), int(cell[1]), int(cell[2]))
 
-    def _h_guard_for(
-        self, peak: _PeakPunch,
-    ) -> tuple[tuple[float, float, float], float] | None:
-        """Integer-H guard for a peak: its source node and the slab half-width,
-        or ``None`` if disabled."""
-        if peak.source_node_hkl is None or self.integer_h_guard_hkl is None:
-            return None
-        h, k, l = peak.source_node_hkl
-        return ((float(h), float(k), float(l)), float(self.integer_h_guard_hkl))
-
     def _grid_symmetry(self, vol: HKLVolume) -> GridSymmetry | None:
         """The declared symmetry on *vol*'s grid, or ``None`` without one."""
         if self.symmetry_ops is None:
@@ -1447,25 +1436,6 @@ class BraggRemover:
         self._rotation_report.update(stretched=stretched, centred=centred)
         return out
 
-    def _node_holes(
-        self, peaks: list[_PeakPunch], finals: list[Footprint],
-    ) -> list[NodeHole]:
-        """The Bragg nodes' round-1 punches, for the tail sweep: *finals*
-        are the footprints round 1 cut at *peaks* (:meth:`_carve`)."""
-        out = []
-        for p, final in zip(peaks, finals, strict=True):
-            if p.source_node_hkl is None:
-                continue
-            a = final.shape
-            if a is None:
-                continue
-            h, k, l = p.source_node_hkl
-            out.append(NodeHole(
-                node=(int(h), int(k), int(l)), centre_hkl=p.center_hkl, index=(p.ih, p.ik, p.il),
-                shape=a, stretch=None if p.stretch_hkl is None else np.asarray(p.stretch_hkl),
-                h_guard=self._h_guard_for(p)))
-        return out
-
     def _sweep_tails(
         self,
         vol: HKLVolume,
@@ -1473,6 +1443,7 @@ class BraggRemover:
         peaks: list[_PeakPunch],
         finals: list[Footprint],
         turn: Misorientation | None,
+        fp: Footprints | None = None,
     ) -> tuple[NDArray[np.bool_], TailSweep]:
         """Round 2 (``tail_sweep``) on the round-1 *keep*, along the *turn*
         the detection diagnosed: the keep-mask with the tails added to the
@@ -1489,11 +1460,14 @@ class BraggRemover:
         elif setting == "auto" and not turn.active:
             sweep = not_run(setting, turn.status)
         else:
+            # The Bragg nodes' round-1 holes that have a shape matrix (not the
+            # box of a peak where the frame is undefined).
+            holes = [(final, self._place(p)) for p, final in zip(peaks, finals, strict=True)
+                     if p.source_node_hkl is not None and final.shape is not None]
             sweep = sweep_tails(
-                vol, keep, self._node_holes(peaks, finals), turn.vector(),
+                vol, keep, fp if fp is not None else self._bind(vol), holes, turn.vector(),
                 z_gate=float(self.min_significance) if self.min_significance is not None else 5.0,
-                setting=setting, protect=self._search_protected(vol),
-                h_forms=self._h_forms(vol))
+                setting=setting, protect=self._search_protected(vol))
         if not sweep.added.size:
             return keep, sweep
         out = keep.copy()
@@ -2380,7 +2354,7 @@ class BraggRemover:
         # Round 2: the tails a turned UB leaves (tail_sweep); never on
         # symmetrised data, so the orbit sharing above is not undone.
         round1 = keep
-        keep, sweep = self._sweep_tails(vol, keep, found.peaks, finals, found.turn)
+        keep, sweep = self._sweep_tails(vol, keep, found.peaks, finals, found.turn, fp)
         log.swept(sweep)
         return PunchResult(keep=keep, round1=round1, found=found, shared=shared, sweep=sweep,
                            profile_inputs=ProfileInputs.of(self, vol, fp))

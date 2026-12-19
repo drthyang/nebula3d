@@ -24,9 +24,9 @@ from scipy.spatial.transform import Rotation
 import nebula3d.analysis.tail_sweep as tail_sweep
 from nebula3d.analysis.bragg import BraggRemover, _PeakPunch
 from nebula3d.analysis.bragg_qa import bright_fill_fraction
+from nebula3d.analysis.footprint import capsule_inside
 from nebula3d.analysis.misorientation import (
     MIN_PEAKS,
-    capsule_inside,
     diagnose,
     fit_rotation,
 )
@@ -320,8 +320,8 @@ def test_off_is_the_punch_before_thy60(monkeypatch):
                         lambda self, vol, peaks: Misorientation(status="no_peaks"))
     monkeypatch.setattr(BraggRemover, "_stretch", lambda self, vol, peaks, turn: peaks)
     monkeypatch.setattr(BraggRemover, "_sweep_tails",
-                        lambda self, vol, keep, peaks, finals, turn: (keep,
-                                                                      not_run("off", "off")))
+                        lambda self, vol, keep, peaks, finals, turn, fp=None: (
+                            keep, not_run("off", "off")))
     for name in names:
         main = punch_bragg(_crystal(name).vol, PunchParams(**SETTINGS["off"]))  # type: ignore[attr-defined]
         assert np.array_equal(off[name], main._punched), name  # type: ignore[attr-defined]
