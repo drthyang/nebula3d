@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 
 import type { BraggPeakWidth } from "../../api/types";
 import { peakStanding, widthTrend } from "../braggPopulation";
-import { NOT_MEASURED, NOT_RECORDED, peakFacts, widthRows } from "../braggPeakFacts";
+import { NOT_MEASURED, NOT_RECORDED, peakFacts, PUNCH_LEGEND, PUNCH_LEGEND_TITLE, widthRows } from "../braggPeakFacts";
 import { PeakMore, PeakWidths, RunDetails } from "../BraggPeakDetails";
 import { ubTurnText } from "../ubTurn";
 
@@ -102,6 +102,14 @@ describe("a peak's width rows", () => {
         "Along H the hole of a peak on a node is trimmed to ±0.12 r.l.u. about the node (the guard's default; a run can set another value or switch it off, and the record does not hold it).",
     );
     expect(row.title).not.toMatch(/half-width of the hole/);
+  });
+
+  it("names the ellipse drawn on the slices the same way: never the hole as cut", () => {
+    expect(PUNCH_LEGEND).toBe("punch ellipsoid, before the H guard");
+    expect(PUNCH_LEGEND_TITLE).toBe(
+      "The punch ellipsoid's section by this plane, as recorded: before the integer-H guard. " +
+        "Along H the hole of a peak on a node is trimmed to ±0.12 r.l.u. about the node (the guard's default; a run can set another value or switch it off, and the record does not hold it).",
+    );
   });
 
   it("marks a width at the half-voxel floor", () => {

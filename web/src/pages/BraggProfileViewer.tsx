@@ -15,7 +15,7 @@ import { fetchSlice } from "../api/client";
 import { useBraggProfile, useDatasets, useMeta } from "../api/hooks";
 import type { BraggPeakWidth, Slice, TailSweepRecord, VolumeMeta } from "../api/types";
 import { PeakFacts, PeakMore, PeakWidths, RunDetails } from "../components/BraggPeakDetails";
-import { FLOOR_ESTIMATE_TITLE, fmtWidth as fmt, peakReading } from "../components/braggPeakFacts";
+import { FLOOR_ESTIMATE_TITLE, fmtWidth as fmt, peakReading, PUNCH_LEGEND, PUNCH_LEGEND_TITLE } from "../components/braggPeakFacts";
 import { BraggPeakCard } from "../components/BraggPeakCard";
 import { cardReducer, peaksOnPlane } from "../components/braggHit";
 import { BraggPeakSlice } from "../components/BraggPeakSlice";
@@ -313,7 +313,7 @@ function SelectedPeak({
       />
 
       <div className="bragg-leg-row">
-        <span className="bragg-leg"><i className="bragg-ell-leg-fit" />punch</span>
+        <span className="bragg-leg" title={PUNCH_LEGEND_TITLE}><i className="bragg-ell-leg-fit" />{PUNCH_LEGEND}</span>
         <span className="bragg-leg"><i className="bragg-ell-leg-meas" />measured</span>
         <span className="bragg-leg" title={FLOOR_ESTIMATE_TITLE}><i className="bragg-ell-leg-floor" />|Q|-floor (estimate)</span>
         {qColor && (
