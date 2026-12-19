@@ -17,6 +17,7 @@ import numpy as np
 import pytest
 
 from nebula3d.analysis.bragg import BraggRemover
+from nebula3d.analysis.footprint import Footprints, Place
 from nebula3d.core import HKLVolume
 from nebula3d.pipeline import PunchParams, punch_bragg
 
@@ -147,10 +148,15 @@ def test_gate_does_not_resize_the_punches_it_keeps():
     assert len(kept) < len(all_peaks)
     assert ref_gated == ref_loose
     # Kept peaks are punched exactly as without the gate.
-    ones = np.ones(vol.shape, dtype=bool)
-    assert np.array_equal(
-        gated._punch_centers(vol, ones.copy(), kept, reference=ref_gated),
-        loose._punch_centers(vol, ones.copy(), kept, reference=ref_loose))
+    def punched(remover: BraggRemover, reference: float) -> np.ndarray:
+        keep = np.ones(vol.shape, dtype=bool)
+        Footprints(vol, remover).carve(
+            keep, [(p.footprint, Place(p.center_hkl, (p.ih, p.ik, p.il), p.intensity), False)
+                   for p in kept], reference=reference)
+        return keep
+
+    assert not punched(gated, ref_gated).all()
+    assert np.array_equal(punched(gated, ref_gated), punched(loose, ref_loose))
     # Measured from the kept peaks alone, the reference would differ.
     assert gated._scaling_reference(kept) > 2 * ref_loose
 

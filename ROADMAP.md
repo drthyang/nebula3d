@@ -328,7 +328,10 @@ future kernel must satisfy. No production code changed.
 
 Phase 1 (done): the single shape kernel `_ellipsoid_inside(δ, radii | shape_matrix)`
 in [`src/nebula3d/analysis/bragg.py`](src/nebula3d/analysis/bragg.py). Both `_punch_one`
-and `_punch_origin_ellipsoid` now go through it. The `radii=` fast path keeps the
+and `_punch_origin_ellipsoid` now go through it. (Since the footprint module, the kernel
+is `ellipsoid_inside` in [`src/nebula3d/analysis/footprint.py`](src/nebula3d/analysis/footprint.py),
+and every hole is cut by `Footprints.cut`; the names in these phase notes are the ones
+of their time.) The `radii=` fast path keeps the
 exact `(d/r)²` arithmetic, so the Phase 0 golden masters pass **bit-identical** —
 production is unchanged. The `shape_matrix=` path is the general `δᵀ A δ ≤ 1` the
 Q-space work will drive (φ-tail + shape-fit stay as-is until Phase 3).

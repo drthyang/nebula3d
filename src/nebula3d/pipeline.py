@@ -67,7 +67,6 @@ from nebula3d.analysis import (
 from nebula3d.analysis.bragg import (
     _WIDTH_REFERENCE_MIN,
     Detection,
-    ProfileInputs,
     PunchLog,
     axis_sigmas,
 )
@@ -77,6 +76,7 @@ from nebula3d.analysis.delta_pdf import (
     _q_max_from_axes,
     real_space_radius,
 )
+from nebula3d.analysis.footprint import RESOLUTION_RADII_Q, Footprints
 from nebula3d.analysis.tail_sweep import TailSweep
 from nebula3d.core import HKLVolume, sigma_note
 from nebula3d.io.delta_pdf_file import load_delta_pdf, save_delta_pdf
@@ -293,20 +293,21 @@ def bragg_profile_from_records(
     peaks: Sequence,
     footprint: _BraggProfile | None = None,
     *,
-    inputs: ProfileInputs | None = None,
+    footprints: Footprints | None = None,
 ) -> dict:
     """Summarise detected Bragg peak ellipsoid widths for review charts.
 
     *footprint* is the learned Bragg profile of the profile-matched punch
     (``Detection.footprint``); it is recorded as ``footprint_profile``.
-    *inputs* is what the record takes from *remover* on *vol*
-    (``PunchResult.profile_inputs``; made here when not given).
+    *footprints* are the footprints the punch sized and cut the peaks by
+    (``PunchResult.footprints``; those of *remover* on *vol* when not
+    given): the record reads the node ellipsoid, the base ellipsoid's box
+    and the spherical frame through them, and measures by them.
     """
-    if inputs is None:
-        inputs = ProfileInputs.of(remover, vol)
-    base = inputs.base_radii
+    fp = footprints if footprints is not None else Footprints(vol, remover)
+    base = fp.box_extent
     n_sigma = max(float(remover.integer_fit_radius_n_sigma), 0.0)
-    steps = tuple(abs(s) for s in inputs.steps)
+    steps = tuple(abs(s) for s in fp.steps)
     pad_hkl = tuple(0.5 * s for s in steps)  # half-voxel: the punch-width pad floor
     is_spherical = str(remover.punch_frame).lower() == "spherical"
     ub = vol.ub_matrix
@@ -314,16 +315,16 @@ def bragg_profile_from_records(
     voxel_q = [ub[:, j] * steps[j] for j in range(3)]
     rows = []
     for idx, peak in enumerate(peaks):
-        if peak.shape_hkl is not None:
-            shape = np.asarray(peak.shape_hkl, dtype=float)
-            fit_kind = (getattr(peak, "footprint_kind", None)
-                        or ("profile" if getattr(peak, "profile_shape", False) else "tilted"))
+        if peak.footprint is not None:
+            # The peak's own footprint: "tilted" (the covariance fit), "profile" or "own".
+            shape = np.asarray(peak.footprint.shape, dtype=float)
+            fit_kind = peak.footprint.kind
         elif is_spherical:
             # Fixed spherical punch: report the *real* per-peak ellipsoid so the
             # principal widths/directions follow Q̂ (ρ) and the two transverse axes.
-            sm = inputs.spherical_shape_matrix(tuple(peak.center_hkl))
-            if sm is not None:
-                shape = sm
+            node = fp.size(tuple(peak.center_hkl))
+            if node is not None and node.shape is not None:
+                shape = node.shape
                 fit_kind = "spherical"
             else:
                 shape = _shape_from_radii(base)
@@ -341,7 +342,7 @@ def bragg_profile_from_records(
         # the half-voxel pad / base floor.  ``None`` when the peak is unmeasurable.
         # The core is measured once: these widths are the covariance's
         # (measure_peak_sigmas), and the spherical frame below projects it.
-        cov_hkl_meas = remover.measure_peak_covariance(vol, tuple(peak.center_hkl))
+        cov_hkl_meas = remover.measure_peak_covariance(vol, tuple(peak.center_hkl), fp)
         sigmas = axis_sigmas(cov_hkl_meas)
         if sigmas is not None:
             measured_width_hkl = [n_sigma * s for s in sigmas]
@@ -369,7 +370,7 @@ def bragg_profile_from_records(
         # azimuth).  width_hkl / principal_* stay as-is (the slice ellipses are on
         # hkl planes); only the per-axis Q-widths are reframed.
         if is_spherical:
-            frame = inputs.spherical_frame(tuple(peak.center_hkl))
+            frame = fp.frame(tuple(peak.center_hkl))
             if frame is not None:
                 dirs = list(frame)  # ρ̂, θ̂, φ̂
                 cov_q_fit = ub @ np.linalg.pinv(shape) @ ub.T
@@ -707,10 +708,10 @@ class PunchParams:
     # radii were removed (cell-dependent, wrong along non-orthogonal axes).
     punch_frame: str = "spherical"
     punch_q_radius: float | None = None
-    punch_q_radii: tuple[float, float, float] | None = (0.097, 0.072, 0.115)
+    punch_q_radii: tuple[float, float, float] | None = RESOLUTION_RADII_Q
     # (rρ, rθ, rφ) Å⁻¹ — seeded from the q radii so the default punch volume is
     # comparable to the previous a*/b*/c* default.
-    punch_spherical_radii: tuple[float, float, float] | None = (0.097, 0.072, 0.115)
+    punch_spherical_radii: tuple[float, float, float] | None = RESOLUTION_RADII_Q
     # A UB turned in the upstream reduction (THY-60): the punch always fits
     # the rotation ω to its strong peaks' centres and records it
     # (nebula3d.analysis.misorientation).  tail_sweep ("off" | "auto" |
@@ -2192,7 +2193,7 @@ def _sharp_off_lattice(rows: Sequence[Mapping[str, Any]]) -> list[tuple[float, f
     return out
 
 
-def _off_lattice_bunching(vol: HKLVolume, remover: BraggRemover, inputs: ProfileInputs,
+def _off_lattice_bunching(vol: HKLVolume, remover: BraggRemover,
                           rows: Sequence[Mapping[str, Any]], symmetry: GridSymmetry | None,
                           modulation: Modulation | None) -> Bunching | None:
     """Whether the search's sharp peaks off the lattice bunch at one
@@ -2202,7 +2203,7 @@ def _off_lattice_bunching(vol: HKLVolume, remover: BraggRemover, inputs: Profile
     peaks = _sharp_off_lattice(rows)
     if len(peaks) < MIN_HITS:
         return None
-    eligible = vol.mask & np.isfinite(vol.data) & ~inputs.search_excluded_h()
+    eligible = vol.mask & np.isfinite(vol.data) & ~remover.search_excluded_h(vol)
     return detect_commensurate(peaks, (vol.h_axis, vol.k_axis, vol.l_axis), symmetry,
                                modulation, cell=remover.supercell, eligible=eligible)
 
@@ -2293,7 +2294,8 @@ class _PunchLog(PunchLog):
                 "profile-matched punch: too few bright peaks to learn the Bragg "
                 "profile; every peak gets the ellipsoid punch")
         elif p.punch_footprint == "own":
-            own = sum(1 for r in peak_records if getattr(r, "footprint_kind", None) == "own")
+            own = sum(1 for r in peak_records
+                      if r.footprint is not None and r.footprint.kind == "own")
             self._say(
                 f"own-width punch: {own:,} of {len(peak_records):,} peaks punched to their "
                 f"own measured width, the rest to the "
@@ -2399,7 +2401,7 @@ def punch_bragg_output(vol: HKLVolume, params: PunchParams | None = None, *,
     node_test = _node_test_record(found.node_report)
     turn = found.turn
     profile = bragg_profile_from_records(vol, remover, peak_records, found.footprint,
-                                         inputs=result.profile_inputs)
+                                         footprints=result.footprints)
     profile["misorientation"] = None if turn is None else turn.to_json()
     if turn is not None:
         profile["misorientation"]["round1"] = {
@@ -2410,7 +2412,7 @@ def punch_bragg_output(vol: HKLVolume, params: PunchParams | None = None, *,
     # Sharp peaks off the lattice bunched at one commensurate fraction: what a
     # modulation the sample did not declare would leave. Measured and
     # recorded; whether the sample has one is the user's to say.
-    bunching = _off_lattice_bunching(vol, remover, result.profile_inputs, profile["peaks"],
+    bunching = _off_lattice_bunching(vol, remover, profile["peaks"],
                                      symmetry, modulation)
     profile["modulation"] = _modulation_record(p, modulation, symmetry, bunching)
     if bunching is not None:

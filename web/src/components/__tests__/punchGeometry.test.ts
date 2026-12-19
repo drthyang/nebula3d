@@ -133,7 +133,7 @@ describe("the footprint (moved unchanged from the page)", () => {
 });
 
 // Radii "along a*, b*, c*" on a cell whose reciprocal axes are oblique: the punch's reach along
-// each axis, as nebula3d.analysis.bragg.BraggRemover._shape_matrix_from_q_radii builds it
+// each axis, as nebula3d.analysis.footprint.shape_from_q_radii builds it
 // (tests/test_oblique_cell_geometry.py pins the same on the punch's mask).
 describe("the reciprocal-frame footprint on an oblique cell", () => {
   const geom = { r0: 0.2, r1: 0.12, r2: 0.16, frame: "q", sphRadii: [0.1, 0.1, 0.1], margin: 0, mode: "both", supercell: [1, 1, 1], isQ: true, unit: "Å⁻¹", ax: ["a*", "b*", "c*"], directBeamRadiiQ: [0.16, 0.3, 0.25], directBeamMargin: 0 } as PunchGeom;
@@ -181,7 +181,7 @@ describe("the reciprocal-frame footprint on an oblique cell", () => {
       const a = qShapeMatrix(round, ub)!;
       const g = metric(ub);
       for (const d of [[1, 0, 0], [0, 1, 0], [0, 0, 1], ...between, [2, -1, 3]]) close(reach(a, ub, d), 0.16, 1e-12);
-      // A = G* / r², what the Q-sphere of that radius is (BraggRemover._q_shape_matrix)
+      // A = G* / r², what the Q-sphere of that radius is (the "q" frame's node ellipsoid)
       for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) expect(a[i][j]).toBe(g[i][j] / (0.16 * 0.16));
     }
   });

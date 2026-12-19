@@ -12,7 +12,10 @@ exactly as before.  Synthetic data only.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
+import platform
+import sys
 
 import numpy as np
 import pytest
@@ -21,9 +24,9 @@ from scipy.spatial.transform import Rotation
 import nebula3d.analysis.tail_sweep as tail_sweep
 from nebula3d.analysis.bragg import BraggRemover, _PeakPunch
 from nebula3d.analysis.bragg_qa import bright_fill_fraction
+from nebula3d.analysis.footprint import capsule_inside
 from nebula3d.analysis.misorientation import (
     MIN_PEAKS,
-    capsule_inside,
     diagnose,
     fit_rotation,
 )
@@ -249,65 +252,60 @@ def test_random_offsets_are_not_a_turn_and_the_sweep_stays_inactive():
     assert np.array_equal(out._punched, _punch("random", "off")._punched)  # type: ignore[attr-defined]
 
 
-def _main_punch_centers(
-    self: BraggRemover,
-    vol: object,
-    keep: np.ndarray,
-    peaks: list,
-    *,
-    reference: float | None = None,
-    protect: np.ndarray | None = None,
-) -> np.ndarray:
-    """``BraggRemover._punch_centers`` as main had it before THY-60, verbatim
-    (main 8b9a865a): the only arithmetic THY-60 rewrote (into ``_final_punch``)."""
-    r_base = self._fit_base_radii(vol)
-    ref = (reference if reference is not None else self._scaling_reference(peaks)
-           ) if self.intensity_scale else None
-    for peak_rec in peaks:
-        s = self._scale_factor(peak_rec.intensity, ref if ref is not None else 1.0)
-        center = (peak_rec.ih, peak_rec.ik, peak_rec.il)
-        spare = protect if peak_rec.found_by == "search" else None
-        if peak_rec.shape_hkl is not None:
-            a = peak_rec.shape_hkl if peak_rec.profile_shape else self._inflate_for_frame(
-                vol,
-                self._fold_phi_tail(
-                    vol, peak_rec.shape_hkl / (s * s), peak_rec.center_hkl,
-                    max(0.0, float(self.phi_tail_hkl)) * s),
-                self.margin)
-            self._punch_one(
-                vol, keep, center, self._ellipsoid_bounding_radii(a), 0.0,
-                center_hkl=peak_rec.center_hkl,
-                h_guard=self._h_guard_for(peak_rec), shape_matrix=a, protect=spare)
-            continue
-        _a = self._active_shape_matrix(
-            vol, peak_rec.center_hkl, scale=s, margin_q=self.margin)
-        if _a is not None:
-            a = self._fold_phi_tail(
-                vol, _a, peak_rec.center_hkl,
-                max(0.0, float(self.phi_tail_hkl)) * s)
-            self._punch_one(
-                vol, keep, center, self._ellipsoid_bounding_radii(a), 0.0,
-                center_hkl=peak_rec.center_hkl,
-                h_guard=self._h_guard_for(peak_rec), shape_matrix=a, protect=spare)
-            continue
-        rh_base, rk_base, rl_base = r_base
-        mh, mk, ml = self._axis_hkl_margins_from_q_margin(vol, self.margin)
-        radii = (rh_base * s + mh, rk_base * s + mk, rl_base * s + ml)
-        self._punch_one(
-            vol, keep, center, radii,
-            max(0.0, float(self.phi_tail_hkl)) * s,
-            center_hkl=peak_rec.center_hkl,
-            h_guard=self._h_guard_for(peak_rec), protect=spare,
-        )
-    return keep
+# The "off" punch of each crystal as origin/main 350f3121 made it, before the
+# punch's geometry moved into the footprint module: (punched voxels, SHA-256 of
+# the output's mask, SHA-256 of the punch record, the round-1 mask: with the
+# sweep off there is no round 2).  Made on that commit, in a worktree of it, by
+#     out = punch_bragg(misoriented_crystal(**CASES[name]).vol,
+#                       PunchParams(rotation_aware=False, tail_sweep="off"))
+#     hashlib.sha256(np.ascontiguousarray(a).tobytes()).hexdigest()
+# for a = out.mask and a = out._punched (macOS arm64, Python 3.11, numpy 2.4.6).
+# By platform: the crystals' borderline voxels fall differently with the
+# platform's floating point (see the test below), so a hash made on one says
+# nothing on another; one made on main for another platform goes beside it.
+# Regenerate only for a change that is meant to move the punch.
+_OFF_ON_MAIN = {
+    "darwin-arm64": {
+        "aligned": (26162, "1569e62bd5be1fed12fc081aab85564985dfd1e9ad5bbc60faf9e8dff8608be9",
+                    "01bbbb740c1295e8261a320fde92d075ebc63ccb913d8182b8fc32d94d04a681"),
+        "random": (26782, "d296a7513953c7e3339feb9e79433c6014f8f43c88ccf37f12f77237b3058195",
+                   "db378b867308149bee220f17f33d9b76b478dc127367baba030156a649c2b9ca"),
+        "t03": (27660, "8bd1220afec6e646498e1c14a64f181cdb82f4604a77f5c953e37c2cacfdf41c",
+                "43f02edb51826c620efa402bb0c4e46282472ad9e74ef7e95a23a33a00b60e22"),
+        "t05": (35298, "3a7a721a938bd103cb4a918932ac0c2a9f8f87b3913e45ae555cc54343ba9ec3",
+                "70aa320052ff4ebce80c13a61dcf4f545fc89e4f0eddc1711b07693f346a7d67"),
+        "features": (35477, "bfa629db8f8d34a03faf60576c7780a91245099be53cf3e6b31f910dfa96e206",
+                     "ab5d623fdd97bec95f1095372db245c7b3bc1362ef880f2bf2e5efd28b91dad3"),
+    },
+}
+
+
+def test_off_is_the_punch_main_made_before_the_footprint_module():
+    """With both off, every crystal's punch is the one origin/main 350f3121
+    made, bit for bit: an anchor that does not run any of today's punch code
+    to say what the punch should be.  Only where a hash was made (see
+    ``_OFF_ON_MAIN``); CI's same-bits job holds the head to its base
+    elsewhere."""
+    made = _OFF_ON_MAIN.get(f"{sys.platform}-{platform.machine()}")
+    if made is None:
+        pytest.skip(f"no hash made on main for {sys.platform}-{platform.machine()}")
+    for name, (punched, mask_sha, record_sha) in made.items():
+        out = _punch(name, "off")
+        assert out._punched_round2 is None, name  # type: ignore[attr-defined]
+        assert int(out._punched.sum()) == punched, name  # type: ignore[attr-defined]
+        for array, sha in ((out.mask, mask_sha), (out._punched, record_sha)):  # type: ignore[attr-defined]
+            got = hashlib.sha256(np.ascontiguousarray(array).tobytes()).hexdigest()
+            assert got == sha, name
 
 
 def test_off_is_the_punch_before_thy60(monkeypatch):
-    """With both off, every crystal is punched as main punched it, voxel for
-    voxel, on whatever platform runs the test: against main's punch rebuilt
-    live, the THY-60 steps taken out (no diagnosis, no stretch, no sweep) and
-    main's own ``_punch_centers``.  The default (the sweep on auto, round 1 as
-    before) is main's punch plus round 2's recorded voxels, and nothing else.
+    """With both off, every crystal is punched as before THY-60, voxel for
+    voxel, on whatever platform runs the test: against the punch rebuilt
+    live with the THY-60 steps taken out (no diagnosis, no stretch, no sweep).
+    The default (the sweep on auto, round 1 as before) is that punch plus
+    round 2's recorded voxels, and nothing else.  (Until the footprint module
+    the test also swapped in a copy of the pre-THY-60 ``_punch_centers``; what
+    the punch itself must be is held by the test above, against main's own.)
     A hard-coded count is not portable: the
     synthetic crystals' borderline voxels fall differently with the platform's
     floating point (the features crystal punches 35,477 voxels on macOS arm64,
@@ -318,13 +316,12 @@ def test_off_is_the_punch_before_thy60(monkeypatch):
     names = ("aligned", "random", "t03", "t05", "features")
     off = {name: _punch(name, "off")._punched for name in names}  # type: ignore[attr-defined]
     defaults = {name: _punch(name, "default") for name in names}  # before the patches below
-    monkeypatch.setattr(BraggRemover, "_punch_centers", _main_punch_centers)
     monkeypatch.setattr(BraggRemover, "_diagnose_rotation",
                         lambda self, vol, peaks: Misorientation(status="no_peaks"))
     monkeypatch.setattr(BraggRemover, "_stretch", lambda self, vol, peaks, turn: peaks)
     monkeypatch.setattr(BraggRemover, "_sweep_tails",
-                        lambda self, vol, keep, peaks, reference, turn: (keep,
-                                                                         not_run("off", "off")))
+                        lambda self, vol, keep, peaks, finals, turn, fp=None: (
+                            keep, not_run("off", "off")))
     for name in names:
         main = punch_bragg(_crystal(name).vol, PunchParams(**SETTINGS["off"]))  # type: ignore[attr-defined]
         assert np.array_equal(off[name], main._punched), name  # type: ignore[attr-defined]

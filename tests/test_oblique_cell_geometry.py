@@ -22,7 +22,8 @@ from nebula3d.analysis import bragg_sense
 from nebula3d.analysis.bragg import BraggRemover
 from nebula3d.analysis.bragg_qa import refill_test
 from nebula3d.analysis.bragg_sense import sense_bragg
-from nebula3d.analysis.tail_sweep import NodeHole, sweep_tails, voxel_q
+from nebula3d.analysis.footprint import Footprint, Footprints, Place, spherical_frame
+from nebula3d.analysis.tail_sweep import sweep_tails, voxel_q
 from nebula3d.core import HKLVolume
 from nebula3d.pipeline import PunchParams, bragg_profile_from_records
 from nebula3d.utils import reciprocal_axes_cubic, reciprocal_axes_orthogonal, ub_from_lattice
@@ -137,10 +138,12 @@ def _shell_sweep(cell: tuple[float, ...], node: tuple[int, int, int],
     q = ub @ np.asarray(node, dtype=float)
     axis = np.asarray(omega_dir, dtype=float)
     omega = axis * (8.0 * v / np.linalg.norm(np.cross(axis, q)))
-    hole = NodeHole(node=node, centre_hkl=tuple(float(n) for n in node),
-                    index=tuple(int(np.argmin(np.abs(a - n))) for a, n in zip(axes, node)),
-                    shape=ub.T @ ub / rho**2, stretch=None)
-    return sweep_tails(vol, d > rho, [hole], omega, z_gate=5.0, setting="on")
+    # The node's round-1 hole: the Q-sphere of radius rho, cut at the node.
+    hole = (Footprint.fixed(ub.T @ ub / rho**2),
+            Place(tuple(float(n) for n in node),
+                  tuple(int(np.argmin(np.abs(a - n))) for a, n in zip(axes, node)), node=node))
+    return sweep_tails(vol, d > rho, Footprints(vol, BraggRemover()), [hole], omega,
+                       z_gate=5.0, setting="on")
 
 
 @pytest.mark.parametrize(("cell", "node", "omega_dir"), [
@@ -264,9 +267,9 @@ def _q_ellipsoid_record(ub: np.ndarray, semi_axes: tuple[float, float, float],
     along the orthonormal columns of *frame*: A_Q = F·diag(1/r²)·Fᵀ, and in
     H K L, A = UBᵀ·A_Q·UB."""
     a_q = (frame / np.asarray(semi_axes) ** 2) @ frame.T
-    return SimpleNamespace(shape_hkl=ub.T @ a_q @ ub, center_hkl=centre, intensity=100.0,
-                           local_background=1.0, significance=50.0, source_node_hkl=(1, 0, 0),
-                           footprint_kind="ellipsoid")
+    return SimpleNamespace(footprint=Footprint.fixed(ub.T @ a_q @ ub, kind="ellipsoid"),
+                           center_hkl=centre, intensity=100.0,
+                           local_background=1.0, significance=50.0, source_node_hkl=(1, 0, 0))
 
 
 def _principal_q(cell: tuple[float, ...], semi_axes, frame) -> list[float]:
@@ -417,7 +420,7 @@ def _floor_extents(vol: HKLVolume, node: np.ndarray, ax: int, ay: int,
     ellipsoid is A = UBᵀ·A_Q·UB with A_Q = Σ v̂·v̂ᵀ/r² over (ρ̂, θ̂, φ̂); its
     section is the 2×2 block S of A on the plane's axes, dᵀ·S·d = 1, and
     coordinate i reaches √((S⁻¹)_ii)."""
-    frame = BraggRemover._spherical_frame(vol, tuple(float(c) for c in node))
+    frame = spherical_frame(vol.ub_matrix, tuple(float(c) for c in node))
     a_q = sum(np.outer(v, v) / r**2 for v, r in zip(frame, radii))
     a_hkl = vol.ub_matrix.T @ a_q @ vol.ub_matrix
     reach = np.linalg.inv(a_hkl[np.ix_([ax, ay], [ax, ay])])

@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 
 from nebula3d.analysis.bragg import BraggRemover
+from nebula3d.analysis.footprint import Footprints
 from nebula3d.core import HKLVolume
 
 # Representative UB (metric diagonal to ~0.5%); and an exactly diagonal UB built
@@ -40,6 +41,12 @@ def _single_peak_vol(ub, center=(1.0, 0.0, 0.0), shape=(61, 61, 61),
     return vol
 
 
+def _node_ellipsoid(remover, vol, at=(1.0, 0.0, 0.0)):
+    """The shape matrix of the node ellipsoid at *at*, by *remover*'s settings."""
+    footprint = Footprints(vol, remover).size(at)
+    return None if footprint is None else footprint.shape
+
+
 def _q_remover(**kw):
     """Integer-mode remover that punches the planted peak only (no origin)."""
     base = dict(
@@ -59,9 +66,9 @@ def _q_remover(**kw):
 def test_default_frame_is_spherical_and_hkl_is_rejected():
     vol = _single_peak_vol(UB_DIAG)
     assert BraggRemover().punch_frame == "spherical"
-    assert BraggRemover()._q_shape_matrix(vol) is None
     # a stray Q radius with the default spherical frame stays inert
-    assert BraggRemover(punch_q_radius=0.1)._q_shape_matrix(vol) is None
+    np.testing.assert_array_equal(_node_ellipsoid(BraggRemover(punch_q_radius=0.1), vol),
+                                  _node_ellipsoid(BraggRemover(), vol))
     with pytest.raises(ValueError, match="fractional-HKL frame was removed"):
         BraggRemover(punch_frame="hkl")
 
@@ -69,14 +76,14 @@ def test_default_frame_is_spherical_and_hkl_is_rejected():
 def test_q_shape_matrix_isotropic_is_metric_over_rho2():
     vol = _single_peak_vol(UB_REFERENCE)
     rho = 0.1
-    a = _q_remover(punch_frame="q", punch_q_radius=rho)._q_shape_matrix(vol)
+    a = _node_ellipsoid(_q_remover(punch_frame="q", punch_q_radius=rho), vol)
     np.testing.assert_allclose(a, (UB_REFERENCE.T @ UB_REFERENCE) / rho**2, rtol=1e-12)
 
 
 def test_q_shape_matrix_per_axis_on_diagonal_metric():
     vol = _single_peak_vol(UB_DIAG)
     radii = (0.08, 0.05, 0.2)
-    a = _q_remover(punch_frame="q", punch_q_radii=radii)._q_shape_matrix(vol)
+    a = _node_ellipsoid(_q_remover(punch_frame="q", punch_q_radii=radii), vol)
     expected = np.diag([(BSTAR[i] / radii[i]) ** 2 for i in range(3)])
     np.testing.assert_allclose(a, expected, atol=1e-12)
 
@@ -84,11 +91,11 @@ def test_q_shape_matrix_per_axis_on_diagonal_metric():
 def test_q_frame_requires_a_radius():
     vol = _single_peak_vol(UB_DIAG)
     with pytest.raises(ValueError):
-        _q_remover(punch_frame="q")._q_shape_matrix(vol)
+        _node_ellipsoid(_q_remover(punch_frame="q"), vol)
     with pytest.raises(ValueError):
-        _q_remover(punch_frame="q", punch_q_radius=-0.1)._q_shape_matrix(vol)
+        _node_ellipsoid(_q_remover(punch_frame="q", punch_q_radius=-0.1), vol)
     with pytest.raises(ValueError):
-        _q_remover(punch_frame="q", punch_q_radii=(0.1, 0.0, 0.1))._q_shape_matrix(vol)
+        _node_ellipsoid(_q_remover(punch_frame="q", punch_q_radii=(0.1, 0.0, 0.1)), vol)
 
 
 # --------------------------------------------------------------------------- #
