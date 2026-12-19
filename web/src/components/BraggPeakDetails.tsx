@@ -40,7 +40,10 @@ export function WidthTable({ rows, axes, label }: { rows: WidthRow[]; axes: read
       <span className="bragg-widths-key">Å⁻¹</span>
       {axes.map((a) => <span key={a.i} className="bragg-widths-head" style={{ color: a.color }}>{a.label}</span>)}
       {rows.map((row) => [
-        <span key={row.key} className="bragg-widths-key" title={row.title}>{row.key}</span>,
+        <span key={row.key} className="bragg-widths-key" title={row.title}>
+          {row.key}
+          {row.note && <small className="bragg-widths-note">{row.note}</small>}
+        </span>,
         row.cells
           ? row.cells.map((c, k) => <span key={`${row.key}${k}`} className={c.tone ? `is-${c.tone}` : undefined}>{c.text}</span>)
           : <span key={`${row.key}-missing`} className="bragg-widths-missing">{row.missing}</span>,
@@ -63,13 +66,13 @@ function Fold({ className, summary, defaultOpen, children }: { className: string
   );
 }
 
-/** "More": background, footprint and found by; the punch radius and the trend per axis. */
+/** "More": background, footprint and found by; the punch ellipsoid and the trend per axis. */
 export function PeakMore({ peak, standing, axes, defaultOpen }: { peak: BraggPeakWidth; standing: PeakStanding; axes: readonly PeakAxis[]; defaultOpen?: boolean }) {
   return (
     <Fold className="bragg-more" summary="More" defaultOpen={defaultOpen}>
       <div className="bragg-fold-body">
         <FactCells facts={peakFacts(peak).more} />
-        <WidthTable rows={widthRows(peak, standing, axes).more} axes={axes} label="The punch radius and the trend at the selected peak, Å⁻¹" />
+        <WidthTable rows={widthRows(peak, standing, axes).more} axes={axes} label="The punch ellipsoid and the trend at the selected peak, Å⁻¹" />
       </div>
     </Fold>
   );

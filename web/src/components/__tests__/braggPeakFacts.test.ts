@@ -1,7 +1,7 @@
 // What the Bragg page keeps in sight for a peak and what it folds away
 // (components/braggPeakFacts.ts, BraggPeakDetails.tsx): |Q|, peak intensity and
 // significance, the measured widths and measured ÷ trend stay; background,
-// footprint, found by, punch radius and the trend go behind "More"; the run's
+// footprint, found by, the punch ellipsoid and the trend go behind "More"; the run's
 // figures go behind "Run details".  A missing field keeps its row.
 
 import { createElement } from "react";
@@ -72,11 +72,11 @@ describe("a peak's facts", () => {
 });
 
 describe("a peak's width rows", () => {
-  it("keeps measured and measured ÷ trend in sight, punch radius and the trend behind More", () => {
+  it("keeps measured and measured ÷ trend in sight, the punch ellipsoid and the trend behind More", () => {
     const p = peak();
     const rows = widthRows(p, standingOf(p), AXES);
     expect(rows.shown.map((r) => r.key)).toEqual(["Measured", "Measured ÷ trend"]);
-    expect(rows.more.map((r) => r.key)).toEqual(["Punch radius", "Trend at this |Q|"]);
+    expect(rows.more.map((r) => r.key)).toEqual(["Punch ellipsoid", "Trend at this |Q|"]);
     expect(rows.shown[0].cells?.map((c) => c.text)).toEqual(["0.083", "0.165", "0.117"]);
     expect(rows.more[0].cells?.map((c) => c.text)).toEqual(["0.337", "0.514", "0.514"]);
   });
@@ -91,6 +91,17 @@ describe("a peak's width rows", () => {
     expect(rows.shown.every((r) => r.cells === undefined)).toBe(true);
     // the punch still cut its hole
     expect(rows.more[0].cells?.map((c) => c.text)).toEqual(["0.337", "0.514", "0.514"]);
+  });
+
+  it("says what the punch row is: the ellipsoid as recorded, before the integer-H guard trims the hole", () => {
+    const p = peak();
+    const row = widthRows(p, standingOf(p), AXES).more[0];
+    expect(row.note).toBe("before the H guard");
+    expect(row.title).toBe(
+      "The punch ellipsoid's half-width along each axis, pad and floor included, as recorded: before the integer-H guard. " +
+        "Along H the hole of a peak on a node is trimmed to ±0.12 r.l.u. about the node (the guard's default; a run can set another value or switch it off, and the record does not hold it).",
+    );
+    expect(row.title).not.toMatch(/half-width of the hole/);
   });
 
   it("marks a width at the half-voxel floor", () => {
@@ -108,7 +119,7 @@ describe("the two disclosures", () => {
   it("are closed at first and open on their summary: More", () => {
     expect(more()).toMatch(/^<details class="bragg-fold bragg-more"><summary>More<\/summary>/);
     expect(more(true)).toMatch(/^<details class="bragg-fold bragg-more" open=""><summary>More<\/summary>/);
-    for (const word of ["Background", "Footprint", "Found by", "Punch radius", "Trend at this |Q|"]) expect(more()).toContain(word);
+    for (const word of ["Background", "Footprint", "Found by", "Punch ellipsoid", "before the H guard", "Trend at this |Q|"]) expect(more()).toContain(word);
     expect(more()).not.toContain("Measured ÷ trend");
   });
 
@@ -122,7 +133,7 @@ describe("the two disclosures", () => {
   it("leave the measured rows outside More", () => {
     const html = renderToStaticMarkup(createElement(PeakWidths, { peak: p, standing: standingOf(p), axes: AXES }));
     expect(html).toContain("Measured ÷ trend");
-    expect(html).not.toContain("Punch radius");
+    expect(html).not.toContain("Punch ellipsoid");
     expect(html).not.toContain("<details");
   });
 

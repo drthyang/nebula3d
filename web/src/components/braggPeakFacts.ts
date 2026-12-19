@@ -30,6 +30,16 @@ export function fmtSig(v: number | null | undefined): string {
   return Math.abs(v) >= 100 ? Math.round(v).toLocaleString() : String(Number(v.toPrecision(3)));
 }
 
+/** A centre's H, K and L to three decimals, with a true minus sign and no signed zero. */
+export function centreText(c: readonly number[]): string {
+  return c
+    .map((v) => {
+      const t = v.toFixed(3);
+      return Number(t) === 0 ? "0.000" : t.replace(/^-/, "−");
+    })
+    .join("  ");
+}
+
 const fact = (key: string, value: string | null): Fact => (value == null ? { key, value: NOT_RECORDED, missing: true } : { key, value });
 const num = (v: number | null | undefined, unit = ""): string | null => (v == null || !Number.isFinite(v) ? null : `${fmtSig(v)}${unit}`);
 
@@ -49,6 +59,20 @@ export function peakFacts(peak: BraggPeakWidth): { shown: Fact[]; more: Fact[] }
   };
 }
 
+/** The integer-H guard's default half-width (r.l.u.): PunchParams.integer_h_guard_hkl. The record does not hold the run's own. */
+export const H_GUARD_DEFAULT = 0.12;
+export const PUNCH_ELLIPSOID_TITLE =
+  "The punch ellipsoid's half-width along each axis, pad and floor included, as recorded: before the integer-H guard. " +
+  `Along H the hole of a peak on a node is trimmed to ±${H_GUARD_DEFAULT} r.l.u. about the node (the guard's default; a run can set another value or switch it off, and the record does not hold it).`;
+
+/**
+ * The floor the page draws is read off the record, which holds each width's
+ * resolution-limited flag but not the pad it was tested against.
+ */
+export const FLOOR_ESTIMATE_TITLE =
+  "An estimate from the record: midway between the widest width the punch flagged as resolution-limited and the narrowest it did not. " +
+  "The punch tests each width against its own half-voxel pad, which the record does not hold.";
+
 export interface WidthCell {
   text: string;
   tone?: "res" | "broad" | "dim"; // at the half-voxel floor · broader than trend · a reference value
@@ -56,6 +80,7 @@ export interface WidthCell {
 /** One row of the widths table: a cell per axis, or `missing` across the row. */
 export interface WidthRow {
   key: string;
+  note?: string; // a second line under the name
   title?: string;
   cells?: WidthCell[];
   missing?: string;
@@ -84,8 +109,12 @@ export function widthRows(peak: BraggPeakWidth, standing: PeakStanding, axes: re
     ],
     more: [
       {
-        key: "Punch radius",
-        title: "The half-width of the hole the punch cut along each axis, pad and floor included",
+        // The record holds the punch's ellipsoid, not the hole as cut: the
+        // integer-H guard trims the hole afterwards (nebula3d.pipeline
+        // bragg_profile_from_records; PunchParams.integer_h_guard_hkl).
+        key: "Punch ellipsoid",
+        note: "before the H guard",
+        title: PUNCH_ELLIPSOID_TITLE,
         cells: axes.map((a) => cell(fmtWidth(fittedQ(peak, a.i)))),
       },
       {

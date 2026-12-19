@@ -64,8 +64,8 @@ export function inEllipse(e: Ellipse, dx: number, dy: number): boolean {
 
 /**
  * The peaks a click at view pixel `at` hits, as their `at`s: none; the
- * nearest one; or, when other centres lie within AMBIGUOUS_PX of the nearest
- * one's, all of those, nearest to the click first.
+ * nearest one hit; or, when other centres lie within AMBIGUOUS_PX of that
+ * one's, it and then those, nearest to the click first.
  */
 export function hitTest(peaks: readonly PlanePeak[], at: readonly [number, number], v: Viewport, w: number, h: number, floor: number = HIT_FLOOR_PX): number[] {
   const [X, Y] = pixelToDisplay(v, at[0], at[1], w, h);
@@ -80,10 +80,9 @@ export function hitTest(peaks: readonly PlanePeak[], at: readonly [number, numbe
   }
   if (!best) return [];
   const win = best;
-  return seen
-    .filter((s) => s === win || Math.hypot(s.cx - win.cx, s.cy - win.cy) <= AMBIGUOUS_PX)
-    .sort((a, b) => a.d - b.d)
-    .map((s) => s.p.at);
+  // The peak that was hit comes first (the hover ring outlines its area); a
+  // listed neighbour may have its centre nearer the click without being hit.
+  return [win, ...seen.filter((s) => s !== win && Math.hypot(s.cx - win.cx, s.cy - win.cy) <= AMBIGUOUS_PX).sort((a, b) => a.d - b.d)].map((s) => s.p.at);
 }
 
 /** The `at` of the peak nearest the centre of the view among those in view, or −1 (Enter on a focused view). */
@@ -102,17 +101,61 @@ export function nearestInView(peaks: readonly PlanePeak[], v: Viewport, w: numbe
   return best;
 }
 
-// The card a hit opens (BraggPeakCard.tsx) sits in the window beside the click.
+// ---------------------------------------------------------------------------
+// The card a hit opens (BraggPeakCard.tsx)
+// ---------------------------------------------------------------------------
+
+/** An open card: the peaks hit, the click's place in the window, and the view it was opened on. */
+export interface SliceCard {
+  ats: number[];
+  at: [number, number];
+  view: string; // a key of the slices' view (the peak they centre on, their pan and zoom)
+}
+export type CardAction =
+  | { type: "open"; ats: readonly number[]; at: readonly [number, number]; view: string } // a click: no peak hit closes
+  | { type: "view"; view: string } // the slices now show this view
+  | { type: "close" };
+
+/**
+ * The card belongs to the view it was opened on.  Once the view is another
+ * (a zoom, a pan, another selected peak) the card is gone, and coming back to
+ * the first view (Reset zoom, 0, a double-tap) does not bring it back.
+ */
+export function cardReducer(card: SliceCard | null, action: CardAction): SliceCard | null {
+  switch (action.type) {
+    case "open":
+      return action.ats.length ? { ats: [...action.ats], at: [action.at[0], action.at[1]], view: action.view } : null;
+    case "view":
+      return card && card.view === action.view ? card : null;
+    case "close":
+      return null;
+  }
+}
+
 const GAP = 14; // px from the click to the card
 const EDGE = 8; // px kept from the window's edges
+const MIN_CARD = 200; // px: a card shorter than this is not worth scrolling in
 
-/** Where the card goes: beside the point, flipped or pulled in so it stays inside the window. */
-export function cardPlace(at: readonly [number, number], size: readonly [number, number], win: readonly [number, number]): { left: number; top: number } {
+/**
+ * Where the card goes, clear of the click wherever the window allows: beside
+ * it (right, else left) when a side has room for the card's width; else below
+ * or above it; else in the taller strip above or below, made shorter to fit
+ * (`maxHeight`: it scrolls inside).  Only when no such strip is MIN_CARD
+ * tall does it lie over the click, pulled inside the window.
+ */
+export function cardPlace(at: readonly [number, number], size: readonly [number, number], win: readonly [number, number]): { left: number; top: number; maxHeight?: number } {
   const [x, y] = at, [w, h] = size, [vw, vh] = win;
-  const left = x + GAP + w <= vw - EDGE ? x + GAP : x - GAP - w;
-  const top = y + GAP + h <= vh - EDGE ? y + GAP : y - GAP - h;
-  return {
-    left: Math.max(EDGE, Math.min(left, vw - w - EDGE)),
-    top: Math.max(EDGE, Math.min(top, vh - h - EDGE)),
-  };
+  const clampX = (v: number) => Math.max(EDGE, Math.min(v, vw - w - EDGE));
+  const clampY = (v: number) => Math.max(EDGE, Math.min(v, vh - h - EDGE));
+  const right = x + GAP + w <= vw - EDGE, left = x - GAP - w >= EDGE;
+  const below = y + GAP + h <= vh - EDGE, above = y - GAP - h >= EDGE;
+  if (right || left) return { left: right ? x + GAP : x - GAP - w, top: below ? y + GAP : above ? y - GAP - h : clampY(y + GAP) };
+  if (below || above) return { left: clampX(x + GAP), top: below ? y + GAP : y - GAP - h };
+  const roomBelow = vh - EDGE - (y + GAP), roomAbove = y - GAP - EDGE;
+  if (Math.max(roomBelow, roomAbove) >= MIN_CARD) {
+    return roomAbove > roomBelow
+      ? { left: clampX(x + GAP), top: EDGE, maxHeight: roomAbove }
+      : { left: clampX(x + GAP), top: y + GAP, maxHeight: roomBelow };
+  }
+  return { left: clampX(x + GAP), top: clampY(y + GAP) };
 }

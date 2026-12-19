@@ -7,7 +7,7 @@
 // around it in three orthogonal slices + fit ellipses, zoomed and panned
 // together as one linked view about the peak (components/braggView.ts).
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 
 import { useQueries } from "@tanstack/react-query";
 
@@ -15,9 +15,9 @@ import { fetchSlice } from "../api/client";
 import { useBraggProfile, useDatasets, useMeta } from "../api/hooks";
 import type { BraggPeakWidth, Slice, TailSweepRecord, VolumeMeta } from "../api/types";
 import { PeakFacts, PeakMore, PeakWidths, RunDetails } from "../components/BraggPeakDetails";
-import { fmtWidth as fmt, peakReading } from "../components/braggPeakFacts";
+import { FLOOR_ESTIMATE_TITLE, fmtWidth as fmt, peakReading } from "../components/braggPeakFacts";
 import { BraggPeakCard } from "../components/BraggPeakCard";
-import { peaksOnPlane } from "../components/braggHit";
+import { cardReducer, peaksOnPlane } from "../components/braggHit";
 import { BraggPeakSlice } from "../components/BraggPeakSlice";
 import { BraggPeakTable } from "../components/BraggPeakTable";
 import {
@@ -96,6 +96,8 @@ function buildAxes(labels?: string[]): WidthAxis[] {
 
 // Approximate the half-voxel pad floor (not in the payload) from the boundary
 // between resolution-limited and clean measured widths.  `null` when underivable.
+// It is an estimate and the page says so (FLOOR_ESTIMATE_TITLE): the punch
+// flags each width against its own pad, which depends on the peak's direction.
 function deriveFloor(peaks: BraggPeakWidth[], axis: number, hkl: boolean): number | null {
   let flaggedMax = -Infinity;
   let cleanMin = Infinity;
@@ -221,8 +223,11 @@ function SelectedPeak({
   // BraggPeakCard.tsx).  The card belongs to the view it was opened on: a
   // zoom, a pan or another selected peak closes it.
   const viewKey = `${peakKey}|${offset.join(",")}|${half}`;
-  const [card, setCard] = useState<{ ats: number[]; at: [number, number]; view: string } | null>(null);
-  const openCard = card && card.view === viewKey ? card : null;
+  const [card, dispatchCard] = useReducer(cardReducer, null);
+  // Once the view is another the card's state is dropped, so a reset back to
+  // the view it was opened on does not bring it back (cardReducer).
+  useEffect(() => dispatchCard({ type: "view", view: viewKey }), [viewKey]);
+  const openCard = card && card.view === viewKey ? card : null; // (not shown in the render before that effect)
   const onPlane = (t: Tile) => peaksOnPlane(peaks, t, fixedValue(centre, t), steps ? steps[3 - t.xa - t.ya] : 0);
 
   const floorHkl = axes.map((a) => deriveFloor(peaks, a.i, true));
@@ -239,8 +244,9 @@ function SelectedPeak({
   const qColor = axes[0].label === "ρ" ? axes[0].color : undefined;
 
   const glow = useGlow("bragg", "punch");
+  const panel = useRef<HTMLDivElement>(null);
   return (
-    <div className={`bragg-panel bragg-detail${layout.mode === "grid" ? " bragg-detail--sticky" : ""}${glow ? " ai-glow" : ""}`}>
+    <div ref={panel} tabIndex={-1} className={`bragg-panel bragg-detail${layout.mode === "grid" ? " bragg-detail--sticky" : ""}${glow ? " ai-glow" : ""}`}>
       <div className="bragg-panel-head bragg-peak-head">
         <span className="bragg-eyebrow">Peak</span>
         <span className="bragg-sel-hkl">{hklStr(peak.center_hkl)}</span>
@@ -295,7 +301,7 @@ function SelectedPeak({
                   sweptStep={steps ? [steps[t.xa], steps[t.ya]] : undefined}
                   qColor={qColor}
                   peaks={onPlane(t)}
-                  onPeaks={(ats, at) => setCard(ats.length ? { ats, at, view: viewKey } : null)}
+                  onPeaks={(ats, at) => dispatchCard({ type: "open", ats, at, view: viewKey })}
                 >
                   {overlay?.(i, tileViewport(centre, offset, half, t))}
                 </BraggPeakSlice>
@@ -309,7 +315,7 @@ function SelectedPeak({
       <div className="bragg-leg-row">
         <span className="bragg-leg"><i className="bragg-ell-leg-fit" />punch</span>
         <span className="bragg-leg"><i className="bragg-ell-leg-meas" />measured</span>
-        <span className="bragg-leg"><i className="bragg-ell-leg-floor" />|Q|-floor</span>
+        <span className="bragg-leg" title={FLOOR_ESTIMATE_TITLE}><i className="bragg-ell-leg-floor" />|Q|-floor (estimate)</span>
         {qColor && (
           <span className="bragg-leg" title="The direction of Q at this peak, on the slice's two axes: the ρ width is measured along it">
             <i className="bragg-q-leg" style={{ color: qColor }}>→</i>Q
@@ -336,10 +342,13 @@ function SelectedPeak({
           at={openCard.at}
           selectedAt={selectedAt}
           onShow={(at) => {
-            setCard(null);
+            dispatchCard({ type: "close" });
             onSelect(at);
+            // The slices are drawn again for that peak, so the one that had
+            // focus is gone: focus goes to this panel, which now describes it.
+            panel.current?.focus({ preventScroll: true });
           }}
-          onClose={() => setCard(null)}
+          onClose={() => dispatchCard({ type: "close" })}
         />
       )}
     </div>
@@ -556,6 +565,7 @@ export function BraggProfileViewer() {
         }
         end={<LayoutControl state={layout} dispatch={dispatchLayout} />}
         peakCard
+        rangeLine
         displays={[
           {
             colormap,
@@ -700,7 +710,7 @@ export function BraggProfileViewer() {
                 ["|Q| range", stats.q ? `${stats.q[0].toFixed(1)}–${stats.q[1].toFixed(1)} Å⁻¹` : "—"],
                 ["Source", dataset?.raw_name ?? "—"],
                 ["Punch", punchSettings],
-                ["Floor", floorQ.every((f) => f != null) ? `${axes.map((a) => `${a.label} ${floorQ[a.i]!.toFixed(3)}`).join(", ")} Å⁻¹` : "—"],
+                ["Floor (estimate)", floorQ.every((f) => f != null) ? `${axes.map((a) => `${a.label} ${floorQ[a.i]!.toFixed(3)}`).join(", ")} Å⁻¹` : "—"],
                 ...(lat && lat.a != null ? [["Lattice", `a ${cell(lat.a)}${lat.b != null ? `, b ${cell(lat.b)}` : ""}${lat.c != null ? `, c ${cell(lat.c)} Å` : ""}`] as [string, string]] : []),
                 ...(grid ? [["Grid", grid.join(" × ")] as [string, string]] : []),
               ]}

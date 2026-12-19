@@ -1390,6 +1390,7 @@ input[type="range"]::-moz-range-track {
 
 /* selected peak */
 .bragg-detail { gap: 11px; }
+.bragg-detail:focus { outline: none; } /* focused by the page after "Show this peak" */
 .bragg-peak-head { justify-content: flex-start; flex-wrap: wrap; gap: 8px 11px; }
 .bragg-sel-hkl { font: 700 19px/1 ui-monospace, monospace; color: #fff; letter-spacing: -0.01em; }
 .bragg-tag { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border: 1px solid #252c36; border-radius: 999px; background: #11161d; font: 500 11.5px system-ui; color: #cdd4df; }
@@ -1444,6 +1445,7 @@ input[type="range"]::-moz-range-track {
 .bragg-widths > .bragg-widths-key { text-align: left; font: 500 11px system-ui; color: #8b94a3; }
 .bragg-widths > .bragg-widths-head { background: #0d1014; font: 700 11px system-ui; }
 .bragg-widths .is-dim { color: #8b94a3; }
+.bragg-widths-note { display: block; margin-top: 2px; font: 500 10px system-ui; color: #6c7686; }
 
 .bragg-fact-v.is-missing { font: 500 11.5px system-ui; color: #8b94a3; }
 .bragg-widths > .bragg-widths-missing { grid-column: span 3; text-align: left; font: 500 11.5px system-ui; color: #8b94a3; }
@@ -1467,6 +1469,8 @@ input[type="range"]::-moz-range-track {
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
   outline: none;
 }
+/* made shorter to stay clear of the click (cardPlace), the card scrolls: its parts keep their height */
+.bragg-card-pop > * { flex-shrink: 0; }
 .bragg-card-head { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .bragg-card-head .gh-close { margin-left: auto; }
 .bragg-card-pop .bragg-fact { flex: 1 1 88px; }
@@ -1475,10 +1479,16 @@ input[type="range"]::-moz-range-track {
 .bragg-card-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
 .bragg-card-note { font-size: 11.5px; color: var(--text-3); }
 .bragg-card-list { display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.bragg-card-list-head { display: flex; align-items: center; gap: 10px; }
+.bragg-card-list-sub { font: 500 11px ui-monospace, monospace; color: #8b94a3; white-space: pre-wrap; text-align: left; }
+/* in the card the widths' names keep to one line */
+.bragg-card-pop .bragg-widths { grid-template-columns: max-content repeat(3, minmax(0, 1fr)); }
+.bragg-card-pop .bragg-widths > .bragg-widths-key { white-space: nowrap; }
 .bragg-card-list button {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
   width: 100%;
   padding: 7px 10px;
   color: inherit;
@@ -6764,41 +6774,45 @@ h6.md-h {
 /* In a header's display row the colour bar takes the room the row has: 180 px
    at least, 460 px at most (the range's two number fields and gaps are about
    220 px more, hence its 680 px), so a pixel of a handle's travel is a finer step.  The bar is
-   linear in the value whatever the scale. */
-.ws-display .ws-display-group {
-  display: flex;
-  flex: 1 1 auto;
-  min-width: 0;
+   linear in the value whatever the scale.  Only on a page wider than 560 px:
+   a phone-narrow page (`@container main (max-width: 560px)`, under "Device
+   layouts") sizes the range itself, down to a 64 px bar, and these rules,
+   which would outrank it, must not reach it. */
+@container main (min-width: 561px) {
+  .ws-display .ws-display-group {
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .ws-display .ws-range {
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 680px;
+  }
+  .ws-display .ws-range .levels-bar {
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .ws-display .ws-range .lv-track {
+    flex: 1 1 180px;
+    width: auto;
+    min-width: 180px;
+    max-width: 460px;
+  }
 }
-.ws-display .ws-range {
-  display: flex;
-  flex: 1 1 auto;
-  min-width: 0;
-  max-width: 680px;
-}
-.ws-display .ws-range .levels-bar {
-  display: flex;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.ws-display .ws-range .lv-track {
-  flex: 1 1 180px;
-  width: auto;
-  min-width: 180px;
-  max-width: 460px;
-}
-/* The break after the colour range: nothing, except where one row cannot hold
-   the wider bar and Brightness (a window from 1100 px up to 1360 px; narrower
-   ones have their own rules under "Device layouts").  There the colormap and
-   the colour range keep the first line and the scale, Auto and Brightness
-   take the second.  A row with two bars (Q–R, `ws-display--multi`) has no
-   break: two more lines cost its views too much height, so its bars wrap
-   only when they must. */
+/* The break after the colour range: nothing, except on a page that asks for
+   the range's own line (`ws-display--line`: the Bragg profile page) in a
+   window from 1100 px up to 1360 px, where one row cannot hold the wider bar
+   and Brightness.  There the colormap and the colour range keep the first
+   line and the scale, Auto and Brightness take the second.  Every other page
+   wraps only when it must, the bar growing on its line. */
 .ws-display-break {
   display: none;
 }
 @media (min-width: 1100px) and (max-width: 1359px) {
-  .ws-display:not(.ws-display--multi) .ws-display-break {
+  .ws-display--line .ws-display-break {
     display: block;
     flex: 0 0 100%;
     height: 0;
@@ -7820,6 +7834,13 @@ h6.md-h {
     flex: 1 1 0;
     width: auto;
     min-width: 64px;
+  }
+  /* Brightness keeps the size it had before the wider slider: a line here has no room for more */
+  .brightness input {
+    width: 96px;
+  }
+  .brightness .readout {
+    min-width: 4ch;
   }
 }
 

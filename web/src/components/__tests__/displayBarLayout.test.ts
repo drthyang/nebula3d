@@ -28,9 +28,34 @@ function rule(sheet: string, selector: string): string {
   return new RegExp(`(?:^|[\\n}])\\s*${esc}\\s*\\{([^}]*)\\}`).exec(sheet)?.[1] ?? "";
 }
 
+/** The body of the first block that opens with this at-rule. */
+function block(sheet: string, atRule: string): string {
+  const start = sheet.indexOf(`${atRule} {`);
+  if (start < 0) return "";
+  let depth = 0;
+  for (let k = sheet.indexOf("{", start); k < sheet.length; k++) {
+    if (sheet[k] === "{") depth++;
+    else if (sheet[k] === "}" && --depth === 0) return sheet.slice(sheet.indexOf("{", start) + 1, k);
+  }
+  return "";
+}
+
+const GROW = "@container main (min-width: 561px)";
+const LINE = "@media (min-width: 1100px) and (max-width: 1359px)";
+
+const BAR = {
+  colormap: "inferno",
+  colormaps: ["inferno"],
+  onColormap: () => {},
+  lut: new Uint8ClampedArray(256 * 4),
+  lv: { levels: { lo: 0, hi: 1 }, auto: { lo: 0, hi: 1, soft: 0.1 }, soft: 0.1, domain: [0, 1.6] as [number, number], hist: new Float32Array(8), isAuto: true },
+  onLevels: () => {},
+  onAuto: () => {},
+};
+
 describe("the display bar's colour range", () => {
   it("lets the colour bar grow from 180 px to 460 px in a header's display row", async () => {
-    const track = rule(await css(), ".ws-display .ws-range .lv-track");
+    const track = rule(block(await css(), GROW), ".ws-display .ws-range .lv-track");
     expect(track).toMatch(/flex:\s*1 1 180px/);
     expect(track).toMatch(/min-width:\s*180px/);
     expect(track).toMatch(/max-width:\s*460px/);
@@ -40,28 +65,28 @@ describe("the display bar's colour range", () => {
     expect(rule(await css(), ".lv-track")).toMatch(/width:\s*180px/);
   });
 
-  it("gives the colour range a line of its own from 1100 px up to 1360 px", async () => {
+  it("leaves a page 560 px wide or narrower to its own rules: no growing bar, no 180 px minimum there", async () => {
     const sheet = await css();
-    const block = /@media \(min-width: 1100px\) and \(max-width: 1359px\)\s*\{([\s\S]*?\n)\}/.exec(sheet)?.[1] ?? "";
-    expect(rule(block, ".ws-display:not(.ws-display--multi) .ws-display-break")).toMatch(/display:\s*block/);
+    // every rule that sizes the display row's range is inside the wide-page block
+    const outside = sheet.replace(block(sheet, GROW), "");
+    expect(outside).not.toMatch(/\.ws-display \.ws-range/);
+    expect(outside).not.toMatch(/\.ws-display \.ws-display-group/);
+    // and the narrow page's own rules are as they were
+    const narrow = sheet.slice(sheet.lastIndexOf("@container main (max-width: 560px)"));
+    expect(rule(narrow, ".ws-range .lv-track")).toMatch(/min-width:\s*64px/);
+    expect(rule(narrow, ".ws-range")).toMatch(/flex:\s*1 1 100%/);
+  });
+
+  it("gives the colour range a line of its own from 1100 px up to 1360 px, on a page that asks for it", async () => {
+    const sheet = await css();
+    expect(rule(block(sheet, LINE), ".ws-display--line .ws-display-break")).toMatch(/display:\s*block/);
+    expect(block(sheet, LINE)).not.toMatch(/(^|\n)\s*\.ws-display-break\s*\{/);
     // hidden everywhere else
     expect(rule(sheet, ".ws-display-break")).toMatch(/display:\s*none/);
   });
 
   it("puts the line break after the colour range, before the scale, Auto and Brightness", () => {
-    const html = renderToStaticMarkup(
-      createElement(DisplayBar, {
-        colormap: "inferno",
-        colormaps: ["inferno"],
-        onColormap: () => {},
-        lut: new Uint8ClampedArray(256 * 4),
-        lv: { levels: { lo: 0, hi: 1 }, auto: { lo: 0, hi: 1, soft: 0.1 }, soft: 0.1, domain: [0, 1.6], hist: new Float32Array(8), isAuto: true },
-        onLevels: () => {},
-        onAuto: () => {},
-        scale: "asinh",
-        onScale: () => {},
-      }),
-    );
+    const html = renderToStaticMarkup(createElement(DisplayBar, { ...BAR, scale: "asinh", onScale: () => {} }));
     const at = (s: string) => html.indexOf(s);
     expect(at("ws-range")).toBeGreaterThan(-1);
     expect(at("ws-display-break")).toBeGreaterThan(at("ws-range"));
@@ -70,28 +95,13 @@ describe("the display bar's colour range", () => {
   });
 });
 
-describe("a header with two display bars (Q–R)", () => {
-  const bar = {
-    colormap: "inferno",
-    colormaps: ["inferno"],
-    onColormap: () => {},
-    lut: new Uint8ClampedArray(256 * 4),
-    lv: { levels: { lo: 0, hi: 1 }, auto: { lo: 0, hi: 1, soft: 0.1 }, soft: 0.1, domain: [0, 1.6] as [number, number], hist: new Float32Array(8), isAuto: true },
-    onLevels: () => {},
-    onAuto: () => {},
-  };
-  const header = (n: number) => renderToStaticMarkup(createElement(WorkspaceHeader, { displays: Array.from({ length: n }, () => bar) }));
+describe("which headers take the own line", () => {
+  const header = (props: object) => renderToStaticMarkup(createElement(WorkspaceHeader, { displays: [BAR], ...props }));
 
-  it("is marked, and a header with one bar is not", () => {
-    expect(header(2)).toContain("ws-display--multi");
-    expect(header(1)).not.toContain("ws-display--multi");
-  });
-
-  it("has no forced line break: its bars wrap only when they must, as before", async () => {
-    const sheet = await css();
-    const block = /@media \(min-width: 1100px\) and \(max-width: 1359px\)\s*\{([\s\S]*?\n)\}/.exec(sheet)?.[1] ?? "";
-    expect(rule(block, ".ws-display:not(.ws-display--multi) .ws-display-break")).toMatch(/display:\s*block/);
-    expect(block).not.toMatch(/(^|\n)\s*\.ws-display-break\s*\{/);
+  it("is the page that asks (the Bragg profile page), and no other", () => {
+    expect(header({ rangeLine: true })).toContain("ws-display--line");
+    expect(header({})).not.toContain("ws-display--line");
+    expect(header({ displays: [BAR, BAR] })).not.toContain("ws-display--line"); // Q–R
   });
 });
 
@@ -113,5 +123,11 @@ describe("Brightness", () => {
 
   it("is 150 px wide", async () => {
     expect(rule(await css(), ".brightness input")).toMatch(/width:\s*150px/);
+  });
+
+  it("keeps its 96 px on a page 560 px wide or narrower", async () => {
+    const sheet = await css();
+    const narrow = sheet.slice(sheet.lastIndexOf("@container main (max-width: 560px)"));
+    expect(rule(narrow, ".brightness input")).toMatch(/width:\s*96px/);
   });
 });

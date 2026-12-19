@@ -7,7 +7,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import type { BraggPeakWidth } from "../../api/types";
-import { PeakCardBody } from "../BraggPeakCard";
+import { PeakCardBody, PeakCardList } from "../BraggPeakCard";
+import { centreText } from "../braggPeakFacts";
 import { peakStanding, widthTrend } from "../braggPopulation";
 
 const AXES = [
@@ -40,7 +41,7 @@ const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "
 describe("the peak card", () => {
   it("gives the centre, the facts and the widths under their own names", () => {
     const t = text(body(peak()));
-    for (const word of ["Centre (H K L)", "0.004 1.998 −2.001", "|Q|", "4.231 Å⁻¹", "Peak I", "41.2", "Background", "0.31", "Significance", "88.4 σ", "Footprint", "own", "Found by", "node test", "Measured", "Measured ÷ trend", "Punch radius"]) {
+    for (const word of ["Centre (H K L)", "0.004 1.998 −2.001", "|Q|", "4.231 Å⁻¹", "Peak I", "41.2", "Background", "0.31", "Significance", "88.4 σ", "Footprint", "own", "Found by", "node test", "Measured", "Measured ÷ trend", "Punch ellipsoid", "before the H guard"]) {
       expect(t).toContain(word);
     }
   });
@@ -54,6 +55,26 @@ describe("the peak card", () => {
     expect(t).toContain("No width could be measured for this peak");
     expect(t.match(/not measured/g)?.length).toBe(2); // the Measured and Measured ÷ trend rows
     expect(t.match(/not recorded/g)?.length).toBe(2); // Significance and Found by
-    expect(t).toContain("Punch radius");
+    expect(t).toContain("Punch ellipsoid");
+  });
+});
+
+describe("a centre's three numbers", () => {
+  it("print zero without a sign", () => {
+    expect(centreText([-0.0002, 1.998, -2.001])).toBe("0.000  1.998  −2.001");
+    expect(centreText([0.0004, -0.0004, -0.0006])).toBe("0.000  0.000  −0.001");
+  });
+});
+
+describe("the list of peaks a click could not tell apart", () => {
+  it("tells two peaks at one node apart: each row gives its exact centre and |Q|", () => {
+    const a = peak({ center_hkl: [0.004, 1.998, -2.001], q_abs: 4.2312 });
+    const b = peak({ index: 4, center_hkl: [0.021, 2.012, -1.97], q_abs: 4.2051 });
+    const st = (p: BraggPeakWidth) => peakStanding(p, AXES.map((x) => widthTrend([p], x.i)));
+    const t = text(renderToStaticMarkup(createElement(PeakCardList, { items: [{ at: 0, peak: a, standing: st(a) }, { at: 1, peak: b, standing: st(b) }], onPick: () => {} })));
+    expect(t).toContain("0.004 1.998 −2.001");
+    expect(t).toContain("0.021 2.012 −1.970");
+    expect(t).toContain("4.231 Å⁻¹");
+    expect(t).toContain("4.205 Å⁻¹");
   });
 });

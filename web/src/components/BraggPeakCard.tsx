@@ -9,9 +9,12 @@
 // opens it, so another slice page can show the same card.
 //
 // When the click cannot tell peaks apart (centres within a few px), the card
-// first lists them and the user picks one.  Esc, the ×, or a press outside
-// closes it; Esc and × hand focus back to where it was (the slice).  It sits
-// in the window (a portal), beside the click and inside the window's edges.
+// first lists them, each with its exact centre and |Q| (two peaks at one node
+// round to the same hkl), and the user picks one.  Esc, the ×, or a press
+// outside closes it; Esc and × hand focus back to where it was (the slice), and
+// "Show this peak" leaves it to the page (the Bragg page: its peak panel).  Focus is in the card while it is open, also after a pick
+// from the list or a step back to it.  It sits in the window (a portal),
+// clear of the click wherever the window allows (braggHit.ts cardPlace).
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -19,7 +22,7 @@ import { createPortal } from "react-dom";
 import type { BraggPeakWidth } from "../api/types";
 import { cardPlace } from "./braggHit";
 import { FactCells, WidthTable, type PeakAxis } from "./BraggPeakDetails";
-import { peakFacts, peakReading, widthRows } from "./braggPeakFacts";
+import { centreText, peakFacts, peakReading, widthRows } from "./braggPeakFacts";
 import { CLASS_LABEL, hklStr, type PeakStanding } from "./braggPopulation";
 
 export interface CardPeak {
@@ -27,8 +30,6 @@ export interface CardPeak {
   peak: BraggPeakWidth;
   standing: PeakStanding;
 }
-
-const centreText = (c: readonly number[]) => c.map((v) => v.toFixed(3).replace(/^-/, "−")).join("  ");
 
 /** The card's body for one peak (no frame): exported for the tests. */
 export function PeakCardBody({ item, axes, factor }: { item: CardPeak; axes: readonly PeakAxis[]; factor: number }) {
@@ -47,6 +48,27 @@ export function PeakCardBody({ item, axes, factor }: { item: CardPeak; axes: rea
       />
       <WidthTable rows={[...rows.shown, rows.more[0]]} axes={axes} label="Widths of this peak, Å⁻¹" />
     </>
+  );
+}
+
+/** The peaks a click could not tell apart, to pick from: exported for the tests. */
+export function PeakCardList({ items, onPick }: { items: CardPeak[]; onPick: (at: number) => void }) {
+  return (
+    <ul className="bragg-card-list">
+      {items.map((it) => (
+        <li key={it.at}>
+          <button type="button" onClick={() => onPick(it.at)}>
+            <span className="bragg-card-list-head">
+              <span className="bragg-sel-hkl">{hklStr(it.peak.center_hkl)}</span>
+              <span className="bragg-tag"><i className={`bragg-g bragg-g--${it.standing.cls}`} />{CLASS_LABEL[it.standing.cls]}</span>
+            </span>
+            <span className="bragg-card-list-sub">
+              centre {centreText(it.peak.center_hkl)} · |Q| {Number.isFinite(it.peak.q_abs) ? `${it.peak.q_abs.toFixed(3)} Å⁻¹` : "not recorded"}
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -70,20 +92,24 @@ export function BraggPeakCard({
   const [picked, setPicked] = useState<number | null>(items.length === 1 ? items[0].at : null);
   const item = items.find((it) => it.at === picked) ?? null;
   const card = useRef<HTMLDivElement>(null);
-  const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
+  const [place, setPlace] = useState<{ left: number; top: number; maxHeight?: number } | null>(null);
   // Where focus was when the card opened (the slice): Esc and × hand it back.
   const returnTo = useRef<Element | null>(null);
 
   useLayoutEffect(() => {
     const el = card.current;
     if (!el) return;
-    setPlace(cardPlace(at, [el.offsetWidth, el.offsetHeight], [window.innerWidth, window.innerHeight]));
+    // its own height, whatever an earlier place cut it to: the content's, with the borders
+    const full = el.scrollHeight + (el.offsetHeight - el.clientHeight);
+    setPlace(cardPlace(at, [el.offsetWidth, full], [window.innerWidth, window.innerHeight]));
   }, [at, picked]);
 
   useEffect(() => {
     returnTo.current ??= document.activeElement; // once: a second run of this effect would find the card itself
+    // On opening, and again after a pick from the list or a step back to it:
+    // the button just pressed is gone, and focus would fall to <body>.
     card.current?.focus({ preventScroll: true });
-  }, []);
+  }, [picked]);
 
   const live = useRef(onClose);
   live.current = onClose;
@@ -135,7 +161,7 @@ export function BraggPeakCard({
       aria-modal="false"
       aria-label={item ? `Peak ${hklStr(item.peak.center_hkl)}` : "Peaks under the click"}
       tabIndex={-1}
-      style={place ? { left: place.left, top: place.top } : { left: 0, top: 0, opacity: 0, pointerEvents: "none" }}
+      style={place ? { left: place.left, top: place.top, maxHeight: place.maxHeight } : { left: 0, top: 0, opacity: 0, pointerEvents: "none" }}
     >
       <div className="bragg-card-head">
         {item ? (
@@ -157,23 +183,20 @@ export function BraggPeakCard({
               <button type="button" className="btn btn-ghost" onClick={() => setPicked(null)}>‹ The {items.length} peaks here</button>
             )}
             {onShow && item.at !== selectedAt ? (
-              <button type="button" className="btn btn-primary" onClick={() => onShow(item.at)}>Show this peak</button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => onShow(item.at)} // the card closes; the page says where focus goes (the slice is redrawn for that peak)
+              >
+                Show this peak
+              </button>
             ) : (
               <span className="bragg-card-note">This is the page's peak.</span>
             )}
           </div>
         </>
       ) : (
-        <ul className="bragg-card-list">
-          {items.map((it) => (
-            <li key={it.at}>
-              <button type="button" onClick={() => setPicked(it.at)}>
-                <span className="bragg-sel-hkl">{hklStr(it.peak.center_hkl)}</span>
-                <span className="bragg-tag"><i className={`bragg-g bragg-g--${it.standing.cls}`} />{CLASS_LABEL[it.standing.cls]}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <PeakCardList items={items} onPick={setPicked} />
       )}
     </div>,
     document.body,

@@ -16,6 +16,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { BraggPeakWidth } from "../api/types";
 import { useGlow } from "../llm/highlight";
 import type { ClassId } from "../llm/examine/overlays";
+import { FLOOR_ESTIMATE_TITLE } from "./braggPeakFacts";
 import {
   BROAD_FACTORS,
   CLASS_LABEL,
@@ -214,7 +215,7 @@ export function BraggResolution({ peaks, axes, trends, standings, factor, onFact
         {/* the four class marks are the summary row's chips, with the same symbols */}
         <span className="bragg-leg" title="A straight line through the lower quartile of the widths in bins of |Q|: it follows the narrower peaks"><i className="bragg-leg-trend" />trend</span>
         <span className="bragg-leg"><i className="bragg-leg-over" />{factor}× the trend</span>
-        <span className="bragg-leg"><i className="bragg-leg-floor" />half-voxel floor</span>
+        <span className="bragg-leg" title={FLOOR_ESTIMATE_TITLE}><i className="bragg-leg-floor" />half-voxel floor (estimate)</span>
       </div>
       <div
         ref={wrap}

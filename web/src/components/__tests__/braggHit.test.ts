@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { BraggPeakWidth } from "../../api/types";
-import { AMBIGUOUS_PX, cardPlace, HIT_FLOOR_PX, HIT_FLOOR_TOUCH_PX, hitFloor, hitTest, inEllipse, nearestInView, peaksOnPlane, type PlanePeak } from "../braggHit";
+import { AMBIGUOUS_PX, cardPlace, cardReducer, HIT_FLOOR_PX, HIT_FLOOR_TOUCH_PX, hitFloor, hitTest, inEllipse, nearestInView, peaksOnPlane, type PlanePeak } from "../braggHit";
 import { CLICK_PX, isViewClick } from "../viewClick";
 import { displayToPixel, type Viewport } from "../viewport";
 
@@ -108,6 +108,19 @@ describe("a click on a slice", () => {
     expect(hitTest(apart, [cx + 1, cy], V, W, W)).toEqual([0]);
   });
 
+  it("puts the peak that was hit first, also when a listed neighbour's centre is nearer the click", () => {
+    // A: a 30 px circle.  B: 5 px to its right, a 1 px circle.  A click 17 px right of A is inside A
+    // only (12 px from B, outside B's 10 px reach), yet nearer B's centre.
+    const peaks: PlanePeak[] = [
+      { at: 0, x: 2, y: 2, ellipse: { rx: 0.3, ry: 0.3 } },
+      { at: 1, x: 2.05, y: 2, ellipse: { rx: 0.01, ry: 0.01 } },
+    ];
+    const [cx, cy] = px(2, 2);
+    expect(hitTest(peaks, [cx + 17, cy], V, W, W)).toEqual([0, 1]);
+    // and the reverse: a click B takes (it is the nearer of two hits) lists B first
+    expect(hitTest(peaks, [cx + 6, cy], V, W, W)).toEqual([1, 0]);
+  });
+
   it("follows the zoom: the same peak is larger in pixels zoomed in", () => {
     const peaks = on([[2, 2, 0.3]]);
     const zoomed: Viewport = { cx: 2, cy: 2, half: 1 }; // 200 px per r.l.u.: a 60 px circle
@@ -140,7 +153,65 @@ describe("a press and release on a view", () => {
   });
 });
 
+describe("the card a click opened", () => {
+  const open = { type: "open", ats: [3], at: [100, 120], view: "A" } as const;
+
+  it("opens on a hit and not on empty space", () => {
+    expect(cardReducer(null, open)).toEqual({ ats: [3], at: [100, 120], view: "A" });
+    expect(cardReducer(cardReducer(null, open), { ...open, ats: [] })).toBeNull();
+  });
+
+  it("stays while the view holds still", () => {
+    const card = cardReducer(null, open);
+    expect(cardReducer(card, { type: "view", view: "A" })).toBe(card);
+  });
+
+  it("is gone for good once the view zooms or pans: a reset back to the same view does not bring it back", () => {
+    let card = cardReducer(null, open);
+    card = cardReducer(card, { type: "view", view: "B" }); // Ctrl + wheel, a Shift-drag, another peak
+    expect(card).toBeNull();
+    card = cardReducer(card, { type: "view", view: "A" }); // Reset zoom, 0, a double-tap
+    expect(card).toBeNull();
+  });
+
+  it("closes", () => {
+    expect(cardReducer(cardReducer(null, open), { type: "close" })).toBeNull();
+  });
+});
+
 describe("where the card goes", () => {
+  const covers = (p: { left: number; top: number; maxHeight?: number }, size: readonly [number, number], at: readonly [number, number]) =>
+    at[0] >= p.left && at[0] <= p.left + size[0] && at[1] >= p.top && at[1] <= p.top + (p.maxHeight ?? size[1]);
+
+  it("stays clear of the clicked peak in a 600 px window: below or above it when neither side has room", () => {
+    const win = [600, 700] as const, size = [340, 300] as const;
+    for (const at of [[300, 200], [300, 400], [300, 600], [60, 350], [560, 350]] as const) {
+      const p = cardPlace(at, size, win);
+      expect(covers(p, size, at), `click at ${at.join(", ")}`).toBe(false);
+      expect(p.left).toBeGreaterThanOrEqual(8);
+      expect(p.left + 340).toBeLessThanOrEqual(600 - 8);
+    }
+  });
+
+  it("gets shorter and scrolls inside, sooner than cover the peak, when it fits neither below nor above", () => {
+    const win = [600, 700] as const, size = [340, 450] as const;
+    const at = [300, 400] as const; // 378 px above, 278 px below
+    const p = cardPlace(at, size, win);
+    expect(covers(p, size, at)).toBe(false);
+    expect(p).toEqual({ left: 252, top: 8, maxHeight: 378 });
+  });
+
+  it("stays clear in a 320 px phone window wherever a 200 px strip is free", () => {
+    const win = [320, 568] as const, size = [304, 450] as const;
+    for (const y of [60, 150, 284, 400, 520]) {
+      const at = [160, y] as const;
+      const p = cardPlace(at, size, win);
+      expect(covers(p, size, at), `click at y = ${y}`).toBe(false);
+      expect(p.maxHeight ?? 450).toBeGreaterThanOrEqual(200);
+    }
+  });
+
+
   const WIN = [1280, 800] as const;
   const SIZE = [340, 420] as const;
 
