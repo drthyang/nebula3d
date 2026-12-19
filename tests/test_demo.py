@@ -103,6 +103,17 @@ def demo_run(tmp_path_factory):
     return pipeline_paths(raw, proc_dir=tmp / "proc")
 
 
+def test_punch_record_is_written_compact_with_the_same_values(demo_run):
+    """The record of a real run: one line, no space after a separator, and
+    the values the indented text of before parses to."""
+    text = demo_run.bragg_profile_json.read_text(encoding="utf-8")
+    profile = json.loads(text)
+    assert text == json.dumps(profile, separators=(",", ":"))
+    before = json.dumps(profile, indent=2)
+    assert len(text) < len(before)
+    assert json.dumps(json.loads(before), separators=(",", ":")) == text
+
+
 def test_pipeline_punches_only_fcc_nodes(demo_run):
     profile = json.loads(demo_run.bragg_profile_json.read_text())
     assert profile["n_peaks"] > 0

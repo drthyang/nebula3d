@@ -47,8 +47,9 @@
     [1 1 0], each to 3–4 %; and lengths of 1.5, 1.0 and 0.7 cells planted in
     reciprocal space and taken through `compute_delta_pdf`, to 3 %. On the
     demo, where the planted order is not one exponential, the lengths after
-    the default pipeline are 2.6–2.9 Å against 3.2–3.3 Å for the noise-free
-    short-range order: 10 to 18 % shorter. On measured data it has been run,
+    the default pipeline are 2.6–2.9 Å against 3.28–3.30 Å for the noise-free
+    short-range order alone: 12 to 20 % shorter (10 to 18 % against the
+    3.21 Å with the rods added). On measured data it has been run,
     not checked: there is no known length there.
   - **The panel.** *Correlation lengths…* on the 3D-ΔPDF page fits as its
     fields are committed: the vectors (a centring's translations), the

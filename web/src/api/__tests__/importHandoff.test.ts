@@ -14,7 +14,7 @@ import {
   type ImportHost,
 } from "../importHandoff";
 
-const OWN = "https://drthyang.github.io";
+const OWN = "https://drthyang.com";
 const DEV = "http://localhost:8766";
 
 class FakeChannel implements ImportChannel {
@@ -78,7 +78,7 @@ const volume = { type: "nebula3d-import", id: "abc", schema: IMPORT_SCHEMA, file
 
 describe("parseImport", () => {
   it("accepts a request from a trusted origin", () => {
-    expect(parseImport("?import=nexus-viewer&id=abc&from=https%3A%2F%2Fdrthyang.github.io", OWN, false))
+    expect(parseImport("?import=nexus-viewer&id=abc&from=https%3A%2F%2Fdrthyang.com", OWN, false))
       .toEqual({ id: "abc", origin: OWN });
     expect(parseImport("?import=nexus-viewer&id=abc", OWN, false)).toEqual({ id: "abc", origin: OWN });
   });
@@ -88,6 +88,20 @@ describe("parseImport", () => {
     expect(parseImport("?import=other&id=abc", OWN, false)).toBeNull();
     expect(parseImport("?import=nexus-viewer", OWN, false)).toBeNull();
     expect(parseImport("?import=nexus-viewer&id=abc&from=https%3A%2F%2Fevil.example", OWN, false)).toBeNull();
+  });
+
+  it("trusts the site on both its addresses: drthyang.com and the drthyang.github.io it moved from", () => {
+    // The viewer and this app on one origin, the deployed case since the move.
+    expect(isTrustedOrigin("https://drthyang.com", "https://drthyang.com", false)).toBe(true);
+    // Either address trusts the other, wherever this app is served (a preview, a fork).
+    expect(isTrustedOrigin("https://drthyang.github.io", "https://drthyang.com", false)).toBe(true);
+    expect(isTrustedOrigin("https://drthyang.com", "https://drthyang.github.io", false)).toBe(true);
+    expect(isTrustedOrigin("https://drthyang.com", "https://preview.example", false)).toBe(true);
+    expect(parseImport("?import=nexus-viewer&id=abc&from=https%3A%2F%2Fdrthyang.github.io", OWN, false))
+      .toEqual({ id: "abc", origin: "https://drthyang.github.io" });
+    // Not a look-alike, and not plain http.
+    expect(isTrustedOrigin("https://drthyang.com.evil.example", OWN, false)).toBe(false);
+    expect(isTrustedOrigin("http://drthyang.com", "https://preview.example", false)).toBe(false);
   });
 
   it("trusts localhost only in development", () => {

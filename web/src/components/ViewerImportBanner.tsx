@@ -50,7 +50,7 @@ export function ViewerImportBanner({ onLoaded }: { onLoaded: () => void }) {
     const req = parseImport(window.location.search, window.location.origin, import.meta.env.DEV);
     if (!req) return;
     if (!PYODIDE_MODE) {
-      const message = "importing from the NeXus Viewer needs the in-browser build (drthyang.github.io/nebula3d). "
+      const message = "importing from the NeXus Viewer needs the in-browser build (drthyang.com/nebula3d). "
         + "Download the file in the viewer and put it in the data folder instead.";
       setState({ phase: "error", message });
       reportImport(req, { error: message });

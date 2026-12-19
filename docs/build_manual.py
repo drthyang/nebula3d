@@ -1594,7 +1594,7 @@ def build_manual(output_path: str) -> None:
     story.append(P(
         "The browser console has two run modes that share one UI and the same "
         "reduction code. <b>In the browser</b>, with no install: open "
-        "<link href=\"https://drthyang.github.io/nebula3d/\">drthyang.github.io/nebula3d</link>. "
+        "<link href=\"https://drthyang.com/nebula3d/\">drthyang.com/nebula3d</link>. "
         "The complete pipeline runs in your browser; you load your own file, or "
         "the built-in demo volume, and nothing is uploaded. It holds up to about "
         "80 M voxels in a desktop browser and about 5 M on a phone or tablet. "

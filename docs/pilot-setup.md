@@ -17,7 +17,7 @@ Which path is for me:
 ## 1. What you need
 
 - **The app, open.** Either the live site,
-  <https://drthyang.github.io/nebula3d/>, or a local install
+  <https://drthyang.com/nebula3d/>, or a local install
   ([QUICKSTART.md](../QUICKSTART.md)).
 - **A dataset that has been run.** The Pilot reads the pipeline's stage
   outputs. The built-in demo is enough
@@ -127,11 +127,15 @@ is in [pilot.md](pilot.md#guardrails).
    menu-bar app too), then start it like this:
 
    ```bash
-   OLLAMA_ORIGINS="https://drthyang.github.io" \
+   OLLAMA_ORIGINS="https://drthyang.com" \
      ollama serve
    ```
 
    If it answers `address already in use`, Ollama is still running.
+   The live site moved from `drthyang.github.io` to `drthyang.com` (the old
+   address redirects): an Ollama started with
+   `OLLAMA_ORIGINS="https://drthyang.github.io"` refuses the page, so start
+   it again with the line above.
 
 4. In the Pilot panel, click the gear, then **Ollama**. The base URL is
    `http://localhost:11434/v1`.
@@ -241,7 +245,7 @@ local page. A hosted model works in Safari on the live site as it is.
 
    ```bash
    OLLAMA_HOST=0.0.0.0:11434 \
-   OLLAMA_ORIGINS="https://drthyang.github.io" \
+   OLLAMA_ORIGINS="https://drthyang.com" \
      ollama serve
    ```
 

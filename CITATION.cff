@@ -14,5 +14,5 @@ version: "0.6.0"
 date-released: "2026-12-10"
 license: AGPL-3.0-or-later
 repository-code: "https://github.com/drthyang/nebula3d"
-url: "https://drthyang.github.io/nebula3d/"
+url: "https://drthyang.com/nebula3d/"
 keywords: [diffuse scattering, 3D-ΔPDF, pair distribution function, single-crystal diffraction, neutron scattering, X-ray scattering]
