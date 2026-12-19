@@ -12,7 +12,10 @@ exactly as before.  Synthetic data only.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
+import platform
+import sys
 
 import numpy as np
 import pytest
@@ -249,14 +252,60 @@ def test_random_offsets_are_not_a_turn_and_the_sweep_stays_inactive():
     assert np.array_equal(out._punched, _punch("random", "off")._punched)  # type: ignore[attr-defined]
 
 
+# The "off" punch of each crystal as origin/main 350f3121 made it, before the
+# punch's geometry moved into the footprint module: (punched voxels, SHA-256 of
+# the output's mask, SHA-256 of the punch record, the round-1 mask: with the
+# sweep off there is no round 2).  Made on that commit, in a worktree of it, by
+#     out = punch_bragg(misoriented_crystal(**CASES[name]).vol,
+#                       PunchParams(rotation_aware=False, tail_sweep="off"))
+#     hashlib.sha256(np.ascontiguousarray(a).tobytes()).hexdigest()
+# for a = out.mask and a = out._punched (macOS arm64, Python 3.11, numpy 2.4.6).
+# By platform: the crystals' borderline voxels fall differently with the
+# platform's floating point (see the test below), so a hash made on one says
+# nothing on another; one made on main for another platform goes beside it.
+# Regenerate only for a change that is meant to move the punch.
+_OFF_ON_MAIN = {
+    "darwin-arm64": {
+        "aligned": (26162, "1569e62bd5be1fed12fc081aab85564985dfd1e9ad5bbc60faf9e8dff8608be9",
+                    "01bbbb740c1295e8261a320fde92d075ebc63ccb913d8182b8fc32d94d04a681"),
+        "random": (26782, "d296a7513953c7e3339feb9e79433c6014f8f43c88ccf37f12f77237b3058195",
+                   "db378b867308149bee220f17f33d9b76b478dc127367baba030156a649c2b9ca"),
+        "t03": (27660, "8bd1220afec6e646498e1c14a64f181cdb82f4604a77f5c953e37c2cacfdf41c",
+                "43f02edb51826c620efa402bb0c4e46282472ad9e74ef7e95a23a33a00b60e22"),
+        "t05": (35298, "3a7a721a938bd103cb4a918932ac0c2a9f8f87b3913e45ae555cc54343ba9ec3",
+                "70aa320052ff4ebce80c13a61dcf4f545fc89e4f0eddc1711b07693f346a7d67"),
+        "features": (35477, "bfa629db8f8d34a03faf60576c7780a91245099be53cf3e6b31f910dfa96e206",
+                     "ab5d623fdd97bec95f1095372db245c7b3bc1362ef880f2bf2e5efd28b91dad3"),
+    },
+}
+
+
+def test_off_is_the_punch_main_made_before_the_footprint_module():
+    """With both off, every crystal's punch is the one origin/main 350f3121
+    made, bit for bit: an anchor that does not run any of today's punch code
+    to say what the punch should be.  Only where a hash was made (see
+    ``_OFF_ON_MAIN``); CI's same-bits job holds the head to its base
+    elsewhere."""
+    made = _OFF_ON_MAIN.get(f"{sys.platform}-{platform.machine()}")
+    if made is None:
+        pytest.skip(f"no hash made on main for {sys.platform}-{platform.machine()}")
+    for name, (punched, mask_sha, record_sha) in made.items():
+        out = _punch(name, "off")
+        assert out._punched_round2 is None, name  # type: ignore[attr-defined]
+        assert int(out._punched.sum()) == punched, name  # type: ignore[attr-defined]
+        for array, sha in ((out.mask, mask_sha), (out._punched, record_sha)):  # type: ignore[attr-defined]
+            got = hashlib.sha256(np.ascontiguousarray(array).tobytes()).hexdigest()
+            assert got == sha, name
+
+
 def test_off_is_the_punch_before_thy60(monkeypatch):
     """With both off, every crystal is punched as before THY-60, voxel for
     voxel, on whatever platform runs the test: against the punch rebuilt
     live with the THY-60 steps taken out (no diagnosis, no stretch, no sweep).
     The default (the sweep on auto, round 1 as before) is that punch plus
     round 2's recorded voxels, and nothing else.  (Until the footprint module
-    the test also swapped in a copy of the pre-THY-60 ``_punch_centers``; the
-    cut's arithmetic is held by the same-bits gate and ``tests/test_footprint.py``.)
+    the test also swapped in a copy of the pre-THY-60 ``_punch_centers``; what
+    the punch itself must be is held by the test above, against main's own.)
     A hard-coded count is not portable: the
     synthetic crystals' borderline voxels fall differently with the platform's
     floating point (the features crystal punches 35,477 voxels on macOS arm64,
