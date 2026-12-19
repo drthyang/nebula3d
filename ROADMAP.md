@@ -474,6 +474,11 @@ Before treating the pipeline as a stable release candidate:
 - Done for `v0.6.0`: correlation lengths from the 3D-ΔPDF, the redesigned
   Bragg profile page, a faster ring stage and flatten with the same bits, and
   the same-bits gate in CI. The full list is in [CHANGELOG.md](CHANGELOG.md).
+- Done for `v0.7.0`: a click on a peak on the Bragg profile page, the ring
+  removal, symmetry average, symmetry sharing, backfill and preflight on
+  threads with the same bits, one thread setting (`NEBULA3D_THREADS`) and run
+  policy, the punch record written compact, and one module for a Bragg peak's
+  hole. The full list is in [CHANGELOG.md](CHANGELOG.md).
 - Still open: add CI coverage that specifically exercises the Bragg
   guard/exclusion behavior, not just import/type checks.
 
