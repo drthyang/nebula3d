@@ -1485,6 +1485,8 @@ input[type="range"]::-moz-range-track {
 /* in the card the widths' names keep to one line */
 .bragg-card-pop .bragg-widths { grid-template-columns: max-content repeat(3, minmax(0, 1fr)); }
 .bragg-card-pop .bragg-widths > .bragg-widths-key { white-space: nowrap; }
+/* the second line under a name wraps in the column the names set: it adds no width of its own */
+.bragg-card-pop .bragg-widths-note { width: 0; min-width: 100%; white-space: normal; }
 .bragg-card-list button {
   display: flex;
   flex-direction: column;

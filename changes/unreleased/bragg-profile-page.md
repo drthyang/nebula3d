@@ -26,17 +26,24 @@
     chips). A field the record does not hold keeps its row: *not recorded*,
     or *not measured* for the widths of a peak that could not be measured.
   - **Said as it is.** The row that read *Punch radius* is now *Punch
-    ellipsoid, before the H guard*: the record holds the punch's ellipsoid,
-    and along H (and H's symmetry images when a symmetry is declared) the
-    hole of a peak on a node is trimmed afterwards to ±0.12 r.l.u. about the
-    node (the integer-H guard's default), so the row was never the hole as
-    cut. The slices' legend names the drawn ellipse the same way. The plot's and the slices' *floor* is labelled
-    an estimate: it is read off the record's resolution-limited flags, and
-    the record does not hold the pad each width was tested against. On the
-    slices the floor ellipse is drawn only for a record on the reciprocal
-    axes: a spherical record's flags are ρ, θ and φ's, and pairing them with
-    widths along H, K and L, as the page did, gave an ellipse that meant
-    nothing (the demo drew none either way).
+    ellipsoid*, with a second line that says what the recorded ellipsoid is
+    to the hole as cut, by the peak's fit kind; the slices' legend names the
+    drawn ellipse the same way. For a learned footprint (*own*, *profile*)
+    it reads *before the H guard*: along H (and H's symmetry images when a
+    symmetry is declared) the hole of a peak on a node is trimmed afterwards
+    to ±0.12 r.l.u. about the node (the integer-H guard's default). For the
+    *ellipsoid* footprint's fitted peaks and for peaks with no fit of their
+    own it reads *as recorded: the hole is cut larger*: the hole is that
+    ellipsoid enlarged by the intensity scaling, the φ-tail and the margin,
+    which the record does not hold, and then trimmed by the guard. The row
+    was never the hole as cut. The plot's *floor* is labelled an estimate:
+    it is read off the record's resolution-limited flags, and the record
+    does not hold the pad each width was tested against; *Run details* gives
+    it per axis, with "—" for an axis that has none. On the slices the floor
+    ellipse is drawn only for a record on the reciprocal axes: a spherical
+    record's flags are ρ, θ and φ's, and pairing them with widths along H, K
+    and L, as the page did, gave an ellipse that meant nothing (the demo drew
+    none either way).
   - **Fix: a punch ellipse drawn turned by 90°.** For an ellipsoid along H, K
     and L, rounding could exchange the two half-widths of the ellipse drawn
     on a slice. On the demo that was 28 of 414 drawn sections, by at most

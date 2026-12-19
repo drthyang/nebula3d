@@ -59,6 +59,15 @@ describe("the peak card", () => {
   });
 });
 
+describe("the card of a peak the ellipsoid footprint fitted", () => {
+  it("says its hole is cut larger than the recorded ellipsoid", () => {
+    const t = text(body(peak({ fit_kind: "tilted" })));
+    expect(t).toContain("Punch ellipsoid");
+    expect(t).toContain("as recorded: the hole is cut larger");
+    expect(t).not.toContain("before the H guard");
+  });
+});
+
 describe("a centre's three numbers", () => {
   it("print zero without a sign", () => {
     expect(centreText([-0.0002, 1.998, -2.001])).toBe("0.000  1.998  −2.001");

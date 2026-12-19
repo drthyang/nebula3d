@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest";
 
 import type { BraggPeakWidth } from "../../api/types";
 import { floorEstimate, peakStanding, widthTrend } from "../braggPopulation";
-import { NOT_MEASURED, NOT_RECORDED, peakFacts, PUNCH_LEGEND, PUNCH_LEGEND_TITLE, widthRows } from "../braggPeakFacts";
+import { floorText, NOT_MEASURED, NOT_RECORDED, peakFacts, punchWording, widthRows } from "../braggPeakFacts";
 import { PeakMore, PeakWidths, RunDetails } from "../BraggPeakDetails";
 import { ubTurnText } from "../ubTurn";
 
@@ -38,6 +38,8 @@ const peak = (over: Partial<BraggPeakWidth> = {}): BraggPeakWidth => ({
   found_by: "integer",
   ...over,
 });
+const GUARD =
+  "Along H, and along H's symmetry images when a symmetry is declared, the hole of a peak on a node is trimmed to ±0.12 r.l.u. about the node (the guard's default; a run can set another value or switch it off, and the record does not hold it).";
 const standingOf = (p: BraggPeakWidth) => peakStanding(p, AXES.map((a) => widthTrend([p], a.i)));
 
 describe("a peak's facts", () => {
@@ -105,11 +107,9 @@ describe("a peak's width rows", () => {
   });
 
   it("names the ellipse drawn on the slices the same way: never the hole as cut", () => {
-    expect(PUNCH_LEGEND).toBe("punch ellipsoid, before the H guard");
-    expect(PUNCH_LEGEND_TITLE).toBe(
-      "The punch ellipsoid's section by this plane, as recorded: before the integer-H guard. " +
-        "Along H, and along H's symmetry images when a symmetry is declared, the hole of a peak on a node is trimmed to ±0.12 r.l.u. about the node (the guard's default; a run can set another value or switch it off, and the record does not hold it).",
-    );
+    const w = punchWording("own");
+    expect(w.legend).toBe("punch ellipsoid, before the H guard");
+    expect(w.legendTitle).toBe("The punch ellipsoid's section by this plane, as recorded: before the integer-H guard. " + GUARD);
   });
 
   it("marks a width at the half-voxel floor", () => {
@@ -188,5 +188,68 @@ describe("the floor estimated from the record's resolution-limited flags", () =>
     for (const axis of [0, 1, 2]) expect(floorEstimate(peaks, axis, "hkl", true)).toBeNull();
     // along ρ itself the estimate stands
     expect(floorEstimate(peaks, 0, "q", true)).toBeCloseTo(0.035, 12);
+  });
+});
+
+describe("what the recorded punch ellipsoid is to the hole as cut, by the peak's fit kind", () => {
+  // nebula3d.analysis.bragg BraggRemover._final_punch: a learned footprint ("own", "profile") is punched as
+  // recorded; a covariance fit ("tilted", the ellipsoid footprint) and the base ellipsoid of a peak with no fit
+  // ("spherical", "axis_aligned") are enlarged by the intensity scaling, the φ-tail and the margin first.
+  const ENLARGED =
+    "For this peak the hole as cut is this ellipsoid enlarged by the intensity scaling, the φ-tail and the margin, which the record does not hold, and then trimmed by the integer-H guard. ";
+
+  it("is the hole before the H guard for a learned footprint: own, profile", () => {
+    for (const kind of ["own", "profile"]) {
+      const w = punchWording(kind);
+      expect(w.relation).toBe("recorded");
+      expect(w.note).toBe("before the H guard");
+      expect(w.legend).toBe("punch ellipsoid, before the H guard");
+      expect(w.rowTitle).toBe("The punch ellipsoid's half-width along each axis, pad and floor included, as recorded: before the integer-H guard. " + GUARD);
+    }
+  });
+
+  it("is smaller than the hole for the ellipsoid footprint's fitted peaks and for peaks with no fit", () => {
+    for (const kind of ["tilted", "spherical", "axis_aligned"]) {
+      const w = punchWording(kind);
+      expect(w.relation).toBe("enlarged");
+      expect(w.note).toBe("as recorded: the hole is cut larger");
+      expect(w.legend).toBe("punch ellipsoid, as recorded: the hole is cut larger");
+      expect(w.rowTitle).toBe("The punch ellipsoid's half-width along each axis, as recorded. " + ENLARGED + GUARD);
+      expect(w.legendTitle).toBe("The punch ellipsoid's section by this plane, as recorded. " + ENLARGED + GUARD);
+      expect(w.note).not.toMatch(/before the H guard/);
+    }
+  });
+
+  it("claims neither for a fit kind it does not know (an older record)", () => {
+    for (const kind of ["moment", "", "something_new"]) {
+      const w = punchWording(kind);
+      expect(w.relation).toBe("unknown");
+      expect(w.note).toBe("as recorded");
+      expect(w.legend).toBe("punch ellipsoid, as recorded");
+      expect(w.rowTitle).toContain("does not say how the hole was cut from it");
+      expect(w.rowTitle).not.toMatch(/before the integer-H guard|enlarged/);
+    }
+  });
+
+  it("words each peak's row by its own fit kind", () => {
+    const row = (kind: string) => {
+      const p = peak({ fit_kind: kind });
+      return widthRows(p, standingOf(p), AXES).more[0];
+    };
+    expect(row("own").note).toBe("before the H guard");
+    expect(row("tilted").note).toBe("as recorded: the hole is cut larger");
+    expect(row("spherical").title).toContain("enlarged by the intensity scaling, the φ-tail and the margin");
+    expect(row("tilted").key).toBe("Punch ellipsoid");
+  });
+});
+
+describe("the floor's line under Run details", () => {
+  it("gives each axis its estimate, and — for an axis that has none", () => {
+    expect(floorText(AXES, [0.018, null, null])).toBe("ρ 0.018, θ —, φ — Å⁻¹");
+    expect(floorText(AXES, [0.018, 0.02, 0.0314])).toBe("ρ 0.018, θ 0.020, φ 0.031 Å⁻¹");
+  });
+
+  it("is one — when no axis has an estimate", () => {
+    expect(floorText(AXES, [null, null, null])).toBe("—");
   });
 });

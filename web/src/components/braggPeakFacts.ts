@@ -64,11 +64,72 @@ export const H_GUARD_DEFAULT = 0.12;
 // (With a declared symmetry the guard holds along every image of H under the
 // group: BraggRemover._h_forms, applied in _punch_one.)
 const H_GUARD_NOTE = `Along H, and along H's symmetry images when a symmetry is declared, the hole of a peak on a node is trimmed to ±${H_GUARD_DEFAULT} r.l.u. about the node (the guard's default; a run can set another value or switch it off, and the record does not hold it).`;
-export const PUNCH_ELLIPSOID_TITLE =
-  "The punch ellipsoid's half-width along each axis, pad and floor included, as recorded: before the integer-H guard. " + H_GUARD_NOTE;
-/** The ellipse drawn on the slices is that ellipsoid's section, not the hole as cut: the legend says so. */
-export const PUNCH_LEGEND = "punch ellipsoid, before the H guard";
-export const PUNCH_LEGEND_TITLE = "The punch ellipsoid's section by this plane, as recorded: before the integer-H guard. " + H_GUARD_NOTE;
+/**
+ * What the recorded punch ellipsoid is to the hole as cut depends on how the
+ * peak's punch was made (nebula3d.analysis.bragg BraggRemover._final_punch),
+ * which the record names per peak as `fit_kind`:
+ *   recorded — a learned footprint ("own", "profile"): punched as recorded,
+ *              then trimmed by the integer-H guard;
+ *   enlarged — the ellipsoid footprint's covariance fit ("tilted") and the
+ *              base ellipsoid of a peak with no fit ("spherical",
+ *              "axis_aligned"): enlarged by the intensity scaling, the φ-tail
+ *              and the margin, none of which the record holds, then trimmed
+ *              by the guard.  The hole is larger than the recorded ellipsoid;
+ *   unknown  — any other kind (an older record): the page claims neither.
+ * The row, the slices' legend and their tooltips are worded by it, so the
+ * page never calls the recorded ellipsoid the hole as cut.
+ */
+export type PunchRelation = "recorded" | "enlarged" | "unknown";
+export interface PunchWording {
+  relation: PunchRelation;
+  note: string; // under the row's name
+  rowTitle: string;
+  legend: string; // the slices' legend entry for the drawn ellipse
+  legendTitle: string;
+}
+const RECORDED_KINDS = new Set(["own", "profile"]);
+const ENLARGED_KINDS = new Set(["tilted", "spherical", "axis_aligned"]);
+const ENLARGED_NOTE =
+  "For this peak the hole as cut is this ellipsoid enlarged by the intensity scaling, the φ-tail and the margin, which the record does not hold, and then trimmed by the integer-H guard. ";
+
+export function punchWording(fitKind: string | null | undefined): PunchWording {
+  const kind = fitKind ?? "";
+  const relation: PunchRelation = RECORDED_KINDS.has(kind) ? "recorded" : ENLARGED_KINDS.has(kind) ? "enlarged" : "unknown";
+  const row = "The punch ellipsoid's half-width along each axis";
+  const section = "The punch ellipsoid's section by this plane";
+  if (relation === "recorded") {
+    return {
+      relation,
+      note: "before the H guard",
+      rowTitle: `${row}, pad and floor included, as recorded: before the integer-H guard. ${H_GUARD_NOTE}`,
+      legend: "punch ellipsoid, before the H guard",
+      legendTitle: `${section}, as recorded: before the integer-H guard. ${H_GUARD_NOTE}`,
+    };
+  }
+  if (relation === "enlarged") {
+    return {
+      relation,
+      note: "as recorded: the hole is cut larger",
+      rowTitle: `${row}, as recorded. ${ENLARGED_NOTE}${H_GUARD_NOTE}`,
+      legend: "punch ellipsoid, as recorded: the hole is cut larger",
+      legendTitle: `${section}, as recorded. ${ENLARGED_NOTE}${H_GUARD_NOTE}`,
+    };
+  }
+  const unknown = `The record's fit kind for this peak${kind ? ` (${kind})` : ""} does not say how the hole was cut from it.`;
+  return {
+    relation,
+    note: "as recorded",
+    rowTitle: `${row}, as recorded. ${unknown}`,
+    legend: "punch ellipsoid, as recorded",
+    legendTitle: `${section}, as recorded. ${unknown}`,
+  };
+}
+
+/** The floor's estimates per axis (Å⁻¹) in one line: "—" for an axis without one, or alone when none has one. */
+export function floorText(axes: readonly { i: number; label: string }[], floors: readonly (number | null)[]): string {
+  if (axes.every((a) => floors[a.i] == null)) return "—";
+  return `${axes.map((a) => `${a.label} ${floors[a.i] != null ? floors[a.i]!.toFixed(3) : "—"}`).join(", ")} Å⁻¹`;
+}
 
 /**
  * The floor the page draws is read off the record, which holds each width's
@@ -96,6 +157,7 @@ const cell = (text: string, tone?: WidthCell["tone"]): WidthCell => (tone ? { te
 /** The peak's widths per axis (Å⁻¹): `shown` stay in sight, `more` fold behind "More". */
 export function widthRows(peak: BraggPeakWidth, standing: PeakStanding, axes: readonly { i: number }[]): { shown: WidthRow[]; more: WidthRow[] } {
   const measured = measurable(peak);
+  const punch = punchWording(peak.fit_kind);
   return {
     shown: [
       {
@@ -114,12 +176,10 @@ export function widthRows(peak: BraggPeakWidth, standing: PeakStanding, axes: re
     ],
     more: [
       {
-        // The record holds the punch's ellipsoid, not the hole as cut: the
-        // integer-H guard trims the hole afterwards (nebula3d.pipeline
-        // bragg_profile_from_records; PunchParams.integer_h_guard_hkl).
+        // The record holds the punch's ellipsoid, not the hole as cut (punchWording).
         key: "Punch ellipsoid",
-        note: "before the H guard",
-        title: PUNCH_ELLIPSOID_TITLE,
+        note: punch.note,
+        title: punch.rowTitle,
         cells: axes.map((a) => cell(fmtWidth(fittedQ(peak, a.i)))),
       },
       {

@@ -15,7 +15,7 @@ import { fetchSlice } from "../api/client";
 import { useBraggProfile, useDatasets, useMeta } from "../api/hooks";
 import type { BraggPeakWidth, Slice, TailSweepRecord, VolumeMeta } from "../api/types";
 import { PeakFacts, PeakMore, PeakWidths, RunDetails } from "../components/BraggPeakDetails";
-import { FLOOR_ESTIMATE_TITLE, fmtWidth as fmt, peakReading, PUNCH_LEGEND, PUNCH_LEGEND_TITLE } from "../components/braggPeakFacts";
+import { FLOOR_ESTIMATE_TITLE, floorText, fmtWidth as fmt, peakReading, punchWording } from "../components/braggPeakFacts";
 import { BraggPeakCard } from "../components/BraggPeakCard";
 import { cardReducer, peaksOnPlane } from "../components/braggHit";
 import { BraggPeakSlice } from "../components/BraggPeakSlice";
@@ -228,6 +228,8 @@ function SelectedPeak({
   // shows that direction (the peak's own hkl, on the tile's two axes).
   const qColor = axes[0].label === "ρ" ? axes[0].color : undefined;
 
+  // What the drawn ellipse is to this peak's hole, by its fit kind.
+  const punch = punchWording(peak.fit_kind);
   const glow = useGlow("bragg", "punch");
   const panel = useRef<HTMLDivElement>(null);
   return (
@@ -298,7 +300,7 @@ function SelectedPeak({
       />
 
       <div className="bragg-leg-row">
-        <span className="bragg-leg" title={PUNCH_LEGEND_TITLE}><i className="bragg-ell-leg-fit" />{PUNCH_LEGEND}</span>
+        <span className="bragg-leg" title={punch.legendTitle}><i className="bragg-ell-leg-fit" />{punch.legend}</span>
         <span className="bragg-leg"><i className="bragg-ell-leg-meas" />measured</span>
         {TILES.some((t) => floorEll(t.xa, t.ya)) && (
           <span className="bragg-leg" title={FLOOR_ESTIMATE_TITLE}><i className="bragg-ell-leg-floor" />|Q|-floor (estimate)</span>
@@ -698,7 +700,7 @@ export function BraggProfileViewer() {
                 ["|Q| range", stats.q ? `${stats.q[0].toFixed(1)}–${stats.q[1].toFixed(1)} Å⁻¹` : "—"],
                 ["Source", dataset?.raw_name ?? "—"],
                 ["Punch", punchSettings],
-                ["Floor (estimate)", floorQ.every((f) => f != null) ? `${axes.map((a) => `${a.label} ${floorQ[a.i]!.toFixed(3)}`).join(", ")} Å⁻¹` : "—"],
+                ["Floor (estimate)", floorText(axes, floorQ)],
                 ...(lat && lat.a != null ? [["Lattice", `a ${cell(lat.a)}${lat.b != null ? `, b ${cell(lat.b)}` : ""}${lat.c != null ? `, c ${cell(lat.c)} Å` : ""}`] as [string, string]] : []),
                 ...(grid ? [["Grid", grid.join(" × ")] as [string, string]] : []),
               ]}
