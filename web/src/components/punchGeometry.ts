@@ -4,7 +4,7 @@
 //
 // The punch has a single method today (the anisotropic ellipsoid), in one of
 // two frames: "spherical" (rρ, rθ, rφ about each node's Q̂, rebuilt per node,
-// mirroring `BraggRemover._spherical_shape_matrix`) or "q" (fixed a*, b*, c*
+// mirroring `Footprints.size` in nebula3d/analysis/footprint.py) or "q" (fixed a*, b*, c*
 // axes through the UB: each radius is the punch's reach along its axis, and
 // equal radii a sphere in Q, on an oblique cell too). The direct beam is an
 // origin-centred ellipsoid along a*, b*, c*, by the same rule; the |Q| band is
@@ -92,7 +92,7 @@ export function qShapeMatrix(geom: PunchGeom, ubRaw?: number[][]): Matrix3 | nul
   if (!ub) return null;
   const radii = [geom.r0, geom.r1, geom.r2];
   if (radii.some((r) => r <= 0 || !Number.isFinite(r))) return null;
-  // The radii are the punch's reach along a*, b*, c* (as BraggRemover._shape_matrix_from_q_radii):
+  // The radii are the punch's reach along a*, b*, c* (as footprint.shape_from_q_radii):
   // A_ij = G*_ij / (rᵢ·rⱼ) with the reciprocal metric G* = UBᵀ·UB, the ellipsoid |UB·D·δhkl| ≤ 1,
   // D = diag(1/rᵢ).  It reaches rᵢ along each axis (A_ii = |a*ᵢ|² / rᵢ²), and equal radii give
   // G*/r², the sphere |δQ| ≤ r, on any cell.  Where the axes are at right angles G* is diagonal
@@ -216,7 +216,8 @@ export function qEllipseForPlane(
 // --- spherical frame (rρ, rθ, rφ) -----------------------------------------
 // The punch ellipsoid axes follow the *local* spherical frame at each peak, so
 // the shape matrix is rebuilt per Bragg node from its Q direction (unlike the
-// global a*/b*/c* q-frame).  Mirrors `BraggRemover._spherical_shape_matrix`.
+// global a*/b*/c* q-frame).  Mirrors the node ellipsoid of `Footprints.size`
+// (nebula3d/analysis/footprint.py).
 
 export function nodeFullHkl(plane: PunchPlane, x: number, y: number, cut: number): [number, number, number] {
   if (plane === "hk") return [x, y, cut];
