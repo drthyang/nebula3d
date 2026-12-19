@@ -23,12 +23,16 @@ None compares the module with itself.
 
 from __future__ import annotations
 
+import ast
+import inspect
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
 import pytest
 
+from nebula3d.analysis.bragg import BraggRemover, bragg_mask
 from nebula3d.analysis.footprint import (
     RESOLUTION_RADII_Q,
     Footprint,
@@ -37,6 +41,7 @@ from nebula3d.analysis.footprint import (
     Place,
 )
 from nebula3d.core import HKLVolume
+from nebula3d.pipeline import PunchParams
 
 A = 0.8  # |a*| (Å⁻¹) of the cubic cell, and of the hexagonal cell's a* and b*
 C = 0.5  # |c*| (Å⁻¹) of the hexagonal cell
@@ -115,6 +120,49 @@ class _Profile:
     def radii(self, q_abs: float, level: float) -> np.ndarray:
         self.asked.append((q_abs, level))
         return self.distances
+
+
+# ---------------------------------------------------------------------------
+# The default radii: one home
+# ---------------------------------------------------------------------------
+
+
+def test_the_default_radii_are_the_ones_they_were():
+    assert RESOLUTION_RADII_Q == (0.097, 0.072, 0.115)
+    assert max(RESOLUTION_RADII_Q) == 0.115  # the largest: what the Laue check and the sensing take
+
+
+def test_every_default_is_the_one_constant():
+    assert BraggRemover().punch_spherical_radii is RESOLUTION_RADII_Q
+    assert PunchParams().punch_spherical_radii is RESOLUTION_RADII_Q
+    assert PunchParams().punch_q_radii is RESOLUTION_RADII_Q
+    default = inspect.signature(bragg_mask).parameters["punch_spherical_radii"].default
+    assert default is RESOLUTION_RADII_Q
+
+
+def test_a_request_that_sets_one_radius_keeps_the_defaults_other_two():
+    schemas = pytest.importorskip("nebula3d.server.schemas")  # needs the server's extras
+    from nebula3d.server.params import build_params
+
+    request = SimpleNamespace(flatten_enabled=True,
+                              params=schemas.StageParamsIn(punch_spherical_radius_theta=0.05))
+    assert build_params(request).punch.punch_spherical_radii == (0.097, 0.05, 0.115)
+    # with no radii set on the punch, the same from the constant
+    assert RESOLUTION_RADII_Q[1] == 0.072
+
+
+def test_the_default_radii_are_typed_nowhere_else_in_the_package():
+    """No number 0.097 or 0.072 in the package's code but in the footprint
+    module (prose in docstrings and comments is not code)."""
+    src = Path(__file__).resolve().parents[1] / "src" / "nebula3d"
+    typed = [
+        f"{path.relative_to(src)}:{node.lineno}"
+        for path in sorted(src.rglob("*.py"))
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Constant) and isinstance(node.value, float)
+        and node.value in (0.097, 0.072)
+    ]
+    assert typed and all(where.startswith("analysis/footprint.py:") for where in typed), typed
 
 
 # ---------------------------------------------------------------------------

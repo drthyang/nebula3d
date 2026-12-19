@@ -76,7 +76,7 @@ from nebula3d.analysis.delta_pdf import (
     _q_max_from_axes,
     real_space_radius,
 )
-from nebula3d.analysis.footprint import Footprints
+from nebula3d.analysis.footprint import RESOLUTION_RADII_Q, Footprints
 from nebula3d.analysis.tail_sweep import TailSweep
 from nebula3d.core import HKLVolume, sigma_note
 from nebula3d.io.delta_pdf_file import load_delta_pdf, save_delta_pdf
@@ -708,10 +708,10 @@ class PunchParams:
     # radii were removed (cell-dependent, wrong along non-orthogonal axes).
     punch_frame: str = "spherical"
     punch_q_radius: float | None = None
-    punch_q_radii: tuple[float, float, float] | None = (0.097, 0.072, 0.115)
+    punch_q_radii: tuple[float, float, float] | None = RESOLUTION_RADII_Q
     # (rρ, rθ, rφ) Å⁻¹ — seeded from the q radii so the default punch volume is
     # comparable to the previous a*/b*/c* default.
-    punch_spherical_radii: tuple[float, float, float] | None = (0.097, 0.072, 0.115)
+    punch_spherical_radii: tuple[float, float, float] | None = RESOLUTION_RADII_Q
     # A UB turned in the upstream reduction (THY-60): the punch always fits
     # the rotation ω to its strong peaks' centres and records it
     # (nebula3d.analysis.misorientation).  tail_sweep ("off" | "auto" |

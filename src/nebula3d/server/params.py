@@ -20,6 +20,7 @@ from __future__ import annotations
 import dataclasses
 from typing import TYPE_CHECKING
 
+from nebula3d.analysis.footprint import RESOLUTION_RADII_Q
 from nebula3d.modulation import Modulation
 from nebula3d.pipeline import PipelineParams, symmetry_average_group
 
@@ -200,7 +201,7 @@ def build_params(req: PipelineRunRequest) -> PipelineParams:
     if any(v is not None for v in
            (sp.punch_spherical_radius_rho, sp.punch_spherical_radius_theta,
             sp.punch_spherical_radius_phi)):
-        cur = p.punch.punch_spherical_radii or (0.097, 0.072, 0.115)
+        cur = p.punch.punch_spherical_radii or RESOLUTION_RADII_Q
         p.punch = dataclasses.replace(p.punch, punch_spherical_radii=(
             sp.punch_spherical_radius_rho
             if sp.punch_spherical_radius_rho is not None else cur[0],

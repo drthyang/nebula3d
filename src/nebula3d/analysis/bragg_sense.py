@@ -56,6 +56,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from numpy.typing import NDArray
 
+from nebula3d.analysis.footprint import RESOLUTION_RADII_Q
 from nebula3d.core import HKLVolume
 from nebula3d.utils.reciprocal_space import reciprocal_axes_orthogonal
 
@@ -255,7 +256,7 @@ def _peaks(
     from nebula3d.analysis.footprint import clip_ellipsoid
 
     ub = np.asarray(vol.ub_matrix, dtype=float)
-    radii = tuple(punch.punch_spherical_radii or (0.097, 0.072, 0.115))
+    radii = tuple(punch.punch_spherical_radii or RESOLUTION_RADII_Q)
     cap2 = float(punch.max_radius_scale) ** 2
     frac = float(punch.integer_fit_threshold_frac)
     kappa = _core_kappa(frac)
@@ -728,10 +729,11 @@ def sense_bragg(
         "declare": _declarable(vol) if symmetrised and not declared else None,
     }
     coarse = [r["voxel_q"] for r in read if "voxel_q" in r]
-    if coarse and min(coarse) > max(punch.punch_spherical_radii or (0.115,)):
+    largest = max(punch.punch_spherical_radii or RESOLUTION_RADII_Q)
+    if coarse and min(coarse) > largest:
         record["not_judged"] = (
             f"grid too coarse: a voxel spans {min(coarse):.3g} Å⁻¹, past the resolution "
-            f"ellipsoid's largest radius ({max(punch.punch_spherical_radii or (0.115,)):g} Å⁻¹)"
+            f"ellipsoid's largest radius ({largest:g} Å⁻¹)"
         )
         record["seconds"] = round(time.perf_counter() - t0, 2)
         return record

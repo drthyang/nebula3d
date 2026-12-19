@@ -40,6 +40,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from nebula3d.analysis.footprint import (
+    RESOLUTION_RADII_Q,
     Footprint,
     Footprints,
     Measured,
@@ -714,7 +715,7 @@ class BraggRemover:
     punch_frame: str = "spherical"
     punch_q_radius: float | None = None  # isotropic, Å^-1  (A = g / ρ²)
     punch_q_radii: tuple[float, float, float] | None = None  # per a*,b*,c*, Å^-1
-    punch_spherical_radii: tuple[float, float, float] | None = (0.097, 0.072, 0.115)
+    punch_spherical_radii: tuple[float, float, float] | None = RESOLUTION_RADII_Q
     # --- search mode (|Q|-shell outlier detection) ---
     search_q_step: float = 0.05
     search_n_mad: float = 8.0
@@ -2602,7 +2603,7 @@ def axis_sigmas(cov: NDArray[np.float64] | None) -> tuple[float, float, float] |
 def bragg_mask(
     vol: HKLVolume,
     punch_frame: str = "spherical",
-    punch_spherical_radii: tuple[float, float, float] | None = (0.097, 0.072, 0.115),
+    punch_spherical_radii: tuple[float, float, float] | None = RESOLUTION_RADII_Q,
     punch_q_radius: float | None = None,
     punch_q_radii: tuple[float, float, float] | None = None,
     min_intensity: float | None = None,
