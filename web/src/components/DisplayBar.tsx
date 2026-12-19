@@ -26,7 +26,7 @@ import { AUTO_TITLES, BOX_ZOOM_TITLE, BRIGHTNESS_TITLE, SCALE_TITLES } from "./v
  * Disarmed, a click on a view does nothing: hover reads values and draws the
  * crosshair (ViewFrame).
  */
-export function BoxZoomTool() {
+export function BoxZoomTool({ peakCard = false }: { peakCard?: boolean }) {
   const mode = useWorkspaceStore((s) => s.clickMode);
   const setMode = useWorkspaceStore((s) => s.setClickMode);
   const armed = mode === "box";
@@ -56,7 +56,7 @@ export function BoxZoomTool() {
       >
         Box zoom
       </button>
-      <GestureHint />
+      <GestureHint peak={peakCard} />
     </span>
   );
 }

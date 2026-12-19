@@ -15,7 +15,9 @@ import { fetchSlice } from "../api/client";
 import { useBraggProfile, useDatasets, useMeta } from "../api/hooks";
 import type { BraggPeakWidth, Slice, TailSweepRecord, VolumeMeta } from "../api/types";
 import { PeakFacts, PeakMore, PeakWidths, RunDetails } from "../components/BraggPeakDetails";
-import { fmtWidth as fmt } from "../components/braggPeakFacts";
+import { fmtWidth as fmt, peakReading } from "../components/braggPeakFacts";
+import { BraggPeakCard } from "../components/BraggPeakCard";
+import { peaksOnPlane } from "../components/braggHit";
 import { BraggPeakSlice } from "../components/BraggPeakSlice";
 import { BraggPeakTable } from "../components/BraggPeakTable";
 import {
@@ -112,22 +114,6 @@ function deriveFloor(peaks: BraggPeakWidth[], axis: number, hkl: boolean): numbe
 const FOOTPRINTS: ClassId[] = ["fpRes", "fpBroad", "fpNone"];
 
 const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const listOf = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}` : xs[0] ?? "");
-
-/** In one sentence, where the peak's widths stand against the trend at its |Q|. */
-function reading(peak: BraggPeakWidth, s: PeakStanding, axes: WidthAxis[], factor: number): string {
-  const atFloor = axes.filter((a) => resLimited(peak, a.i)).map((a) => a.label);
-  // (no sentence opens with an axis's name: a capital θ or ρ is another letter)
-  const floorNote = atFloor.length ? `At the half-voxel floor along ${listOf(atFloor)}: the grid sets ${atFloor.length > 1 ? "those widths" : "that width"}, not the peak.` : "";
-  if (s.cls === "none") return "No width could be measured for this peak, so it has no place against the trend.";
-  if (s.cls === "broad") {
-    const wide = axes.filter((a) => s.broad[a.i]).map((a) => `${a.label} ${s.ratio[a.i]!.toFixed(1)}×`);
-    return `Broader than the trend at this |Q|: ${wide.join(", ")}. ${floorNote}`.trim();
-  }
-  if (s.cls === "res") return floorNote;
-  if (s.ratio.every((r) => r == null)) return "Too few measured peaks to draw a trend to compare with.";
-  return `Within ${factor}× the trend at this |Q| on every axis: ${axes.map((a) => `${a.label} ${s.ratio[a.i] != null ? `${s.ratio[a.i]!.toFixed(1)}×` : "—"}`).join(", ")}.`;
-}
 
 // ---------------------------------------------------------------------------
 // Selected peak — where it stands, intensity slices + fit ellipses, widths
@@ -177,6 +163,9 @@ function SelectedPeak({
   outline,
   legend,
   onStep,
+  standings,
+  selectedAt,
+  onSelect,
 }: {
   overlay?: (i: number, viewport: Viewport) => ReactNode; // the Highlights over tile i, at its view
   legend?: (i: number) => ReactNode; // their legend inside tile i when it is the large one
@@ -196,6 +185,9 @@ function SelectedPeak({
   scale: ScaleKind;
   soft: number;
   onStep: (by: -1 | 1) => void; // to the peak before or after in the table's order
+  standings: PeakStanding[]; // every listed peak's, for the card a click on a slice opens
+  selectedAt: number; // the selected peak's place in `peaks`
+  onSelect: (at: number) => void;
 }) {
   const centre = peak.center_hkl;
   const gridlines = useDpdfStore((s) => s.gridlines);
@@ -225,6 +217,14 @@ function SelectedPeak({
   const resetView = () => setLink({ peak: peakKey, offset: NO_OFFSET, zoom: 1 });
   const [cursor, setCursor] = useState<Hkl | null>(null);
 
+  // A click on a recorded peak in a slice opens its card (braggHit.ts,
+  // BraggPeakCard.tsx).  The card belongs to the view it was opened on: a
+  // zoom, a pan or another selected peak closes it.
+  const viewKey = `${peakKey}|${offset.join(",")}|${half}`;
+  const [card, setCard] = useState<{ ats: number[]; at: [number, number]; view: string } | null>(null);
+  const openCard = card && card.view === viewKey ? card : null;
+  const onPlane = (t: Tile) => peaksOnPlane(peaks, t, fixedValue(centre, t), steps ? steps[3 - t.xa - t.ya] : 0);
+
   const floorHkl = axes.map((a) => deriveFloor(peaks, a.i, true));
   const ell = (xa: number, ya: number, src: (p: BraggPeakWidth, a: number) => number | null): Ellipse | null => {
     const rx = src(peak, xa), ry = src(peak, ya);
@@ -251,7 +251,7 @@ function SelectedPeak({
         </span>
       </div>
       {/* the result first: where the peak stands, then the three facts kept in sight */}
-      <p className={`bragg-reading${standing.cls === "broad" ? " bragg-reading--broad" : ""}`}>{reading(peak, standing, axes, factor)}</p>
+      <p className={`bragg-reading${standing.cls === "broad" ? " bragg-reading--broad" : ""}`}>{peakReading(peak, standing, axes, factor)}</p>
       <PeakFacts peak={peak} />
 
       <Workspace
@@ -294,6 +294,8 @@ function SelectedPeak({
                   swept={sweptOn(t)}
                   sweptStep={steps ? [steps[t.xa], steps[t.ya]] : undefined}
                   qColor={qColor}
+                  peaks={onPlane(t)}
+                  onPeaks={(ats, at) => setCard(ats.length ? { ats, at, view: viewKey } : null)}
                 >
                   {overlay?.(i, tileViewport(centre, offset, half, t))}
                 </BraggPeakSlice>
@@ -325,6 +327,21 @@ function SelectedPeak({
 
       <PeakWidths peak={peak} standing={standing} axes={axes} />
       <PeakMore peak={peak} standing={standing} axes={axes} />
+      {openCard && (
+        <BraggPeakCard
+          key={`${openCard.ats.join(",")}@${openCard.at.join(",")}`}
+          items={openCard.ats.filter((at) => peaks[at] && standings[at]).map((at) => ({ at, peak: peaks[at], standing: standings[at] }))}
+          axes={axes}
+          factor={factor}
+          at={openCard.at}
+          selectedAt={selectedAt}
+          onShow={(at) => {
+            setCard(null);
+            onSelect(at);
+          }}
+          onClose={() => setCard(null)}
+        />
+      )}
     </div>
   );
 }
@@ -538,6 +555,7 @@ export function BraggProfileViewer() {
           />
         }
         end={<LayoutControl state={layout} dispatch={dispatchLayout} />}
+        peakCard
         displays={[
           {
             colormap,
@@ -637,6 +655,9 @@ export function BraggProfileViewer() {
                   soft={lv.soft}
                   sweep={profile?.tail_sweep}
                   onStep={stepPeak}
+                  standings={standings}
+                  selectedAt={selected}
+                  onSelect={select}
                   outline={hl.outlined[BRAGG]}
                   legend={(i) => tileDraws[i] && <ViewLegend shown={hl.shown} stage={BRAGG} counts={tileDraws[i]!.counts} notes={tileDraws[i]!.notes} />}
                   overlay={(i, viewport) => {

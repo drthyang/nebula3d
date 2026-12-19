@@ -96,3 +96,20 @@ export function widthRows(peak: BraggPeakWidth, standing: PeakStanding, axes: re
     ],
   };
 }
+
+const listOf = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}` : xs[0] ?? "");
+
+/** In one sentence, where the peak's widths stand against the trend at its |Q|. */
+export function peakReading(peak: BraggPeakWidth, s: PeakStanding, axes: readonly { i: number; label: string }[], factor: number): string {
+  const atFloor = axes.filter((a) => resLimited(peak, a.i)).map((a) => a.label);
+  // (no sentence opens with an axis's name: a capital θ or ρ is another letter)
+  const floorNote = atFloor.length ? `At the half-voxel floor along ${listOf(atFloor)}: the grid sets ${atFloor.length > 1 ? "those widths" : "that width"}, not the peak.` : "";
+  if (s.cls === "none") return "No width could be measured for this peak, so it has no place against the trend.";
+  if (s.cls === "broad") {
+    const wide = axes.filter((a) => s.broad[a.i]).map((a) => `${a.label} ${s.ratio[a.i]!.toFixed(1)}×`);
+    return `Broader than the trend at this |Q|: ${wide.join(", ")}. ${floorNote}`.trim();
+  }
+  if (s.cls === "res") return floorNote;
+  if (s.ratio.every((r) => r == null)) return "Too few measured peaks to draw a trend to compare with.";
+  return `Within ${factor}× the trend at this |Q| on every axis: ${axes.map((a) => `${a.label} ${s.ratio[a.i] != null ? `${s.ratio[a.i]!.toFixed(1)}×` : "—"}`).join(", ")}.`;
+}

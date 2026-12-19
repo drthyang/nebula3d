@@ -1,0 +1,59 @@
+// The card a click on a peak opens (components/BraggPeakCard.tsx): what it
+// says of one peak.  The record holds no fit-quality number, so no row claims
+// one; a field the record does not hold keeps its row.
+
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+
+import type { BraggPeakWidth } from "../../api/types";
+import { PeakCardBody } from "../BraggPeakCard";
+import { peakStanding, widthTrend } from "../braggPopulation";
+
+const AXES = [
+  { i: 0 as const, label: "ρ", color: "#f1a73a" },
+  { i: 1 as const, label: "θ", color: "#74a8ff" },
+  { i: 2 as const, label: "φ", color: "#34c98e" },
+];
+const peak = (over: Partial<BraggPeakWidth> = {}): BraggPeakWidth => ({
+  index: 3,
+  source_node_hkl: [0, 2, 2],
+  center_hkl: [0.004, 1.998, -2.001],
+  q_abs: 4.2312,
+  intensity: 41.2,
+  local_background: 0.31,
+  significance: 88.4,
+  width_hkl: [0.2, 0.2, 0.2],
+  width_q: [0.21, 0.3, 0.3],
+  measured_width_hkl: [0.07, 0.07, 0.1],
+  measured_width_q: [0.081, 0.12, 0.11],
+  resolution_limited: [false, false, false],
+  principal_directions_hkl: [],
+  fit_kind: "own",
+  found_by: "integer",
+  ...over,
+});
+const body = (p: BraggPeakWidth) =>
+  renderToStaticMarkup(createElement(PeakCardBody, { item: { at: 0, peak: p, standing: peakStanding(p, AXES.map((a) => widthTrend([p], a.i))) }, axes: AXES, factor: 2 }));
+const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+
+describe("the peak card", () => {
+  it("gives the centre, the facts and the widths under their own names", () => {
+    const t = text(body(peak()));
+    for (const word of ["Centre (H K L)", "0.004 1.998 −2.001", "|Q|", "4.231 Å⁻¹", "Peak I", "41.2", "Background", "0.31", "Significance", "88.4 σ", "Footprint", "own", "Found by", "node test", "Measured", "Measured ÷ trend", "Punch radius"]) {
+      expect(t).toContain(word);
+    }
+  });
+
+  it("has no row called fit quality: the record holds no such number", () => {
+    expect(text(body(peak())).toLowerCase()).not.toMatch(/fit quality|χ²|chi|r²|residual/);
+  });
+
+  it("keeps its shape for a peak that could not be measured, from an older record", () => {
+    const t = text(body(peak({ measured_width_q: null, measured_width_hkl: null, resolution_limited: null, significance: undefined, found_by: null })));
+    expect(t).toContain("No width could be measured for this peak");
+    expect(t.match(/not measured/g)?.length).toBe(2); // the Measured and Measured ÷ trend rows
+    expect(t.match(/not recorded/g)?.length).toBe(2); // Significance and Found by
+    expect(t).toContain("Punch radius");
+  });
+});

@@ -71,6 +71,7 @@ export function WorkspaceHeader({
   displays,
   displayEnd,
   notes,
+  peakCard,
 }: {
   overlays?: ReactNode; // after the Box zoom tool: HKL grid / Unit cell, Structure, …
   nav?: ReactNode; // the page's navigation, after a separator
@@ -79,6 +80,7 @@ export function WorkspaceHeader({
   displays?: DisplayBarProps[]; // the display bar(s) of row 2 (Q–R has two)
   displayEnd?: ReactNode; // at the right of the display row
   notes?: ReactNode; // whole rows after the display row
+  peakCard?: boolean; // a click on a peak in the page's slices opens its card: the gesture card says so
 }) {
   const open = useWorkspaceStore((s) => s.displayOpen);
   const setOpen = useWorkspaceStore((s) => s.setDisplayOpen);
@@ -87,7 +89,7 @@ export function WorkspaceHeader({
   return (
     <div className="ws-head">
       <div className="ws-row">
-        <BoxZoomTool />
+        <BoxZoomTool peakCard={peakCard} />
         {overlays}
         {nav && (
           <>

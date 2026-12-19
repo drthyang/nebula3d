@@ -33,7 +33,8 @@ export function PeakFacts({ peak }: { peak: BraggPeakWidth }) {
   return <FactCells facts={peakFacts(peak).shown} />;
 }
 
-function WidthTable({ rows, axes, label }: { rows: WidthRow[]; axes: readonly PeakAxis[]; label: string }) {
+/** A widths table: a row per entry, a cell per axis. */
+export function WidthTable({ rows, axes, label }: { rows: WidthRow[]; axes: readonly PeakAxis[]; label: string }) {
   return (
     <div className="bragg-widths" role="table" aria-label={label}>
       <span className="bragg-widths-key">Å⁻¹</span>
