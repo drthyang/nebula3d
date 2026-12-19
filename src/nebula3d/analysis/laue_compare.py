@@ -56,6 +56,7 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from nebula3d.analysis.footprint import RESOLUTION_RADII_Q
 from nebula3d.core import HKLVolume, q_magnitude_from_axes
 from nebula3d.run_policy import current_policy, units_in_order
 from nebula3d.symmetry import (
@@ -654,7 +655,8 @@ def bragg_radius_from_punch(punch: PunchParams | None = None) -> tuple[float, fl
     frame = str(getattr(p, "punch_frame", "spherical")).strip().lower()
     radii = (p.punch_spherical_radii if frame == "spherical" else p.punch_q_radii) or ()
     single = getattr(p, "punch_q_radius", None)
-    base = max([float(r) for r in radii] + ([float(single)] if single else []), default=0.115)
+    base = max([float(r) for r in radii] + ([float(single)] if single else []),
+               default=max(RESOLUTION_RADII_Q))
     scale = max(1.0, float(getattr(p, "max_radius_scale", 2.0)))
     margin = max(0.0, float(getattr(p, "margin", 0.0)))
     node = scale * base + margin

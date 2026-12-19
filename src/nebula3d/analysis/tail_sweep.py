@@ -13,9 +13,9 @@ the backfill runs once, on the union, from the punched data.
 At each Bragg node whose predicted shift |ω × q| reaches half a voxel:
 
 1. **Where:** the node's round-1 hole swept along ±ω × q̂ by |ω × q| and one
-   voxel more (``R``, :func:`~nebula3d.analysis.misorientation.capsule_inside`
-   on the node's own punch ellipsoid).  Nothing else is searched: not the
-   other directions, not between nodes.
+   voxel more (``R``: the node's own round-1 footprint swept further,
+   :meth:`Footprints.cut <nebula3d.analysis.footprint.Footprints.cut>`).
+   Nothing else is searched: not the other directions, not between nodes.
 2. **The level:** the diffuse at each distance from the hole (|ΔQ| in Å⁻¹,
    by the reciprocal metric where the axes are oblique), the median of
    the measured, unpunched voxels at that distance (rings one voxel wide)
@@ -68,7 +68,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy import ndimage
 
-from nebula3d.analysis.misorientation import capsule_inside
+from nebula3d.analysis.footprint import Footprint, Footprints, Place
 from nebula3d.core import HKLVolume, q_magnitude_from_axes
 from nebula3d.utils.counting import bincount
 from nebula3d.utils.reciprocal_space import reciprocal_axes_orthogonal
@@ -99,18 +99,6 @@ NARROW_FLOOR_VOXELS = 0.25
 
 SETTINGS = ("off", "auto", "on")
 _CUBE = np.ones((3, 3, 3), dtype=bool)
-
-
-@dataclass(frozen=True)
-class NodeHole:
-    """A Bragg node's round-1 punch, as the sweep needs it."""
-
-    node: tuple[int, int, int]
-    centre_hkl: tuple[float, float, float]
-    index: tuple[int, int, int]  # the voxel nearest the centre
-    shape: NDArray[np.float64]  # the final punch ellipsoid (HKL, δᵀAδ ≤ 1)
-    stretch: NDArray[np.float64] | None  # round 1's half-segment (HKL), if stretched
-    h_guard: tuple[tuple[float, float, float], float] | None = None
 
 
 @dataclass
@@ -247,26 +235,6 @@ def _weighted_rms(d2: NDArray[np.float64], w: NDArray[np.float64]) -> float:
     return float(np.sqrt(float((w[pos] * d2[pos]).sum()) / total)) if total > 0 else float("nan")
 
 
-def _guard(grids: Sequence[NDArray[np.float64]],
-           h_guard: tuple[tuple[float, float, float], float] | None,
-           h_forms: Sequence[NDArray[np.int64]]) -> NDArray[np.bool_] | None:
-    """The integer-H guard's slab on the window (as ``BraggRemover._punch_one`` clips)."""
-    if h_guard is None:
-        return None
-    node, half = h_guard
-    out: NDArray[np.bool_] | None = None
-    for form in h_forms:
-        offset: NDArray[np.float64] | float = 0.0
-        for c, grid, n0 in zip(form, grids, node):
-            if c:
-                # form·(hkl − node) = Σ_i c_i·(x_i − n_i); inside the guard where |…| ≤ half.
-                d = grid - n0
-                offset = offset + (d if c == 1 else float(c) * d)
-        ok = np.abs(offset) <= max(float(half), 0.0)
-        out = ok if out is None else out & ok
-    return out
-
-
 def _hole_distance(own: NDArray[np.bool_], offsets: Sequence[NDArray[np.float64]],
                    ub: NDArray[np.float64], qvox: NDArray[np.float64],
                    orthogonal: bool) -> NDArray[np.float64]:
@@ -309,24 +277,27 @@ def _local_fill(vol: HKLVolume, box: tuple[slice, slice, slice], measured: NDArr
 def sweep_tails(
     vol: HKLVolume,
     keep: NDArray[np.bool_],
-    holes: Sequence[NodeHole],
+    footprints: Footprints,
+    holes: Sequence[tuple[Footprint, Place]],
     omega: NDArray[np.floating],
     *,
     z_gate: float,
     setting: str = "auto",
     protect: NDArray[np.bool_] | None = None,
-    h_forms: Sequence[NDArray[np.int64]] = (np.array([1, 0, 0]),),
     fill_gap: int = 1,
     grow_sigma: float = GROW_SIGMA,
 ) -> TailSweep:
     """Round 2 on the punched volume (module docstring); *keep* is not changed.
 
     *vol* is the punch's input (its mask the measured voxels), *keep* the
-    round-1 keep-mask (False = punched), *holes* the Bragg nodes' punches,
-    *omega* the rotation (radians, Cartesian Q).  *protect* (the volume's
-    shape) holds the declared modulation's voxels; *h_forms* the forms the
-    integer-H guard applies to.  The result's ``added`` are the flat indices
-    of the voxels round 2 punches.
+    round-1 keep-mask (False = punched).  *holes* are the Bragg nodes'
+    punches: the final footprint round 1 cut at each (one with a shape
+    matrix) and the place it was cut at, its ``node`` the Bragg node.
+    *footprints* are the punch's own on *vol*: they say which voxels a hole
+    holds, swept or not, and where the integer-H guard keeps it.  *omega* is
+    the rotation (radians, Cartesian Q).  *protect* (the volume's shape)
+    holds the declared modulation's voxels.  The result's ``added`` are the
+    flat indices of the voxels round 2 punches.
     """
     out = TailSweep(setting=setting, ran=True, z_gate=float(z_gate))
     omega = np.asarray(omega, dtype=np.float64)
@@ -334,40 +305,36 @@ def sweep_tails(
     ub_inv = np.linalg.inv(ub)
     v, qvox = voxel_q(vol)
     orthogonal = reciprocal_axes_orthogonal(ub)
-    steps = np.array([abs(float(a[1] - a[0])) if a.size > 1 else 1.0
-                      for a in (vol.h_axis, vol.k_axis, vol.l_axis)])
     axes = (vol.h_axis, vol.k_axis, vol.l_axis)
     shape = vol.shape
-    for hole in holes:
+    for hole, place in holes:
+        assert place.node is not None  # a Bragg node's hole
+        node = (int(place.node[0]), int(place.node[1]), int(place.node[2]))
         # q = UB·node (Å⁻¹).  A rotation by the small vector ω (rad) moves it by ω × q;
         # d = |ω × q| is the predicted shift (Å⁻¹) and û = (ω × q) / d its direction.
-        q = ub @ np.asarray(hole.node, dtype=np.float64)
+        q = ub @ np.asarray(node, dtype=np.float64)
         shift = np.cross(omega, q)
         d = float(np.linalg.norm(shift))
-        res = _NodeResult(node=hole.node, q=float(np.linalg.norm(q)), shift=d,
+        res = _NodeResult(node=node, q=float(np.linalg.norm(q)), shift=d,
                           status="unresolved", hole=0)
         if d < MIN_SHIFT_VOXELS * v:
             continue  # unresolved nodes are not listed
         out.nodes.append(res)
         u = shift / d
-        s1 = (np.zeros(3) if hole.stretch is None
-              else np.asarray(hole.stretch, dtype=np.float64))
+        s1 = (np.zeros(3) if place.stretch is None
+              else np.asarray(place.stretch, dtype=np.float64))
         # Half-segment of the search capsule, in HKL: s_tot = UB⁻¹·((d₁ + d + EXTRA_VOXELS·v)·û),
         # d₁ = |UB·s₁| the half-length (Å⁻¹) of round 1's own stretch.
         d1 = float(np.linalg.norm(ub @ s1))
         s_tot = ub_inv @ ((d1 + d + EXTRA_VOXELS * v) * u)
-        a = np.asarray(hole.shape, dtype=np.float64)
-        # Half-extent of the capsule along each HKL axis: √((A⁻¹)_ii) for the ellipsoid
-        # δᵀ·A·δ ≤ 1, plus |s_tot,i|; the window adds the confinement band and 2 voxels.
-        reach = np.sqrt(np.clip(np.diag(np.linalg.inv(a)), 0.0, None)) + np.abs(s_tot)
-        half = np.ceil(reach / steps).astype(int) + CONFINE_VOXELS + 2
-        b0, b1, b2 = (slice(max(0, i - w), min(n, i + w + 1))
-                      for i, w, n in zip(hole.index, half, shape))
-        box = (b0, b1, b2)
+        # The search region: the hole swept along ±s_tot, on a window of the capsule's
+        # bounding box (√((A⁻¹)_ii) + |s_tot,i| along each HKL axis), the confinement band
+        # and 2 voxels; and the node's own round-1 hole on that window.
+        searched = footprints.cut(hole, place, pad=CONFINE_VOXELS + 2, segment=s_tot)
+        box = searched.box
         grids = np.meshgrid(*(ax[b] for ax, b in zip(axes, box)), indexing="ij")
-        dh, dk, dl = (g - c for g, c in zip(grids, hole.centre_hkl))
-        own_shape = (capsule_inside(dh, dk, dl, a, s1) if hole.stretch is not None
-                     else capsule_inside(dh, dk, dl, a, np.zeros(3)))
+        dh, dk, dl = (g - c for g, c in zip(grids, place.at))
+        own_shape = footprints.cut(hole, place, box=box).body
         data_w = np.asarray(vol.data[box], dtype=np.float64)
         measured = np.asarray(vol.mask[box], dtype=bool) & np.isfinite(data_w)
         keep_w = np.asarray(keep[box], dtype=bool)
@@ -377,13 +344,13 @@ def sweep_tails(
         if not res.hole:
             res.status = "no_hole"
             continue
-        region = capsule_inside(dh, dk, dl, a, s_tot)
+        region = searched.body
         dilated = ndimage.binary_dilation(region, structure=_CUBE, iterations=CONFINE_VOXELS)
         band = dilated & ~region
         allowed = measured & keep_w
         if protect is not None:
             allowed &= ~np.asarray(protect[box], dtype=bool)
-        guard = _guard(grids, hole.h_guard, h_forms)
+        guard = searched.guard
         if guard is not None:
             allowed &= guard
         # Distance (Å⁻¹) from the node's hole; ring index = ⌊distance / v⌋ (rings one voxel
