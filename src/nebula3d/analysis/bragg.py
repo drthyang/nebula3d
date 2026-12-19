@@ -69,7 +69,7 @@ from nebula3d.utils.lean import median_1d
 from nebula3d.utils.sorting import stable_argsort_small
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _PeakPunch:
     """Internal Bragg peak description used to build the punch mask.
 
@@ -78,6 +78,9 @@ class _PeakPunch:
     and optional per-peak shape so integer-node detection can decide at the
     lattice node, recenter on the nearby maximum, and punch the fitted peak
     footprint rather than a one-size-fits-all voxel-centred ellipsoid.
+
+    A punch holds one for every peak (thousands on a large volume), so the
+    record has slots and no instance dictionary.
     """
 
     ih: int

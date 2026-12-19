@@ -355,7 +355,7 @@ class LearnedProfile(Protocol):
         ...
 
 
-@dataclass(frozen=True, eq=False)
+@dataclass(frozen=True, eq=False, slots=True)
 class Measured:
     """What the detection measured at a peak; the footprint never measures.
 
@@ -394,7 +394,7 @@ class Place(NamedTuple):
     node: tuple[float, float, float] | None = None
 
 
-@dataclass(frozen=True, eq=False)
+@dataclass(frozen=True, eq=False, slots=True)
 class Footprint:
     """The hole a peak gets, about its centre.
 
@@ -405,6 +405,9 @@ class Footprint:
     radii).  ``shape`` is ``A`` (r.l.u.⁻², ``δᵀAδ ≤ 1`` inside), ``None`` for a
     box.  ``final`` footprints are cut as they are; the others are finished
     when taken (:meth:`Footprints.cut`).  ``tail`` is a box's φ-tail (r.l.u.).
+
+    A punch holds one for every peak, so it is kept small: slots, and nothing
+    worked out and kept beside what it is made of.
     """
 
     kind: str
@@ -427,17 +430,15 @@ class Footprint:
     @property
     def extent(self) -> tuple[float, float, float]:
         """Half-extents along H, K and L (r.l.u.): the bounding box of the
-        hole about its centre.  Read-only; worked out from ``shape`` when
-        first asked."""
-        extent = self._extent
-        if extent is None:
-            assert self.shape is not None  # a box is made with its extent
-            extent = bounding_radii(self.shape)
-            object.__setattr__(self, "_extent", extent)
-        return extent
+        hole about its centre.  A box's are its radii; a shape matrix's are
+        worked out each time they are asked (a cut asks once)."""
+        if self._extent is not None:
+            return self._extent
+        assert self.shape is not None  # a box is made with its extent
+        return bounding_radii(self.shape)
 
 
-@dataclass(frozen=True, eq=False)
+@dataclass(frozen=True, eq=False, slots=True)
 class Cut:
     """The voxels a footprint takes at a place: on the window ``box`` of the
     grid, the ``body`` (the ellipsoid or capsule) and the integer-H ``guard``

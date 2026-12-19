@@ -151,6 +151,20 @@ def test_a_request_that_sets_one_radius_keeps_the_defaults_other_two():
     assert RESOLUTION_RADII_Q[1] == 0.072
 
 
+def test_a_footprint_and_a_peak_record_carry_no_instance_dictionary():
+    """A punch holds a footprint and a record for every peak: thousands on a
+    large volume.  With slots each is its fields and nothing more."""
+    from nebula3d.analysis.bragg import _PeakPunch
+
+    peak = _PeakPunch(ih=0, ik=0, il=0, intensity=1.0, center_hkl=(0.0, 0.0, 0.0),
+                      footprint=Footprint.fixed(np.eye(3)))
+    for value in (peak, peak.footprint, Footprint.box((0.1, 0.1, 0.1)),
+                  Measured(), Place((0.0, 0.0, 0.0), (0, 0, 0))):
+        assert not hasattr(value, "__dict__"), type(value).__name__
+    # the extent of a shape is worked out when asked, not kept
+    assert peak.footprint.extent == (1.0, 1.0, 1.0)
+
+
 def test_the_default_radii_are_typed_nowhere_else_in_the_package():
     """No number 0.097 or 0.072 in the package's code but in the footprint
     module (prose in docstrings and comments is not code)."""
