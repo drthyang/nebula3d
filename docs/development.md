@@ -63,6 +63,12 @@ src/nebula3d/
 web/                     the React console; NEBULA Pilot lives in web/src/llm
 ```
 
+The project's own words (footprint, node ellipsoid, reach, cap, margin, H guard,
+hole) are defined in [`GLOSSARY.md`](../GLOSSARY.md). The Bragg punch's geometry,
+the hole a peak gets and the voxels it holds, is one module,
+`analysis/footprint.py`: the punch, its tail sweep and its record all read a
+hole through it, and the detection only measures.
+
 ## How a run uses memory and cores
 
 One `RunPolicy` (`nebula3d.run_policy`) says how a run trades memory,
