@@ -33,7 +33,7 @@ import {
   orderPeaks,
   PEAK_CLASSES,
   peakStanding,
-  resLimited,
+  floorEstimate,
   sameHkl,
   widthTrend,
   type PeakClass,
@@ -92,24 +92,6 @@ function buildAxes(labels?: string[]): WidthAxis[] {
     label: labels?.[i] ?? DEFAULT_AXIS_LABELS[i],
     color: AXIS_COLORS[i],
   }));
-}
-
-// Approximate the half-voxel pad floor (not in the payload) from the boundary
-// between resolution-limited and clean measured widths.  `null` when underivable.
-// It is an estimate and the page says so (FLOOR_ESTIMATE_TITLE): the punch
-// flags each width against its own pad, which depends on the peak's direction.
-function deriveFloor(peaks: BraggPeakWidth[], axis: number, hkl: boolean): number | null {
-  let flaggedMax = -Infinity;
-  let cleanMin = Infinity;
-  for (const p of peaks) {
-    const w = hkl ? measuredHkl(p, axis) : measuredQ(p, axis);
-    if (w == null || !Number.isFinite(w)) continue;
-    if (resLimited(p, axis)) flaggedMax = Math.max(flaggedMax, w);
-    else cleanMin = Math.min(cleanMin, w);
-  }
-  if (flaggedMax > -Infinity && cleanMin < Infinity) return (flaggedMax + cleanMin) / 2;
-  if (flaggedMax > -Infinity) return flaggedMax;
-  return null;
 }
 
 // The peaks' classes a Pilot check lists (examine/overlays.ts): counted on the plot.
@@ -230,7 +212,10 @@ function SelectedPeak({
   const openCard = card && card.view === viewKey ? card : null; // (not shown in the render before that effect)
   const onPlane = (t: Tile) => peaksOnPlane(peaks, t, fixedValue(centre, t), steps ? steps[3 - t.xa - t.ya] : 0);
 
-  const floorHkl = axes.map((a) => deriveFloor(peaks, a.i, true));
+  // The record's width axes are ρ, θ, φ for the spherical punch (the page's axes are labelled from it).
+  const spherical = axes[0].label === "ρ";
+  // (none from a spherical record, whose flags are ρ, θ and φ's: floorEstimate)
+  const floorHkl = axes.map((a) => floorEstimate(peaks, a.i, "hkl", spherical));
   const ell = (xa: number, ya: number, src: (p: BraggPeakWidth, a: number) => number | null): Ellipse | null => {
     const rx = src(peak, xa), ry = src(peak, ya);
     return rx != null && ry != null ? { rx: Math.abs(rx), ry: Math.abs(ry) } : null;
@@ -315,7 +300,9 @@ function SelectedPeak({
       <div className="bragg-leg-row">
         <span className="bragg-leg" title={PUNCH_LEGEND_TITLE}><i className="bragg-ell-leg-fit" />{PUNCH_LEGEND}</span>
         <span className="bragg-leg"><i className="bragg-ell-leg-meas" />measured</span>
-        <span className="bragg-leg" title={FLOOR_ESTIMATE_TITLE}><i className="bragg-ell-leg-floor" />|Q|-floor (estimate)</span>
+        {TILES.some((t) => floorEll(t.xa, t.ya)) && (
+          <span className="bragg-leg" title={FLOOR_ESTIMATE_TITLE}><i className="bragg-ell-leg-floor" />|Q|-floor (estimate)</span>
+        )}
         {qColor && (
           <span className="bragg-leg" title="The direction of Q at this peak, on the slice's two axes: the ρ width is measured along it">
             <i className="bragg-q-leg" style={{ color: qColor }}>→</i>Q
@@ -326,9 +313,10 @@ function SelectedPeak({
             <i className="bragg-r2-leg" />tail sweep
           </span>
         )}
-        <span className="bragg-leg bragg-hover">
-          {cursor ? `H ${cursor[0].toFixed(3)} · K ${cursor[1].toFixed(3)} · L ${cursor[2].toFixed(3)}` : ""}
-        </span>
+      </div>
+      {/* the pointer's H, K, L on a line of its own, kept when empty, so nothing below moves on hover */}
+      <div className="bragg-hover" aria-live="off">
+        {cursor ? `H ${cursor[0].toFixed(3)} · K ${cursor[1].toFixed(3)} · L ${cursor[2].toFixed(3)}` : ""}
       </div>
 
       <PeakWidths peak={peak} standing={standing} axes={axes} />
@@ -446,7 +434,7 @@ export function BraggProfileViewer() {
       q: qs.length ? ([Math.min(...qs), Math.max(...qs)] as const) : null,
     };
   }, [peaks, axes]);
-  const floorQ = useMemo(() => axes.map((a) => deriveFloor(peaks, a.i, false)), [peaks, axes]);
+  const floorQ = useMemo(() => axes.map((a) => floorEstimate(peaks, a.i, "q", axes[0].label === "ρ")), [peaks, axes]);
 
   const lat = meta.data?.lattice;
   const grid = meta.data?.shape;

@@ -1434,7 +1434,8 @@ input[type="range"]::-moz-range-track {
 .bragg-ub-line .helptip-bubble { top: calc(100% + 6px); bottom: auto; left: 0; right: auto; width: min(460px, 100%); max-width: none; transform: none; }
 .bragg-ub-line .helptip-bubble::after { display: none; }
 .bragg-leg-row { display: flex; flex-wrap: wrap; gap: 6px 12px; }
-.bragg-hover { margin-left: auto; font-family: ui-monospace, monospace; color: #a8b1bf; }
+/* the pointer's H, K, L under the legend: a line of its own with its height kept when empty */
+.bragg-hover { height: 12px; margin-top: -5px; font: 500 10px/12px ui-monospace, monospace; color: #a8b1bf; text-align: right; white-space: nowrap; overflow: hidden; }
 .bragg-ell-leg-fit { width: 11px !important; height: 0 !important; border-radius: 0 !important; border-top: 2.2px solid #7fd4ff; }
 .bragg-ell-leg-meas { width: 11px !important; height: 0 !important; border-radius: 0 !important; border-top: 1.6px dashed #fff; }
 .bragg-ell-leg-floor { width: 11px !important; height: 0 !important; border-radius: 0 !important; border-top: 1.4px dashed #cdd4df; }

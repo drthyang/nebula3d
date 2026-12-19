@@ -27,11 +27,16 @@
     or *not measured* for the widths of a peak that could not be measured.
   - **Said as it is.** The row that read *Punch radius* is now *Punch
     ellipsoid, before the H guard*: the record holds the punch's ellipsoid,
-    and along H the hole of a peak on a node is trimmed afterwards to
-    ±0.12 r.l.u. about the node (the integer-H guard's default), so the row
-    was never the hole as cut. The plot's and the slices' *floor* is labelled
+    and along H (and H's symmetry images when a symmetry is declared) the
+    hole of a peak on a node is trimmed afterwards to ±0.12 r.l.u. about the
+    node (the integer-H guard's default), so the row was never the hole as
+    cut. The slices' legend names the drawn ellipse the same way. The plot's and the slices' *floor* is labelled
     an estimate: it is read off the record's resolution-limited flags, and
-    the record does not hold the pad each width was tested against.
+    the record does not hold the pad each width was tested against. On the
+    slices the floor ellipse is drawn only for a record on the reciprocal
+    axes: a spherical record's flags are ρ, θ and φ's, and pairing them with
+    widths along H, K and L, as the page did, gave an ellipse that meant
+    nothing (the demo drew none either way).
   - **Fix: a punch ellipse drawn turned by 90°.** For an ellipsoid along H, K
     and L, rounding could exchange the two half-widths of the ellipse drawn
     on a slice. On the demo that was 28 of 414 drawn sections, by at most

@@ -61,7 +61,9 @@ export function peakFacts(peak: BraggPeakWidth): { shown: Fact[]; more: Fact[] }
 
 /** The integer-H guard's default half-width (r.l.u.): PunchParams.integer_h_guard_hkl. The record does not hold the run's own. */
 export const H_GUARD_DEFAULT = 0.12;
-const H_GUARD_NOTE = `Along H the hole of a peak on a node is trimmed to ±${H_GUARD_DEFAULT} r.l.u. about the node (the guard's default; a run can set another value or switch it off, and the record does not hold it).`;
+// (With a declared symmetry the guard holds along every image of H under the
+// group: BraggRemover._h_forms, applied in _punch_one.)
+const H_GUARD_NOTE = `Along H, and along H's symmetry images when a symmetry is declared, the hole of a peak on a node is trimmed to ±${H_GUARD_DEFAULT} r.l.u. about the node (the guard's default; a run can set another value or switch it off, and the record does not hold it).`;
 export const PUNCH_ELLIPSOID_TITLE =
   "The punch ellipsoid's half-width along each axis, pad and floor included, as recorded: before the integer-H guard. " + H_GUARD_NOTE;
 /** The ellipse drawn on the slices is that ellipsoid's section, not the hole as cut: the legend says so. */

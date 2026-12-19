@@ -9,7 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import type { BraggPeakWidth } from "../../api/types";
-import { peakStanding, widthTrend } from "../braggPopulation";
+import { floorEstimate, peakStanding, widthTrend } from "../braggPopulation";
 import { NOT_MEASURED, NOT_RECORDED, peakFacts, PUNCH_LEGEND, PUNCH_LEGEND_TITLE, widthRows } from "../braggPeakFacts";
 import { PeakMore, PeakWidths, RunDetails } from "../BraggPeakDetails";
 import { ubTurnText } from "../ubTurn";
@@ -99,7 +99,7 @@ describe("a peak's width rows", () => {
     expect(row.note).toBe("before the H guard");
     expect(row.title).toBe(
       "The punch ellipsoid's half-width along each axis, pad and floor included, as recorded: before the integer-H guard. " +
-        "Along H the hole of a peak on a node is trimmed to ±0.12 r.l.u. about the node (the guard's default; a run can set another value or switch it off, and the record does not hold it).",
+        "Along H, and along H's symmetry images when a symmetry is declared, the hole of a peak on a node is trimmed to ±0.12 r.l.u. about the node (the guard's default; a run can set another value or switch it off, and the record does not hold it).",
     );
     expect(row.title).not.toMatch(/half-width of the hole/);
   });
@@ -108,7 +108,7 @@ describe("a peak's width rows", () => {
     expect(PUNCH_LEGEND).toBe("punch ellipsoid, before the H guard");
     expect(PUNCH_LEGEND_TITLE).toBe(
       "The punch ellipsoid's section by this plane, as recorded: before the integer-H guard. " +
-        "Along H the hole of a peak on a node is trimmed to ±0.12 r.l.u. about the node (the guard's default; a run can set another value or switch it off, and the record does not hold it).",
+        "Along H, and along H's symmetry images when a symmetry is declared, the hole of a peak on a node is trimmed to ±0.12 r.l.u. about the node (the guard's default; a run can set another value or switch it off, and the record does not hold it).",
     );
   });
 
@@ -166,5 +166,27 @@ describe("where the UB turn's line goes", () => {
     expect(at({ status: "not_explained", r2: 0.04 })).toBe(false);
     expect(at({ status: "symmetrised", angle_deg: null })).toBe(false);
     expect(at({ status: "too_few_peaks", n_peaks: 3 })).toBe(false);
+  });
+});
+
+describe("the floor estimated from the record's resolution-limited flags", () => {
+  // Widths per axis and their flags: the estimate is midway between the widest flagged and the narrowest not flagged.
+  const rec = (hkl: [number, number, number], q: [number, number, number], flags: [boolean, boolean, boolean]) =>
+    peak({ measured_width_hkl: hkl, measured_width_q: q, resolution_limited: flags });
+
+  it("pairs each flag with the width on its own axis, in the frame the flags were set in", () => {
+    // A record on the reciprocal axes: the flags are H, K, L's, and a*, b*, c*'s widths are the same axes.
+    const peaks = [rec([0.01, 0.05, 0.05], [0.02, 0.09, 0.09], [true, false, false]), rec([0.03, 0.06, 0.07], [0.05, 0.1, 0.12], [false, false, false])];
+    expect(floorEstimate(peaks, 0, "q", false)).toBeCloseTo(0.035, 12);
+    expect(floorEstimate(peaks, 0, "hkl", false)).toBeCloseTo(0.02, 12);
+    expect(floorEstimate(peaks, 1, "hkl", false)).toBeNull(); // nothing flagged along K
+  });
+
+  it("gives no H, K, L floor from a spherical record: its flags are ρ, θ and φ's", () => {
+    // ρ is flagged on the first peak.  Its H width (0.2, the widest of all) has nothing to do with that flag.
+    const peaks = [rec([0.2, 0.05, 0.05], [0.02, 0.09, 0.09], [true, false, false]), rec([0.03, 0.06, 0.07], [0.05, 0.1, 0.12], [false, false, false])];
+    for (const axis of [0, 1, 2]) expect(floorEstimate(peaks, axis, "hkl", true)).toBeNull();
+    // along ρ itself the estimate stands
+    expect(floorEstimate(peaks, 0, "q", true)).toBeCloseTo(0.035, 12);
   });
 });
