@@ -19,6 +19,7 @@ import signal
 import subprocess
 import sys
 import textwrap
+import time
 import warnings
 from pathlib import Path
 
@@ -28,6 +29,7 @@ import pytest
 import nebula3d
 from nebula3d import shared_block, worker_pool
 from nebula3d.analysis import ub_refine
+from nebula3d.core import HKLVolume
 from nebula3d.demo import demo_volume
 from nebula3d.pipeline import PipelineParams
 from nebula3d.run_policy import _IN_UNIT, RunPolicy, use_policy
@@ -255,6 +257,7 @@ import dataclasses, sys
 import numpy as np
 from nebula3d import shared_block
 from nebula3d.analysis import ub_refine
+from nebula3d.core import HKLVolume
 from nebula3d.demo import demo_volume
 from nebula3d.run_policy import RunPolicy, use_policy
 
@@ -389,6 +392,47 @@ def test_a_volume_without_a_usable_ub_gets_an_ordinary_copy_and_no_error(crystal
         assert ub_refine.wants_shared(vol) in (False, True)  # an answer, not an error
         copy = vol_mod.working_copy(vol)
     assert copy.data.tobytes() == crystal.data.tobytes()
+
+
+
+@pytest.mark.parametrize(("shape", "h_range"),
+                         [((0, 4, 4), (-2.0, 2.0)), ((4, 4, 4), (-1e15, 1e15))],
+                         ids=["an empty axis", "an axis of 1e15 r.l.u."])
+def test_a_volume_whose_nodes_cannot_be_listed_gets_its_copy_and_no_error(shape, h_range):
+    """``wants_shared`` never raises, whatever the volume, and lists no
+    node: the trimmed copy is also the Laue comparison's."""
+    vol = HKLVolume.from_arrays(np.zeros(shape), h_range, (-2.0, 2.0), (-2.0, 2.0), ub_matrix=UB)
+    with use_policy(RunPolicy(threads=4)), np.errstate(all="ignore"):
+        wants = ub_refine.wants_shared(vol)
+        copy = vol_mod.working_copy(vol)
+    assert wants is (0 not in shape)  # no node on an empty axis; 2e15 of them: past the gate
+    assert copy.data.shape == shape and copy.data.tobytes() == vol.data.tobytes()
+
+
+@pytest.mark.parametrize(("points", "wants"), [(4, False), (3001, True)],
+                         ids=["coarse", "fine"])
+def test_a_wide_volume_is_answered_without_listing_its_nodes(crystal, points, wants):
+    """Axes out to ±150 r.l.u. hold 27 million candidate nodes: the answer
+    comes from the axes' ends, at once."""
+    axis = np.linspace(-150.0, 150.0, points)
+    # The data is not read.
+    vol = dataclasses.replace(crystal, h_axis=axis, k_axis=axis, l_axis=axis)
+    with use_policy(RunPolicy(threads=4)):
+        t = time.perf_counter()
+        assert ub_refine.wants_shared(vol) is wants
+        assert time.perf_counter() - t < 0.25
+
+
+@pytest.mark.parametrize("make", [lambda c: c, lambda c: demo_volume(81)], ids=["crystal", "demo"])
+def test_the_copy_is_shared_exactly_where_the_size_gate_is_passed(crystal, monkeypatch, make):
+    vol = make(crystal)
+    work = ub_refine.node_work(vol)[1]
+    assert work > 0
+    with use_policy(RunPolicy(threads=4)):
+        monkeypatch.setattr(ub_refine, "WORKERS_MIN_WORK", work)
+        assert ub_refine.wants_shared(vol) is True
+        monkeypatch.setattr(ub_refine, "WORKERS_MIN_WORK", work + 1)
+        assert ub_refine.wants_shared(vol) is False
 
 
 LEAN = '''

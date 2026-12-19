@@ -42,6 +42,7 @@ onto its result as a new file.
 from __future__ import annotations
 
 import contextlib
+import math
 import sys
 import warnings
 from collections.abc import Callable, Iterable, Iterator
@@ -416,20 +417,64 @@ def _may_use_workers(vol: HKLVolume) -> bool:
             and shared_block.handle(vol.mask) is not None)
 
 
+def _node_work_at_most(vol: HKLVolume) -> int:
+    """An upper bound of ``node_work(vol)[1]``, from the axes' ends alone:
+    no node is listed, so the cost does not grow with the volume's extent.
+
+    With the volume's own UB a node is predicted at its own HKL, and
+    :func:`_pass` keeps it where its box lies inside the axes: along each
+    axis, the integers from ``start + half`` to ``stop - half``.  Their
+    counts multiply, less the origin, which the pass drops.  The ends are
+    taken a little wide (the rounding of the predictions), and the origin is
+    dropped only where it is inside by as much: so the bound is the measure
+    itself unless an end falls on an integer, where it may count a layer of
+    nodes more.
+    The box's size is :func:`_pass`'s, by the same arithmetic.  0 where the
+    axes do not ascend or a number is not finite: the pass keeps no node
+    there.
+    """
+    reach = 0.25  # node_work's, and the refinement's default
+    ub_vol = np.asarray(vol.ub_matrix, dtype=np.float64)
+    inv_vol = np.linalg.inv(ub_vol)
+    axes = [np.asarray(a, dtype=np.float64) for a in (vol.h_axis, vol.k_axis, vol.l_axis)]
+    start = np.array([a[0] for a in axes])
+    step = np.array([(a[-1] - a[0]) / (a.size - 1) if a.size > 1 else 1.0 for a in axes])
+    stop = np.array([a[-1] for a in axes])
+    width = WINDOW_VOXELS * abs(float(np.linalg.det(ub_vol * step[None, :]))) ** (1 / 3)
+    outer = max(2.0 * reach, reach + 3.0 * width)
+    half = outer * np.linalg.norm(inv_vol, axis=1)
+    if not (np.isfinite([start, stop, step, half]).all() and (step > 0).all()):
+        return 0
+    slack = 1e-6 * (1.0 + float(np.abs([start, stop]).max()))
+    nodes = 1
+    for lo, hi in zip(start + half, stop - half):
+        nodes *= max(0, math.floor(hi + slack) - math.ceil(lo - slack) + 1)
+    if ((start + half <= -slack) & (stop - half >= slack)).all():
+        nodes -= 1  # the origin
+    box = np.floor(2.0 * half / step) + 1.0
+    return int(nodes * float(np.prod(box)))
+
+
 def wants_shared(vol: HKLVolume) -> bool:
     """Whether a copy of *vol* made for a UB check belongs in shared memory
     (:func:`nebula3d.shared_block.shared_copy`): where the policy allows
     worker processes and a check of the volume could pass the size gate, by
     its widest search (every node, out to the box's corner).  A small volume,
     the browser, lean memory and one thread say no, and the copy is an
-    ordinary one.  Never raises: a volume whose nodes cannot be counted (no
-    usable UB) says no."""
-    if not _policy_allows_workers():
-        return False
+    ordinary one.
+
+    The answer is from the axes' ends (:func:`_node_work_at_most`), without
+    listing the nodes: the gate's own measure (:func:`node_work`) except
+    where an axis's end falls on a node's box to within rounding, where it
+    may say yes for a volume just under the gate (a shared copy and no
+    pool: the same values).  Never raises: a volume whose nodes cannot be
+    counted (no usable UB, an empty axis) says no, since the copy is also
+    made for other checks.
+    """
     try:
-        return node_work(vol)[1] >= WORKERS_MIN_WORK
-    except (ValueError, TypeError, ArithmeticError, np.linalg.LinAlgError):
-        return False  # no UB to count nodes with: the copy is made for another check
+        return _policy_allows_workers() and _node_work_at_most(vol) >= WORKERS_MIN_WORK
+    except Exception:  # noqa: BLE001 - whatever the volume, the copy is made: an ordinary one
+        return False
 
 
 def measure_centres(

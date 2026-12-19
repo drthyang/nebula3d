@@ -428,7 +428,10 @@ order, so the refinement is the serial loop's, bit for bit, at any count.
   inside the memory ceiling of the server's preflight. Beside that
   comparison, which takes longer, more workers do not end the two any
   sooner; a UB check asked for alone would be faster with more. There is no
-  setting for the cap;
+  setting for the cap. **The cap is per check, not per server**: each UB
+  check running at once starts its own workers (checks of several files,
+  or several checks of one file asked for together), and the memory
+  ceiling was measured for one preflight;
 - the volume's data and mask are in shared memory already. Only the
   server's checks hold them so: `refine_ub` on a volume loaded any other
   way (a script, `regrid_dataset`) is the serial loop, as before;
@@ -450,7 +453,8 @@ tool result):
 - a worker is lost, its kernel raises, or it does not answer a task within
   300 s (`PoolFailed`): the pool is killed, and this pass and the later
   ones are measured by the serial loop (an error of the kernel's own is
-  then raised by that loop, as before).
+  then raised by that loop, as before). So a worker that hangs holds the
+  check for up to 300 s before the serial loop takes over.
 
 **Nothing is left behind.** A worker ends when its input ends, and only the
 host holds the other end: the pool closing, the refinement raising, the
@@ -458,7 +462,10 @@ host terminated (`SIGTERM`, which runs none of its clean-up) or killed
 (`SIGKILL`) all end the workers. The shared memory never had a name, so
 there is none to unlink: the system frees it when the last process mapping
 it ends. Workers ignore `SIGINT` (Ctrl-C reaches the whole process group;
-the host decides). `tests/test_worker_pool.py` and
+the host decides). One limit: a worker notices that its host is gone only
+at its next read or write, so a worker that **hangs** inside a task would
+outlive a host that was killed (`SIGKILL`). The node's code, numpy on small
+arrays, has no way to hang that is known. `tests/test_worker_pool.py` and
 `tests/test_ub_workers.py` hold each of these, the bits at 1, 2, 4, 8 and
 12 workers, and both checks' records on a shared trimmed copy.
 
