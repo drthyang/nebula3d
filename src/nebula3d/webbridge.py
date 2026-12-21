@@ -1109,6 +1109,7 @@ async def _run_pdf_stages_gpu(
         _pdf_source_record,
         _run_paths,
         _stage_input,
+        refuse_out_of_date_inputs,
         resume_plan,
         write_check_stage,
         write_pdf_stage,
@@ -1138,6 +1139,9 @@ async def _run_pdf_stages_gpu(
                        proc_dir=proc, stages=tuple(s for s in stages if s in _GPU_STAGES),
                        force=force, force_from=force_from,
                        inputs=inputs, pdf_configs=(gpu_cfg,))
+    # A ΔPDF or check that would read an out-of-date output this path does not
+    # make again refuses, as run_pipeline does (THY-121).
+    refuse_out_of_date_inputs(plan)
 
     async def forward_dpdf(vol: HKLVolume) -> DeltaPDF | None:
         plan = _prepare_forward(
@@ -1280,6 +1284,9 @@ def stale_outputs_json(dataset_id: str, params_json: str, flatten_enabled: bool)
     if ds is None:
         raise KeyError(f"unknown dataset id {dataset_id!r}")
     params = build_params(_make_request(params_json, flatten_enabled))
+    # As a browser run is set (its storage precision above all: an output
+    # written in another precision is made again, THY-121).
+    _browser_settings(params, params_json, run=True)
     cpu = delta_pdf_transform_config(params.delta_pdf)
     return _json({"stale": _ds.stale_outputs(cfg, ds, params,
                                              pdf_configs=(cpu, cpu + _GPU_FFT_TOKEN))})

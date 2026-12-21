@@ -251,11 +251,18 @@ def test_a_banded_run_is_stamped_with_the_bands_mean_and_no_other_run_is():
     assert DeltaPdfParams(**delta_pdf_settings_from_config(banded)) == DeltaPdfParams(q_band=BAND)
 
 
-def _stamp_as_before_the_fix(path, band: str) -> None:
-    """Rewrite a run's ΔPDF file with the stamp a build before the fix gave it."""
-    f = load_delta_pdf(path)
-    save_delta_pdf(path, f.data, f.x_axis, f.y_axis, f.z_axis, ub_matrix=f.ub_matrix,
+def _stamp_as_before_the_fix(paths, band: str) -> None:
+    """Rewrite a run's ΔPDF file with the stamp a build before the fix gave it,
+    then its check, as that build wrote them: the check after its ΔPDF (a
+    check older than its ΔPDF is made again).  Both are written afresh: giving
+    the ΔPDF back its old time by hand left it older than its input under
+    Pyodide (the wasm32 job), which then remade it."""
+    f = load_delta_pdf(paths.delta_pdf)
+    save_delta_pdf(paths.delta_pdf, f.data, f.x_axis, f.y_axis, f.z_axis,
+                   ub_matrix=f.ub_matrix,
                    logs={**f.logs, "transform_config": STAMP_BEFORE.format(band=band)})
+    check = paths.pdf_check_json
+    check.write_bytes(check.read_bytes())
 
 
 @pytest.mark.parametrize("band, text", [((2.0, 6.5), "2,6.5"), (None, "")])
@@ -269,7 +276,7 @@ def test_only_a_banded_dpdf_from_before_the_fix_reads_as_stale(tmp_path, band, t
     assert resume_plan(paths.input, p, proc_dir=proc) == {}
     made = load_delta_pdf(paths.delta_pdf).data
 
-    _stamp_as_before_the_fix(paths.delta_pdf, text)
+    _stamp_as_before_the_fix(paths, text)
     plan = resume_plan(paths.input, p, proc_dir=proc)
     if band is None:
         # no band: what an older build made is what this one makes, and stays current

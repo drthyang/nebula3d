@@ -35,6 +35,15 @@ With ``--input`` they are ``run`` (the pipeline with the given settings) and
 ``preflight`` (the same records, with those settings; the shell floors of
 ``run``'s flattened output).
 
+With ``--oblique`` the one run is ``hexagonal``: the pipeline with the app's
+defaults on a synthetic volume of a hexagonal cell (:data:`OBLIQUE_CELL`),
+whose reciprocal axes a* and b* meet at 60°. The demo's cell is cubic, so code
+that treats the axes as orthogonal (the own-width punch before pull request
+241, THY-113) moves nothing there; on this volume it moves the punch and every
+stage after it, and the gate then asks for the punch's calculation number to
+be raised (THY-121). Its raw volume is built once beside the demo's
+(:func:`build_oblique`) and read by both sides.
+
 Both sides of a comparison must read the same raw file: a stage records the
 bytes of its input, and two builds of the demo differ in their time stamps. So
 the demo is built once, into ``--demo-root`` (by ``scripts/demo/synthetic_volume.py``),
@@ -177,6 +186,17 @@ DEMO_LEGS: tuple[Leg, ...] = (
         settings=SECOND_SETTINGS, env={"NEBULA3D_LOW_MEMORY": "1"}),
     Leg("preflight", "preflight", PREFLIGHT_FILES, floors_of="default"),
 )
+
+
+#: The oblique run (``--oblique``): the defaults, on a hexagonal cell.
+OBLIQUE_LEGS: tuple[Leg, ...] = (
+    Leg("hexagonal", "pipeline", pipeline_files({})),
+)
+
+#: The oblique run's cell (a, b, c in Å; α, β, γ in degrees): a* and b* at 60°.
+OBLIQUE_CELL: tuple[float, ...] = (4.5, 4.5, 6.0, 90.0, 90.0, 120.0)
+#: Its grid points per axis, over ±2 r.l.u.
+OBLIQUE_N = 81
 
 
 def input_legs(settings: dict[str, Any]) -> tuple[Leg, ...]:
@@ -322,6 +342,44 @@ def build_demo(root: Path, n: int) -> Path:
     return raw
 
 
+def oblique_name(n: int = OBLIQUE_N) -> str:
+    return f"synthetic_hexagonal_{n}x{n}x{n}.nxs"
+
+
+def build_oblique(root: Path, n: int = OBLIQUE_N) -> Path:
+    """The oblique run's raw volume under *root*, built unless it is there:
+    Bragg peaks round in Q (σ_Q = 0.08 Å⁻¹, 1000 over a level of 10) at every
+    node of ±2 r.l.u. on :data:`OBLIQUE_CELL`, a weak diffuse modulation, and
+    unit noise (a fixed seed)."""
+    raw = root / "raw" / oblique_name(n)
+    if raw.exists():
+        print(f"oblique: reusing {raw}", flush=True)
+        return raw
+    import numpy as np
+
+    import nebula3d
+    from nebula3d.core import HKLVolume
+    from nebula3d.utils import ub_from_lattice
+
+    t0 = time.perf_counter()
+    ub = ub_from_lattice(*OBLIQUE_CELL)
+    ax = np.linspace(-2.0, 2.0, n)
+    h, k, l = np.meshgrid(ax, ax, ax, indexing="ij")
+    # |ΔQ| from the nearest node: UB times the offset from it (Å⁻¹)
+    off = np.stack([h - np.round(h), k - np.round(k), l - np.round(l)], axis=-1) @ ub.T
+    d2 = (off * off).sum(axis=-1)
+    del off
+    data = (10.0 + 1000.0 * np.exp(-0.5 * d2 / 0.08**2)
+            + 0.5 * np.cos(np.pi * h) * np.cos(np.pi * k) * np.cos(np.pi * l))
+    data += np.random.default_rng(1).normal(size=data.shape)
+    raw.parent.mkdir(parents=True, exist_ok=True)
+    nebula3d.save(HKLVolume.from_arrays(data, (-2.0, 2.0), (-2.0, 2.0), (-2.0, 2.0),
+                                        sigma=np.ones(data.shape), ub_matrix=ub),
+                  raw, compression=None)
+    print(f"oblique: built {raw} in {time.perf_counter() - t0:.1f} s", flush=True)
+    return raw
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -333,6 +391,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="where the demo's raw volume is built, or found (default: OUT/input)")
     ap.add_argument("--n", type=int, default=161, help="the demo's grid points per axis (161)")
     ap.add_argument("--legs", help="only these runs, comma-separated (default: all)")
+    ap.add_argument("--oblique", action="store_true",
+                    help="the oblique run instead of the demo's: the defaults on a hexagonal "
+                         "cell, its raw volume built once into --demo-root")
     ap.add_argument("--own-demo", action="store_true",
                     help="also build the demo with this side's package, into DIR/demo-input, "
                          "to be compared")
@@ -347,12 +408,15 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--settings goes with --input")
     if args.own_demo and args.input is not None:
         ap.error("--own-demo goes with the demo, not with --input")
+    if args.oblique and (args.input is not None or args.own_demo):
+        ap.error("--oblique goes alone: not with --input or --own-demo")
     settings: dict[str, Any] = {}
     if args.settings is not None:
         settings = json.loads(args.settings.read_text())
         if not isinstance(settings, dict):
             ap.error(f"{args.settings} must hold a JSON object")
-    legs = DEMO_LEGS if args.input is None else input_legs(settings)
+    legs = (OBLIQUE_LEGS if args.oblique
+            else DEMO_LEGS if args.input is None else input_legs(settings))
 
     if args.leg is not None:  # the child process of one run
         run_leg(next(leg for leg in legs if leg.name == args.leg), args.raw, args.out)
@@ -366,7 +430,8 @@ def main(argv: list[str] | None = None) -> int:
         legs = tuple(leg for leg in legs if leg.name in asked)
 
     out: Path = args.out.resolve()
-    demo_name = f"synthetic_rocksalt_{args.n}x{args.n}x{args.n}.nxs"
+    demo_name = (oblique_name() if args.oblique
+                 else f"synthetic_rocksalt_{args.n}x{args.n}x{args.n}.nxs")
     if args.check_outputs:
         # As a run names its outputs: after the input path is resolved.
         stem = (args.input.resolve().stem if args.input is not None
@@ -397,6 +462,8 @@ def main(argv: list[str] | None = None) -> int:
         raw = args.input.resolve()
         if not raw.is_file():
             raise SystemExit(f"{raw} is not a file")
+    elif args.oblique:
+        raw = build_oblique((args.demo_root or out / "input").resolve())
     else:
         raw = build_demo((args.demo_root or out / "input").resolve(), args.n)
 
@@ -406,6 +473,8 @@ def main(argv: list[str] | None = None) -> int:
                    "--leg", leg.name, "--raw", str(raw)]
         if args.input is not None:
             command += ["--input", str(raw)]
+        if args.oblique:
+            command += ["--oblique"]
         if args.settings is not None:
             command += ["--settings", str(args.settings.resolve())]
         t0 = time.perf_counter()

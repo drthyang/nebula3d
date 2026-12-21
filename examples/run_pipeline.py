@@ -21,7 +21,9 @@ here.  The two are *alternative* background removers — running both removes th
 background twice, and the per-H-plane blur (σ_H=0) destroys the on-axis
 H-direction signal that the flatten preserves.
 
-Each stage is **skipped if its output already exists** (resume), so re-running
+Each stage is **skipped if its output already exists** (resume): it does not
+check which version made it, nor its settings (the package's run_pipeline
+does, THY-121; run with FORCE after an upgrade). Re-running
 only does the missing work.  Use FORCE / FORCE_FROM to recompute.
 
 Defaults follow the validated `cc_on` presets in ROADMAP.md; the slice-wise

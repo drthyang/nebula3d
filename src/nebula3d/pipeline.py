@@ -127,7 +127,7 @@ from nebula3d.symmetry import (
     read_symmetry_ops,
     symmetry_average,
 )
-from nebula3d.utils.reciprocal_space import reciprocal_axes_cubic
+from nebula3d.utils.reciprocal_space import reciprocal_axes_cubic, reciprocal_axes_orthogonal
 
 if TYPE_CHECKING:
     from nebula3d.analysis.bragg import _BraggProfile
@@ -143,6 +143,7 @@ __all__ = [
     "PipelineParams",
     "PipelinePaths",
     "STAGES",
+    "StaleInputError",
     "default_modulation",
     "declared_group",
     "resolve_symmetry_average",
@@ -999,12 +1000,17 @@ def _write_nebula3d_attrs(path: Path, **values: str) -> None:
 #: read (``source_file``) and that input's identity (``source``: the raw
 #: input's size and a sampled content digest, or a digest of the stage
 #: output's own record), the edge trim when it read the raw input, the
-#: symmetry setting, and the stage's own settings.  A resumed run reuses an
-#: output only while its record is the one the run would write now
-#: (:func:`resume_plan`); since each record holds a digest of its input's,
-#: a changed edge trim or Laue class reaches every output after it.  The ΔPDF
-#: keeps the same digest of its input as a run log (``source_record``).
+#: symmetry setting, the stage's own settings, and the number of the stage's
+#: calculation (``calculation``, :attr:`nebula3d.stages.Stage.calculation`).
+#: A resumed run reuses an output only while its record is the one the run
+#: would write now (:func:`resume_plan`), and it was written in the run's
+#: storage precision; since each record holds a digest of its input's, a
+#: changed edge trim, Laue class or calculation reaches every output after it.
+#: The ΔPDF keeps the same digest of its input as a run log
+#: (``source_record``), and its own number as another (``calculation``).
 _STAGE_RECORD_ATTR = "stage_record"
+#: The record's layout (not the stages' calculations, which are numbered
+#: each on its own).
 _STAGE_RECORD_VERSION = 1
 
 #: Bytes read at each of three places in the raw input (start, middle, end)
@@ -1147,6 +1153,7 @@ def stage_record(stage: str, p: PipelineParams, src: str | Path,
     record: dict[str, Any] = {
         "version": _STAGE_RECORD_VERSION,
         "stage": stage,
+        "calculation": STAGE[stage].calculation,
         "source_file": src.name,
         "source": _source_identity(src, p, paths),
         "symmetry": _symmetry_setting(p),
@@ -1196,6 +1203,108 @@ def _record_difference(recorded: Mapping[str, Any], expected: Mapping[str, Any],
     return None
 
 
+def recorded_calculation(recorded: Mapping[str, Any]) -> int:
+    """The number of the calculation a record says made its output: the first,
+    1, for a record written before the numbers (THY-121)."""
+    value = recorded.get("calculation", 1)
+    return value if isinstance(value, int) and not isinstance(value, bool) else 1
+
+
+def _output_ub(path: Path) -> np.ndarray | None:
+    """The UB a stage output records, read from the file's metadata alone."""
+    import h5py
+
+    from nebula3d.io.mantid_nxs import nebula3d_group, read_ub_matrix
+
+    try:
+        with h5py.File(path, "r") as fh:
+            root = fh.get("MDHistoWorkspace")
+            if not isinstance(root, h5py.Group):
+                return None
+            return read_ub_matrix(root, nebula3d_group(root))
+    except (OSError, KeyError, ValueError):
+        return None
+
+
+def _right_angled_cell(path: Path) -> bool:
+    """Whether the stage output *path* is on a cell whose reciprocal axes meet
+    at right angles (cubic, tetragonal, orthorhombic)."""
+    ub = _output_ub(path)
+    return ub is not None and reciprocal_axes_orthogonal(ub)
+
+
+def _made_by_version(path: Path) -> tuple[int, ...] | None:
+    """The package version a stage output records (``0.5.0`` → ``(0, 5, 0)``),
+    or None when it records none that reads as one."""
+    text = _read_text_attr(path, "version")
+    if text is None:
+        return None
+    parts: list[int] = []
+    for part in text.split("."):
+        digits = "".join(c for c in part if c.isdigit()) if part[:1].isdigit() else ""
+        if not digits:
+            break
+        parts.append(int(digits))
+    return tuple(parts) if parts else None
+
+
+def _right_angled_punch_since_215(path: Path) -> bool:
+    """A punch made by number 1 that pull request 241 left as it was: on a
+    right-angled cell (:func:`_right_angled_cell`) and written by 0.5.0 or
+    later.  Before 0.5.0 (pull request 215) the punch recorded other peak
+    widths on right-angled cells that are not cubic, so such a file is made
+    again once; so is one whose version cannot be read."""
+    made = _made_by_version(path)
+    return made is not None and made >= (0, 5, 0) and _right_angled_cell(path)
+
+
+#: Raises of a stage's number that left some of its earlier outputs as they
+#: were, bit for bit: (stage, the number raised to) → whether the output at a
+#: path is one of them.  An output made by an earlier number stays valid when
+#: every raise since passes its test (read from the file's metadata, cheaply);
+#: else it is made again.  Each entry's claim is checked by the hashes of the
+#: pull request that raised the number (:data:`nebula3d.stages.CALCULATION_HISTORY`).
+_RAISES_THAT_KEPT: dict[tuple[str, int], Callable[[Path], bool]] = {
+    # Pull request 241 changed the own-width footprint on oblique cells only.
+    # (Nor a punch made with another footprint than "own"; but no hashes were
+    # taken of those, so on an oblique cell it is made again, once.)
+    ("punch", 2): _right_angled_punch_since_215,
+}
+
+
+def calculation_difference(stage: str, made: int, out: Path) -> str | None:
+    """Why an output of *stage* made by its calculation number *made* is not
+    the one this version makes (None when it is, or when every raise since
+    left it as it was: :data:`_RAISES_THAT_KEPT`)."""
+    now = STAGE[stage].calculation
+    if made == now:
+        return None
+    name = STAGE[stage].log_name
+    if made > now:
+        return (f"it was made by a later version of the {name} (calculation {made}; "
+                f"this version has {now})")
+    if all(_RAISES_THAT_KEPT.get((stage, n), lambda _p: False)(out)
+           for n in range(made + 1, now + 1)):
+        return None
+    return f"the {name} has changed since it was made (calculation {made}, now {now})"
+
+
+def stored_precision(path: Path) -> str:
+    """The storage precision an output was written in (its NEBULA3D group's
+    ``dtype``): float64 when it records none, as files did before."""
+    text = _read_text_attr(path, "dtype")
+    return text if text in ("float32", "float64") else "float64"
+
+
+def precision_difference(path: Path, p: PipelineParams) -> str | None:
+    """Why an output written in another storage precision than the run's is not
+    the run's (None when it is the same)."""
+    made = stored_precision(path)
+    if made == p.precision:
+        return None
+    return f"it was computed in {made}, and this run computes in {p.precision}"
+
+
 def stage_staleness(stage: str, p: PipelineParams, src: str | Path, out: str | Path,
                     paths: PipelinePaths) -> str | None:
     """Why the existing output *out* of the cleanup *stage* would not follow
@@ -1204,8 +1313,11 @@ def stage_staleness(stage: str, p: PipelineParams, src: str | Path, out: str | P
 
     It does not when it records no inputs (:data:`NO_RECORD_REASON`), when it
     is older than a stage output it reads (made before that stage last ran),
-    or when its record differs from the one the stage would write now
-    (:func:`stage_record`): another input, edge trim, symmetry or settings.
+    when its record differs from the one the stage would write now
+    (:func:`stage_record`): another input, edge trim, symmetry or settings;
+    when another number of the stage's calculation made it
+    (:func:`calculation_difference`); or when it was written in another
+    storage precision than the run's (:func:`precision_difference`).
     """
     src, out = Path(src), Path(out)
     recorded = read_stage_record(out)
@@ -1213,7 +1325,9 @@ def stage_staleness(stage: str, p: PipelineParams, src: str | Path, out: str | P
         return NO_RECORD_REASON
     if src != paths.input and _older_than(out, src):
         return f"it is older than {src.name}"
-    return _record_difference(recorded, stage_record(stage, p, src, paths), src)
+    return (_record_difference(recorded, stage_record(stage, p, src, paths), src)
+            or calculation_difference(stage, recorded_calculation(recorded), out)
+            or precision_difference(out, p))
 
 
 def share_ring_removal(out: HKLVolume, input_mask: np.ndarray, symmetry: GridSymmetry, *,
@@ -2712,6 +2826,8 @@ def write_delta_pdf_h5(dpdf: DeltaPDF, vol: HKLVolume, p: DeltaPdfParams,
                                  else delta_pdf_transform_config(p)),
             **({"source_record": source_record} if source_record is not None else {}),
             **({"edge_trim": int(edge_trim)} if edge_trim is not None else {}),
+            # the number of the ΔPDF's calculation (THY-121; none recorded: 1)
+            "calculation": STAGE["pdf"].calculation,
         },
         compression=compression)
 
@@ -3222,7 +3338,8 @@ def _pdf_source_record(src: Path, p: PipelineParams, paths: PipelinePaths) -> st
 def _pdf_staleness(pdf_path: Path, expected_src: str, expected_config: str,
                    src_path: Path | None = None, *,
                    expected_record: str | None = None,
-                   edge_trim: int | None = None) -> str | None:
+                   edge_trim: int | None = None,
+                   precision: str | None = None) -> str | None:
     """Why the existing ΔPDF *pdf_path* would not follow from its input (None
     when it does): made from another file than *expected_src*, or with
     another *expected_config* (its provenance only — the ΔPDF array is not
@@ -3231,7 +3348,10 @@ def _pdf_staleness(pdf_path: Path, expected_src: str, expected_config: str,
     off then); or, given the *expected_record* of its input
     (:func:`_pdf_source_record`), recording another one, or none.  The raw
     input's *edge_trim*, when it transforms the raw input, names an edge trim
-    that changed.  An input that is not there is not compared."""
+    that changed.  An input that is not there is not compared.  Given the
+    run's *precision*, it is also made by this version's number of the ΔPDF's
+    calculation (its ``calculation`` log; none recorded: 1) and stored in that
+    precision."""
     if not pdf_path.exists():
         return "it is missing"
     try:
@@ -3248,6 +3368,21 @@ def _pdf_staleness(pdf_path: Path, expected_src: str, expected_config: str,
         return f"it was made from {made_from}, not {expected_src}"
     if logs.get("transform_config", "") != expected_config:
         return "it was made with other ΔPDF settings"
+    if precision is not None:
+        # What the ΔPDF records of itself, whether or not its input is there:
+        # the number of its calculation (none recorded, or none readable: 1) and
+        # the precision its file records (its data's dtype, the run's precision).
+        made = logs.get("calculation", 1)
+        try:
+            made = int(made)  # type: ignore[call-overload]
+        except (TypeError, ValueError, OverflowError):
+            made = 1
+        made_in = stored_precision(pdf_path)
+        reason = calculation_difference("pdf", made, pdf_path) or (
+            None if made_in == precision
+            else f"it was computed in {made_in}, and this run computes in {precision}")
+        if reason is not None:
+            return reason
     if expected_record is None:
         return None
     if not logs.get("source_record"):
@@ -3397,7 +3532,8 @@ def _pdf_reason(p: PipelineParams, paths: PipelinePaths, pdf_input: Path,
     record = _pdf_source_record(pdf_input, p, paths)
     reasons = [_pdf_staleness(paths.delta_pdf, pdf_input.name, config, pdf_input,
                               expected_record=record,
-                              edge_trim=int(p.edge_trim) if raw else None)
+                              edge_trim=int(p.edge_trim) if raw else None,
+                              precision=p.precision)
                for config in configs]
     return None if None in reasons else reasons[0]
 
@@ -3487,7 +3623,162 @@ def resume_plan(
             plan["pdf_check"] = f"its input {paths.delta_pdf.name} is made again first"
         elif not all(getattr(paths, f).exists() for f in _stage_files("pdf_check", p)):
             plan["pdf_check"] = MISSING_REASON
+        elif (reason := check_staleness(paths.pdf_check_json, paths.delta_pdf)) is not None:
+            plan["pdf_check"] = reason
+    # One check, whatever the reason each stage runs: every saved output the run
+    # reads and does not make again, through the outputs it was made from, back
+    # to the raw input, must be this version's (number, precision, a record).
+    refused, _unchecked = _out_of_date_reads(p, paths, plan, selected, inputs)
+    if refused is not None:
+        stage, reason = refused
+        plan[stage] = reason
     return plan
+
+
+#: The start of the reason :func:`resume_plan` gives the first stage of a run
+#: that would read a saved output it does not make again, and that output, or
+#: one it was made from, is out of date (another number of its stage's
+#: calculation, another precision, or no record to check); :func:`run_pipeline`
+#: refuses such a run (:class:`StaleInputError`).
+INPUT_OUT_OF_DATE = "its input is out of date"
+
+
+def _stage_of_file(path: Path) -> str | None:
+    """The stage whose output (or side file) *path* is, by the end of its name
+    (the stage table's names extend the one before's); None for another file."""
+    names = _file_names("")
+    ends = sorted(((names[f.field], s.name) for s in STAGE_TABLE for f in s.files),
+                  key=lambda end: -len(end[0]))
+    for end, stage in ends:
+        if path.name.endswith(end) and path.name != end:
+            return stage
+    return None
+
+
+def _out_of_date_from(start: Path, raw: Path, p: PipelineParams
+                      ) -> tuple[tuple[str, Path, str] | None, Path | None]:
+    """The earliest output out of date among *start* and the outputs it was
+    made from, back to the raw input *raw* (its stage, the file, why); None
+    when every one is this version's.
+
+    Each file's record names its source (``source_file``, in the file's own
+    folder; the ΔPDF's run log alike).  A file is out of date when another
+    number of its stage's calculation made it, when it was written in another
+    precision than the run's.  A stage output that records nothing (one an
+    earlier version wrote, or one put there by hand) cannot be checked: the
+    walk stops there and returns it as the second value, read as it is.  The
+    raw input is never judged: what the user gives as the input is the input,
+    whatever it records.  The walk stops at a source that is not there:
+    nothing earlier can be read."""
+    found: tuple[str, Path, str] | None = None
+    unchecked: Path | None = None
+    seen: set[Path] = set()
+    current: Path | None = start
+    while current is not None and current not in seen:
+        seen.add(current)
+        if current == raw or current.name == raw.name or not current.exists():
+            break
+        record = read_stage_record(current)
+        source: object = None
+        if record is not None:
+            stage = record.get("stage")
+            if isinstance(stage, str) and stage in STAGE:
+                why = (calculation_difference(stage, recorded_calculation(record), current)
+                       or precision_difference(current, p))
+                if why is not None:
+                    found = (stage, current, why)
+            source = record.get("source_file")
+        elif _stage_of_file(current) == "pdf":
+            why = _pdf_own_difference(current, p)
+            if why is not None:
+                found = ("pdf", current, why)
+            try:
+                source = load_delta_pdf(current, read_data=False).logs.get("source_file")
+            except Exception:
+                source = None
+        else:
+            if _stage_of_file(current) is not None:
+                unchecked = current
+            break  # nothing recorded: neither checked, nor followed further
+        current = (current.parent / source
+                   if isinstance(source, str) and source else None)
+    return found, unchecked
+
+
+def _out_of_date_reads(p: PipelineParams, paths: PipelinePaths, plan: Mapping[str, str],
+                       selected: Collection[str], inputs: Mapping[str, Path] | None
+                       ) -> tuple[tuple[str, str] | None, list[Path]]:
+    """The first stage of the run that reads, or keeps, a saved output it does
+    not make again and that is out of date, or made from one that is
+    (:func:`_out_of_date_from`), with the reason to refuse; None when there is
+    none.  Decided from the files themselves, never from why a stage runs: a
+    stage *plan* makes again reads its input (the check also the ΔPDF); a
+    selected stage it reuses keeps its output on disk as the run's result.
+    The second value: the stage outputs read that record nothing, which
+    cannot be checked (:func:`_out_of_date_from`)."""
+    unchecked: list[Path] = []
+    made_again = {_output_of(stage, paths) for stage in _CLEANUP_STAGES if stage in plan}
+    if "pdf" in plan:
+        made_again.add(paths.delta_pdf)
+    for stage in STAGES:
+        if stage not in selected or not _switched_on(stage, p):
+            continue
+        if stage in plan:
+            reads = ([paths.delta_pdf, _stage_input("pdf", p, paths, selected, inputs)]
+                     if stage == "pdf_check"
+                     else [_stage_input(stage, p, paths, selected, inputs)])
+        elif stage == "pdf_check":
+            reads = [paths.delta_pdf]  # the check kept describes the ΔPDF on disk
+        else:
+            reads = [paths.delta_pdf if stage == "pdf" else _output_of(stage, paths)]
+        for src in reads:
+            if src in made_again or src == paths.input:
+                continue
+            found, blank = _out_of_date_from(src, paths.input, p)
+            if blank is not None and blank not in unchecked:
+                unchecked.append(blank)
+            if found is None:
+                continue
+            old_stage, old, why = found
+            name = STAGE[old_stage].log_name
+            via = "" if old == src else f", made from {old.name}"
+            return (stage, (f"{INPUT_OUT_OF_DATE}: it reads {src.name}{via}: {why}; this run "
+                            f"does not make the {name} again: run from the {name}")), unchecked
+    return None, unchecked
+
+
+def _pdf_own_difference(pdf_path: Path, p: PipelineParams) -> str | None:
+    """Why the ΔPDF on disk was not made by this version's calculation in the
+    run's precision (None when it was), from what it records of itself."""
+    try:
+        logs = load_delta_pdf(pdf_path, read_data=False).logs
+    except Exception:
+        return "its file cannot be read"
+    try:
+        made = int(logs.get("calculation", 1))  # type: ignore[call-overload]
+    except (TypeError, ValueError, OverflowError):
+        made = 1
+    made_in = stored_precision(pdf_path)
+    return calculation_difference("pdf", made, pdf_path) or (
+        None if made_in == p.precision
+        else f"it was computed in {made_in}, and this run computes in {p.precision}")
+
+
+class StaleInputError(ValueError):
+    """A run reads an output it does not make again, and that output is out of
+    date: another number of its stage's calculation, or another precision,
+    made it (:data:`INPUT_OUT_OF_DATE`).  Run from that stage."""
+
+
+def refuse_out_of_date_inputs(plan: Mapping[str, str]) -> None:
+    """Refuse the run of *plan* (:func:`resume_plan`'s) when a stage it runs
+    reads an output it does not make again and that is out of date
+    (:class:`StaleInputError`, naming the stage and the output): what it
+    would make would build on a result this version no longer computes."""
+    refused = [f"{_STAGE_NAMES.get(stage, stage)}: {reason}"
+               for stage, reason in plan.items() if reason.startswith(INPUT_OUT_OF_DATE)]
+    if refused:
+        raise StaleInputError("; ".join(refused))
 
 
 def ring_stage_pending(
@@ -3704,12 +3995,44 @@ def write_pdf_stage(dpdf: DeltaPDF, vol: HKLVolume, p: PipelineParams, src: Path
                        compression=working_compression())
 
 
+#: The key of the check's JSON that holds the number of its calculation
+#: (THY-121); it is no metric, and :func:`check_metrics` leaves it out.
+CHECK_CALCULATION_KEY = "calculation"
+
+
 def write_check_stage(metrics: Mapping[str, Any], paths: PipelinePaths) -> None:
     """Write the check stage's metrics (its JSON; the figure is drawn by
-    :func:`pdf_consistency_check`).  Shared by :func:`run_pipeline` and the
+    :func:`pdf_consistency_check`), with the number of its calculation
+    (:data:`CHECK_CALCULATION_KEY`).  Shared by :func:`run_pipeline` and the
     browser's WebGPU path."""
     paths.pdf_check_json.parent.mkdir(parents=True, exist_ok=True)
-    paths.pdf_check_json.write_text(json.dumps(metrics, indent=2))
+    paths.pdf_check_json.write_text(json.dumps(
+        {**metrics, CHECK_CALCULATION_KEY: STAGE["pdf_check"].calculation}, indent=2))
+
+
+def check_metrics(saved: Mapping[str, Any]) -> dict[str, Any]:
+    """The metrics of a check's JSON as read back: without the number of its
+    calculation, which is no metric."""
+    return {k: v for k, v in saved.items() if k != CHECK_CALCULATION_KEY}
+
+
+def check_staleness(path: Path, delta_pdf: Path | None = None) -> str | None:
+    """Why the check's JSON at *path* does not hold what this version computes
+    for the ΔPDF *delta_pdf* (None when it does): it cannot be read, it is
+    older than the ΔPDF (written before the ΔPDF was made again), or another
+    number of the check's calculation made it (none recorded: 1)."""
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "its file cannot be read"
+    if not isinstance(saved, dict):
+        return "its file cannot be read"
+    if delta_pdf is not None and _older_than(path, delta_pdf):
+        return f"it is older than {delta_pdf.name}"
+    made = saved.get(CHECK_CALCULATION_KEY, 1)
+    if not isinstance(made, int) or isinstance(made, bool):
+        made = 1
+    return calculation_difference("pdf_check", made, path)
 
 
 def _pdf_step(run: _Run) -> None:
@@ -3854,6 +4177,13 @@ def run_pipeline(
         # also when the ΔPDF is made again.  The rest is reused.
         plan = resume_plan(input_path, p, proc_dir=proc_dir, stages=stages,
                            force=force, force_from=force_from, inputs=inputs)
+        refuse_out_of_date_inputs(plan)
+        # Saved outputs the run reads that record nothing cannot be checked
+        # (THY-121): read as they are, and said so.
+        for blank in _out_of_date_reads(p, paths, plan, selected, inputs)[1]:
+            _emit(progress, _stage_of_file(blank) or "pipeline", "progress", None,
+                  f"{blank.name} records nothing, so which version made it cannot be "
+                  "checked: it is read as it is")
 
         def stale_notice(stage: str, path: Path) -> None:
             # The log line of an output computed again because it is stale, as the

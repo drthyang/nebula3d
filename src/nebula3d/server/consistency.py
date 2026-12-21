@@ -46,6 +46,8 @@ from typing import Any
 from nebula3d.io.delta_pdf_file import load_delta_pdf
 from nebula3d.pipeline import (
     DeltaPdfParams,
+    check_metrics,
+    check_staleness,
     consistency_reconstruction,
     delta_pdf_settings_from_config,
     delta_pdf_transform_config,
@@ -241,8 +243,10 @@ def saved_check(cfg: ServerConfig, dataset_id: str) -> dict | None:
     parameters; :func:`consistency_meta` instead re-runs the round trip, with
     the same transform over the full |Q| range, for the interactive viewer's
     bands.  ``None`` for an unknown dataset.  ``has_check`` is false when the
-    check never ran, or when it is older than the ΔPDF (re-run with the check
-    disabled), since it then describes a ΔPDF that no longer exists.
+    check never ran, when it is older than the ΔPDF (re-run with the check
+    disabled), since it then describes a ΔPDF that no longer exists, when its
+    file cannot be read, or when another number of the check's calculation
+    made it (:func:`nebula3d.pipeline.check_staleness`).
     """
     ds = find_dataset(cfg, dataset_id)
     if ds is None:
@@ -250,10 +254,10 @@ def saved_check(cfg: ServerConfig, dataset_id: str) -> dict | None:
     path = artifact_path(cfg, ds, "pdf_check_json")
     dpdf = artifact_path(cfg, ds, "delta_pdf")
     metrics = None
-    if path.exists() and not (
-        dpdf.exists() and dpdf.stat().st_mtime > path.stat().st_mtime
-    ):
-        metrics = _finite(json.loads(path.read_text(encoding="utf-8")))
+    # A check that cannot be read, is older than the ΔPDF, or was made by
+    # another number of the check's calculation (THY-121) is no check of it.
+    if path.exists() and check_staleness(path, dpdf if dpdf.exists() else None) is None:
+        metrics = _finite(check_metrics(json.loads(path.read_text(encoding="utf-8"))))
     return {
         "dataset_id": dataset_id,
         "check_path": str(path),
