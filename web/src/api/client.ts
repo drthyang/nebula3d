@@ -16,6 +16,7 @@ import type {
   JobOut,
   LaueComparison,
   LaueProgress,
+  LoadedVolume,
   ModulationCheck,
   ModulationCheckIn,
   PipelineRunRequest,
@@ -163,6 +164,20 @@ export async function browseDataRoot(): Promise<DataRoot> {
   }
   return (await r.json()) as DataRoot;
 }
+
+// Load volume… and Use demo of the native console. The header says the page
+// itself asks: another site's page cannot send it to this server.
+async function askToLoad(what: "browse" | "demo"): Promise<LoadedVolume> {
+  const r = await fetch(`/api/load/${what}`, { method: "POST", headers: { "X-Nebula3d-Local": "1" } });
+  if (!r.ok) {
+    const detail = await r.json().then((d) => d?.detail, () => null);
+    throw new Error(detail ? String(detail) : `${r.status} ${r.statusText}`);
+  }
+  return (await r.json()) as LoadedVolume;
+}
+/** Opens the computer's file window and loads what is picked there; no dataset when the user cancels. */
+export const browseVolume = (): Promise<LoadedVolume> => askToLoad("browse");
+export const loadDemoVolume = (): Promise<LoadedVolume> => askToLoad("demo");
 
 export function fetchMeta(volumeId: string): Promise<VolumeMeta> {
   if (PYODIDE_MODE) return engine.volumeMeta(volumeId);

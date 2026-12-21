@@ -2903,6 +2903,10 @@ input[type="range"]::-moz-range-track {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* A path, on a line of its own (the native console). */
+.dataset-meta .dataset-meta-line {
+  flex: 1 0 100%;
+}
 /* The pipeline's outputs on disk, as one track: a node per stage, joined by
    a line that is solid where both neighbours exist.  Available is the quiet
    default (a filled node, no word); only stale or missing say so. */

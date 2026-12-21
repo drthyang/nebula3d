@@ -7,14 +7,16 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useShallow } from "zustand/react/shallow";
 
-import { browseDataRoot, checkModulation, fetchDatasets, fetchMeta, fetchStaleOutputs, fetchVolumeCoverage, setDataRoot } from "../api/client";
-import { datasetCount, folderCount } from "./configSections";
+import { browseDataRoot, browseVolume, checkModulation, fetchDatasets, fetchMeta, fetchStaleOutputs, fetchVolumeCoverage, loadDemoVolume, setDataRoot } from "../api/client";
+import { folderCount } from "./configSections";
+import { demoText, folderText, loadedText, rootText, runLoad, WINDOW_OPEN } from "./dataSource";
 import { BootError, bootInProgress, engine, ensureBooted, PYODIDE_MODE } from "../api/pyodideEngine";
 import { useBootStatus, useBraggProfile, useDataRoot, useDatasets } from "../api/hooks";
-import type { Lattice, StageParamsIn, VolumeMeta } from "../api/types";
+import type { Lattice, LoadedVolume, StageParamsIn, VolumeMeta } from "../api/types";
 import { BootProgressPanel } from "../components/BootProgressPanel";
 import { LaueCompare } from "../components/LaueCompare";
 import { LocalHandoffNotice } from "../components/LocalHandoff";
+import { DatasetPlaces, NativeLoad } from "../components/NativeLoad";
 import { PunchPreview } from "../components/PunchPreview";
 import { RingModelHelp } from "../components/RingModelHelp";
 import type { HklAxis, PunchGeom } from "../components/punchGeometry";
@@ -262,6 +264,19 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
       setLoadBusy(false);
     }
   };
+
+  // The native console's: the server opens the file window and links the file
+  // into the data folder.
+  const loadNative = (ask: () => Promise<LoadedVolume>, waiting: string, done: (v: LoadedVolume) => string) =>
+    runLoad(ask, { waiting, done }, loadNote, (now) => {
+      setLoadBusy(now.busy);
+      setLoadNote(now.note);
+      setLoadError(now.error);
+    }, async (id) => {
+      setRootNote(null); // what it said of the folder may be so no more
+      await Promise.all(["datasets", "dataRoot"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
+      setDataset(id);
+    });
 
   useEffect(() => {
     if (dataRootQ.data?.data_root) setRootDraft(dataRootQ.data.data_root);
@@ -637,9 +652,11 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
     try {
       const next = await setDataRoot(nextRoot);
       setRootDraft(next.data_root);
+      setLoadNote(null); // of a load into the folder left
+      setLoadError(null);
       resetDataset();
       await queryClient.invalidateQueries();
-      setRootNote(datasetCount(next.n_datasets));
+      setRootNote(folderText(next));
     } catch (e) {
       setRootError((e as Error).message);
     }
@@ -651,9 +668,11 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
     try {
       const next = await browseDataRoot();
       setRootDraft(next.data_root);
+      setLoadNote(null); // of a load into the folder left
+      setLoadError(null);
       resetDataset();
       await queryClient.invalidateQueries();
-      setRootNote(datasetCount(next.n_datasets));
+      setRootNote(folderText(next));
     } catch (e) {
       const message = (e as Error).message;
       if (message.startsWith("409 ")) {
@@ -701,9 +720,7 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
   const rootStatus = rootError
     ? rootError
     : rootNote ??
-      (dataRootQ.data
-        ? `${dataRootQ.data.raw_exists ? "raw" : "no raw"} · ${dataRootQ.data.processed_exists ? "processed" : "no processed"} · ${datasetCount(dataRootQ.data.n_datasets)}`
-        : " ");
+      (dataRootQ.data ? rootText(dataRootQ.data) : " ");
 
   return (
     <div className="config-page">
@@ -889,6 +906,13 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
             </div>
           ) : (
             <div className="data-source-panel">
+              <NativeLoad
+                busy={loadBusy}
+                note={loadNote}
+                error={loadError}
+                onLoad={() => void loadNative(browseVolume, WINDOW_OPEN, loadedText)}
+                onDemo={() => void loadNative(loadDemoVolume, "Making the synthetic demo volume…", demoText)}
+              />
               <Field label="Data folder" grow>
                 <div className="data-root-row">
                   <input
@@ -946,6 +970,7 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
             <div className="dataset-meta">
               <span>{selectedDataset?.raw_name ?? "No raw file selected"}</span>
               <span>{folderCount(datasets)} · switch in the sidebar</span>
+              <DatasetPlaces dataset={selectedDataset} root={dataRootQ.data} />
             </div>
           </div>
         </div>

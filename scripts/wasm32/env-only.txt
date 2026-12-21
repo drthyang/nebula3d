@@ -16,6 +16,7 @@ tests/test_server.py
 tests/test_stage_calculation.py::test_a_check_that_is_not_this_versions_is_made_again_and_not_served[other number]
 tests/test_stage_calculation.py::test_a_check_that_is_not_this_versions_is_made_again_and_not_served[unreadable]
 tests/test_stage_calculation.py::test_a_check_that_is_not_this_versions_is_made_again_and_not_served[older than its \u0394PDF]
+tests/test_server_loaded.py
 tests/test_server_memory.py
 tests/test_server_single_flight.py
 tests/test_set_aside.py

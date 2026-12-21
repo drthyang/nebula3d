@@ -72,15 +72,12 @@ make ui          # build the console once
 nebula3d-web     # http://127.0.0.1:8000, reads ./data
 ```
 
-To use the demo volume natively, write it to a data folder first:
+**Use demo** and **Load volume…** work there too. A loaded volume stays where it
+is and is not copied; its outputs go to the data folder. To keep the demo apart
+from your own data, start with a folder of its own:
 
 ```bash
-mkdir -p demo/raw
-python - <<'EOF'
-import nebula3d
-from nebula3d.demo import demo_volume
-nebula3d.save(demo_volume(), "demo/raw/synthetic_rocksalt.nxs")
-EOF
+mkdir -p demo
 nebula3d-web --data-root demo
 ```
 

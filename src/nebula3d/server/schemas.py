@@ -31,6 +31,7 @@ class DatasetOut(BaseModel):
     stem: str
     stages: list[StageStatusOut]
     raw_file: RawFileOut | None = None  # None = the raw input is not on disk
+    loaded_from: str | None = None  # the volume's own path, when raw/ holds a link to it
 
 
 class DataRootIn(BaseModel):
@@ -42,6 +43,16 @@ class DataRootOut(BaseModel):
     raw_exists: bool
     processed_exists: bool
     n_datasets: int
+    processed_dir: str  # where the outputs are written
+    loose_volumes: int  # volumes in the folder itself while raw/ holds none
+
+
+class LoadedOut(BaseModel):
+    """What Load volume… or Use demo gave; no dataset when the user cancelled."""
+    dataset_id: str | None = None
+    raw_name: str | None = None  # its file in raw/
+    loaded_from: str | None = None  # the volume that file links to
+    processed_dir: str | None = None  # where its outputs are written
 
 
 class ProcessMemoryOut(BaseModel):
