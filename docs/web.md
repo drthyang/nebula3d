@@ -60,17 +60,22 @@ hosted — the privacy-preserving path to a public, fully-functional app.
   gives one) and **Try again**. When a file did not arrive the panel adds that a
   network or security filter may be blocking it; that is a possibility, not a
   diagnosis. It also points to the native version. Pyodide and micropip
-  hide a refused file: a refused WebAssembly runtime leaves the boot waiting for
-  ever, a refused package is only logged, and a refused wheel reads *File is not
-  a zip file*. So the worker watches the answers to the boot's own requests
-  (`web/src/workers/bootDownloads.ts`), which it passes on unchanged, and ends
-  the boot at the first one that fails: an HTTP error, no answer, or a web page
-  in the file's place. A failed boot stands: its worker is terminated, and the
-  pages' queries get the failure back instead of booting again. **Try again**,
-  **Load volume…**, **Use demo** and a run each boot once more, in a new worker
-  (`ensureBooted` in `web/src/api/pyodideEngine.ts`). A download that stalls
-  without an answer is not a failure the browser reports: the panel keeps
-  waiting.
+  hide a file that did not arrive: a refused WebAssembly runtime, or one that
+  breaks off halfway, leaves the boot waiting for ever, a refused package is
+  only logged, and a refused wheel reads *File is not a zip file*. So the worker
+  watches the boot's own requests (`web/src/workers/bootDownloads.ts`), and what
+  Pyodide reads from their answers, and ends the boot at the first file that
+  fails: an HTTP error, no answer, a web page in the file's place, or a body
+  that breaks off. The requests and answers are passed on as they are: nothing
+  is downloaded or held twice, and the runtime is still compiled as it arrives.
+  Only a development build (`npm run dev:pyodide`) suggests `make web-wheel`
+  when the wheel's manifest is not there. A failed boot stands: its worker is
+  terminated, and the pages' queries get the failure back instead of booting
+  again. **Try again**, **Load volume…**, **Use demo** and a run each boot once
+  more, in a new worker (`ensureBooted` in `web/src/api/pyodideEngine.ts`). An
+  engine that started and died later shows in the panel as *Compute engine
+  stopped*. A download that stalls without an answer is not a failure the
+  browser reports: the panel keeps waiting.
 - **Parallel ring removal (legacy ring models).** The default `pooled` ring
   model fits the whole volume and runs serially in the pipeline worker. With the
   per-plane models (`patched`, `parametric`) the ring stage instead fans its

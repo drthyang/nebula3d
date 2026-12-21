@@ -1,15 +1,31 @@
 // The boot's downloads, watched (bootDownloads.ts). Each case is what Pyodide
-// 0.27.7 / micropip 0.9.0 did in a browser when that file was refused.
+// 0.27.7 / micropip 0.9.0 did in a browser when that file was refused, or
+// broke off on its way.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DownloadError, watchDownloads } from "../bootDownloads";
+import { DownloadError, watchDownloads, type DownloadScope } from "../bootDownloads";
 import { resolveWheelUrl } from "../pyodideShared";
 
 const WHEEL = "https://example.invalid/wheels/ab/nebula3d-0.7.0-py3-none-any.whl";
 const page = (status: number) => new Response("<html>Access Denied</html>", { status, headers: { "content-type": "text/html" } });
 const file = () => new Response("PK", { status: 200, headers: { "content-type": "application/octet-stream" } });
-const scopeOf = (answer: () => Promise<Response>) => ({ fetch: vi.fn(answer) as unknown as typeof fetch });
+const scopeOf = (answer: () => Promise<Response>) => ({
+  fetch: vi.fn(answer) as unknown as typeof fetch,
+  WebAssembly: { instantiateStreaming: WebAssembly.instantiateStreaming.bind(WebAssembly) } as Required<DownloadScope>["WebAssembly"],
+});
+// An answer that is good until its body breaks off, in Chrome's words for it.
+const cut = (type: string, start = new TextEncoder().encode("{")) =>
+  new Response(
+    new ReadableStream({
+      start: (c) => c.enqueue(start),
+      pull: (c) => c.error(new TypeError("Failed to fetch")),
+    }),
+    { status: 200, headers: { "content-type": type } },
+  );
+const at = (url: string, res: Response) => Object.defineProperty(res, "url", { value: url });
+const WASM = "https://example.invalid/pyodide.asm.wasm";
+const EMPTY_MODULE = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
 const forEver = () => new Promise<never>(() => undefined);
 const failure = (p: Promise<unknown>) => p.then(() => null, (e: Error) => e);
 
@@ -48,20 +64,78 @@ describe("watchDownloads", () => {
     expect(await failure(watchDownloads(scope, () => Promise.reject(own)))).toBe(own);
   });
 
+  // What Pyodide does with the runtime (getInstantiateWasmFunc): it logs what
+  // instantiateStreaming threw, and nothing goes on. Node compiles it here.
+  const startRuntime = async (scope: DownloadScope) => {
+    await scope.WebAssembly!.instantiateStreaming(scope.fetch(WASM)).catch(() => undefined);
+    await forEver();
+  };
+
+  it("ends a boot whose WebAssembly runtime breaks off on its way", async () => {
+    const scope = scopeOf(async () => at(WASM, cut("application/wasm", EMPTY_MODULE)));
+    const real = scope.WebAssembly.instantiateStreaming;
+    const err = await failure(watchDownloads(scope, () => startRuntime(scope)));
+    expect(err).toBeInstanceOf(DownloadError);
+    expect(err?.message).toBe(`${WASM} did not arrive whole (Failed to fetch)`);
+    expect(scope.WebAssembly.instantiateStreaming).toBe(real);
+  });
+
+  it("ends a boot that got plain text for its runtime, and does not say it broke off", async () => {
+    const scope = scopeOf(async () => at(WASM, new Response("Blocked", { headers: { "content-type": "text/plain" } })));
+    const err = await failure(watchDownloads(scope, () => startRuntime(scope)));
+    expect(err).toBeInstanceOf(DownloadError);
+    expect(err?.message).toContain(`something else came instead of ${WASM} (`); // the browser's own words follow
+  });
+
+  it("ends a boot whose runtime arrived and cannot start, and does not call it a download's failure", async () => {
+    const scope = scopeOf(async () => at(WASM, file()));
+    scope.WebAssembly.instantiateStreaming = () => Promise.reject(new RangeError("Out of memory"));
+    const err = await failure(watchDownloads(scope, () => startRuntime(scope)));
+    expect(err).not.toBeInstanceOf(DownloadError);
+    expect(err?.message).toBe(`${WASM} could not be used (Out of memory)`);
+  });
+
+  it("compiles the runtime from the browser's own answer, as it arrives and once", async () => {
+    const answer = new Response(EMPTY_MODULE, { headers: { "content-type": "application/wasm" } });
+    const clone = vi.spyOn(answer, "clone");
+    const scope = scopeOf(async () => answer);
+    const compile = vi.spyOn(scope.WebAssembly, "instantiateStreaming");
+    const started = await watchDownloads(scope, () => scope.WebAssembly.instantiateStreaming(scope.fetch(WASM)));
+    expect(started.instance).toBeInstanceOf(WebAssembly.Instance);
+    expect(await compile.mock.calls[0][0]).toBe(answer); // not a copy, nor a wrapper
+    expect(clone).not.toHaveBeenCalled();
+  });
+
+  it("watches the fetches of a browser that has WebAssembly switched off", async () => {
+    const scope: DownloadScope = { fetch: async () => page(403) };
+    const err = await failure(watchDownloads(scope, async () => { await scope.fetch(WHEEL); }));
+    expect(err?.message).toBe(`HTTP 403 for ${WHEEL}`);
+  });
+});
+
+// The manifest's answer in a development build and in a deployed one.
+describe("the wheel's manifest", () => {
+  const MANIFEST = "https://example.invalid/wheels/manifest.json";
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
   it.each([
-    ["a 404", page(404), "HTTP 404", true],
-    ["the dev server's index page", page(200), "a web page came instead", true],
-    ["a refusal, which brings a page of its own", page(403), "HTTP 403 for https://example.invalid/wheels/manifest.json", false],
-  ])("gives the manifest's own words for %s", async (_, answer, words, advice) => {
-    vi.stubGlobal("fetch", async () => answer);
-    try {
-      const err = await failure(watchDownloads(globalThis, () => resolveWheelUrl("https://example.invalid/")));
-      expect(err).toBeInstanceOf(DownloadError);
-      expect(err?.message).toContain(words);
-      expect(err?.message.includes("make web-wheel")).toBe(advice); // for who builds the page, not for a visitor
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    ["a 404", 404, `HTTP 404 for ${MANIFEST}`, true],
+    ["the server's index page, or a sign-in page", 200, `a web page came instead of ${MANIFEST}`, true],
+    ["a refusal, which brings a page of its own", 403, `HTTP 403 for ${MANIFEST}`, false],
+  ])("is not there: %s", async (_, status, words, advice) => {
+    vi.stubGlobal("fetch", async () => page(status));
+    const ask = () => failure(watchDownloads(globalThis, () => resolveWheelUrl("https://example.invalid/")));
+
+    vi.stubEnv("DEV", false);
+    const visitor = await ask();
+    expect(visitor).toBeInstanceOf(DownloadError);
+    expect(visitor?.message).toBe(words); // nothing about building it
+
+    vi.stubEnv("DEV", true);
+    const developer = await ask();
+    expect(developer?.message).toContain(words);
+    expect(developer?.message.includes("make web-wheel")).toBe(advice);
+    expect(developer?.message).not.toContain("missing");
   });
 });
 
@@ -82,6 +156,22 @@ describe("watchDownloads, of a step that does not wait", () => {
     expect(err).toBeInstanceOf(DownloadError);
     expect(err?.message).toBe(`HTTP 403 for ${WHEEL}`);
     expect(scope.fetch).toBe(real);
+  });
+
+  it.each([
+    ["the standard library", "python_stdlib.zip", "application/zip", (r: Response) => r.arrayBuffer(), "Program terminated with exit(1)"],
+    ["the lock file", "pyodide-lock.json", "application/json", (r: Response) => r.json(), "Failed to fetch"],
+    ["the wheel", "nebula3d.whl", "application/octet-stream", (r: Response) => r.arrayBuffer(), "AttributeError: 'NoneType' object has no attribute 'message'"],
+  ])("names a file that breaks off on its way: %s", async (_, name, type, read, says) => {
+    const url = `https://example.invalid/${name}`;
+    const scope = scopeOf(async () => cut(type));
+    const err = await failure(
+      watchDownloads(scope, async () => {
+        await read(await scope.fetch(url)).catch(() => { throw new Error(says); });
+      }),
+    );
+    expect(err).toBeInstanceOf(DownloadError);
+    expect(err?.message).toBe(`${url} did not arrive whole (Failed to fetch)`);
   });
 
   it("does not let a boot succeed without the file (a package, which is only logged)", async () => {

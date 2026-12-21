@@ -176,7 +176,7 @@ function bytesOf(value: string, unit: string): number | null {
 // A Python traceback's exception lines (each chained exception's, and a
 // message's continuation lines): the unindented lines after the header. The
 // indented ones are frames and the source they quote, which may name anything.
-export function exceptionText(text: string): string {
+function exceptionText(text: string): string {
   if (!/^.*Traceback \(most recent call last\):/m.test(text)) return text;
   return text
     .split("\n")

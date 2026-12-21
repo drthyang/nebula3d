@@ -12,10 +12,18 @@
     the page waiting with no error at all, and a refused package or wheel gave an
     error about something else (*No module named 'numpy'*, *File is not a zip
     file*).
+  - It holds for a file that breaks off halfway too: the panel names it and says
+    that it did not arrive whole. A runtime cut short used to leave the page
+    waiting, like a refused one.
   - A failed start is no longer repeated behind the page. The page's own queries
     used to start it four times, each time adding a Python runtime to the same
     worker. It is now tried once, and its worker is closed.
   - The banner of a volume sent by the NeXus Viewer no longer says the engine is
     starting after it failed. The engine is tried again when the volume arrives.
   - A cancel during the start-up, followed at once by another start, no longer
-    loses track of the new one.
+    loses track of the new one, and a late error of the engine that was let go no
+    longer stops the new one.
+  - An engine that started and stopped later is called stopped, not failed to
+    start.
+  - The advice to build the wheel with `make web-wheel` shows only in a
+    development build, not to a visitor of the page.

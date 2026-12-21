@@ -1,9 +1,9 @@
 // The boot panel of the Configure page (components/BootProgressPanel.tsx):
 // what it says of a boot under way and of one that failed.
 
-import { createElement } from "react";
+import { createElement, isValidElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { BootStatus } from "../../api/pyodideEngine";
 import { BootProgressPanel } from "../BootProgressPanel";
@@ -49,9 +49,24 @@ describe("the boot panel", () => {
     expect(other).toContain(QUICKSTART_URL);
   });
 
-  it("shows a worker that stopped after its boot without a step", () => {
+  it("calls the retry when Try again is pressed", () => {
+    const onRetry = vi.fn();
+    // The panel has no state of its own: its elements, looked through for the button.
+    const press = (node: ReactNode): void => {
+      if (Array.isArray(node)) node.forEach(press);
+      else if (isValidElement<{ children?: ReactNode; onClick?: () => void }>(node)) {
+        if (node.type === "button") node.props.onClick?.();
+        else press(node.props.children);
+      }
+    };
+    press(BootProgressPanel({ status: failed(), onRetry }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not say the boot failed of a worker that stopped after it", () => {
     const out = html(failed({ error: "Worker error: x", failed: undefined }));
-    expect(out).toContain("Boot failed<");
+    expect(out).toContain("Compute engine stopped<");
+    expect(out).not.toContain("Boot failed");
     expect(out).toContain("Worker error: x");
     expect(out).toContain("Try again");
   });

@@ -16,7 +16,7 @@ type Msg = { id: number; type: string; method?: string };
 type Reply = Record<string, unknown>;
 
 // A pipeline worker whose boot the test answers; after a boot it answers
-// load_demo and the datasets question.
+// load_demo, a run and the datasets question.
 class FakeWorker {
   static all: FakeWorker[] = [];
   listeners = new Map<string, ((ev: unknown) => void)[]>();
@@ -28,7 +28,7 @@ class FakeWorker {
   postMessage(msg: Msg): void {
     this.posted.push(msg);
     if (msg.type === "load_demo") this.reply({ id: msg.id, type: "result", payload: "demo" });
-    if (msg.type === "json_call") this.reply({ id: msg.id, type: "result", payload: "[]" });
+    if (msg.type === "json_call" || msg.type === "run_pipeline") this.reply({ id: msg.id, type: "result", payload: "[]" });
   }
   reply(data: Reply): void {
     queueMicrotask(() => this.emit("message", { data }));
@@ -119,6 +119,29 @@ describe("a boot that fails", () => {
     expect(vi.mocked(console.error).mock.calls.flat().join(" ")).toContain('File "<exec>"');
   });
 
+  const FRAMES = 'Traceback (most recent call last):\n  File "<exec>", line 2, in <module>\n    await micropip.install(url)\n';
+  it.each([
+    [
+      "a message that runs on in lines that look like an exception's",
+      `${FRAMES}ValueError: Can't find a pure Python 3 wheel for 'x'.\nSee: https://pyodide.org/en/stable/usage/faq.html\nYou can use \`await micropip.install(..., keep_going=True)\` to get a list.\n`,
+      "ValueError: Can't find a pure Python 3 wheel for 'x'.",
+    ],
+    [
+      // As Pyodide 0.27.7 gives it when numpy's library is not there.
+      "numpy's import error, three raised one from another",
+      `${FRAMES}ModuleNotFoundError: No module named 'numpy._core._multiarray_umath'\n\nDuring handling of the above exception, another exception occurred:\n\n${FRAMES}` +
+        "ImportError: \n\nIMPORTANT: PLEASE READ THIS FOR ADVICE ON HOW TO SOLVE THIS ISSUE!\n\nPlease note and check the following:\n\n" +
+        `The above exception was the direct cause of the following exception:\n\n${FRAMES}` +
+        "ImportError: Error importing numpy: you should not try to import numpy from\n        its source directory; please exit the numpy source tree, and relaunch\n        your python interpreter from there.\n",
+      "ImportError: Error importing numpy: you should not try to import numpy from (first error: ModuleNotFoundError: No module named 'numpy._core._multiarray_umath')",
+    ],
+    ["an exception without words", `${FRAMES}AssertionError\n`, "AssertionError"],
+    ["words that are no traceback", "The runtime did not start: see below\nDetails: none", "The runtime did not start: see below\nDetails: none"],
+  ])("takes the reason from %s", async (_, raw, reason) => {
+    await failedBoot("wheel", raw, "");
+    expect(mod.getBootStatus().error).toBe(reason);
+  });
+
   it("does not boot again by itself, and leaves no worker", async () => {
     const err = await failedBoot();
     expect(last().terminated).toBe(true);
@@ -200,6 +223,24 @@ describe("a retry", () => {
     await expect(load).resolves.toBe("demo");
   });
 
+  it("comes with a run the user asks for", async () => {
+    await failedBoot();
+    const run = mod.engine.runPipeline({ paramsJson: "{}", flattenEnabled: true, force: false });
+    expect(workers).toHaveLength(2);
+    last().succeed();
+    await expect(run).resolves.toEqual([]);
+  });
+
+  it("comes with the next call once the engine was reset", async () => {
+    await failedBoot();
+    mod.cancelPipeline();
+    expect(mod.getBootStatus().phase).toBe("idle");
+    const next = mod.engine.datasets(); // not the user's asking: the failure is gone
+    expect(workers).toHaveLength(2);
+    last().succeed();
+    await expect(next).resolves.toEqual([]);
+  });
+
   it("asks again what failed for want of the engine, and only that", async () => {
     const { askAgainOnceBooted } = await import("../bootRecovery");
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -231,6 +272,50 @@ describe("bootNote", () => {
     await failedBoot();
     expect(mod.bootNote(mod.getBootStatus())).toContain("did not start");
     expect(mod.bootNote({ phase: "ready", message: "", ready: true })).toContain("ready");
+  });
+
+  it("does not say of an engine that ran and stopped that it did not start", async () => {
+    const boot = mod.ensureBooted();
+    last().succeed();
+    await boot;
+    last().emit("error", { message: "table index is out of bounds" });
+    expect(mod.bootNote(mod.getBootStatus())).toBe("the in-browser engine stopped; it is started again when the volume arrives");
+  });
+});
+
+// terminate() does not take back an event the browser had already raised.
+describe("a worker let go", () => {
+  const late = (w: FakeWorker) => {
+    w.emit("error", { message: "late" });
+    w.phase("ready", true);
+    w.answerBoot({ type: "error", message: "late" });
+  };
+
+  it("does not end the boot that followed it, nor stop the engine it gave", async () => {
+    const cancelled = mod.ensureBooted();
+    const a = last();
+    mod.cancelPipeline();
+    await expect(cancelled).rejects.toThrow("Pipeline cancelled");
+
+    const boot = mod.ensureBooted();
+    last().phase("packages");
+    late(a);
+    expect(mod.getBootStatus()).toMatchObject({ phase: "packages", ready: false });
+    expect(last().terminated).toBe(false);
+    last().succeed();
+    await boot;
+
+    late(a);
+    expect(mod.getBootStatus()).toMatchObject({ phase: "ready", ready: true });
+    expect(last().terminated).toBe(false);
+    await expect(mod.engine.datasets()).resolves.toEqual([]);
+    expect(workers).toHaveLength(2);
+  });
+
+  it("does not replace the reason its boot failed for", async () => {
+    await failedBoot();
+    late(last());
+    expect(mod.getBootStatus()).toMatchObject({ phase: "error", error: REFUSED, failed: { step: "wheel", download: true } });
   });
 });
 

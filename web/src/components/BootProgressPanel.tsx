@@ -1,6 +1,7 @@
 // The in-browser engine's start-up on the Configure page: its steps while the
 // one-time WASM download runs, and, when it failed, the step, the reason and a
-// way to try again (api/pyodideEngine.ts BootStatus).
+// way to try again (api/pyodideEngine.ts BootStatus). An engine that started
+// and stopped later is shown here too.
 
 import { bootPercent, FILTER_HINT, type BootStatus } from "../api/pyodideEngine";
 import { QUICKSTART_URL } from "./handoffView";
@@ -38,7 +39,7 @@ export function BootProgressPanel({ status, onRetry }: { status: BootStatus; onR
       </div>
       <div className="boot-panel-body" role={isError ? "alert" : undefined}>
         <span className="boot-panel-label">
-          {BOOT_PHASE_LABELS[status.phase] ?? status.message}
+          {isError && !status.failed ? "Compute engine stopped" : BOOT_PHASE_LABELS[status.phase] ?? status.message}
           {isError && step && ` at “${BOOT_PHASE_LABELS[step].replace("…", "")}”`}
         </span>
         {!isReady && !isError && (

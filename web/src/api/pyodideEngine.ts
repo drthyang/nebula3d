@@ -23,7 +23,6 @@
 import {
   BrowserLimitError,
   classifyBrowserLimit,
-  exceptionText,
   markGateRefusal,
   markWorkerStopped,
   parseGateReport,
@@ -128,7 +127,11 @@ export function bootInProgress(status: BootStatus): boolean {
 /** The engine's state in a few words, for a page that waits for something else (the import banner). */
 export function bootNote(status: BootStatus): string {
   if (status.ready) return "the in-browser engine is ready";
-  if (status.phase === "error") return "the in-browser engine did not start; it is tried again when the volume arrives";
+  if (status.phase === "error") {
+    return status.failed
+      ? "the in-browser engine did not start; it is tried again when the volume arrives"
+      : "the in-browser engine stopped; it is started again when the volume arrives";
+  }
   return "starting the in-browser engine meanwhile";
 }
 function setBoot(s: BootStatus): void {
@@ -191,26 +194,32 @@ const pending = new Map<number, {
 
 function getOrCreateWorker(): Worker {
   if (!workerInstance) {
-    workerInstance = new Worker(
+    const worker = new Worker(
       new URL("../workers/pyodideWorker.ts", import.meta.url),
       // Module worker: shares ESM code (pyodideShared/ringPoolClient) and loads
       // Pyodide via pyodide.mjs — works identically under vite dev and build.
       { type: "module" },
     );
-    workerInstance.addEventListener("message", handleWorkerMessage);
-    workerInstance.addEventListener("error", (ev: ErrorEvent) => {
+    workerInstance = worker;
+    // A worker let go can still be heard: the browser may deliver an error it
+    // had raised after terminate(). It says nothing about the current one.
+    worker.addEventListener("message", (ev: MessageEvent) => {
+      if (worker === workerInstance) handleWorkerMessage(ev);
+    });
+    worker.addEventListener("error", (ev: ErrorEvent) => {
+      if (worker !== workerInstance) return;
       // A worker whose script did not load gives an event with no message.
       const msg = ev.message ? `Worker error: ${ev.message}` : "the engine's worker script did not load";
       if ([...pending.values()].some((p) => p.type === "boot")) {
-        failBoot(msg, !ev.message, ev.message ? bootStep() : null);
         rejectAllPending(msg);
+        failBoot(msg, !ev.message, ev.message ? bootStep() : null);
         return;
       }
-      setBoot({ phase: "error", message: msg, ready: false, error: msg });
       // A run in flight died with the worker: the run-it-locally card reads
       // that mark (browserLimit.ts); the words stay these.
       rejectAllPending(msg, (type) => type === "run_pipeline");
       dropWorker(); // an 'error' event does NOT kill the worker
+      setBoot({ phase: "error", message: msg, ready: false, error: msg });
     });
   }
   return workerInstance;
@@ -228,11 +237,20 @@ function dropWorker(): void {
   forgetSlices(); // and its files (api/sliceStore.ts)
 }
 
-// A boot's failure in one line: of a Python traceback the exception's own line
-// (its message can run on), of anything else its words.
+// A boot's failure in one line. Of a Python traceback the line its exception
+// begins with, the first after the frames, which are indented; the message can
+// run on below it. Exceptions raised one from another give the last, and the
+// first beside it: numpy's last one is advice, and hides what was missing. Of
+// anything else its words.
 function bootReason(raw: string): string {
-  const exception = exceptionText(raw).split("\n").reverse().find((line) => /^[\w.]+(: |$)/.test(line));
-  return (exception ?? raw).trim() || "no reason given";
+  const exceptions = raw
+    .split(/^.*Traceback \(most recent call last\):.*$/m)
+    .slice(1)
+    .map((trace) => trace.split("\n").find((line) => /^\S/.test(line))?.trim() ?? "")
+    .filter(Boolean);
+  const own = exceptions.pop();
+  if (own) return exceptions.length ? `${own} (first error: ${exceptions[0]})` : own;
+  return raw.trim() || "no reason given";
 }
 
 // The step of the boot under way, as the worker last posted it.
