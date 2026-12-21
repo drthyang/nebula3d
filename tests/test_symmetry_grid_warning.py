@@ -64,7 +64,7 @@ def test_the_issues_grid_warns_once_naming_the_operations():
     assert "k,-h,l after k,-h,l lands 1 voxel from where -h,-k,l does" in warning
     assert "H and K differ by 0.042 %" in warning
     assert "some left unaveraged" in warning
-    assert "re-bin the volume with equal steps along H and K" in warning
+    assert "re-bin the volume with equal steps along H and K, its bins placed" in warning
     record = vol._symmetry_average  # type: ignore[attr-defined]
     assert record["grid_warning"] == warning[2].upper() + warning[3:] + "."
 
@@ -154,3 +154,64 @@ def test_the_reasons_name_what_fails():
     assert "is not the identity" in str(index_maps_not_a_group(swapped))
     assert index_maps_not_a_group(GridSymmetry(ops=(), shape=sym.shape, index_ops=())) == (
         "there are no operations")
+
+
+def _grid_233():
+    shape = (1004, 1003, 1)
+    step_k = 0.02 * 1002 / 1001
+    return _volume(shape, (-10.02, -10.02 - step_k, 0.0), (0.02, step_k, 1.0))
+
+
+def test_a_run_that_reuses_the_average_says_it_again(tmp_path):
+    """The second run reuses the symmetrised volume and says the warning
+    again, from the output's axes: also for an output made before the
+    warning existed (its record without grid_warning)."""
+    import nebula3d
+    raw = tmp_path / "raw" / "grid.nxs"
+    raw.parent.mkdir()
+    nebula3d.save(_grid_233(), raw, compression=None)
+    p = PipelineParams(symmetry_average_enabled=True,
+                       symmetry_average=SymmetryAverageParams(laue="k,-h,l"))
+
+    def run():
+        messages = []
+        paths = run_pipeline(raw, p, proc_dir=tmp_path / "p", stages=("symmetry_average",),
+                             progress=lambda stage, status, frac, msg: messages.append(
+                                 (stage, status, msg)))
+        return paths, messages
+
+    paths, first = run()
+    paths, second = run()
+    assert any(status == "skip" for _s, status, _m in second)  # reused, not made again
+    assert _warnings(second) == _warnings(first) and len(_warnings(second)) == 1
+    # an output averaged before the warning: no grid_warning in its record
+    record = pipeline.read_symmetry_average(paths.symmetrized)
+    record.pop("grid_warning")
+    pipeline._write_symmetry_average(paths.symmetrized, pipeline.symmetry_average_group(
+        p.symmetry_average), record)
+    _, third = run()
+    assert len(_warnings(third)) == 1
+
+
+def test_the_numbers_read_right_on_unusual_grids():
+    """Descending axes give a positive difference; a difference of 10 % or
+    more is written whole ("100 %", not "1e+02 %"); equal steps are not
+    named; and the advice is equal steps and bins the operations carry."""
+    from types import SimpleNamespace
+
+    group = pipeline.symmetry_average_group(SymmetryAverageParams(laue="k,-h,l"))
+
+    def words(h, k):
+        grid = SimpleNamespace(h_axis=h, k_axis=k, l_axis=np.zeros(1))
+        return pipeline._grid_warning(grid, group, "k,-h,l after k,-h,l lands 2 voxels from "
+                                                   "where -h,-k,l does")
+
+    up = np.arange(11) * 0.02
+    assert "differ by 100 %" in words(up, np.arange(11) * 0.04)
+    descending = words(up, -np.arange(11) * 0.0201)
+    assert "differ by 0.5 %" in descending and "-0.5" not in descending
+    same = words(up, np.arange(11) * 0.02 - 0.01)
+    assert "differ by" not in same and "lands 2 voxels" in same
+    assert "one or more voxels off" in same
+    assert ("re-bin the volume with equal steps along H and K, its bins placed so that the "
+            "operations carry each onto another, for example centred on Q = 0") in same

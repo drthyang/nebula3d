@@ -189,7 +189,8 @@ thread count:
   two slabs then reach one voxel, and the serial loop's result depends on
   the slabs' order. Equal steps give a group at any size. The check runs
   at every thread count, and where it fails the stage warns, once a run, in
-  a ⚠ line of the log and in its record (`grid_warning`), naming the
+  a ⚠ line of the log and in its record (`grid_warning`), and a run that
+  reuses the average says it again from the output's axes, naming the
   operations (`symmetry.index_maps_not_a_group`; THY-132, the owner's
   "warn and fall back": such a grid is still accepted, and averaged as
   before, to the bit). Without such a proof, checked where the routine

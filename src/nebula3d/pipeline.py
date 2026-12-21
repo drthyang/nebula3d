@@ -1513,28 +1513,50 @@ def _grid_warning(vol: HKLVolume, group: LaueGroup, why: str) -> str:
     the operations accepted it, but they do not carry its voxels onto each
     other consistently (*why*, :func:`nebula3d.symmetry.index_maps_not_a_group`).
     The average is taken anyway, slab by slab in order; the owner's decision
-    of 2026-12-12 keeps accepting such grids."""
+    of 2026-12-12 keeps accepting such grids.  The steps are named only where
+    they differ along the axes the operations mix; equal steps alone do not
+    make the maps a group (the bins must also lie where the operations carry
+    them), so the advice names both."""
     names = "HKL"
     mixed = sorted({i for m in group.ops for i in range(3) for j in range(3)
                     if i != j and m[i, j] != 0} | {j for m in group.ops for i in range(3)
                                                     for j in range(3) if i != j and m[i, j] != 0})
     axes = [np.asarray(a, dtype=np.float64) for a in (vol.h_axis, vol.k_axis, vol.l_axis)]
-    steps = {i: (float(axes[i][-1]) - float(axes[i][0])) / (axes[i].size - 1)
+    steps = {i: abs(float(axes[i][-1]) - float(axes[i][0])) / (axes[i].size - 1)
              for i in mixed if axes[i].size > 1}
     along = " and ".join(names[i] for i in mixed) or "the axes the operations mix"
     differ = ""
     if len(steps) > 1 and max(steps.values()) - min(steps.values()) > 1e-12 * max(steps.values()):
-        spread = (max(steps.values()) - min(steps.values())) / min(steps.values())
+        pct = 100.0 * (max(steps.values()) - min(steps.values())) / min(steps.values())
         shown = ", ".join(f"{names[i]} {v:.7g}" for i, v in steps.items())
-        longest = max(int(axes[i].size) for i in steps)
-        reach = f"{spread * longest:.2g}"
-        differ = (f": its steps along {along} differ by {100 * spread:.2g} % ({shown} r.l.u.), "
-                  f"which over {longest:,} voxels comes to {reach} "
-                  f"voxel{'' if reach == '1' else 's'}")
+        differ = (f"; its steps along {along} differ by "
+                  f"{f'{pct:.0f}' if pct >= 10 else f'{pct:.2g}'} % ({shown} r.l.u.)")
     return (f"the {group.label} operations do not carry this grid's voxels onto each other "
-            f"consistently{differ} ({why}). The average was taken anyway, slab by slab in "
-            "order, but some voxels may be averaged with equivalents a voxel off, and some left "
-            f"unaveraged. To average exactly, re-bin the volume with equal steps along {along}")
+            f"consistently: {why}{differ}. The average was taken anyway, slab by slab in "
+            "order, but some voxels may be averaged with equivalents one or more voxels off, "
+            "and some left unaveraged. To average exactly, re-bin the volume with equal steps "
+            f"along {along}, its bins placed so that the operations carry each onto another, "
+            "for example centred on Q = 0")
+
+
+def _reused_grid_warning(path: Path, group: LaueGroup) -> str | None:
+    """The warning (:func:`_grid_warning`) for a symmetry average a run
+    reuses, from its output's axes alone (no data read): what the run that
+    made it said, said again, for files made before the warning too.  None
+    when the maps are a group, or the axes cannot be read."""
+    from types import SimpleNamespace
+
+    from nebula3d.io.mantid_nxs import read_volume_header
+    from nebula3d.symmetry import index_maps_not_a_group
+
+    try:
+        header = read_volume_header(path)
+        grid = SimpleNamespace(h_axis=header.h_axis, k_axis=header.k_axis,
+                               l_axis=header.l_axis, shape=header.shape)
+        why = index_maps_not_a_group(GridSymmetry.for_volume(grid, group.ops))  # type: ignore[arg-type]
+    except (OSError, ValueError, KeyError):
+        return None
+    return None if why is None else _grid_warning(grid, group, why)  # type: ignore[arg-type]
 
 
 def declared_group(path: str | Path) -> tuple[str, int] | None:
@@ -4257,6 +4279,11 @@ def run_pipeline(
             if stage.name not in plan:
                 _emit(progress, stage.name, "skip", None,
                       f"{getattr(paths, stage.main_file.field).name} {stage.reused}")
+                if stage.name == "symmetry_average" and run.group is not None:
+                    # Reused: its grid's warning, said again (THY-132).
+                    grid = _reused_grid_warning(paths.symmetrized, run.group)
+                    if grid is not None:
+                        _emit(progress, stage.name, "progress", None, f"⚠ {grid}")
                 continue
             if stage.output is not None:
                 stale_notice(stage.name, getattr(paths, stage.output.field))

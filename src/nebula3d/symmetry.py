@@ -1191,7 +1191,9 @@ def symmetry_average(
     # On threads the loop writes a slab's members while later slabs are read:
     # the serial loop's result only where no two slabs touch one voxel.
     # Checked here, on this thread, before any slab runs, at any thread count
-    # (the caller warns when it fails); else in turn.
+    # (the pipeline's symmetry average, pipeline.symmetrize, warns when it
+    # fails; the regrid's symmetrise, ub_regrid._symmetrise, does not); else
+    # in turn.
     not_a_group = index_maps_not_a_group(sym)
     if threads > 1 and not_a_group is not None:
         threads = 1

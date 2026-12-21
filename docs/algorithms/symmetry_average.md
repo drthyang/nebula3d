@@ -76,12 +76,15 @@ Laue class.
 index map on the grid, rounded within a tolerance. On a grid whose steps
 differ by a few parts in 10,000 along axes an operation mixes, with a few
 thousand voxels along them, the rounded maps can be accepted and still not
-fit together: one operation after another lands a voxel from where their
-product does. Some voxels are then reached by two orbits and some by none,
-which stay unaveraged. Such a grid is still averaged, as before. The run
-warns in a ⚠ line of the log, naming the operations and the steps, and its
-record keeps the warning (`grid_warning`). Re-binning the volume with equal
-steps along those axes averages it exactly.
+fit together: one operation after another lands one or more voxels from
+where their product does. Some voxels are then reached by two orbits and
+some by none, which stay unaveraged. Such a grid is still averaged, as
+before. The run warns in a ⚠ line of the log, naming the operations, and
+the steps where they differ; its record keeps the warning
+(`grid_warning`), and a run that reuses the average says it again, from
+the output's axes. Re-binning the volume with equal steps along those axes,
+its bins placed so that the operations carry each onto another (centred on
+`Q = 0`, for example), averages it exactly; equal steps alone may not.
 
 ## The average
 
