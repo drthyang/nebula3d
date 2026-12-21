@@ -187,12 +187,13 @@ thread count:
   parts in 10,000 along axes an operation mixes, with a thousand points or
   more along them, a rounded translation is a voxel off its products';
   two slabs then reach one voxel, and the serial loop's result depends on
-  the slabs' order. Equal steps give a group at any size. The fallback is
-  silent: no log line or progress message says the slabs ran in turn (the
-  outputs are the serial run's either way, and a new line could reach what
-  the Pilot reads); what `for_volume` should do with such a grid is
-  THY-132. Without such a proof, checked where the routine runs, writing
-  while units run is unsafe.
+  the slabs' order. Equal steps give a group at any size. The check runs
+  at every thread count, and where it fails the stage warns, once a run, in
+  a ⚠ line of the log and in its record (`grid_warning`), naming the
+  operations (`symmetry.index_maps_not_a_group`; THY-132, the owner's
+  "warn and fall back": such a grid is still accepted, and averaged as
+  before, to the bit). Without such a proof, checked where the routine
+  runs, writing while units run is unsafe.
 - The items are read, as a list, before any unit runs: they must not depend
   on what the loop writes (the ring stage's pass 2 lists the planes pass 1
   fitted, after pass 1 has ended).

@@ -726,7 +726,10 @@ class AverageStats:
     least twice (crystallography's R_int, over voxels), ``None`` without such
     an orbit.  ``sigma_defaulted`` counts the voxels whose σ is √|mean|
     because no member of their orbit had a known σ (0 when σ was estimated
-    to begin with).
+    to begin with).  ``index_maps`` says why the grid's index maps are no
+    group (:func:`index_maps_not_a_group`), naming the operations; the slabs
+    then ran in turn, a voxel two orbits reach took the later one's mean, and
+    a voxel no orbit reaches was left unaveraged.  None when they are a group.
     """
 
     order: int
@@ -735,6 +738,7 @@ class AverageStats:
     orbits: int
     r_int: float | None
     sigma_defaulted: int
+    index_maps: str | None = None
 
     @property
     def filled(self) -> int:
@@ -1045,7 +1049,8 @@ def orbit_terms(
 def index_maps_are_a_group(sym: GridSymmetry) -> bool:
     """Whether *sym*'s index maps ``i′ = R·i + t`` are a group, checked
     exactly, in whole numbers: the first is the identity, the composition of
-    any two is one of them, and each has its inverse among them.
+    any two is one of them, and each has its inverse among them
+    (:func:`index_maps_not_a_group` says why not).
 
     Then the grid's voxels fall into orbits, each with one representative
     (:func:`_representatives`) whose images are all its members
@@ -1060,25 +1065,45 @@ def index_maps_are_a_group(sym: GridSymmetry) -> bool:
     can reach one voxel, and the average depends on the order the slabs are
     taken in.
     """
+    return index_maps_not_a_group(sym) is None
+
+
+def index_maps_not_a_group(sym: GridSymmetry) -> str | None:
+    """Why *sym*'s index maps are not a group, naming the operations, or None
+    when they are (:func:`index_maps_are_a_group`).  The usual reason, on a
+    grid whose steps differ a little along axes an operation mixes: one
+    operation after another lands a voxel or more from where their product's
+    map lands."""
     maps = [(tuple(int(x) for x in np.asarray(r).ravel()), tuple(int(x) for x in np.asarray(t)))
             for r, t in sym.index_ops]
+
+    def name(i: int) -> str:
+        return _triplet(sym.ops[i]) if i < len(sym.ops) else f"operation {i + 1}"
+
     identity = ((1, 0, 0, 0, 1, 0, 0, 0, 1), (0, 0, 0))
-    if not maps or maps[0] != identity:
-        return False
+    if not maps:
+        return "there are no operations"
+    if maps[0] != identity:
+        return f"the first operation, {name(0)}, is not the identity on the grid"
     known = set(maps)
-    for ra, ta in maps:
+    for a, (ra, ta) in enumerate(maps):
         inverse = False
-        for rb, tb in maps:
+        for b, (rb, tb) in enumerate(maps):
             # a∘b: i′ = Ra·(Rb·i + tb) + ta.
             r = tuple(sum(ra[3 * i + k] * rb[3 * k + j] for k in range(3))
                       for i in range(3) for j in range(3))
             t = tuple(sum(ra[3 * i + k] * tb[k] for k in range(3)) + ta[i] for i in range(3))
             if (r, t) not in known:
-                return False
+                same = next((c for c, (rc, _tc) in enumerate(maps) if rc == r), None)
+                if same is None:
+                    return f"{name(a)} after {name(b)} is none of the operations"
+                off = max(abs(x - y) for x, y in zip(t, maps[same][1]))
+                return (f"{name(a)} after {name(b)} lands {off} voxel{'s' if off > 1 else ''} "
+                        f"from where {name(same)} does")
             inverse = inverse or (r, t) == identity
         if not inverse:
-            return False
-    return True
+            return f"{name(a)} has no inverse among the operations on the grid"
+    return None
 
 
 def _slab_threads(n_slabs: int) -> int:
@@ -1165,8 +1190,10 @@ def symmetry_average(
     threads = _slab_threads(len(slabs))
     # On threads the loop writes a slab's members while later slabs are read:
     # the serial loop's result only where no two slabs touch one voxel.
-    # Checked here, on this thread, before any slab runs; else in turn.
-    if threads > 1 and not index_maps_are_a_group(sym):
+    # Checked here, on this thread, before any slab runs, at any thread count
+    # (the caller warns when it fails); else in turn.
+    not_a_group = index_maps_not_a_group(sym)
+    if threads > 1 and not_a_group is not None:
         threads = 1
 
     def slab_means(lo: int) -> _SlabMeans | None:
@@ -1232,4 +1259,5 @@ def symmetry_average(
         after += int(np.count_nonzero(mask[lo:lo + planes]))
     return AverageStats(
         order=sym.order, measured_before=before, measured_after=after, orbits=orbits,
-        r_int=(dev_sum / abs_sum) if abs_sum > 0 else None, sigma_defaulted=defaulted)
+        r_int=(dev_sum / abs_sum) if abs_sum > 0 else None, sigma_defaulted=defaulted,
+        index_maps=not_a_group)

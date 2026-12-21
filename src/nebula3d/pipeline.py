@@ -1480,6 +1480,9 @@ def symmetrize(vol: HKLVolume, params: SymmetryAverageParams | None = None, *,
                    "averaged anyway, as \"Proceed despite the metric change\" asked")
         _emit(progress, "symmetry_average", "progress", None, f"⚠ {warning}")
     stats = symmetry_average(vol, sym)
+    grid = None if stats.index_maps is None else _grid_warning(vol, group, stats.index_maps)
+    if grid is not None:
+        _emit(progress, "symmetry_average", "progress", None, f"⚠ {grid}")
     record: dict[str, Any] = {
         "laue": group.label, "generators": group.generators, "order": group.order,
         "metric_change": change, "measured_before": stats.measured_before,
@@ -1489,6 +1492,8 @@ def symmetrize(vol: HKLVolume, params: SymmetryAverageParams | None = None, *,
     }
     if warning is not None:
         record["metric_warning"] = warning[0].upper() + warning[1:] + "."
+    if grid is not None:
+        record["grid_warning"] = grid[0].upper() + grid[1:] + "."
     setattr(vol, "_symmetry_average", record)
     metric = ("metric not checked: no UB" if change is None
               else f"metric (UB) kept to {100 * change:.2f}%" if warning is None
@@ -1501,6 +1506,35 @@ def symmetrize(vol: HKLVolume, params: SymmetryAverageParams | None = None, *,
           f"({metric}); {stats.measured_before:,} measured voxels, {stats.filled:,} more "
           f"filled from their equivalents{agree}")
     return vol
+
+
+def _grid_warning(vol: HKLVolume, group: LaueGroup, why: str) -> str:
+    """The warning for a grid whose rounded index maps are no group (THY-132):
+    the operations accepted it, but they do not carry its voxels onto each
+    other consistently (*why*, :func:`nebula3d.symmetry.index_maps_not_a_group`).
+    The average is taken anyway, slab by slab in order; the owner's decision
+    of 2026-12-12 keeps accepting such grids."""
+    names = "HKL"
+    mixed = sorted({i for m in group.ops for i in range(3) for j in range(3)
+                    if i != j and m[i, j] != 0} | {j for m in group.ops for i in range(3)
+                                                    for j in range(3) if i != j and m[i, j] != 0})
+    axes = [np.asarray(a, dtype=np.float64) for a in (vol.h_axis, vol.k_axis, vol.l_axis)]
+    steps = {i: (float(axes[i][-1]) - float(axes[i][0])) / (axes[i].size - 1)
+             for i in mixed if axes[i].size > 1}
+    along = " and ".join(names[i] for i in mixed) or "the axes the operations mix"
+    differ = ""
+    if len(steps) > 1 and max(steps.values()) - min(steps.values()) > 1e-12 * max(steps.values()):
+        spread = (max(steps.values()) - min(steps.values())) / min(steps.values())
+        shown = ", ".join(f"{names[i]} {v:.7g}" for i, v in steps.items())
+        longest = max(int(axes[i].size) for i in steps)
+        reach = f"{spread * longest:.2g}"
+        differ = (f": its steps along {along} differ by {100 * spread:.2g} % ({shown} r.l.u.), "
+                  f"which over {longest:,} voxels comes to {reach} "
+                  f"voxel{'' if reach == '1' else 's'}")
+    return (f"the {group.label} operations do not carry this grid's voxels onto each other "
+            f"consistently{differ} ({why}). The average was taken anyway, slab by slab in "
+            "order, but some voxels may be averaged with equivalents a voxel off, and some left "
+            f"unaveraged. To average exactly, re-bin the volume with equal steps along {along}")
 
 
 def declared_group(path: str | Path) -> tuple[str, int] | None:
