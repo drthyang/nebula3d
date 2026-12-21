@@ -18,10 +18,10 @@
     their σ added in quadrature says (4.3 to 4.7 times the variance over a
     9³-voxel cube at 0.2° and 0.5°), about as if each voxel had the old σ.
     The punch's significance adds σ² over its aperture, so on a regridded
-    volume it reads higher than before (on the same peaks, 1.25 times at the
-    median for a 0.2° turn, 1.64 times for 0.5°), and the own-width punch,
-    which stops where a peak's tail meets the local σ, takes 3 to 11 % more
-    voxels. The backfill, the flatten and the ΔPDF follow from those holes
+    volume it reads higher than before (on the same peaks, 1.1 to 1.3 times
+    at the median for a 0.2° turn, 1.4 to 1.7 times for 0.5°, up to 2.6
+    times), and the own-width punch, which stops where a peak's tail meets
+    the local σ, takes 3 to 11 % more voxels. The backfill, the flatten and the ΔPDF follow from those holes
     (the ΔPDF moved by 0.4 to 3.8 % RMS).
   - The Laue comparison's noise floor is now right on a regridded volume:
     x_noise of −1 reads 1.00, not 0.60 to 0.82, and χ²/dof 1.00, not 0.38
