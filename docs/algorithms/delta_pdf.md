@@ -544,6 +544,10 @@ Where some voxels hold no data (off the support, or non-finite without one),
 the blur is normalised over the voxels that do, `G*(I·S) / G*S`, and the
 background is 0 where none is held: unmeasured voxels averaged in as zeros
 would pull it down near the coverage edge and leave a positive shelf there.
+Near that edge the normalised blur is one-sided, so a background that slopes or
+curves there still leaves a bias. It depends on the slope, the curvature and the
+coverage, and is not bounded by the old shelf: where the background falls
+towards the edge it can be larger.
 
 ### Methods compared (smooth-bg wins)
 

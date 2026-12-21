@@ -481,10 +481,15 @@ def compute_delta_pdf(
         unmeasured voxels are not averaged in as zeros (which pulled it down
         near the edge of the coverage and left a positive shelf in
         ``I − background``).  Near that edge the normalised blur is one-sided,
-        so a background that slopes there is still met with a small bias.  A
-        volume where every voxel holds data is blurred as before.  The
-        background is kept in the result (``smooth_bg``), 0 off S, and
-        :func:`invert_delta_pdf` adds it back.
+        so a background that slopes or curves there still leaves a bias.  It
+        depends on the slope, the curvature and the coverage, and is not
+        bounded by the old shelf: where the background falls towards the edge
+        it can be larger.  A volume where every voxel holds data is blurred as
+        before.  The background is kept in the result (``smooth_bg``), 0 off
+        S, and :func:`invert_delta_pdf` adds it back: with a support the
+        inverse is 0 off it; without one a voxel with no data can come back
+        non-zero for an input that is not centrosymmetric, as the ΔPDF keeps
+        only the real part of the transform.
     window_shape:
         Geometry of the window whose profile *apodization* sets:
 
@@ -702,8 +707,12 @@ def _prepare_forward(
             # there into the transform.  The background is instead the
             # normalised blur over the voxels S that hold data,
             # bg = G*(I·S) / G*S on S (the same σ, axes and edges for both
-            # blurs), and 0 off S, where I is 0 too: what goes in there is what
-            # goes in without the option.  G*S at a voxel of S is at least the
+            # blurs), and 0 off S, where I is 0 too.  With a support those voxels
+            # are zeroed after the mean, as before; without one they go in as −c,
+            # c the mean, as without the option (c itself changes with it).
+            # Near the edge the normalised blur is one-sided: a background that
+            # slopes or curves there keeps a bias, not bounded by the old shelf.
+            # G*S at a voxel of S is at least the
             # kernel's own centre weight, so it is never 0 there; ``ok`` guards
             # it anyway.  A volume where every voxel holds data skips this and
             # keeps the plain blur, bit for bit.

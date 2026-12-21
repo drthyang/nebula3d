@@ -19,7 +19,9 @@ the test with a Gaussian kernel of its own (scipy's truncation at 4σ and its
 
 from __future__ import annotations
 
+import ast
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -177,17 +179,21 @@ def test_the_inverse_returns_the_input_on_the_support_and_nothing_off_it():
 # ---------------------------------------------------------------------------
 # Where nothing moves: every voxel holds data
 # ---------------------------------------------------------------------------
-def test_every_voxel_holding_data_is_the_plain_blur_bit_for_bit():
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+@pytest.mark.parametrize("sigma", [(0.3, 0.5, 0.0), (0.0, 0.4, 0.2), 1.5, (0.0, 1.5, 1.5)])
+def test_every_voxel_holding_data_is_the_plain_blur_bit_for_bit(sigma, dtype):
     """No unmeasured voxel: the background is the plain blur, computed as it
     was (scipy's gaussian_filter, ``mode="nearest"``), to the last bit; and an
-    all-True support is no support."""
+    all-True support is no support.  Dividing by G*S = G*1 there would not do:
+    in float64 it moves bits at (0, 0.4, 0.2), 1.5 and (0, 1.5, 1.5)."""
     rng = np.random.default_rng(11)
-    data = 30.0 + rng.normal(0.0, 2.0, (N, N, N))
-    plain = compute_delta_pdf(_volume(data), subtract_smooth_bg=(0.3, 0.5, 0.0))
+    data = (30.0 + rng.normal(0.0, 2.0, (N, N, N))).astype(dtype)
+    plain = compute_delta_pdf(_volume(data), subtract_smooth_bg=sigma)
     assert plain.smooth_bg is not None
-    want = gaussian_filter(data, sigma=(0.3 / 0.1, 0.5 / 0.1, 0.0), mode="nearest")
+    s = (sigma, sigma, sigma) if np.isscalar(sigma) else sigma
+    want = gaussian_filter(data, sigma=tuple(v / 0.1 for v in s), mode="nearest")
     assert np.array_equal(plain.smooth_bg, want)
-    full = compute_delta_pdf(_volume(data), subtract_smooth_bg=(0.3, 0.5, 0.0),
+    full = compute_delta_pdf(_volume(data), subtract_smooth_bg=sigma,
                              support=np.ones(data.shape, dtype=bool))
     assert np.array_equal(full.data, plain.data)
     assert np.array_equal(full.smooth_bg, plain.smooth_bg)
@@ -207,3 +213,62 @@ def test_a_run_with_the_smooth_background_stamps_the_normalised_blur(bg):
     assert stamp.endswith(";smooth_bg=normalised")
     assert DeltaPdfParams(**delta_pdf_settings_from_config(stamp)) == p
     assert "smooth_bg=" not in delta_pdf_transform_config(DeltaPdfParams())
+
+
+# ---------------------------------------------------------------------------
+# The example scripts: their stamp and run_pipeline.py's guard
+# ---------------------------------------------------------------------------
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
+
+
+def _from_script(name: str, functions: tuple[str, ...] = (), assign: str | None = None,
+                 **names: object) -> dict:
+    """The named functions of ``examples/<name>`` and its assignment to
+    *assign*, run in a namespace holding *names*: a script's stamp without
+    running the script (it loads a volume and transforms it at import)."""
+    tree = ast.parse((EXAMPLES / name).read_text(encoding="utf-8"))
+    body = [n for n in tree.body
+            if (isinstance(n, ast.FunctionDef) and n.name in functions)
+            or (assign is not None and isinstance(n, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == assign for t in n.targets))]
+    ns: dict = {"Path": Path, **names}
+    exec(compile(ast.Module(body=body, type_ignores=[]), str(EXAMPLES / name), "exec"), ns)
+    return ns
+
+
+@pytest.mark.parametrize(("env", "bg", "text"), [
+    ("1.5", 1.5, "1.5"), ("0,1.5,1.5", (0.0, 1.5, 1.5), "0,1.5,1.5"), ("0", None, "")])
+def test_the_example_scripts_stamp_the_normalised_blur_and_the_guard_reads_it(tmp_path, env, bg,
+                                                                               text):
+    """examples/delta_pdf.py (and pdf_3d.py) end the stamp with
+    ``smooth_bg=normalised`` when SUBTRACT_BG is on, as the pipeline does, and
+    examples/run_pipeline.py expects it: a ΔPDF stamped as before the change
+    reads as current only without the option.  Without it the stamps are
+    what they were.  (The crop is set: with none, run_pipeline.py expects
+    ``crop_hkl=,,`` and never matches, an older and separate matter.)"""
+    from nebula3d.io import save_delta_pdf
+
+    before = ("apodize=hann;gaussian_sigma=0.5;zero_pad=1;subtract_mean=1;crop_hkl=2,3,4;"
+              f"subtract_bg={text}")
+    settings = dict(apodize="hann", gaussian_sigma=0.5, zero_pad=True, subtract_mean=True,
+                    crop_hkl=(2.0, 3.0, 4.0), subtract_bg=bg)
+    written = _from_script("delta_pdf.py", ("_param_string",), "transform_config",
+                           **settings)["transform_config"]
+    kept = _from_script("pdf_3d.py", ("_param_string",), "transform_config",
+                        **settings)["transform_config"]
+    guard = _from_script("run_pipeline.py", ("_param_string", "_subtract_bg_config",
+                                             "_pdf_transform_config", "_pdf_is_current"))
+    expected = guard["_pdf_transform_config"](
+        {"APODIZE": "hann", "GAUSSIAN_SIGMA": "0.5", "CROP_H": "2", "CROP_K": "3",
+         "CROP_L": "4", "SUBTRACT_BG": env})
+    key = ";smooth_bg=normalised" if bg else ""
+    assert written == before + key
+    assert kept == before + ";kind=3dpdf_bragg_kept" + key
+    assert expected == written
+    # a ΔPDF file stamped as before the change
+    old = tmp_path / "old.nxs"
+    a = np.linspace(-1.0, 1.0, 3)
+    save_delta_pdf(old, np.zeros((3, 3, 3)), a, a, a,
+                   logs={"source_file": "in.nxs", "transform_config": before})
+    assert guard["_pdf_is_current"](old, "in.nxs", expected) is (bg is None)
+

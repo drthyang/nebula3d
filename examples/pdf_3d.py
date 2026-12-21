@@ -137,6 +137,8 @@ transform_config = ";".join((
     f"crop_hkl={_param_string(crop_hkl)}",
     f"subtract_bg={_param_string(subtract_bg)}",
     "kind=3dpdf_bragg_kept",
+    # the smooth background is the blur normalised over the voxels that hold data
+    *(("smooth_bg=normalised",) if subtract_bg else ()),
 ))
 
 # ------------------------------------------------------------------

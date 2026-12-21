@@ -238,6 +238,9 @@ def _pdf_transform_config(env: dict) -> str:
             f"subtract_mean={int(env.get('SUBTRACT_MEAN', '1'))}",
             f"crop_hkl={crop_hkl}",
             f"subtract_bg={subtract_bg}",
+            # as delta_pdf.py writes it: a ΔPDF made with the old smooth background
+            # (no such key) is not current
+            *(("smooth_bg=normalised",) if subtract_bg else ()),
         )
     )
 
