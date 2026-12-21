@@ -1556,6 +1556,9 @@ def symmetrize(vol: HKLVolume, params: SymmetryAverageParams | None = None, *,
                    "averaged anyway, as \"Proceed despite the metric change\" asked")
         _emit(progress, "symmetry_average", "progress", None, f"⚠ {warning}")
     stats = symmetry_average(vol, sym)
+    grid = None if stats.index_maps is None else _grid_warning(vol, group, stats.index_maps)
+    if grid is not None:
+        _emit(progress, "symmetry_average", "progress", None, f"⚠ {grid}")
     record: dict[str, Any] = {
         "laue": group.label, "generators": group.generators, "order": group.order,
         "metric_change": change, "measured_before": stats.measured_before,
@@ -1565,6 +1568,8 @@ def symmetrize(vol: HKLVolume, params: SymmetryAverageParams | None = None, *,
     }
     if warning is not None:
         record["metric_warning"] = warning[0].upper() + warning[1:] + "."
+    if grid is not None:
+        record["grid_warning"] = grid[0].upper() + grid[1:] + "."
     setattr(vol, "_symmetry_average", record)
     metric = ("metric not checked: no UB" if change is None
               else f"metric (UB) kept to {100 * change:.2f}%" if warning is None
@@ -1577,6 +1582,87 @@ def symmetrize(vol: HKLVolume, params: SymmetryAverageParams | None = None, *,
           f"({metric}); {stats.measured_before:,} measured voxels, {stats.filled:,} more "
           f"filled from their equivalents{agree}")
     return vol
+
+
+def _grid_warning(vol: HKLVolume, group: LaueGroup, why: str) -> str:
+    """The warning for a grid whose rounded index maps are no group (THY-132):
+    the operations accepted it, but they do not carry its voxels onto each
+    other consistently (*why*, :func:`nebula3d.symmetry.index_maps_not_a_group`).
+    The average is taken anyway, slab by slab in order; the owner's decision
+    of 2026-12-12 keeps accepting such grids.  The steps are named only where
+    they differ along the axes the operations mix; equal steps alone do not
+    make the maps a group, nor does a grid merely centred on Q = 0 (bins half
+    a step off it are refused), so the advice asks for equal steps and a
+    voxel centred at Q = 0 on each of those axes."""
+    names = "HKL"
+    mixed = sorted({i for m in group.ops for i in range(3) for j in range(3)
+                    if i != j and m[i, j] != 0} | {j for m in group.ops for i in range(3)
+                                                    for j in range(3) if i != j and m[i, j] != 0})
+    axes = [np.asarray(a, dtype=np.float64) for a in (vol.h_axis, vol.k_axis, vol.l_axis)]
+    steps = {i: abs(float(axes[i][-1]) - float(axes[i][0])) / (axes[i].size - 1)
+             for i in mixed if axes[i].size > 1}
+    along = " and ".join(names[i] for i in mixed) or "the axes the operations mix"
+    differ = ""
+    if len(steps) > 1 and max(steps.values()) - min(steps.values()) > 1e-12 * max(steps.values()):
+        pct = 100.0 * (max(steps.values()) - min(steps.values())) / min(steps.values())
+        shown = ", ".join(f"{names[i]} {v:.7g}" for i, v in steps.items())
+        differ = (f"; its steps along {along} differ by "
+                  f"{f'{pct:.0f}' if pct >= 10 else f'{pct:.2g}'} % ({shown} r.l.u.)")
+    return (f"the {group.label} operations do not carry this grid's voxels onto each other "
+            f"consistently: {why}{differ}. The average was taken anyway, slab by slab in "
+            "order, but some voxels may be averaged with equivalents one or more voxels off, "
+            "and some left unaveraged. To average exactly, re-bin the volume with equal steps "
+            f"along {along} and a voxel centred at Q = 0 on each of them (an odd number of "
+            "voxels, centred on 0)")
+
+
+def _reused_grid_warning(path: Path, group: LaueGroup) -> str | None:
+    """The warning (:func:`_grid_warning`) for a volume averaged already, from
+    its axes alone (no data read): a symmetry average a run reuses (what the
+    run that made it said, said again, for files made before the warning
+    too), or an input that declares it was averaged (*group* then the
+    operations it declares, with their name).  Either file layout (a Mantid
+    MDHistoWorkspace header, the NeXus Viewer's ``/entry``).  None when the
+    maps are a group, or the axes or the operations cannot be read."""
+    from types import SimpleNamespace
+
+    import h5py
+
+    from nebula3d.io.mantid_nxs import read_volume_header
+    from nebula3d.symmetry import index_maps_not_a_group
+
+    try:
+        axes: tuple[np.ndarray, ...]
+        try:
+            header = read_volume_header(path)
+            axes = (header.h_axis, header.k_axis, header.l_axis)
+        except (OSError, ValueError, KeyError):
+            with h5py.File(path, "r") as f:
+                axes = tuple(np.array(f[f"entry/{n}_axis"], dtype=np.float64) for n in "hkl")
+        grid = SimpleNamespace(h_axis=axes[0], k_axis=axes[1], l_axis=axes[2],
+                               shape=tuple(int(np.asarray(a).size) for a in axes))
+        why = index_maps_not_a_group(GridSymmetry.for_volume(grid, group.ops))  # type: ignore[arg-type]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return None if why is None else _grid_warning(grid, group, why)  # type: ignore[arg-type]
+
+
+def _declared_grid_warning(path: Path) -> str | None:
+    """:func:`_reused_grid_warning` for an input that declares the symmetry it
+    was averaged over (its ``symmetry_ops`` and name); None when it declares
+    none or they cannot be read."""
+    from nebula3d.symmetry import _triplet
+
+    declared = declared_group(path)
+    try:
+        ops = read_symmetry_ops(path)
+    except (OSError, ValueError):
+        return None
+    if declared is None or not ops:
+        return None
+    group = LaueGroup(label=declared[0], generators="; ".join(_triplet(m) for m in ops),
+                      ops=tuple(np.asarray(m, dtype=np.int64) for m in ops))
+    return _reused_grid_warning(path, group)
 
 
 def declared_group(path: str | Path) -> tuple[str, int] | None:
@@ -4308,10 +4394,20 @@ def run_pipeline(
                 notice = symmetry_notice if stage.optional else _disabled_notice(stage.name)
                 if notice is not None:
                     _emit(progress, stage.name, "skip", None, notice)
+                if stage.name == "symmetry_average" and symmetry_notice is not None:
+                    # Averaged already: its grid's warning, from what it declares (THY-132).
+                    grid = _declared_grid_warning(paths.input)
+                    if grid is not None:
+                        _emit(progress, stage.name, "progress", None, f"⚠ {grid}")
                 continue
             if stage.name not in plan:
                 _emit(progress, stage.name, "skip", None,
                       f"{getattr(paths, stage.main_file.field).name} {stage.reused}")
+                if stage.name == "symmetry_average" and run.group is not None:
+                    # Reused: its grid's warning, said again (THY-132).
+                    grid = _reused_grid_warning(paths.symmetrized, run.group)
+                    if grid is not None:
+                        _emit(progress, stage.name, "progress", None, f"⚠ {grid}")
                 continue
             if stage.output is not None:
                 stale_notice(stage.name, getattr(paths, stage.output.field))
