@@ -230,3 +230,14 @@ def test_a_dataset_that_is_not_regridded_records_nothing_new(tmp_path):
     paths = run_pipeline(raw, PipelineParams(rings_enabled=False), proc_dir=root / "p",
                          stages=("rings", "punch"))
     assert "regrid" not in pipeline.read_stage_record(paths.braggpunched)
+
+
+def test_the_laue_comparison_says_what_a_regrid_does_to_its_readings(tmp_path):
+    from nebula3d.server import laue
+
+    root = _root(tmp_path)
+    raw = _raw(root, _crystal(_turn(0.3) @ UB))
+    r = regrid_dataset(raw, data_root=root)
+    laue.clear_cache()
+    assert laue.REGRIDDED_NOTE in laue.laue_compare(r.target, PipelineParams())["notes"]
+    assert laue.REGRIDDED_NOTE not in laue.laue_compare(raw, PipelineParams())["notes"]
