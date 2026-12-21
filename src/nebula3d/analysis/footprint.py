@@ -671,9 +671,11 @@ class Footprints:
         The hole reaches each radius along its axis in the reciprocal metric:
         ``A_ij = G*_ij / (R_i·R_j)``, ``R_i`` the radius in Å⁻¹
         (:func:`shape_from_q_radii`, as ``punch_q_radii``).  Where the axes
-        meet at right angles that is ``diag(1/r²)`` in r.l.u., computed so;
-        on an oblique cell (hexagonal, monoclinic) ``diag(1/r²)`` would be a
-        sphere in hkl, which falls short of the radii between the axes
+        meet at right angles that is ``diag(1/r²)`` in r.l.u., computed so.
+        On an oblique cell (hexagonal, monoclinic) ``diag(1/r²)`` is an
+        ellipsoid with its axes along H, K and L in r.l.u., not in Q: on a
+        hexagonal cell, for equal radii along a* and b*, it overshoots them
+        along a* + b* (√(3/2)) and falls short along a* − b* (1/√2)
         (THY-113 P0-A).
         """
         fwhm, reference = measured.fwhm, measured.reference

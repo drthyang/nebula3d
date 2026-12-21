@@ -451,26 +451,27 @@ def test_fallback_width_is_the_floors_half_extent_in_each_rlu_coordinate(section
 # ---------------------------------------------------------------------------
 # Bragg sensing: the own footprint of a measured width (THY-113 P0-A)
 # ---------------------------------------------------------------------------
+@pytest.mark.parametrize("widths", [(0.3, 0.3), (0.3, 0.18)], ids=["equal", "unequal"])
 @pytest.mark.parametrize("section", [_HK0, _H0L, _HK0_RIGHT],
                          ids=["hexagonal hk0", "monoclinic h0l", "cubic hk0"])
-def test_sensing_own_footprint_of_equal_q_widths_is_the_q_disk(section, monkeypatch):
+def test_sensing_own_footprint_is_the_q_ellipse_of_its_radii(section, widths, monkeypatch):
     """The sensing models the punch's own-width hole on each section.  Every
-    peak is given the same measured width w = 0.3 r.l.u. on both of the
-    section's axes and an excess below the noise level, so each radius is
-    w/2 exactly (no margin); the section's two axes have one length here
-    (a = b, or a = c), so the hole is the disk |ΔQ| ≤ |a*|·w/2 about the
-    centroid in the plane.  Judged voxel by voxel from the plane's Q
-    offsets, written with the section's angle by hand (60°, or 90° on the
-    cubic cell).  Before the fix the oblique sections' hole was the ellipse
-    (x/r)² + (y/r)² ≤ 1 in r.l.u., which is not that disk."""
+    peak is given the same measured widths (wx, wy) r.l.u. on the section's
+    two axes and an excess below the noise level, so its radii are wx/2 and
+    wy/2 exactly (no margin).  The hole is then the set of offsets (x, y)
+    with |(x/rx)·êx + (y/ry)·êy| ≤ 1, êx and êy the unit reciprocal axes of
+    the section, here in a Cartesian frame with êx = (1, 0) and
+    êy = (cos θ, sin θ), θ by hand (60°, or 90° on the cubic cell).  Equal
+    widths on these sections (|a*| = |b*|, |a*| = |c*|) make it the Q disk;
+    unequal ones make a wrong cross term show.  Before the fix the oblique
+    sections' hole was the ellipse (x/rx)² + (y/ry)² ≤ 1 in r.l.u."""
     cell, thin_axis, name = section
     vol = _elongated_peaks(section, (1.0, 0.0))
     punch = PunchParams(margin=0.0)
     peaks, _ = bragg_sense._peaks(vol, punch, ((name, 0.0), (name, 1.0)))
     assert len(peaks) >= 8
-    w = 0.3
     for p in peaks:
-        p["fw"] = (w, w)
+        p["fw"] = widths
         p["amp"] = 0.25 * p["noise"]  # below profile_n_sigma (0.5) × the noise
     holes: list[np.ndarray] = []
     left = bragg_sense._left
@@ -484,11 +485,12 @@ def test_sensing_own_footprint_of_equal_q_widths_is_the_q_disk(section, monkeypa
     # _left is called once per footprint per peak, the own footprint first
     own = holes[:: len(bragg_sense.FOOTPRINTS)]
     assert len(own) == len(peaks)
-    cos = 0.0 if section is _HK0_RIGHT else 0.5
+    theta = np.radians(90.0 if section is _HK0_RIGHT else 60.0)
+    rx, ry = 0.5 * widths[0], 0.5 * widths[1]
     for p, hole in zip(peaks, own):
-        x, y = p["gx"], p["gy"]  # r.l.u. from the centroid along the section's two axes
-        # |ΔQ|² / |a*|² = x² + y² + 2·cos·x·y; inside when that is ≤ (w/2)²
-        quad = (x * x + y * y + 2.0 * cos * x * y) / (0.5 * w) ** 2
+        ux, uy = p["gx"] / rx, p["gy"] / ry  # r.l.u. from the centroid, over the radii
+        cx, cy = ux + uy * np.cos(theta), uy * np.sin(theta)
+        quad = cx * cx + cy * cy
         assert float(np.abs(quad - 1.0).min()) > 1e-9
         np.testing.assert_array_equal(hole, quad <= 1.0)
 
@@ -539,3 +541,54 @@ def test_hole_rings_on_a_hexagonal_cell_are_shells_in_q():
             assert int(rings.count[hole, i]) == int(shell.sum()), (hole, i)
             assert float(rings.median[hole, i]) == pytest.approx(float(np.median(d[shell])),
                                                                  rel=1e-12)
+
+
+def _oblique_distance_of(ub: np.ndarray, axes: tuple, hole: tuple[int, int, int],
+                         reach: float) -> tuple[np.ndarray, np.ndarray]:
+    """``bragg_qa._oblique_hole_distance`` on a grid of *axes* with one
+    one-voxel hole: the distance and label it gives every voxel."""
+    from scipy import ndimage
+
+    from nebula3d.analysis.bragg_qa import _oblique_hole_distance
+
+    shape = tuple(len(a) for a in axes)
+    vol = HKLVolume(data=np.zeros(shape), sigma=np.ones(shape), mask=np.ones(shape, dtype=bool),
+                    h_axis=np.asarray(axes[0], dtype=np.float64),
+                    k_axis=np.asarray(axes[1], dtype=np.float64),
+                    l_axis=np.asarray(axes[2], dtype=np.float64), ub_matrix=ub)
+    punched = np.zeros(shape, dtype=bool)
+    punched[hole] = True
+    labels, _ = ndimage.label(punched)
+    return _oblique_hole_distance(vol, punched, labels, reach)
+
+
+# a* and b* of unit length at 60°, c* of unit length at right angles to both
+_UNIT_60 = np.array([[1.0, 0.5, 0.0], [0.0, np.sqrt(3.0) / 2, 0.0], [0.0, 0.0, 1.0]])
+
+
+def test_hole_distance_on_an_unevenly_spaced_axis_finds_the_near_neighbour():
+    """H = (0, 10, 10.1), a hole at H = 10, reach 0.2 Å⁻¹: the voxel at
+    H = 10.1 is 0.1·|a*| = 0.1 Å⁻¹ from it.  The pre-selection's bound must
+    use the axis's smallest step (0.1), not its first (10), or it is cut."""
+    dist, near = _oblique_distance_of(_UNIT_60, ([0.0, 10.0, 10.1], [0.0], [0.0]), (1, 0, 0), 0.2)
+    assert dist[2, 0, 0] == pytest.approx(0.1, rel=1e-9)
+    assert near[2, 0, 0] == 1
+    assert dist[0, 0, 0] > 0.2  # 10 Å⁻¹ away: past the reach (its distance, or inf if not asked)
+
+
+@pytest.mark.parametrize("m", [1, 2, 3])
+def test_hole_distance_keeps_a_voxel_at_exactly_the_reach(m):
+    """A voxel m steps along c* from the hole, with the reach set to its own
+    distance |UB·(hkl_v − hkl_h)| (c* is the cell's shortest axis, the
+    smallest singular direction, so it sits exactly on the pre-selection's
+    bound): it must keep that distance and the hole's label, not come back
+    as beyond the reach by a rounding error in the bound."""
+    gamma = np.radians(118.6)
+    ub = np.array([[1.9, 1.7 * np.cos(gamma), 0.0], [0.0, 1.7 * np.sin(gamma), 0.0],
+                   [0.0, 0.0, 0.3]])
+    ax = (np.arange(9) - 4) * 0.02
+    centre = np.array([ax[4], ax[4], ax[4]])
+    reach = float(np.linalg.norm(ub @ (np.array([ax[4], ax[4], ax[4 + m]]) - centre)))
+    dist, near = _oblique_distance_of(ub, (ax, ax, ax), (4, 4, 4), reach)
+    assert dist[4, 4, 4 + m] == pytest.approx(reach, rel=1e-12)
+    assert near[4, 4, 4 + m] == 1

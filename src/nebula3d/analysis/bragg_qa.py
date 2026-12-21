@@ -130,25 +130,35 @@ def _oblique_hole_distance(
     voxel's hole label, on a cell whose reciprocal axes are oblique.
 
     As ``tail_sweep._hole_distance``: the nearest hole voxel in Cartesian Q,
-    |ΔQ|² = δᵀ·G*·δ.  Only voxels that can lie within *reach* of a hole are
-    asked: with B = UB·diag(steps) (Å⁻¹ per index step) and s_min its smallest
-    singular value, |ΔQ| = |B·n| ≥ s_min·|n| for an index offset n, so a voxel
-    more than reach / s_min index steps from every hole is further than
-    *reach* from all of them.  Those keep an infinite distance and label 0.
+    |ΔQ|² = δᵀ·G*·δ, from each voxel's own H, K, L.  Only voxels that can lie
+    within *reach* of a hole are asked.  With sᵢ the smallest step of axis i
+    (an axis need not be evenly spaced), two voxels n index steps apart are at
+    least |mᵢ| ≥ |nᵢ| of those steps apart along each axis, so with
+    B = UB·diag(s) (Å⁻¹ per smallest step) and s_min its smallest singular
+    value, |ΔQ| = |B·m| ≥ s_min·|m| ≥ s_min·|n|: a voxel more than
+    reach / s_min index steps from every hole is further than *reach* from all
+    of them.  The bound is widened by a relative 10⁻⁹ against rounding (a
+    voxel exactly at *reach* is asked); the exact distance decides.  The
+    voxels not asked keep an infinite distance and label 0.
     """
     from scipy.spatial import cKDTree
 
     axes = [np.asarray(a, dtype=np.float64) for a in (vol.h_axis, vol.k_axis, vol.l_axis)]
     ub = np.asarray(vol.ub_matrix, dtype=np.float64)
-    steps = np.array([abs(float(a[1] - a[0])) if a.size > 1 else 1.0 for a in axes])
+    # the smallest step of each axis (r.l.u.); 1 for an axis of one voxel, which no offset uses
+    steps = np.array([float(np.abs(np.diff(a)).min()) if a.size > 1 else 1.0 for a in axes])
     s_min = float(np.linalg.svd(ub * steps[None, :], compute_uv=False).min())
     dist = np.where(punched, 0.0, np.inf)
     near = np.zeros(punched.shape, dtype=np.int64)
     near[punched] = labels[punched]
     holes = np.argwhere(punched)
-    if holes.size == 0 or not s_min > 0:
+    if holes.size == 0:
         return dist, near
-    ask = np.argwhere(~punched & (ndimage.distance_transform_edt(~punched) <= reach / s_min))
+    if s_min > 0:
+        bound = reach / s_min * (1.0 + 1e-9)
+        ask = np.argwhere(~punched & (ndimage.distance_transform_edt(~punched) <= bound))
+    else:  # an axis with a repeated value: no bound, every voxel is asked
+        ask = np.argwhere(~punched)
 
     def q_of(index: NDArray[np.int64]) -> NDArray[np.float64]:
         # Q = UB·(h, k, l) (Å⁻¹) of each voxel (rows: hkl @ UBᵀ)
