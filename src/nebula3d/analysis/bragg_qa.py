@@ -132,7 +132,8 @@ def _oblique_hole_distance(
     As ``tail_sweep._hole_distance``: the nearest hole voxel in Cartesian Q,
     |ΔQ|² = δᵀ·G*·δ, from each voxel's own H, K, L.  Only voxels that can lie
     within *reach* of a hole are asked.  With sᵢ the smallest step of axis i
-    (an axis need not be evenly spaced), two voxels n index steps apart are at
+    (an axis need not be evenly spaced, but must be sorted, ascending or
+    descending, as a grid's axes are), two voxels n index steps apart are at
     least |mᵢ| ≥ |nᵢ| of those steps apart along each axis, so with
     B = UB·diag(s) (Å⁻¹ per smallest step) and s_min its smallest singular
     value, |ΔQ| = |B·m| ≥ s_min·|m| ≥ s_min·|n|: a voxel more than
