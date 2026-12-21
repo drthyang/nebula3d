@@ -75,12 +75,18 @@ from nebula3d.analysis.delta_pdf import (
     WindowShape,
     _q_max_from_axes,
     real_space_radius,
+    unequal_axes_window_note,
 )
 from nebula3d.analysis.footprint import RESOLUTION_RADII_Q, Footprints
 from nebula3d.analysis.tail_sweep import TailSweep
 from nebula3d.core import HKLVolume, sigma_note
 from nebula3d.io.delta_pdf_file import load_delta_pdf, save_delta_pdf
-from nebula3d.io.mantid_nxs import NEBULA3D_GROUP, Compression, working_compression
+from nebula3d.io.mantid_nxs import (
+    NEBULA3D_GROUP,
+    Compression,
+    read_volume_header,
+    working_compression,
+)
 from nebula3d.modulation import (
     MIN_HITS,
     SHARP_RATIO,
@@ -130,6 +136,8 @@ from nebula3d.symmetry import (
 from nebula3d.utils.reciprocal_space import reciprocal_axes_cubic, reciprocal_axes_orthogonal
 
 if TYPE_CHECKING:
+    from numpy.typing import NDArray
+
     from nebula3d.analysis.bragg import _BraggProfile
 
 __all__ = [
@@ -1258,24 +1266,92 @@ def _right_angled_punch_since_215(path: Path) -> bool:
     return made is not None and made >= (0, 5, 0) and _right_angled_cell(path)
 
 
+def _box_of(path: Path) -> tuple[tuple[NDArray[np.float64], ...], NDArray[np.float64]] | None:
+    """The H, K and L axes and the UB of the volume file *path*, read from its
+    header (a Mantid MDHistoWorkspace) or its ``/entry`` (the NeXus Viewer's
+    layout), never its data; None when neither reads."""
+    try:
+        header = read_volume_header(path)
+        return ((np.asarray(header.h_axis, dtype=np.float64),
+                 np.asarray(header.k_axis, dtype=np.float64),
+                 np.asarray(header.l_axis, dtype=np.float64)), header.ub_matrix)
+    except Exception:
+        pass
+    try:
+        import h5py
+
+        from nebula3d.io.hkl_reader import load_ub_matrix
+
+        with h5py.File(path, "r") as f:
+            axes = tuple(np.array(f[f"entry/{n}_axis"], dtype=np.float64) for n in "hkl")
+        return axes, load_ub_matrix(path)
+    except Exception:
+        return None
+
+
+def _auto_window_kept(path: Path, source: Path | None = None) -> bool:
+    """A ΔPDF made by number 1 that THY-113 P2-A left as it was.  That change
+    made ``"auto"``'s window reach zero at the shortest reach of axes the
+    lattice maps onto each other, on a box whose extents along them differ;
+    it changed nothing else.  So a ΔPDF made with another window setting, or
+    with no window, is kept; one made with ``"auto"`` is kept when its box has
+    no such axes, whichever window it took (where the coverage ends inside the
+    box an earlier ``"auto"`` could take the ellipsoid and this one the cut
+    separable window)
+    (:func:`~nebula3d.analysis.delta_pdf.unequal_axes_window_note`).  That box
+    is its input's axes cut by the recorded ``crop_hkl``, read from its input's
+    header only: *source* when the caller has it, else the file its
+    ``source_file`` names beside it.  A ΔPDF whose record or input cannot be
+    read so is made again."""
+    try:
+        logs = load_delta_pdf(path, read_data=False).logs
+        settings = delta_pdf_settings_from_config(str(logs.get("transform_config", "")))
+    except Exception:
+        return False
+    if (settings.get("window_shape", "auto") != "auto"
+            or settings.get("apodization", "gaussian") == "none"):
+        return True
+    if source is None:
+        name = logs.get("source_file")
+        source = path.parent / Path(str(name)).name if name else None
+    if source is None:
+        return False
+    box = _box_of(source)
+    if box is None:
+        return False
+    axes, ub = list(box[0]), box[1]
+    crop = settings.get("crop_hkl")
+    if crop is not None:  # as the transform crops: |h| ≤ h_max on each axis
+        kept = [np.where(np.abs(a) <= m)[0] for a, m in zip(axes, crop)]
+        if any(k.size == 0 for k in kept):
+            return False
+        axes = [a[k[0]:k[-1] + 1] for a, k in zip(axes, kept)]
+    return unequal_axes_window_note((axes[0], axes[1], axes[2]), ub) is None
+
+
 #: Raises of a stage's number that left some of its earlier outputs as they
 #: were, bit for bit: (stage, the number raised to) → whether the output at a
-#: path is one of them.  An output made by an earlier number stays valid when
-#: every raise since passes its test (read from the file's metadata, cheaply);
-#: else it is made again.  Each entry's claim is checked by the hashes of the
-#: pull request that raised the number (:data:`nebula3d.stages.CALCULATION_HISTORY`).
-_RAISES_THAT_KEPT: dict[tuple[str, int], Callable[[Path], bool]] = {
+#: path, made from the input at the second path when the caller knows it, is
+#: one of them.  An output made by an earlier number stays valid when every
+#: raise since passes its test (read from the files' metadata, cheaply); else
+#: it is made again.  Each entry's claim is checked by the hashes of the pull
+#: request that raised the number (:data:`nebula3d.stages.CALCULATION_HISTORY`).
+_RAISES_THAT_KEPT: dict[tuple[str, int], Callable[[Path, Path | None], bool]] = {
     # Pull request 241 changed the own-width footprint on oblique cells only.
     # (Nor a punch made with another footprint than "own"; but no hashes were
     # taken of those, so on an oblique cell it is made again, once.)
-    ("punch", 2): _right_angled_punch_since_215,
+    ("punch", 2): lambda out, _source: _right_angled_punch_since_215(out),
+    # THY-113 P2-A changed the automatic window on unequally extended boxes only.
+    ("pdf", 2): _auto_window_kept,
 }
 
 
-def calculation_difference(stage: str, made: int, out: Path) -> str | None:
+def calculation_difference(stage: str, made: int, out: Path,
+                           source: Path | None = None) -> str | None:
     """Why an output of *stage* made by its calculation number *made* is not
     the one this version makes (None when it is, or when every raise since
-    left it as it was: :data:`_RAISES_THAT_KEPT`)."""
+    left it as it was: :data:`_RAISES_THAT_KEPT`, given the output's input
+    *source* when the caller knows it)."""
     now = STAGE[stage].calculation
     if made == now:
         return None
@@ -1283,7 +1359,7 @@ def calculation_difference(stage: str, made: int, out: Path) -> str | None:
     if made > now:
         return (f"it was made by a later version of the {name} (calculation {made}; "
                 f"this version has {now})")
-    if all(_RAISES_THAT_KEPT.get((stage, n), lambda _p: False)(out)
+    if all(_RAISES_THAT_KEPT.get((stage, n), lambda _o, _s: False)(out, source)
            for n in range(made + 1, now + 1)):
         return None
     return f"the {name} has changed since it was made (calculation {made}, now {now})"
@@ -2655,6 +2731,8 @@ def delta_pdf(vol: HKLVolume, params: DeltaPdfParams | None = None, *,
         window_shape=p.window_shape,  # type: ignore[arg-type]
         support=vol.mask if p.window_support else None,
     )
+    if dpdf.window_note:  # why "auto" did not reach as far as the box (THY-113 P2-A)
+        _emit(progress, "pdf", "progress", None, dpdf.window_note)
     _emit(progress, "pdf", "done", 1.0,
           f"ΔPDF complete (|Q|max {dpdf.q_max:.2f} Å⁻¹, shape {dpdf.data.shape})")
     return dpdf
@@ -2811,6 +2889,9 @@ def write_delta_pdf_h5(dpdf: DeltaPDF, vol: HKLVolume, p: DeltaPdfParams,
             "window_shape": dpdf.window_shape,  # resolved: separable | ellipsoid
             "window_scale": (dpdf.window_ellipsoid.scale
                              if dpdf.window_ellipsoid is not None else 1.0),
+            # why "auto" took the ellipsoid on a box of unequal axes (THY-113 P2-A)
+            **({"window_note": str(note)}
+               if (note := getattr(dpdf, "window_note", None)) else {}),
             **({"window_open_weight": float(open_weight)}
                if (open_weight := getattr(dpdf, "window_open_weight", None)) is not None
                else {}),
@@ -3378,7 +3459,7 @@ def _pdf_staleness(pdf_path: Path, expected_src: str, expected_config: str,
         except (TypeError, ValueError, OverflowError):
             made = 1
         made_in = stored_precision(pdf_path)
-        reason = calculation_difference("pdf", made, pdf_path) or (
+        reason = calculation_difference("pdf", made, pdf_path, src_path) or (
             None if made_in == precision
             else f"it was computed in {made_in}, and this run computes in {precision}")
         if reason is not None:
@@ -3655,7 +3736,8 @@ def _stage_of_file(path: Path) -> str | None:
     return None
 
 
-def _out_of_date_from(start: Path, raw: Path, p: PipelineParams
+def _out_of_date_from(start: Path, raw: Path, p: PipelineParams,
+                      pdf_input: tuple[Path, Path] | None = None,
                       ) -> tuple[tuple[str, Path, str] | None, Path | None]:
     """The earliest output out of date among *start* and the outputs it was
     made from, back to the raw input *raw* (its stage, the file, why); None
@@ -3669,7 +3751,9 @@ def _out_of_date_from(start: Path, raw: Path, p: PipelineParams
     walk stops there and returns it as the second value, read as it is.  The
     raw input is never judged: what the user gives as the input is the input,
     whatever it records.  The walk stops at a source that is not there:
-    nothing earlier can be read."""
+    nothing earlier can be read.  *pdf_input*, (the run's ΔPDF, its input),
+    is the input that ΔPDF is judged against, wherever it lies (a tuning
+    trial's, a raw input in another folder)."""
     found: tuple[str, Path, str] | None = None
     unchecked: Path | None = None
     seen: set[Path] = set()
@@ -3689,7 +3773,8 @@ def _out_of_date_from(start: Path, raw: Path, p: PipelineParams
                     found = (stage, current, why)
             source = record.get("source_file")
         elif _stage_of_file(current) == "pdf":
-            why = _pdf_own_difference(current, p)
+            why = _pdf_own_difference(
+                current, p, pdf_input[1] if pdf_input and pdf_input[0] == current else None)
             if why is not None:
                 found = ("pdf", current, why)
             try:
@@ -3717,6 +3802,8 @@ def _out_of_date_reads(p: PipelineParams, paths: PipelinePaths, plan: Mapping[st
     The second value: the stage outputs read that record nothing, which
     cannot be checked (:func:`_out_of_date_from`)."""
     unchecked: list[Path] = []
+    # The ΔPDF on disk is judged against the input it reads, wherever that is.
+    pdf_in = _stage_input("pdf", p, paths, selected, inputs)
     made_again = {_output_of(stage, paths) for stage in _CLEANUP_STAGES if stage in plan}
     if "pdf" in plan:
         made_again.add(paths.delta_pdf)
@@ -3734,7 +3821,7 @@ def _out_of_date_reads(p: PipelineParams, paths: PipelinePaths, plan: Mapping[st
         for src in reads:
             if src in made_again or src == paths.input:
                 continue
-            found, blank = _out_of_date_from(src, paths.input, p)
+            found, blank = _out_of_date_from(src, paths.input, p, (paths.delta_pdf, pdf_in))
             if blank is not None and blank not in unchecked:
                 unchecked.append(blank)
             if found is None:
@@ -3747,9 +3834,11 @@ def _out_of_date_reads(p: PipelineParams, paths: PipelinePaths, plan: Mapping[st
     return None, unchecked
 
 
-def _pdf_own_difference(pdf_path: Path, p: PipelineParams) -> str | None:
+def _pdf_own_difference(pdf_path: Path, p: PipelineParams,
+                        source: Path | None = None) -> str | None:
     """Why the ΔPDF on disk was not made by this version's calculation in the
-    run's precision (None when it was), from what it records of itself."""
+    run's precision (None when it was), from what it records of itself, and
+    its input *source* when the caller knows it (:func:`calculation_difference`)."""
     try:
         logs = load_delta_pdf(pdf_path, read_data=False).logs
     except Exception:
@@ -3759,7 +3848,7 @@ def _pdf_own_difference(pdf_path: Path, p: PipelineParams) -> str | None:
     except (TypeError, ValueError, OverflowError):
         made = 1
     made_in = stored_precision(pdf_path)
-    return calculation_difference("pdf", made, pdf_path) or (
+    return calculation_difference("pdf", made, pdf_path, source) or (
         None if made_in == p.precision
         else f"it was computed in {made_in}, and this run computes in {p.precision}")
 

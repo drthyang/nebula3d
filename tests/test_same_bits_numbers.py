@@ -109,7 +109,10 @@ def test_a_base_from_before_the_numbers_against_the_head(raw, head, tmp_path, mo
     assert found.verdict == "declared", found.report()
     assert found.exit_code == 0 and not found.identical
     assert "DECLARED" in found.report() and "IDENTICAL" not in found.report()
-    assert found.numbers == {"punch": (1, 2)}
+    # every number raised since the numbers came in (the punch's for 241, the ΔPDF's for P2-A)
+    assert found.numbers == {s.name: (1, s.calculation)
+                             for s in stages.STAGE_TABLE if s.calculation > 1}
+    assert set(found.numbers) >= {"punch", "pdf"}
     assert found.declared and all(same_bits._is_record_field(d) for d in found.declared)
 
 

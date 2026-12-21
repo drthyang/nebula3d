@@ -1939,7 +1939,7 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
                     <Field className={flash("pdfWindowShape")} label={SETTING_LABEL.pdfWindowShape}>
                       <select
                         value={s.pdfWindowShape}
-                        title="auto: an ellipsoid that respects the lattice symmetry where a per-axis window would break it (hexagonal cells), else per-axis"
+                        title="auto: per-axis, each axis the lattice maps onto a shorter one cut to that shorter reach, so the window keeps the lattice symmetry; an ellipsoid where the symmetry mixes axes (hexagonal cells), or where the coverage ends inside the box"
                         onChange={(e) => patch({ pdfWindowShape: e.target.value })}
                       >
                         <option value="">auto (default)</option>
