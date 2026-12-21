@@ -72,6 +72,22 @@ not allow it: that run refuses, as it would have made none. It is the user's
 to switch on; NEBULA Pilot's `update_settings` refuses it, as it refuses the
 Laue class.
 
+**A grid the operations do not carry exactly.** Each operation becomes an
+index map on the grid, rounded within a tolerance. On a grid whose steps
+differ by a few parts in 10,000 along axes an operation mixes, with a few
+thousand voxels along them, the rounded maps can be accepted and still not
+fit together: one operation after another lands one or more voxels from
+where their product does. Some voxels are then reached by two orbits and
+some by none, which stay unaveraged. Such a grid is still averaged, as
+before. The run warns in a ⚠ line of the log, naming the operations, and
+the steps where they differ; its record keeps the warning
+(`grid_warning`). A run that reuses the average says it again, from the
+output's axes, and so does a run given an input averaged already, from the
+operations it declares. Re-binning the volume with equal steps along those
+axes and a voxel centred at `Q = 0` on each of them (an odd number of
+voxels, centred on 0) averages it exactly; equal steps alone may not, nor a
+grid centred on `Q = 0` whose bins lie half a step off it.
+
 ## The average
 
 `symmetry_average` works in place, by the viewer's export
