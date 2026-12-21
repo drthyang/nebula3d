@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import os
 import sys
 import types
 
@@ -252,10 +253,14 @@ def test_a_banded_run_is_stamped_with_the_bands_mean_and_no_other_run_is():
 
 
 def _stamp_as_before_the_fix(path, band: str) -> None:
-    """Rewrite a run's ΔPDF file with the stamp a build before the fix gave it."""
+    """Rewrite a run's ΔPDF file with the stamp a build before the fix gave it,
+    keeping the time it was written (an older build wrote it before its check,
+    which a check older than its ΔPDF would contradict)."""
     f = load_delta_pdf(path)
+    stat = path.stat()
     save_delta_pdf(path, f.data, f.x_axis, f.y_axis, f.z_axis, ub_matrix=f.ub_matrix,
                    logs={**f.logs, "transform_config": STAMP_BEFORE.format(band=band)})
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
 
 
 @pytest.mark.parametrize("band, text", [((2.0, 6.5), "2,6.5"), (None, "")])

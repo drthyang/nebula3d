@@ -636,7 +636,8 @@ code:
 
 | verdict | exit code | when |
 |---|---|---|
-| identical | 0 | at least one file and one HDF5 dataset were compared, and nothing differs |
+| identical | 0 | at least one file and one HDF5 dataset were compared, and nothing differs: no bit moved but in the clock fields |
+| declared | 0 | nothing differs but what the stages' calculation numbers declare (below): a stage whose number was raised, the stages after one that moved, and their records. Not identical: the report names the stages, and the gate script says "passed with declared changes" |
 | different | 1 | something differs |
 | could not compare | 2 | a file or an object could not be read or compared: an unreadable file, variable-length numbers, references, a compound with variable-length fields. Never a pass, never "different" |
 | nothing compared | 2 | no file, or no HDF5 dataset, was compared: a gate that compared nothing has not passed |
@@ -680,7 +681,13 @@ memory), and the preflight records.
 All of them read one build of the demo, made by the head (a stage records
 the bytes of its input); each side also builds the demo with its own
 package, and that build is compared like any output, so a change to the demo
-itself is seen.
+itself is seen. One more run is on an oblique cell (`same_bits_run.py
+--oblique`, into the folder `oblique`): the defaults on a synthetic
+hexagonal volume (81³, a\* and b\* at 60°), built once beside the demo's.
+The demo's cell is cubic, so a change that matters only where the
+reciprocal axes are not at right angles (the own-width punch of pull request
+241) moves nothing there; on this volume it moves the punch and every stage
+after it.
 
 Both sides are run by the head's runner and compared by the head's
 `same_bits`, so a base from before the gate works. So that a runner which
@@ -758,6 +765,63 @@ exactly as they are:
   libm on arm64; AVX-512 SVML with masked tails on x86, where CI's same-bits
   job passes); a kernel that took another path for a short tail could move a
   voxel on a sector edge into the next cell.
+
+
+#### The stages' calculation numbers
+
+Each stage of the pipeline has a number for its calculation
+(`nebula3d.stages.Stage.calculation`; THY-121). Its outputs record it (the
+stage record, the ΔPDF's `calculation` log, the check's JSON), and a resumed
+run reuses an output only when it was made by the stage's number of this
+version (one recorded before the numbers: 1) and in the run's storage
+precision. Before a run starts, every saved output it reads, or keeps as
+its result, and does not make again is checked, with the outputs it was made
+from (their records' `source_file`), back to the raw input: if one is out of
+date, the run refuses (`pipeline.StaleInputError`) and names the earliest
+such stage to run from, whatever the reason each stage runs (forced, missing,
+a run of later stages, a tuning trial). The page and NEBULA Pilot run every
+enabled stage and let the resume rule make it again instead. What the user
+gives as the raw input is never judged. A stage output that records nothing
+(an earlier version's, or one put there by hand) cannot be checked: a full
+run makes it again, a run of later stages reads it as it is and says so in
+its log. Raise a stage's number by one, by hand, with any change that moves
+its results, and say why in `nebula3d.stages.CALCULATION_HISTORY`: an upgrade
+then makes that stage again, and the stages after it, and keeps the rest.
+Where the raise leaves some earlier outputs as they were, bit for bit (pull
+request 241 on right-angled cells), a test on the file's metadata keeps them
+(`pipeline._RAISES_THAT_KEPT`), with the pull request's hashes as its proof.
+
+The gate holds the numbers to the outputs. A stage's output may move between
+the base and the head only when its number was raised, or a stage before it
+in the same run moved (it then read a moved input); those moves are listed
+as declared, and the verdict is "declared", which passes but is not
+"identical" (only a run in which no bit moved is). A stage whose output moved
+with neither fails the gate, and the report says to raise its number; a
+number that went down fails too. The records themselves may differ in their
+numbers and, after a stage that changed, in the digests of their inputs; a
+stage record that differs in anything else counts. On the code before pull
+request 241, the oblique run moves the punch: with its number raised to 2 the
+gate passes with the change declared, with the number left at 1 it fails and
+names the punch; the cubic demo passes either way.
+
+**Not caught: a forgotten number behind a stage that moved.** A stage whose
+output moved after a stage before it moved is declared with it: whether its
+own calculation changed too cannot be told from these runs, so its number is
+not checked there. If the rings and the flatten both change and only the
+rings' number is raised, the gate passes, and a dataset run with the rings
+off keeps its old flatten. The report lists every such stage ("not checked:
+… its output moved after a stage before it moved"): read them, and raise
+their numbers where their own code changed. Running each stage of the head on
+the base's own input would close this; it is not built.
+
+What the gate's runs do not cover stays unguarded: a change that moves
+results only on data none of them holds. Not covered: monoclinic and
+triclinic cells (the oblique run is hexagonal), the oblique cell in
+low-memory mode or in float32, the second settings on an oblique cell, the
+preflight records on one, a turned UB (the punch's tail sweep), a declared
+modulation, real measured data and its sizes. The preflight records have no
+numbers: the server keeps them in memory only, so a new version computes them
+anew.
 
 ### The replay tests: the dev cases through the Pages path
 

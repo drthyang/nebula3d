@@ -65,6 +65,9 @@ def _gpu(*, stages=("pdf", "pdf_check"), force=False, force_from=None, check=Tru
     """One call of the GPU path as run_async makes it: its events, and
     whether it served the stages."""
     params = build_params(webbridge._make_request("{}", True))
+    # As run_async sets a run (float32, the precision the GPU core computes in,
+    # which it requires), and no figure as in the browser.
+    webbridge._browser_settings(params, "{}", run=True)
     params.pdf_check_figure = False  # as in the browser
     params.pdf_check_enabled = check
     events: list[tuple] = []

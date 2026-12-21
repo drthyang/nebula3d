@@ -161,7 +161,8 @@ def test_each_stage_reads_as_the_table_says(tmp_path, on_disk):
 
 def test_the_reuse_rule_looks_at_the_tables_files(tmp_path):
     """A stage run alone: missing with no file; with its files there, not
-    missing (an empty file records nothing, and the check needs no more)."""
+    missing (an empty file records nothing; the check's empty JSON cannot be
+    read, so it is made again, THY-121)."""
     raw = tmp_path / "raw" / "s.nxs"
     p = _params({"symmetry_average_enabled": True})
     p.symmetry_average = SymmetryAverageParams(laue="mmm")
@@ -178,7 +179,7 @@ def test_the_reuse_rule_looks_at_the_tables_files(tmp_path):
         if stage.output is not None:
             assert plan == {stage.name: plan[stage.name]}, stage.name
         else:
-            assert plan == {}, stage.name
+            assert plan == {stage.name: "its file cannot be read"}, stage.name
 
 
 # ---------------------------------------------------------------- tuning and set-aside

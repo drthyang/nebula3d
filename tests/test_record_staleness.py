@@ -27,10 +27,11 @@ ALL_AFTER_RAW = ["rings", "punch", "backfill", "flatten", "pdf", "pdf_check"]
 
 
 class _FakeDpdf:
-    """What write_delta_pdf_h5 reads of a DeltaPDF."""
+    """What write_delta_pdf_h5 reads of a DeltaPDF, in the precision of the
+    volume it transforms, as the real ΔPDF is."""
 
-    def __init__(self, shape=(8, 8, 8)):
-        self.data = np.zeros(shape)
+    def __init__(self, shape=(8, 8, 8), dtype=np.float64):
+        self.data = np.zeros(shape, dtype=dtype)
         self.x_axis = self.y_axis = self.z_axis = np.linspace(-1, 1, shape[0])
         self.q_max = 1.0
         self.apodization = "gaussian"
@@ -60,7 +61,7 @@ def stubbed(monkeypatch):
 
     def pdf_stub(v, params=None, *, progress=None):
         calls.append("pdf")
-        return _FakeDpdf()
+        return _FakeDpdf(dtype=v.data.dtype)
 
     def check_stub(vol, dpdf, params, *, h_values=(0.0,), figure_path=None,
                    consume_dpdf=False):
