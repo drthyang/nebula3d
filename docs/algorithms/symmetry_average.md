@@ -168,7 +168,8 @@ Like every stage, the symmetry average keeps its output when it exists, the
 run does not force it, and its record matches the run
 (`nebula3d.pipeline.resume_plan`). It is made again when it does not: another
 Laue class, another input (the raw file's size and sampled content, not its
-date), another edge trim or symmetry setting, or an output written before
+date), another edge trim or symmetry setting, another number of the stage's
+calculation or another storage precision, or an output written before
 outputs recorded their inputs ("… stale — recomputing"), never reused for the
 wrong class. Every output after it records a digest of its record, so the ring
 removal, the punch, the backfill, the flatten and the ΔPDF are made again with

@@ -680,7 +680,13 @@ memory), and the preflight records.
 All of them read one build of the demo, made by the head (a stage records
 the bytes of its input); each side also builds the demo with its own
 package, and that build is compared like any output, so a change to the demo
-itself is seen.
+itself is seen. One more run is on an oblique cell (`same_bits_run.py
+--oblique`, into the folder `oblique`): the defaults on a synthetic
+hexagonal volume (81³, a\* and b\* at 60°), built once beside the demo's.
+The demo's cell is cubic, so a change that matters only where the
+reciprocal axes are not at right angles (the own-width punch of pull request
+241) moves nothing there; on this volume it moves the punch and every stage
+after it.
 
 Both sides are run by the head's runner and compared by the head's
 `same_bits`, so a base from before the gate works. So that a runner which
@@ -758,6 +764,42 @@ exactly as they are:
   libm on arm64; AVX-512 SVML with masked tails on x86, where CI's same-bits
   job passes); a kernel that took another path for a short tail could move a
   voxel on a sector edge into the next cell.
+
+
+#### The stages' calculation numbers
+
+Each stage of the pipeline has a number for its calculation
+(`nebula3d.stages.Stage.calculation`; THY-121). Its outputs record it (the
+stage record, the ΔPDF's `calculation` log, the check's JSON), and a resumed
+run reuses an output only when it was made by the stage's number of this
+version (one recorded before the numbers: 1) and in the run's storage
+precision. Raise a stage's number by one, by hand, with any change that moves
+its results, and say why in `nebula3d.stages.CALCULATION_HISTORY`: an upgrade
+then makes that stage again, and the stages after it, and keeps the rest.
+Where the raise leaves some earlier outputs as they were, bit for bit (pull
+request 241 on right-angled cells), a test on the file's metadata keeps them
+(`pipeline._RAISES_THAT_KEPT`), with the pull request's hashes as its proof.
+
+The gate holds the numbers to the outputs. A stage's output may move between
+the base and the head only when its number was raised, or a stage before it
+in the same run moved (it then read a moved input); those moves are listed
+as declared, and the verdict stays "identical". A stage whose output moved
+with neither fails the gate, and the report says to raise its number; a
+number that went down fails too. The records themselves may differ in their
+numbers and, after a stage that changed, in the digests of their inputs; a
+stage record that differs in anything else counts. On the code before pull
+request 241, the oblique run moves the punch: with its number raised to 2 the
+gate passes, with the number left at 1 it fails and names the punch; the
+cubic demo passes either way.
+
+What the gate's runs do not cover stays unguarded: a change that moves
+results only on data none of them holds. Not covered: monoclinic and
+triclinic cells (the oblique run is hexagonal), the oblique cell in
+low-memory mode or in float32, the second settings on an oblique cell, the
+preflight records on one, a turned UB (the punch's tail sweep), a declared
+modulation, real measured data and its sizes. The preflight records have no
+numbers: the server keeps them in memory only, so a new version computes them
+anew.
 
 ### The replay tests: the dev cases through the Pages path
 
