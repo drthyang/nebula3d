@@ -540,6 +540,11 @@ be cleanly separated from it anyway. Subtracting the exact separable marginals
 (`per-row + per-col means`) removes the artifact slightly more completely but is
 cruder than a smooth blur.
 
+Where some voxels hold no data (off the support, or non-finite without one),
+the blur is normalised over the voxels that do, `G*(I·S) / G*S`, and the
+background is 0 where none is held: unmeasured voxels averaged in as zeros
+would pull it down near the coverage edge and leave a positive shelf there.
+
 ### Methods compared (smooth-bg wins)
 
 `examples/compare_delta_pdf_methods.py` puts three background-removal methods

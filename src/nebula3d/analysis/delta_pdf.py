@@ -474,6 +474,17 @@ def compute_delta_pdf(
         mathematically identical to doing the 2D per-plane background
         subtraction and then a single 3D FFT (subtraction is linear and
         commutes with the transform).
+
+        Where some voxels hold no data — off the *support*, or non-finite
+        when no support is given — the background is the blur normalised over
+        the voxels S that do, ``G*(I·S) / G*S`` on S, and 0 off S, so the
+        unmeasured voxels are not averaged in as zeros (which pulled it down
+        near the edge of the coverage and left a positive shelf in
+        ``I − background``).  Near that edge the normalised blur is one-sided,
+        so a background that slopes there is still met with a small bias.  A
+        volume where every voxel holds data is blurred as before.  The
+        background is kept in the result (``smooth_bg``), 0 off S, and
+        :func:`invert_delta_pdf` adds it back.
     window_shape:
         Geometry of the window whose profile *apodization* sets:
 
@@ -651,7 +662,11 @@ def _prepare_forward(
         supp = support & np.isfinite(data)
         if supp.all():
             supp = None
-    data = np.where(np.isfinite(data) if supp is None else supp, data, 0.0)
+    held = np.isfinite(data) if supp is None else supp
+    data = np.where(held, data, 0.0)
+    # The voxels that hold data, kept for the smooth background's blur only.
+    held_for_bg: NDArray[np.bool_] | None = held if subtract_smooth_bg else None
+    del held
 
     # Subtract a smooth (Gaussian-blurred) background BEFORE windowing so that
     # only the oscillatory diffuse modulation transforms.  Without this, the
@@ -677,8 +692,31 @@ def _prepare_forward(
         dl0 = (l_axis[-1] - l_axis[0]) / max(len(l_axis) - 1, 1)
         # Blur width in voxels: σ_px = σ (r.l.u.) / step (r.l.u. per voxel), per axis.
         sigma_px = (sig_h / dh0, sig_k / dk0, sig_l / dl0)
+        # G*(I·S): the voxels without data are 0 in ``data``.
         smooth_bg = gaussian_filter(data, sigma=sigma_px, mode="nearest")
+        assert held_for_bg is not None
+        if not held_for_bg.all():
+            # Some voxels hold no data (off the support, or non-finite without
+            # one).  Averaged in as zeros they would pull the background down
+            # near the coverage's edge, and I − bg would carry a positive shelf
+            # there into the transform.  The background is instead the
+            # normalised blur over the voxels S that hold data,
+            # bg = G*(I·S) / G*S on S (the same σ, axes and edges for both
+            # blurs), and 0 off S, where I is 0 too: what goes in there is what
+            # goes in without the option.  G*S at a voxel of S is at least the
+            # kernel's own centre weight, so it is never 0 there; ``ok`` guards
+            # it anyway.  A volume where every voxel holds data skips this and
+            # keeps the plain blur, bit for bit.
+            weight = held_for_bg.astype(smooth_bg.dtype)
+            gaussian_filter(weight, sigma=sigma_px, mode="nearest", output=weight)
+            ok = held_for_bg & (weight > 0)
+            np.divide(smooth_bg, weight, out=smooth_bg, where=ok)
+            del weight
+            np.logical_not(ok, out=ok)
+            smooth_bg[ok] = 0.0
+            del ok
         data = data - smooth_bg
+    del held_for_bg
 
     # ``kept``: the voxels whose ΔI is transformed, the support cut to the
     # |Q| band (None when that is every voxel).  The band is a hard cut of the
