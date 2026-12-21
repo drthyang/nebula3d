@@ -13,8 +13,8 @@ None compares the module with itself.
 (a) a cubic cell: the node ellipsoid, the profile footprint and the own-width
     footprint are the closed-form ellipsoids;
 (b) a hexagonal cell: equal radii give the Q-sphere in both frames, and the
-    own-width footprint is today's form, diagonal in hkl (pinned; THY-113 P0-A
-    changes it in one place, and the strict xfail beside it then passes);
+    own-width footprint is the metric form (THY-113 P0-A), on a monoclinic
+    cell too; on a right-angled cell it stays diagonal, bit for bit;
 (c) a Gaussian peak of known width, height and noise: the reach, its clamps,
     the cap and the margin;
 (d) cutting: the window, the capsule against the ellipsoid, the integer-H
@@ -386,26 +386,76 @@ def _hexagonal_own_width() -> tuple[np.ndarray, float]:
     return f.shape, 0.2 * A
 
 
-def test_hexagonal_own_width_is_diagonal_in_hkl_today():
-    """Characterisation: pins the own-width footprint's present form, an
-    ellipsoid with its axes along H, K and L whatever the cell.  On a cell
-    with a* and b* at 60° that hole is not round in Q for equal Q widths.
-    THY-113 P0-A changes this form deliberately, in ``Footprints._own``."""
+def test_hexagonal_own_width_is_the_metric_form():
+    """THY-113 P0-A: on an oblique cell the own-width footprint reaches each
+    axis's radius in the reciprocal metric, ``A_ij = G*_ij / (R_i·R_j)`` with
+    ``R_i`` the radius along axis i in Å⁻¹, the form ``punch_q_radii`` sizes
+    its hole by.  Here the radii are (0.2, 0.2, 0.3) r.l.u., the widths
+    themselves (amp / level = 16, and σ·√(2·ln 16) is the FWHM), so
+    R = (0.2·A, 0.2·A, 0.3·C) Å⁻¹, with G* by hand as above.  Before the fix
+    the shape was diag(1/0.2², 1/0.2², 1/0.3²), which on this cell reached
+    r·√(3/2) along a* + b* and r/√2 along a* − b*."""
     shape, r = _hexagonal_own_width()
-    np.testing.assert_allclose(shape, np.diag([1 / 0.2**2, 1 / 0.2**2, 1 / 0.3**2]), rtol=1e-12)
+    metric = np.array([[A * A, A * A / 2, 0.0], [A * A / 2, A * A, 0.0], [0.0, 0.0, C * C]])
+    radii_q = np.array([0.2 * A, 0.2 * A, 0.3 * C])
+    np.testing.assert_allclose(shape, metric / np.outer(radii_q, radii_q), rtol=1e-12, atol=1e-12)
+    # written out: [[1/0.2², cos 60°/0.2², 0], [cos 60°/0.2², 1/0.2², 0], [0, 0, 1/0.3²]]
+    np.testing.assert_allclose(shape, [[25.0, 12.5, 0.0], [12.5, 25.0, 0.0], [0.0, 0.0, 1 / 0.09]],
+                               rtol=1e-12, atol=1e-12)
     assert _q_distance(shape, HEXAGONAL, (1, 0, 0)) == pytest.approx(r, rel=1e-12)
     assert _q_distance(shape, HEXAGONAL, (0, 1, 0)) == pytest.approx(r, rel=1e-12)
-    # along a* + b* (length A·√3): δh = δk = 0.2/√2, so r·√(3/2); along a* − b* (length A): r/√2
-    assert _q_distance(shape, HEXAGONAL, (1, 1, 0)) == pytest.approx(r * np.sqrt(1.5), rel=1e-12)
-    assert _q_distance(shape, HEXAGONAL, (1, -1, 0)) == pytest.approx(r / np.sqrt(2.0), rel=1e-12)
+    assert _q_distance(shape, HEXAGONAL, (0, 0, 1)) == pytest.approx(0.3 * C, rel=1e-12)
 
 
-@pytest.mark.xfail(strict=True, reason="THY-113 P0-A: the own-width footprint is diagonal in "
-                   "hkl; the metric form reaches r along a* + b* and a* − b* alike")
 def test_hexagonal_own_width_of_equal_q_widths_is_round_in_the_plane():
     shape, r = _hexagonal_own_width()
     assert _q_distance(shape, HEXAGONAL, (1, 1, 0)) == pytest.approx(r, rel=1e-9)
     assert _q_distance(shape, HEXAGONAL, (1, -1, 0)) == pytest.approx(r, rel=1e-9)
+
+
+# A monoclinic cell, b unique, β = 120°: a* and c* at 60°, |a*| = |c*| = A, |b*| = C.
+# a* along x, b* along y, c* in the x–z plane.
+MONOCLINIC = np.array([[A, 0.0, A / 2], [0.0, C, 0.0], [0.0, 0.0, A * np.sqrt(3.0) / 2]])
+
+
+@pytest.mark.parametrize("cell", ["hexagonal", "monoclinic"])
+def test_own_width_punch_on_an_oblique_cell_is_the_q_ellipsoid_voxel_by_voxel(cell):
+    """The own-width hole an oblique cell's punch cuts, against every voxel of
+    the grid judged from the definition.  Radii (r_h, r_k, r_l) = the widths
+    (0.213, 0.187, 0.317) r.l.u. (amp / level = 16, as above; off the grid's
+    0.05 steps, so no voxel sits on the surface) reach rᵢ·|a*ᵢ| Å⁻¹ along
+    each axis, and a voxel at offset δ is inside when ``|Σᵢ (δᵢ/rᵢ)·êᵢ| ≤ 1``,
+    êᵢ the unit reciprocal axes, here written out with the cell's angles by
+    hand (60° in its oblique plane, 90° elsewhere)."""
+    ub = HEXAGONAL if cell == "hexagonal" else MONOCLINIC
+    vol = _volume(ub, h=(0.0, 2.0), k=(-1.0, 1.0), l=(0.0, 2.0))
+    at = (1.0, 0.0, 1.0)
+    fwhm = np.array([0.213, 0.187, 0.317])
+    fp = Footprints(vol, _settings())
+    f = fp.size(at, Measured(amp=96.0, noise=2.0, fwhm=fwhm, reference=np.full(3, 0.05)))
+    assert f.kind == "own"
+    u = _offsets(vol, at) / fwhm  # δᵢ / rᵢ
+    if cell == "hexagonal":
+        # ê_a = (1, 0, 0), ê_b = (cos 60°, sin 60°, 0), ê_c = (0, 0, 1)
+        x, y, z = u[..., 0] + 0.5 * u[..., 1], np.sqrt(3.0) / 2 * u[..., 1], u[..., 2]
+    else:
+        # ê_a = (1, 0, 0), ê_b = (0, 1, 0), ê_c = (cos 60°, 0, sin 60°)
+        x, y, z = u[..., 0] + 0.5 * u[..., 2], u[..., 1], np.sqrt(3.0) / 2 * u[..., 2]
+    expected = _inside(x * x + y * y + z * z)
+    np.testing.assert_array_equal(_punched(fp, vol, [(f, _place(vol, at), False)]), expected)
+
+
+def test_own_width_on_a_right_angled_cell_is_diagonal_bit_for_bit():
+    """Where the reciprocal axes meet at right angles (orthorhombic, three
+    lengths) the own-width shape is diag(1/r²) computed as it always was: the
+    metric form is the same matrix up to a rounding error, and the fix must
+    not move a bit there.  amp < level, so each radius is half its width,
+    exactly, and no margin."""
+    vol = _volume(np.diag([A, 0.6, C]))
+    fwhm = np.array([0.13, 0.21, 0.34])
+    f = Footprints(vol, _settings()).size(
+        (2.0, 0.0, 0.0), Measured(amp=5.0, noise=2.0, fwhm=fwhm, reference=np.full(3, 0.05)))
+    assert np.array_equal(f.shape, np.diag(1.0 / (0.5 * fwhm) ** 2))
 
 
 # ---------------------------------------------------------------------------

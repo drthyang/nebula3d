@@ -35,6 +35,7 @@ from scipy import ndimage
 from nebula3d.analysis.bragg import BraggRemover
 from nebula3d.core import HKLVolume
 from nebula3d.utils.counting import bincount
+from nebula3d.utils.reciprocal_space import reciprocal_axes_orthogonal
 
 #: Ring edges (Å⁻¹) outside each hole: ~one voxel per ring on CORELLI grids,
 #: the last ring is the local reference level.
@@ -119,6 +120,59 @@ class HoleRings:
         return (self.median - self.reference[:, None]) / self.noise[:, None]
 
 
+def _oblique_hole_distance(
+    vol: HKLVolume,
+    punched: NDArray[np.bool_],
+    labels: NDArray[np.integer],
+    reach: float,
+) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+    """|ΔQ| (Å⁻¹) from each voxel to the nearest punched voxel, and that
+    voxel's hole label, on a cell whose reciprocal axes are oblique.
+
+    As ``tail_sweep._hole_distance``: the nearest hole voxel in Cartesian Q,
+    |ΔQ|² = δᵀ·G*·δ, from each voxel's own H, K, L.  Only voxels that can lie
+    within *reach* of a hole are asked.  With sᵢ the smallest step of axis i
+    (an axis need not be evenly spaced, but must be sorted, ascending or
+    descending, as a grid's axes are), two voxels n index steps apart are at
+    least |mᵢ| ≥ |nᵢ| of those steps apart along each axis, so with
+    B = UB·diag(s) (Å⁻¹ per smallest step) and s_min its smallest singular
+    value, |ΔQ| = |B·m| ≥ s_min·|m| ≥ s_min·|n|: a voxel more than
+    reach / s_min index steps from every hole is further than *reach* from all
+    of them.  The bound is widened by a relative 10⁻⁹ against rounding (a
+    voxel exactly at *reach* is asked); the exact distance decides.  The
+    voxels not asked keep an infinite distance and label 0.
+    """
+    from scipy.spatial import cKDTree
+
+    axes = [np.asarray(a, dtype=np.float64) for a in (vol.h_axis, vol.k_axis, vol.l_axis)]
+    ub = np.asarray(vol.ub_matrix, dtype=np.float64)
+    # the smallest step of each axis (r.l.u.); 1 for an axis of one voxel, which no offset uses
+    steps = np.array([float(np.abs(np.diff(a)).min()) if a.size > 1 else 1.0 for a in axes])
+    s_min = float(np.linalg.svd(ub * steps[None, :], compute_uv=False).min())
+    dist = np.where(punched, 0.0, np.inf)
+    near = np.zeros(punched.shape, dtype=np.int64)
+    near[punched] = labels[punched]
+    holes = np.argwhere(punched)
+    if holes.size == 0:
+        return dist, near
+    if s_min > 0:
+        bound = reach / s_min * (1.0 + 1e-9)
+        ask = np.argwhere(~punched & (ndimage.distance_transform_edt(~punched) <= bound))
+    else:  # an axis with a repeated value: no bound, every voxel is asked
+        ask = np.argwhere(~punched)
+
+    def q_of(index: NDArray[np.int64]) -> NDArray[np.float64]:
+        # Q = UB·(h, k, l) (Å⁻¹) of each voxel (rows: hkl @ UBᵀ)
+        hkl = np.stack([axes[d][index[:, d]] for d in range(3)], axis=1)
+        return np.asarray(hkl @ ub.T, dtype=np.float64)
+
+    d, j = cKDTree(q_of(holes)).query(q_of(ask))
+    at = tuple(ask.T)
+    dist[at] = d
+    near[at] = labels[tuple(holes[j].T)]
+    return dist, near
+
+
 def hole_rings(
     vol: HKLVolume,
     punched: NDArray[np.bool_],
@@ -131,9 +185,14 @@ def hole_rings(
 
     *vol* is the punched volume: ``vol.data`` still holds the original values
     under the holes, ``vol.mask`` excludes them.  Every valid voxel within
-    ``edges_q[-1]`` of a hole is assigned to its nearest hole (Euclidean
-    distance with per-axis Å⁻¹ spacing, exact for orthogonal cells) and to a
-    ring.  *filled* (the backfilled data) adds each hole's median fill.
+    ``edges_q[-1]`` of a hole is assigned to its nearest hole by |ΔQ| (Å⁻¹)
+    and to a ring.  *filled* (the backfilled data) adds each hole's median fill.
+
+    |ΔQ| is taken in the reciprocal metric, as the tail sweep takes it
+    (``tail_sweep._hole_distance``): with orthogonal axes the Euclidean
+    distance transform with per-axis Å⁻¹ spacing gives it; with oblique ones
+    (hexagonal, monoclinic) it is |UB·δ| for the offset δ (r.l.u.), and the
+    nearest hole voxel is found in Cartesian Q.
 
     Peak memory is a few volume-sized arrays (the distance transform and its
     indices); this is a native QA tool, not for the browser.
@@ -149,10 +208,13 @@ def hole_rings(
     inside_sum = np.asarray(ndimage.sum(np.where(punched, data, 0.0), labels, index),
                             dtype=np.float64)
 
-    dist, ind = ndimage.distance_transform_edt(
-        ~punched, sampling=q_voxel_size(vol), return_indices=True)
-    near = labels[ind[0], ind[1], ind[2]]
-    del ind
+    if reciprocal_axes_orthogonal(vol.ub_matrix):
+        dist, ind = ndimage.distance_transform_edt(
+            ~punched, sampling=q_voxel_size(vol), return_indices=True)
+        near = labels[ind[0], ind[1], ind[2]]
+        del ind
+    else:
+        dist, near = _oblique_hole_distance(vol, punched, labels, float(edges[-1]))
     valid = vol.mask & np.isfinite(data) & ~punched
     sel = valid & (dist > 0) & (dist <= edges[-1])
     ring = np.digitize(dist[sel], edges) - 1

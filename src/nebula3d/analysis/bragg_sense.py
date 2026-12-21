@@ -458,6 +458,14 @@ def _peaks(
                         ),
                         "centre": (cx, cy),
                         "m": m,
+                        # cos of the angle between the section's two reciprocal axes,
+                        # G*_xy / √(G*_xx·G*_yy); None on a right-angled section
+                        "cos_xy": (
+                            None
+                            if y_dir is None
+                            else float(ub[:, ax] @ ub[:, ay])
+                            / float(np.linalg.norm(ub[:, ax]) * np.linalg.norm(ub[:, ay]))
+                        ),
                         "step": (abs(sx), abs(sy)),
                         # The resolution section's half extent in x and y (r.l.u.):
                         # the own footprint's width where none is measured.
@@ -500,7 +508,8 @@ def _footprints(
     for p in peaks:
         qper = np.array(p["qper"])
         fw = np.array(p["fw"], dtype=float)
-        if np.all(np.isfinite(fw)):
+        measured = bool(np.all(np.isfinite(fw)))
+        if measured:
             # As the punch: the line-cut FWHM, at least the plane's reference
             # width (the strongest peaks', at least half a voxel), as a Gaussian
             # punched to profile_n_sigma × the noise, at least half its width,
@@ -531,9 +540,19 @@ def _footprints(
             # A width it cannot measure: the profile footprint, floored at the resolution.
             rad = np.array(p["floor_w"]) + margin / qper
         rad = np.maximum(rad, 1e-9)
-        # the own footprint: the axis-aligned ellipse (x/rx)² + (y/ry)² ≤ 1 about
-        # the centroid (r.l.u.)
-        own = (p["gx"] / rad[0]) ** 2 + (p["gy"] / rad[1]) ** 2 <= 1.0
+        cos_xy = p["cos_xy"]
+        if measured and cos_xy is not None:
+            # the own footprint on an oblique section, as the punch cuts it: the section
+            # of A_ij = G*_ij / (R_i·R_j), (x/rx)² + (y/ry)² + 2·cos·(x/rx)·(y/ry) ≤ 1
+            # about the centroid (r.l.u.), which reaches rx and ry along the two axes in
+            # the reciprocal metric (THY-113 P0-A)
+            ux, uy = p["gx"] / rad[0], p["gy"] / rad[1]
+            own = ux * ux + uy * uy + 2.0 * cos_xy * ux * uy <= 1.0
+        else:
+            # the own footprint: the ellipse (x/rx)² + (y/ry)² ≤ 1 about the centroid
+            # (r.l.u.), axis-aligned on a right-angled section; on an oblique one, the
+            # fallback width's ellipse as it was
+            own = (p["gx"] / rad[0]) ** 2 + (p["gy"] / rad[1]) ** 2 <= 1.0
         out["own"].append((p["q"], *_left(p, own)))
         # intensity scaling, here on the excess: s = (amp / median amp)^⅓ clipped to
         # [1, max_radius_scale]; each principal radius becomes √λ·s + margin (Å⁻¹)
