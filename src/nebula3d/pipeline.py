@@ -3591,7 +3591,9 @@ def resume_plan(
         if made_by.get(src) in plan or not src.exists():
             return None
         record = read_stage_record(src)
-        stage = record.get("stage") if record is not None else None
+        if record is None:
+            return None
+        stage = record.get("stage")
         if not isinstance(stage, str) or stage not in STAGE or stage in selected:
             return None
         why = (calculation_difference(stage, recorded_calculation(record), src)
