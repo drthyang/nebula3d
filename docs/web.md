@@ -74,8 +74,8 @@ hosted — the privacy-preserving path to a public, fully-functional app.
   again. **Try again**, **Load volume…**, **Use demo** and a run each boot once
   more, in a new worker (`ensureBooted` in `web/src/api/pyodideEngine.ts`). An
   engine that started and died later shows in the panel as *Compute engine
-  stopped*. A download that stalls without an answer is not a failure the
-  browser reports: the panel keeps waiting.
+  stopped*. A download that stalls, before any answer or partway through the
+  file, is not a failure the browser reports: the panel keeps waiting.
 - **Parallel ring removal (legacy ring models).** The default `pooled` ring
   model fits the whole volume and runs serially in the pipeline worker. With the
   per-plane models (`patched`, `parametric`) the ring stage instead fans its

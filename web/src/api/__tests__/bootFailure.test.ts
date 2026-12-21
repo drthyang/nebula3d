@@ -179,6 +179,52 @@ describe("a boot that fails", () => {
   });
 });
 
+// A load reads its file before it asks the worker: the engine may die and be
+// started again meanwhile, and the load then waits behind that boot.
+describe("a load that waits behind a boot", () => {
+  const refused = () => last().fail("wheel", REFUSED, "download");
+  const dies = () => last().emit("error", { message: "out of memory" });
+
+  async function waitingLoad() {
+    const first = mod.ensureBooted();
+    last().succeed();
+    await first;
+    let read: (b: ArrayBuffer) => void = () => undefined;
+    const file = { name: "a.nxs", arrayBuffer: vi.fn(() => new Promise<ArrayBuffer>((r) => { read = r; })) };
+    const load = mod.engine.loadFile(file as unknown as File);
+    await vi.waitFor(() => expect(file.arrayBuffer).toHaveBeenCalled());
+    last().emit("error", { message: "table index is out of bounds" });
+    const boot = mod.ensureBooted();
+    read(new ArrayBuffer(8));
+    await vi.waitFor(() => expect(last().posted.map((m) => m.type)).toEqual(["boot", "load_file"]));
+    return { load, boot };
+  }
+
+  it.each([["is refused a file", refused], ["loses its worker", dies]])("ends with it when the boot %s", async (_, fail) => {
+    const { load, boot } = await waitingLoad();
+    const ended = Promise.allSettled([load, boot]);
+    fail();
+    const [ofLoad, ofBoot] = await ended;
+    expect(ofBoot).toMatchObject({ status: "rejected", reason: expect.any(mod.BootError) as unknown });
+    expect(ofLoad).toEqual(ofBoot); // the boot's own failure: the page shows it once, in the panel
+  });
+
+  it.each([["is refused a file", refused], ["loses its worker", dies]])("does not take the next boot with it when the boot %s", async (_, fail) => {
+    const { load, boot } = await waitingLoad();
+    const ended = Promise.allSettled([load, boot]);
+    let next: Promise<void> | undefined;
+    const off = mod.subscribeBoot((s) => {
+      if (s.phase === "error" && !next) next = mod.ensureBooted({ again: true }); // at once, as the failure is told
+    });
+    fail();
+    await ended;
+    off();
+    last().succeed();
+    await expect(next).resolves.toBeUndefined();
+    expect(mod.getBootStatus().ready).toBe(true);
+  });
+});
+
 describe("a retry", () => {
   it("shows its start at once and gives a working engine, in a new worker", async () => {
     await failedBoot();

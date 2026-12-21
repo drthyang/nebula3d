@@ -211,7 +211,6 @@ function getOrCreateWorker(): Worker {
       // A worker whose script did not load gives an event with no message.
       const msg = ev.message ? `Worker error: ${ev.message}` : "the engine's worker script did not load";
       if ([...pending.values()].some((p) => p.type === "boot")) {
-        rejectAllPending(msg);
         failBoot(msg, !ev.message, ev.message ? bootStep() : null);
         return;
       }
@@ -260,13 +259,18 @@ function bootStep(): BootStep | null {
 
 // The boot under way failed: say at which step and why, and let its worker go.
 // A retry needs a new one: this one holds a half-booted Pyodide, and a second
-// boot in it would add another.
+// boot in it would add another. What waited in it behind the boot (a load whose
+// file was read while the engine started again) gets the boot's failure, before
+// the page hears of it and may start the next one.
 function failBoot(raw: string, download: boolean, step = bootStep()): void {
   const reason = bootReason(raw);
+  const failure = new BootError(reason, download);
   console.error(`In-browser engine: the boot failed (${step ?? "start"}).`, raw);
-  bootFailure = new BootError(reason, download);
+  bootFailure = failure;
   dropWorker();
-  setBoot({ phase: "error", message: bootFailure.message, ready: false, error: reason, failed: { step, download } });
+  for (const p of pending.values()) p.reject(failure);
+  pending.clear();
+  setBoot({ phase: "error", message: failure.message, ready: false, error: reason, failed: { step, download } });
 }
 
 function rejectAllPending(msg: string, stoppedMidRun?: (type: string) => boolean): void {
