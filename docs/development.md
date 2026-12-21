@@ -774,11 +774,17 @@ Each stage of the pipeline has a number for its calculation
 stage record, the ΔPDF's `calculation` log, the check's JSON), and a resumed
 run reuses an output only when it was made by the stage's number of this
 version (one recorded before the numbers: 1) and in the run's storage
-precision. A run of later stages only (`stages=`, a tuning trial on a
-dataset's outputs) that would read an out-of-date output it does not make
-refuses (`pipeline.StaleInputError`, "run from the …"): the page and NEBULA
-Pilot run every enabled stage and let the resume rule decide the earlier
-ones, so they make it again instead. Raise a stage's number by one, by hand, with any change that moves
+precision. Before a run starts, every saved output it reads, or keeps as
+its result, and does not make again is checked, with the outputs it was made
+from (their records' `source_file`), back to the raw input: if one is out of
+date, the run refuses (`pipeline.StaleInputError`) and names the earliest
+such stage to run from, whatever the reason each stage runs (forced, missing,
+a run of later stages, a tuning trial). The page and NEBULA Pilot run every
+enabled stage and let the resume rule make it again instead. What the user
+gives as the raw input is never judged. A stage output that records nothing
+(an earlier version's, or one put there by hand) cannot be checked: a full
+run makes it again, a run of later stages reads it as it is and says so in
+its log. Raise a stage's number by one, by hand, with any change that moves
 its results, and say why in `nebula3d.stages.CALCULATION_HISTORY`: an upgrade
 then makes that stage again, and the stages after it, and keeps the rest.
 Where the raise leaves some earlier outputs as they were, bit for bit (pull

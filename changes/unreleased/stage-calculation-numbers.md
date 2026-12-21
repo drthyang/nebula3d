@@ -20,10 +20,14 @@
     were taken of those). A right-angled punch from before 0.5.0 is made once
     more as well: pull request 215 changed the peak widths it records. The
     other stages, the ΔPDF and the consistency check are 1.
-  - A run of later stages only (`run_pipeline(stages=…)`, a tuning trial on a
-    dataset's outputs) that would read an out-of-date output it does not make
-    refuses, naming the stage to run from; it never builds on it. The page
-    and NEBULA Pilot run every enabled stage and make that output again.
+  - Before a run starts, every saved output it reads or keeps, and the
+    outputs those were made from, back to the raw input, is checked: if one
+    is out of date and the run does not make it again (a forced run of later
+    stages, the ΔPDF alone, a tuning trial on a dataset's outputs), the run
+    refuses and names the stage to run from; it never builds on it. The page
+    and NEBULA Pilot run every enabled stage and make that output again. The
+    raw input is never judged. A stage output that records nothing cannot be
+    checked: a run of later stages reads it as it is, and its log says so.
   - An output written in another storage precision than the run's is made
     again ("it was computed in float64, and this run computes in float32"),
     read from the precision every file already records, so files written
