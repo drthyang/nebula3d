@@ -976,6 +976,8 @@ def test_the_webgpu_dpdf_takes_the_volume_run_pipeline_takes(tmp_path, monkeypat
     def gpu_pdf(off: dict, stages=STAGES, inputs=None):
         params = build_params(webbridge._make_request(
             json.dumps(off), off.get("flatten_enabled", True)))
+        # as run_async sets it: the browser's float32, the precision of the run above
+        webbridge._browser_settings(params, json.dumps(off), run=True)
         events: list[tuple] = []
         done = asyncio.run(webbridge._run_pdf_stages_gpu(
             params, tuple(stages), True, None, lambda *a: events.append(a), object(),
