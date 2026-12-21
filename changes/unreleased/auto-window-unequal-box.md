@@ -23,13 +23,22 @@
     lattice's symmetry is read from the UB to 5 % of its metric, so a
     nearly tetragonal cell (b/a within about 2.5 % of 1) is cut as a
     tetragonal one.
-  - Equal boxes, tetragonal boxes whose short axis is c, orthorhombic,
-    monoclinic, triclinic and hexagonal cells, an explicit `"separable"` or
-    `"ellipsoid"`, and `apodization="none"` are computed as before, to the
-    last bit.
+  - Boxes whose swapped axes reach equally far (an equal box, a tetragonal
+    box whose short axis is c), cells whose symmetry swaps no two axes
+    (orthorhombic, and monoclinic or triclinic ones without two equal axes;
+    a monoclinic cell with a = c swaps H and L), hexagonal cells, an
+    explicit `"separable"` or `"ellipsoid"`, and `apodization="none"` are
+    computed as before, to the last bit.
+  - Along every axis of a swapped set, the shortest included, the taper is
+    the same function of h about Q = 0, so an even axis keeps the symmetry
+    too; where the axes' steps differ their grids hold different h, and
+    0.12 % is left between the profiles along a and b on a 0.3 against 0.25
+    step, which no window removes.
   - The ΔPDF's calculation number is now 2. A ΔPDF made before is made once
     more, with the reason in the stage track, only where this changes it:
-    made with `"auto"` and a window, the separable window taken, and its
-    box's swapped axes unequal. That is read from its input file's axes
+    made with `"auto"` and a window, on a box whose swapped axes are
+    unequal, whichever window it took (where the coverage ends inside the
+    box, the build before could take the ellipsoid and this one the cut
+    separable window). That is read from its input file's axes
     (either layout) and the recorded crop. A ΔPDF whose input cannot be
     read so is made again too. Every other ΔPDF stays valid.

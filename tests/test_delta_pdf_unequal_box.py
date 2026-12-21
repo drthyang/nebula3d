@@ -341,14 +341,14 @@ def test_a_nearly_tetragonal_cell_counts_as_tetragonal(cell, cut):
 def test_where_the_coverage_ends_inside_an_unequal_box_the_ellipsoid_is_fitted_to_it():
     """A support whose coverage ends inside the box: "auto" takes the
     ellipsoid fitted to it when the cut separable window would still put
-    weight on unmeasured space, as on any box; the note still says why the
-    window does not reach the box's long axes."""
+    weight on unmeasured space, as on any box; the note, which speaks of
+    the cut separable window, is then not written."""
     vol, ops = _symmetric_volume(TETRAGONAL, n=33)
     h, k, l_ = np.meshgrid(vol.h_axis, vol.k_axis, vol.l_axis, indexing="ij")
     support = (h * h + k * k + l_ * l_) <= 1.6 ** 2
     dp = compute_delta_pdf(vol, crop_hkl=(2.0, 4.0, 4.0), support=support)
     assert dp.window_shape == "ellipsoid" and dp.window_ellipsoid.scale < 1.0
-    assert dp.window_note is not None
+    assert dp.window_note is None
     assert _asymmetry(dp, ops) < 1e-12
 
 
@@ -360,3 +360,62 @@ def test_a_box_without_q0_inside_keeps_the_whole_separable_window():
     window, ell = _apodization_window("auto", "gaussian", 0.4, axes, ub)
     whole, _ = _apodization_window("separable", "gaussian", 0.4, axes, ub)
     assert ell is None and all(np.array_equal(a, b) for a, b in zip(window, whole))
+
+
+
+@pytest.mark.parametrize(("h", "k"), [
+    # an even shortest axis: −2 … 1.75 against −3 … 3, step 0.25
+    (np.arange(-2.0, 1.75 + 1e-9, 0.25), np.arange(-3.0, 3.0 + 1e-9, 0.25)),
+    # different steps: 0.3 on H, 0.25 on K
+    (np.arange(-1.8, 1.8 + 1e-9, 0.3), np.arange(-3.0, 3.0 + 1e-9, 0.25)),
+])
+@pytest.mark.parametrize("kind", ["hann", "gaussian"])
+def test_the_cut_taper_is_one_function_of_h_on_every_axis_of_the_set(h, k, kind):
+    """Along every axis of the swapped set, the shortest included, the taper
+    is the same function of h, even about Q = 0, and zero past the shortest
+    reach: whatever the axes' steps, or whether one has an even length."""
+    ub = ub_from_lattice(*TETRAGONAL)
+    l_ax = np.linspace(-1.0, 1.0, 9)
+    (wh, wk, _), ell = _apodization_window("auto", kind, 0.4, (h, k, l_ax), ub)
+    assert ell is None
+    reach = min(-h[0], h[-1])
+    for hv in h:
+        j = int(np.argmin(np.abs(k - hv)))
+        if abs(k[j] - hv) < 1e-9:  # both grids hold this h
+            assert wh[np.argmin(np.abs(h - hv))] == pytest.approx(wk[j], abs=1e-12)
+    for w, ax in ((wh, h), (wk, k)):
+        assert not w[np.abs(ax) >= reach - 1e-12].any()
+        for hv in ax:  # even about Q = 0 where both ±h are on the grid
+            j = np.flatnonzero(np.abs(ax + hv) < 1e-9)
+            if j.size:
+                assert w[np.argmin(np.abs(ax - hv))] == pytest.approx(w[j[0]], abs=1e-12)
+
+
+def test_an_even_box_that_nothing_cuts_keeps_its_window_bit_for_bit():
+    """Even axes that reach equally far: the old window, half a voxel off
+    Q = 0 as before (docs/algorithms/delta_pdf.md), untouched."""
+    ub = ub_from_lattice(*TETRAGONAL)
+    ax = np.arange(-2.0, 1.75 + 1e-9, 0.25)
+    axes = (ax, ax.copy(), np.linspace(-1.0, 1.0, 9))
+    auto, _ = _apodization_window("auto", "hann", 0.4, axes, ub)
+    whole, _ = _apodization_window("separable", "hann", 0.4, axes, ub)
+    assert all(np.array_equal(a, b) for a, b in zip(auto, whole))
+
+
+def test_an_old_ellipsoid_that_the_coverage_forced_is_made_again(tmp_path, monkeypatch):
+    """Coverage that ends inside an unequal box: the build before took the
+    ellipsoid (the whole box's separable window weighed the open space), this
+    one the cut separable window. The ΔPDF moved, so it is made again."""
+    vol, _ = _symmetric_volume(TETRAGONAL, n=33)
+    vol.mask = np.broadcast_to(np.abs(vol.k_axis)[None, :, None] <= 2.5, vol.shape).copy()
+    raw = tmp_path / "raw" / "synthetic.nxs"
+    raw.parent.mkdir(parents=True)
+    nebula3d.save(vol, raw, compression=None)
+    proc = tmp_path / "p"
+    p = _params((2.0, 4.0, 4.0))
+    paths = _run_as_before(raw, proc, p, monkeypatch)
+    assert load_delta_pdf(paths.delta_pdf, read_data=False).logs["window_shape"] == "ellipsoid"
+    plan = resume_plan(raw, p, proc_dir=proc)
+    assert plan.get("pdf") == "the ΔPDF has changed since it was made (calculation 1, now 2)"
+    run_pipeline(raw, p, proc_dir=proc)
+    assert load_delta_pdf(paths.delta_pdf, read_data=False).logs["window_shape"] == "separable"

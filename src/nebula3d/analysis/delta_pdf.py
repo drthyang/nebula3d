@@ -860,7 +860,8 @@ def _prepare_forward(
         support=kept,
         window_open_weight=open_weight,
         window_note=(unequal_axes_window_note((h_axis, k_axis, l_axis), vol.ub_matrix)
-                     if window_shape == "auto" and apodization != "none" else None),
+                     if window_shape == "auto" and apodization != "none" and ellipsoid is None
+                     else None),
     )
     del data  # the plan owns the compact volume now
     return plan
@@ -1253,9 +1254,10 @@ def _apodization_window(
     map axes onto each other (signed permutations), it keeps the separable
     window, and where they map an axis onto another that the box reaches
     less far (a tetragonal or cubic box cropped unequally), the taper along
-    every axis of such a set reaches zero at the set's shortest reach
-    (:func:`_swap_reaches`), exactly as along the shortest, so the window has
-    the lattice's symmetry; the data beyond get no weight.  With a
+    every axis of such a set, the shortest included, is one function of h
+    about ``Q = 0`` reaching zero at the set's shortest reach
+    (:func:`_swap_reaches`, :func:`_cut_to_reach`), so the window has the
+    lattice's symmetry, on an even axis too; the data beyond get no weight.  With a
     *support*, unsupported space that reaches the box faces
     (:func:`_open_space`) is where the coverage ends: ``"auto"`` also takes
     the ellipsoid when that separable window puts more than *tol* of its
@@ -1346,7 +1348,9 @@ def _swap_reaches(
     The axes the operations map onto each other form sets (H and K for a
     tetragonal cell with c unique, all three for a cubic one); a product of
     1-D windows has the operations' symmetry only when the axes of a set
-    reach equally far, so every axis of a set gets the set's shortest reach.
+    reach equally far, so every axis of a set where one reaches less far
+    gets the set's shortest reach, the shortest axis included; the axes of a
+    set that reach equally far are not returned.
     Two reaches are equal when they differ by at most
     :data:`FFT_ORIGIN_TOL` of the set's smallest step (the tolerance the
     transform allows for ``Q = 0`` on its centre bin): far above rounding
@@ -1371,9 +1375,10 @@ def _swap_reaches(
         members = [i for i in range(n) if root(i) == top]
         shortest = min(float(half[i]) for i in members)
         tol = FFT_ORIGIN_TOL * min(float(steps[i]) for i in members)
-        for i in members:
-            if float(half[i]) - shortest > tol:
-                out[i] = shortest
+        if any(float(half[i]) - shortest > tol for i in members):
+            # every axis of the set, the shortest too: its taper is then the same
+            # function of h on each (_cut_to_reach), whatever their steps and lengths
+            out.update({i: shortest for i in members})
     return out
 
 
@@ -1382,19 +1387,34 @@ def _cut_to_reach(
     axes: tuple[NDArray[np.float64], ...], reach: dict[int, float],
     kind: Window, sigma: float,
 ) -> tuple[NDArray[np.float64], ...]:
-    """*window_axes* with the taper along each axis i of *reach* going from
-    zero to zero over ``|h| ≤ reach[i]`` alone, and zero beyond: the
-    separable window of the box cut to that reach, its 1-D taper the very
-    one the axis that sets the reach has (:func:`_taper_1d`)."""
+    """*window_axes* with the taper along each axis i of *reach* the 1-D
+    taper's own profile evaluated at ``h / reach[i]`` about ``Q = 0``
+    (:func:`_taper_at`), and zero beyond: the same function of h on every
+    axis of a set, whatever its step or whether its length is even, so the
+    window has the set's symmetry wherever the grids share an h."""
     out = list(window_axes)
     for i, r in reach.items():
         ax = np.asarray(axes[i], dtype=np.float64)
-        step = abs(float(ax[1]) - float(ax[0]))
-        inside = np.flatnonzero(np.abs(ax) <= r + FFT_ORIGIN_TOL * step)
-        w = np.zeros(ax.size, dtype=np.float64)
-        w[inside[0]:inside[-1] + 1] = _taper_1d(int(inside[-1] - inside[0] + 1), kind, sigma)
-        out[i] = w
+        out[i] = _taper_at(ax / r, kind, sigma)
     return tuple(out)
+
+
+def _taper_at(x: NDArray[np.float64], kind: Window, sigma: float) -> NDArray[np.float64]:
+    """:func:`_taper_1d`'s profile at the positions *x* (the box faces at ±1),
+    and zero for ``|x| > 1``: Hann ``cos²(πx/2)``, the Gaussian shifted to zero
+    at ``|x| = 1``, or 1."""
+    inside = np.abs(x) <= 1.0
+    if kind == "hann":
+        # cos²(π·x/2) = ½·(1 + cos(π·x)), the Hann taper of x = −1 … 1 across the axis.
+        w = 0.5 * (1.0 + np.cos(np.pi * x))
+    elif kind == "gaussian":
+        # (g − g_edge) / (1 − g_edge), g(x) = exp(−x² / (2σ²)), g_edge = g(±1).
+        g = np.exp(-0.5 * (x / sigma) ** 2)
+        edge = np.exp(-0.5 / sigma**2)
+        w = np.clip((g - edge) / (1.0 - edge), 0.0, None)
+    else:
+        w = np.ones_like(x)
+    return np.where(inside, w, 0.0).astype(np.float64)
 
 
 def unequal_axes_window_note(
@@ -1416,7 +1436,7 @@ def unequal_axes_window_note(
         return None
     names = [_AXIS_NAMES[i] for i in active]
     cut = ", ".join(f"{names[i]} at {r:.6g} r.l.u. (the box reaches {half[i]:.6g})"
-                    for i, r in sorted(reach.items()))
+                    for i, r in sorted(reach.items()) if float(half[i]) > r)
     return ("The window reaches zero at the shortest reach of the axes the lattice "
             f"(read from the UB, to {100 * _LATTICE_TOL:g} % of its metric) maps onto each "
             f"other: along {cut}. A window that is a product of one per axis gives "

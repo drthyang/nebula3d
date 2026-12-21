@@ -1293,9 +1293,11 @@ def _auto_window_kept(path: Path, source: Path | None = None) -> bool:
     """A ΔPDF made by number 1 that THY-113 P2-A left as it was.  That change
     made ``"auto"``'s window reach zero at the shortest reach of axes the
     lattice maps onto each other, on a box whose extents along them differ;
-    it changed nothing else.  So a ΔPDF made with another window setting,
-    with no window, or whose ``"auto"`` took the ellipsoid, is kept; one whose
-    ``"auto"`` took the separable window is kept when its box has no such axes
+    it changed nothing else.  So a ΔPDF made with another window setting, or
+    with no window, is kept; one made with ``"auto"`` is kept when its box has
+    no such axes, whichever window it took (where the coverage ends inside the
+    box an earlier ``"auto"`` could take the ellipsoid and this one the cut
+    separable window)
     (:func:`~nebula3d.analysis.delta_pdf.unequal_axes_window_note`).  That box
     is its input's axes cut by the recorded ``crop_hkl``, read from its input's
     header only: *source* when the caller has it, else the file its
@@ -1307,8 +1309,7 @@ def _auto_window_kept(path: Path, source: Path | None = None) -> bool:
     except Exception:
         return False
     if (settings.get("window_shape", "auto") != "auto"
-            or settings.get("apodization", "gaussian") == "none"
-            or logs.get("window_shape") == "ellipsoid"):
+            or settings.get("apodization", "gaussian") == "none"):
         return True
     if source is None:
         name = logs.get("source_file")

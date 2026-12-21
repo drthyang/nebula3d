@@ -364,16 +364,22 @@ server `pdf_window_shape`, the *Window shape* select in the web app):
   Otherwise `"separable"`. Where a symmetry maps one axis onto another that
   the box reaches to a different distance from `Q = 0` (a tetragonal or
   cubic box cropped unequally, such as 4/mmm with `crop_hkl=(4, 8, 8)`),
-  the taper along each such axis reaches zero at the shortest reach, exactly
-  as along the shortest axis, so the window keeps the lattice's symmetry;
-  the data beyond get no weight. Two reaches are equal when they differ by
-  at most 0.001 of a step. The ΔPDF records and logs why (`window_note`),
-  and `"separable"` keeps the window over the whole box. The lattice's
-  symmetry is read from the UB to 5 % of its metric (below), so a nearly
-  tetragonal cell, b/a within about 2.5 % of 1, counts as tetragonal here.
-  Orthogonal, monoclinic and triclinic cells, and tetragonal and cubic boxes
-  whose swapped axes reach equally far, keep the old window bit-for-bit
-  (without a support; see below). `apodization="none"` stays no window.
+  the taper along every axis of such a set, the shortest included, is the
+  same function of h about `Q = 0`, reaching zero at the shortest reach, so
+  the window keeps the lattice's symmetry on an even axis too; the data
+  beyond get no weight. Where those axes' steps differ, their grids hold
+  different values of h and a small asymmetry is left that no window
+  removes (0.12 % of the profiles along a and b on a 0.3 against 0.25 step).
+  Two reaches are equal when they differ by at most 0.001 of a step. The
+  ΔPDF records and logs why (`window_note`, written when this window is the
+  one used), and `"separable"` keeps the window over the whole box. The
+  lattice's symmetry is read from the UB to 5 % of its metric (below), so a
+  nearly tetragonal cell, b/a within about 2.5 % of 1, counts as tetragonal
+  here, and a monoclinic cell with a = c swaps H and L. Cells whose symmetry
+  swaps no two axes (orthorhombic, and monoclinic or triclinic ones without
+  two equal axes), and boxes whose swapped axes reach equally far, keep the
+  old window bit-for-bit (without a support; see below).
+  `apodization="none"` stays no window.
 
 **Finding the ellipsoid.** The lattice point group is read off the UB: the
 integer matrices `R` with entries in {−1, 0, 1} and `Rᵀ G* R = G*`
