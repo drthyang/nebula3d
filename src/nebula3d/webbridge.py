@@ -1182,6 +1182,8 @@ async def _run_pdf_stages_gpu(
             dpdf = await forward_dpdf(pdf_vol)
             if dpdf is None:
                 return False
+            if dpdf.window_note:  # why "auto" did not reach as far as the box
+                _cb_emit(cb, "pdf", "progress", None, dpdf.window_note)
             write_pdf_stage(dpdf, pdf_vol, run_params, pdf_input, paths,
                             source_record=source_record, transform_config=gpu_cfg)
             _cb_emit(cb, "pdf", "done", 1.0,
