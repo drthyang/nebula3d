@@ -2798,10 +2798,8 @@ def write_delta_pdf_h5(dpdf: DeltaPDF, vol: HKLVolume, p: DeltaPdfParams,
                                  else delta_pdf_transform_config(p)),
             **({"source_record": source_record} if source_record is not None else {}),
             **({"edge_trim": int(edge_trim)} if edge_trim is not None else {}),
-            # the number of the ΔPDF's calculation (THY-121; none recorded: 1), and
-            # the storage precision of the volume it transformed
+            # the number of the ΔPDF's calculation (THY-121; none recorded: 1)
             "calculation": STAGE["pdf"].calculation,
-            "precision": np.dtype(vol.data.dtype).name,
         },
         compression=compression)
 
@@ -3360,8 +3358,8 @@ def _pdf_staleness(pdf_path: Path, expected_src: str, expected_config: str,
         made = int(made)  # type: ignore[call-overload]
     except (TypeError, ValueError):
         made = 1
-    # its precision log, else (written before it) the precision of its file
-    made_in = str(logs.get("precision") or stored_precision(pdf_path))
+    # the precision its file records (its data's dtype, the run's precision)
+    made_in = stored_precision(pdf_path)
     return calculation_difference("pdf", made, pdf_path) or (
         None if made_in == precision
         else f"it was computed in {made_in}, and this run computes in {precision}")

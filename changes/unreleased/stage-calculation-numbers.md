@@ -17,12 +17,12 @@
     monoclinic or triclinic cell the punch and every stage after it are made
     once more. The other stages, the ΔPDF and the consistency check are 1.
   - An output written in another storage precision than the run's is made
-    again ("it was computed in float64, and this run computes in float32").
-    Files written before record theirs already; a ΔPDF also records the
-    precision of the volume it transformed.
+    again ("it was computed in float64, and this run computes in float32"),
+    read from the precision every file already records, so files written
+    before are judged by theirs.
   - Nothing computed changes. The records gain the number (the stage record's
-    `calculation`; the ΔPDF's `calculation` and `precision` logs; the check's
-    JSON, whose number the server leaves out of the metrics it serves).
+    `calculation`; the ΔPDF's `calculation` log; the check's JSON, whose
+    number the server leaves out of the metrics it serves).
   - The same-bits gate now fails when a stage's output moves and its number
     did not, and it runs the pipeline on a synthetic hexagonal volume too,
     where a change like pull request 241's shows; the cubic demo cannot.

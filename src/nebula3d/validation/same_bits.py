@@ -762,7 +762,7 @@ def _compare_json_file(name: str, pa: Path, pb: Path, out: Comparison) -> None:
 _STAGE_RECORD = ("/MDHistoWorkspace/nebula3d", "stage_record")
 #: The ΔPDF's run logs that record what made it, not what it computed.
 _LOGS = "/MDHistoWorkspace/experiment0/logs/"
-_RECORD_LOGS = ("calculation", "precision", "source_record")
+_RECORD_LOGS = ("calculation", "source_record")
 #: The key of a stage's JSON that holds its number (the check's).
 _JSON_NUMBER = "/calculation"
 
@@ -849,9 +849,8 @@ def _stage_record_change(a: Path, b: Path) -> str:
 
 def _record_declared(d: Difference, out: Comparison, changed_before: bool) -> bool:
     """Whether the record field *d* differs as the calculation numbers explain:
-    a number (recorded or not; whether it went down is judged apart), the
-    precision log a ΔPDF did not record before, or the digest of an input
-    when a stage before it changed."""
+    a number (recorded or not; whether it went down is judged apart), or the
+    digest of an input when a stage before it changed."""
     if d.where == "@".join(_STAGE_RECORD):
         change = _stage_record_change(out.a / d.file, out.b / d.file)
         return change == "number" or (change == "input" and changed_before)
@@ -859,8 +858,6 @@ def _record_declared(d: Difference, out: Comparison, changed_before: bool) -> bo
         log = d.where[len(_LOGS):].split("/")[0].split("@")[0]
         if log == "source_record":
             return changed_before
-        if log == "precision":
-            return "only in B" in d.what  # recorded from now on; else a value that moved
         return True  # the ΔPDF's number
     return True  # the check's number
 
