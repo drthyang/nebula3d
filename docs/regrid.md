@@ -92,6 +92,22 @@ operations that constrained the cell are in `regrid_operations`. σ is written
 only when it came with the data; otherwise the loader estimates it again (√|I|)
 and says so.
 
+### σ after a regrid
+
+Each new voxel's data are a trilinear sum of eight measured old voxels,
+Σ w·I, and its σ is that sum's: √(Σ w²σ²) over the same voxels and weights,
+assuming their errors are independent. It equals the old voxel's σ at a node
+and falls between nodes (to 1/√8 of eight equal σ at the centre of a cell),
+because interpolating averages the noise. Files regridded before σ was
+propagated hold Σ w·σ, which is too large by up to √8, and nothing in the file
+marks them.
+
+It is a σ per voxel. Neighbouring new voxels share old ones, so their errors
+are correlated: the scatter of a sum or a mean over a region of them is larger
+than their σ added in quadrature, by about the old factor for a region many
+voxels across. A statistic that adds σ² over neighbouring voxels reads too
+significant on a regridded volume; the punch's significance test is one.
+
 ### What a regrid costs
 
 After the turn, some voxels' Q falls outside the old grid. Nothing was measured

@@ -42,6 +42,7 @@ onto its result as a new file.
 from __future__ import annotations
 
 import contextlib
+import itertools
 import math
 import sys
 import warnings
@@ -857,6 +858,42 @@ def outside_grid(vol: HKLVolume, ub: NDArray[np.floating], *,
     return out
 
 
+def _propagated_variance(variance: NDArray[np.float64], matrix: NDArray[np.float64],
+                         offset: NDArray[np.float64],
+                         out_shape: tuple[int, int, int]) -> NDArray[np.float64]:
+    """Σ w²·σ² at each output voxel, the variance of the trilinear Σ w·I that
+    :func:`regrid` gives it from independent errors: *variance* is σ² on the
+    input sub-box, zero where the data are not used, and output voxel i sits
+    at input index matrix·i + *offset* (the affine map the data are resampled
+    with).  Worked one output plane at a time."""
+    n = variance.shape
+    out = np.zeros(out_shape, dtype=np.float64)
+    k = np.arange(out_shape[1], dtype=np.float64)[:, None]
+    m = np.arange(out_shape[2], dtype=np.float64)[None, :]
+    for j in range(out_shape[0]):
+        # Input index of each voxel of output plane j, its lower corner and fraction:
+        # x = matrix·(j, k, m) + offset,  x₀ = ⌊x⌋,  t = x − x₀ ∈ [0, 1).
+        x = [matrix[d, 0] * j + matrix[d, 1] * k + matrix[d, 2] * m + offset[d]
+             for d in range(3)]
+        lower = [np.floor(c) for c in x]
+        frac = [c - f for c, f in zip(x, lower)]
+        base = [f.astype(np.intp) for f in lower]
+        plane = out[j]
+        # The eight corners x₀ + b, b ∈ {0, 1}³: trilinear weight w = Π_d (t_d if b_d else
+        # 1 − t_d); a corner outside the sub-box adds nothing (the data take it as zero).
+        for corner in itertools.product((0, 1), repeat=3):
+            w = np.ones_like(plane)
+            inside = np.ones(plane.shape, dtype=bool)
+            idx = []
+            for d in range(3):
+                w = w * (frac[d] if corner[d] else 1.0 - frac[d])
+                i = base[d] + corner[d]
+                inside &= (i >= 0) & (i < n[d])
+                idx.append(np.clip(i, 0, n[d] - 1))
+            plane += np.where(inside, w * w * variance[idx[0], idx[1], idx[2]], 0.0)
+    return out
+
+
 def regrid(vol: HKLVolume, ub: NDArray[np.floating], *, chunk: int = 8) -> HKLVolume:
     """*vol* resampled onto the HKL grid of *ub*.
 
@@ -865,11 +902,19 @@ def regrid(vol: HKLVolume, ub: NDArray[np.floating], *, chunk: int = 8) -> HKLVo
     sharp peaks and no negative lobes, but a peak a voxel wide loses height
     and gains width where its centre falls between voxels.  A voxel counts as
     measured when every voxel it is interpolated from does; the others are left
-    as the loader leaves unmeasured space, masked with data and σ zero.  σ is
-    interpolated like the data, which overstates it a little (interpolating
-    averages the neighbours' noise).  Same axes and dtype; the UB becomes
-    *ub*.  Worked through *chunk* H planes at a time, each from the input
-    sub-box it needs.
+    as the loader leaves unmeasured space, masked with data and σ zero.
+
+    σ is each voxel's propagated σ, √(Σ w²σ²) over the neighbours and weights
+    w its data are interpolated from, the σ of Σ w·I when the neighbours'
+    errors are independent.  Interpolating averages their noise, so σ falls
+    where a voxel lies between the old ones (to 1/√8 of theirs at the centre
+    of a cell of eight equal σ) and is theirs at a node.  It is a σ per voxel
+    only: neighbouring new voxels share old ones, so their errors are
+    correlated, and a sum or a mean over a region of them varies more than
+    their σ added in quadrature says (for a region many voxels across, as if
+    each voxel had about the old σ, Σ w·σ).  Same axes and dtype; the UB
+    becomes *ub*.  Worked through *chunk* H planes at a time, each from the
+    input sub-box it needs.
 
     Trim the coverage edge first (:func:`nebula3d.preprocessing.sampling.
     trim_coverage_edge`): its voxels, barely covered by the detectors, can sit
@@ -915,9 +960,10 @@ def regrid(vol: HKLVolume, ub: NDArray[np.floating], *, chunk: int = 8) -> HKLVo
         weight = resample(valid.astype(np.float64))
         ok = weight >= 1.0 - 1e-6
         value = resample(np.where(valid, sub, 0.0))
-        err = resample(np.where(valid, sub_sigma, 0.0))
+        var = _propagated_variance(np.where(valid, sub_sigma * sub_sigma, 0.0),
+                                   matrix, local_offset, out_shape)
         data[j0:j1] = np.where(ok, value, 0.0).astype(dtype)
-        sigma[j0:j1] = np.where(ok, err, 0.0).astype(vol.sigma.dtype)
+        sigma[j0:j1] = np.where(ok, np.sqrt(var), 0.0).astype(vol.sigma.dtype)
         mask[j0:j1] = ok
     return HKLVolume(data=data, sigma=sigma, mask=mask, h_axis=axes[0].copy(),
                      k_axis=axes[1].copy(), l_axis=axes[2].copy(), ub_matrix=ub_new,
