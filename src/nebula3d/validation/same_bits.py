@@ -178,6 +178,18 @@ class Comparison:
     #: Places that could not be compared (a file that cannot be read, a kind of
     #: data this module does not compare): never a pass.
     errors: list[Difference] = field(default_factory=list)
+    #: Differences in a stage's files that its calculation number declares
+    #: (:func:`_stage_numbers`): the stage's number was raised, or a stage
+    #: before it moved; and its records' numbers and digests of their inputs.
+    #: Shown, not counted as differences.
+    declared: list[Difference] = field(default_factory=list)
+    #: Each stage's calculation number on the two sides where they differ:
+    #: stage -> (A's, B's).
+    numbers: dict[str, tuple[int, int]] = field(default_factory=dict)
+    #: The stages whose output moved with their number the same on both sides
+    #: and no stage before them moved ("folder: stage", the number): its
+    #: differences are counted, and the report says to raise the number.
+    forgotten: list[tuple[str, int]] = field(default_factory=list)
 
     @property
     def identical(self) -> bool:
@@ -226,11 +238,23 @@ class Comparison:
         for ver_a, ver_b in sorted(self.versions):
             lines.append(f"package versions differ: A {ver_a}, B {ver_b} (each stage file's "
                          "version attribute compared against its own side's)")
+        for stage, (n_a, n_b) in sorted(self.numbers.items()):
+            lines.append(f"calculation number of the {stage}: A {n_a}, B {n_b}")
+        if self.declared:
+            lines.append(f"declared by the calculation numbers: {len(self.declared)} places "
+                         "(a raised number, a stage before that moved, or a record)")
+            lines += [f"  - {d.line()}" for d in self.declared[:limit]]
+            if len(self.declared) > limit:
+                lines.append(f"  ... and {len(self.declared) - limit} more")
         if self.errors:
             lines.append(f"COULD NOT COMPARE: {len(self.errors)} places")
             lines += [f"  - {d.line()}" for d in self.errors[:limit]]
             if len(self.errors) > limit:
                 lines.append(f"  ... and {len(self.errors) - limit} more")
+        for place, number in self.forgotten:
+            lines.append(f"{place}: its output moved, and its calculation number did not "
+                         f"({number} on both sides): raise it in nebula3d.stages and say why "
+                         "in CALCULATION_HISTORY, or find what moved it")
         if self.differences:
             lines.append(f"NOT IDENTICAL: {len(self.differences)} differences")
             lines += [f"  - {d.line()}" for d in self.differences[:limit]]
@@ -276,6 +300,7 @@ def compare(a: str | Path, b: str | Path) -> Comparison:
                           None if own_a is None or own_b is None else (own_a, own_b))
         except Exception as err:  # a file that cannot be read is never a pass
             out.errors.append(_error(name, "", err))
+    _stage_numbers(out)
     return out
 
 
@@ -714,6 +739,11 @@ def _compare_json_file(name: str, pa: Path, pb: Path, out: Comparison) -> None:
     ja, jb = json.loads(pa.read_text()), json.loads(pb.read_text())  # unreadable: an error
     found: list[_Leaf] = []
     _json_differences(ja, jb, "", found, (out, name))
+    # A stage's number in its JSON (the check's) is a difference of its own,
+    # which the calculation numbers read (_stage_numbers).
+    for leaf in [leaf for leaf in found if leaf.path == _JSON_NUMBER]:
+        found.remove(leaf)
+        out.differences.append(Difference(name, leaf.path, f"the JSON {leaf.what}"))
     if not found:
         return
     gaps = [leaf.gap for leaf in found if leaf.gap is not None]
@@ -723,6 +753,193 @@ def _compare_json_file(name: str, pa: Path, pb: Path, out: Comparison) -> None:
         name, first.path or "/", "the JSON values differ", differing=len(found),
         max_abs_diff=max(gaps) if gaps else None,
         detail=f"first: {first.what}{more}{' ...' if len(found) > 5 else ''}"))
+
+
+# ---------------------------------------------------------------------------
+# The stages' calculation numbers (THY-121)
+# ---------------------------------------------------------------------------
+#: Where a stage output records what made it (its group, the attribute).
+_STAGE_RECORD = ("/MDHistoWorkspace/nebula3d", "stage_record")
+#: The ΔPDF's run logs that record what made it, not what it computed.
+_LOGS = "/MDHistoWorkspace/experiment0/logs/"
+_RECORD_LOGS = ("calculation", "precision", "source_record")
+#: The key of a stage's JSON that holds its number (the check's).
+_JSON_NUMBER = "/calculation"
+
+
+def _is_record_field(d: Difference) -> bool:
+    """Whether *d* is in a field that records what made a stage's output (its
+    stage record, the ΔPDF's record logs, the check's number), not in what it
+    computed."""
+    if d.where == "@".join(_STAGE_RECORD):
+        return True
+    if d.where.startswith(_LOGS):
+        log = d.where[len(_LOGS):].split("/")[0].split("@")[0]
+        return log in _RECORD_LOGS
+    return d.where == _JSON_NUMBER and d.file.endswith(".json")
+
+
+def _stage_suffixes() -> list[tuple[str, str]]:
+    """(the end of a file's name, its stage) for every file of the stage table,
+    the longest ends first (a stage's file names extend the one before's)."""
+    from nebula3d import stages
+
+    names = stages.file_names("")
+    ends = [(names[f.field], st.name) for st in stages.STAGE_TABLE for f in st.files]
+    return sorted(ends, key=lambda end: -len(end[0]))
+
+
+def _stage_of(name: str, ends: list[tuple[str, str]]) -> tuple[str, str] | None:
+    """The folder and the stage of the file *name* (relative), or None for a
+    file no stage writes (the raw input, a preflight record, a side record)."""
+    rel = Path(name)
+    for end, stage in ends:
+        if rel.name.endswith(end) and rel.name != end:
+            return rel.parent.as_posix(), stage
+    return None
+
+
+def _number_in(path: Path, stage: str) -> int | None:
+    """The calculation number a stage's file records: its stage record's, the
+    ΔPDF's ``calculation`` log, the check's JSON key; 1 when it records none
+    (written before the numbers); None when it is no file of a stage's number."""
+    def whole(value: object) -> int:
+        try:
+            number = int(value)  # type: ignore[call-overload]
+        except (TypeError, ValueError):
+            return 1
+        return number if number >= 1 else 1
+
+    if path.suffix == ".json":
+        if stage != "pdf_check":
+            return None
+        saved = json.loads(path.read_text())
+        return whole(saved.get(_JSON_NUMBER[1:], 1)) if isinstance(saved, dict) else 1
+    if path.suffix.lower() not in _HDF5_SUFFIXES:
+        return None
+    with h5py.File(path, "r") as fh:
+        group = fh.get(_STAGE_RECORD[0])
+        text = group.attrs.get(_STAGE_RECORD[1]) if isinstance(group, h5py.Group) else None
+        if text is not None:
+            record = json.loads(text.decode() if isinstance(text, bytes) else str(text))
+            return whole(record.get("calculation", 1)) if isinstance(record, dict) else 1
+        log = fh.get(_LOGS + "calculation/value")
+        if isinstance(log, h5py.Dataset):
+            return whole(np.asarray(log[()]).reshape(-1)[0])
+        return 1 if stage == "pdf" else None
+
+
+def _stage_record_change(a: Path, b: Path) -> str:
+    """How the stage records of the files *a* and *b* differ: ``"number"`` (in
+    their calculation numbers alone, one recorded or not), ``"input"`` (in the
+    digest of their input too), or ``"more"``."""
+    def record(path: Path) -> dict[str, object]:
+        with h5py.File(path, "r") as fh:
+            raw = fh[_STAGE_RECORD[0]].attrs[_STAGE_RECORD[1]]
+        found = json.loads(raw.decode() if isinstance(raw, bytes) else str(raw))
+        return found if isinstance(found, dict) else {"": found}
+
+    ra, rb = record(a), record(b)
+    rest_a = {k: v for k, v in ra.items() if k not in ("calculation", "source")}
+    rest_b = {k: v for k, v in rb.items() if k not in ("calculation", "source")}
+    if rest_a != rest_b:
+        return "more"
+    return "input" if ra.get("source") != rb.get("source") else "number"
+
+
+def _record_declared(d: Difference, out: Comparison, changed_before: bool) -> bool:
+    """Whether the record field *d* differs as the calculation numbers explain:
+    a number (recorded or not; whether it went down is judged apart), the
+    precision log a ΔPDF did not record before, or the digest of an input
+    when a stage before it changed."""
+    if d.where == "@".join(_STAGE_RECORD):
+        change = _stage_record_change(out.a / d.file, out.b / d.file)
+        return change == "number" or (change == "input" and changed_before)
+    if d.where.startswith(_LOGS):
+        log = d.where[len(_LOGS):].split("/")[0].split("@")[0]
+        if log == "source_record":
+            return changed_before
+        if log == "precision":
+            return "only in B" in d.what  # recorded from now on; else a value that moved
+        return True  # the ΔPDF's number
+    return True  # the check's number
+
+
+def _stage_numbers(out: Comparison) -> None:
+    """Apply the stages' calculation numbers to what *out* found.
+
+    A stage's output may move only when its number was raised, or a stage
+    before it in the same run (folder) moved; it then reads its input from a
+    file that moved.  Such moves are declared (:attr:`Comparison.declared`),
+    not counted.  One that moved with neither fails the gate: its number was
+    forgotten.  A number that went down fails too.  Its records
+    (:func:`_is_record_field`) may differ in their numbers and in the digests
+    of their inputs; a stage record that differs in anything else is counted.
+    The numbers are read from the stages' own files (none recorded: 1).
+    """
+    try:
+        ends = _stage_suffixes()
+    except Exception as err:  # the stage table cannot be read: compare as before
+        out.errors.append(_error("", "", err))
+        return
+    from nebula3d import stages
+
+    order = {name: i for i, name in enumerate(stages.STAGES)}
+    log_names = {st.name: st.log_name for st in stages.STAGE_TABLE}
+    by_stage: dict[tuple[str, str], list[Difference]] = {}
+    rest: list[Difference] = []
+    for d in out.differences:
+        place = _stage_of(d.file, ends)
+        if place is None or "only in" in d.what and d.where == "":
+            rest.append(d)  # a whole file only on one side stays a difference
+        else:
+            by_stage.setdefault(place, []).append(d)
+    # the numbers each side's files record, by folder and stage
+    numbers: dict[tuple[str, str], tuple[int, int]] = {}
+    for root, side in ((out.a, 0), (out.b, 1)):
+        for path in sorted(p for p in root.rglob("*") if p.is_file()):
+            rel = path.relative_to(root).as_posix()
+            place = _stage_of(rel, ends)
+            if place is None:
+                continue
+            try:
+                n = _number_in(path, place[1])
+            except Exception as err:
+                out.errors.append(_error(rel, "", err))
+                continue
+            if n is not None:
+                pair = numbers.get(place, (1, 1))
+                numbers[place] = (n, pair[1]) if side == 0 else (pair[0], n)
+    for (_folder, stage), (n_a, n_b) in numbers.items():
+        if n_a != n_b:
+            out.numbers[stage] = (n_a, n_b)
+    kept: list[Difference] = []
+    folders = sorted({folder for folder, _ in by_stage} | {folder for folder, _ in numbers})
+    for folder in folders:
+        moved_before = False  # a stage before, in this run, moved
+        changed_before = False  # a stage before, in this run, differs at all
+        for stage in sorted({s for f, s in by_stage if f == folder}
+                            | {s for f, s in numbers if f == folder}, key=order.__getitem__):
+            diffs = by_stage.get((folder, stage), [])
+            n_a, n_b = numbers.get((folder, stage), (1, 1))
+            name = log_names[stage]
+            where = f"{folder}/" if folder not in ("", ".") else ""
+            if n_b < n_a:
+                kept.append(Difference(where + stage, "", f"the {name}'s calculation number "
+                                       f"went down", detail=f"{n_a} in A, {n_b} in B"))
+            records = [d for d in diffs if _is_record_field(d)]
+            content = [d for d in diffs if not _is_record_field(d)]
+            for d in records:
+                (out.declared if _record_declared(d, out, changed_before) else kept).append(d)
+            if content:
+                if n_b > n_a or moved_before:
+                    out.declared += content
+                else:
+                    kept += content
+                    out.forgotten.append((f"{where}{stage} ({name})", n_a))
+                moved_before = True
+            changed_before = changed_before or bool(diffs) or n_a != n_b
+    out.differences = rest + kept
 
 
 # ---------------------------------------------------------------------------

@@ -6,7 +6,8 @@
 #   make same-bits BASE=<base>                   # the same
 #
 # It makes a temporary worktree of <base> under /tmp, writes the runs of
-# scripts/same_bits_run.py from each side (the public demo; one environment,
+# scripts/same_bits_run.py from each side (the public demo, and the oblique run
+# on a hexagonal cell; one environment,
 # PYTHONPATH pointing at that side's src), compares the two folders with
 # `python -m nebula3d.validation same-bits`, and removes the worktree. Both
 # sides are run by THIS checkout's runner with this checkout's settings, and
@@ -118,6 +119,13 @@ side() {  # side <name> <src>: this checkout's runner on the package in <src>
     # all the same, so that everything that changed is shown.
     PYTHONPATH="$REPO/src" "$PY" "$REPO/scripts/same_bits_run.py" "${demo[@]}" --check-outputs \
         || as_stated=0
+    # The oblique run: the defaults on a hexagonal cell (its raw volume built
+    # once beside the demo's), where code that treats the reciprocal axes as
+    # orthogonal moves what the cubic demo cannot show (THY-121).
+    local oblique=(--out "$WORK/$name/oblique" --demo-root "$WORK/input" --oblique)
+    PYTHONPATH="$src" "$PY" "$REPO/scripts/same_bits_run.py" "${oblique[@]}" || return 1
+    PYTHONPATH="$REPO/src" "$PY" "$REPO/scripts/same_bits_run.py" "${oblique[@]}" \
+        --check-outputs || as_stated=0
     if [ -n "${NEBULA3D_SAME_BITS_INPUT:-}" ]; then
         local volume=(--out "$WORK/$name/volume" --input "$NEBULA3D_SAME_BITS_INPUT")
         if [ -n "${NEBULA3D_SAME_BITS_SETTINGS:-}" ]; then
