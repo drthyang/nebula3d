@@ -7,9 +7,10 @@ extents differ (THY-113 P2-A).
 A product of one window per axis has the lattice's symmetry only where the
 axes an operation maps onto each other reach equally far.  A tetragonal or
 cubic box cropped unequally got that window from ``window_shape="auto"``, and
-a ΔPDF without the crystal's symmetry.  ``"auto"`` now takes the ellipsoid
-there (the owner's decision of 2026-12-12), and says why in the ΔPDF's
-record; ``"separable"`` keeps the old window.
+a ΔPDF without the crystal's symmetry.  ``"auto"`` now cuts the taper along
+every such axis to the shortest reach of the axes it is mapped onto (the
+owner's decision of 2026-12-21, over the ellipsoid of 2026-12-12), and says
+why in the ΔPDF's record and its run log; ``"separable"`` keeps the old window.
 
 The known answer: the ΔPDF of an I(Q) summed over the lattice's point group,
 on the grid's own integer indices, is invariant under that group to
@@ -106,7 +107,7 @@ def test_the_delta_pdf_on_an_unequal_box_obeys_every_operation_of_the_lattice(
         cell, crop, apodization):
     vol, ops = _symmetric_volume(cell)
     dp = compute_delta_pdf(vol, crop_hkl=crop, apodization=apodization)
-    assert dp.window_shape == "ellipsoid"
+    assert dp.window_shape == "separable"  # cut to the shortest reach, not the ellipsoid
     assert _asymmetry(dp, ops) < 1e-12
     # the separable window breaks it: what "auto" gave before
     sep = compute_delta_pdf(vol, crop_hkl=crop, apodization=apodization,
@@ -124,8 +125,9 @@ def test_the_inverse_divides_out_the_window_that_was_applied():
     keep = np.abs(vol.h_axis) <= 4.0
     data = vol.data[keep]
     assert back.data.shape == data.shape
-    # where the ellipsoid's weight is not tiny, the data come back
-    w = np.stack(list(dp.window_ellipsoid.planes()))
+    # where the window's weight is not tiny, the data come back
+    wh, wk, wl = dp.window_axes
+    w = wh[:, None, None] * wk[None, :, None] * wl[None, None, :]
     inside = w > 1e-3
     assert np.allclose(back.data[inside], data[inside], rtol=1e-6, atol=1e-8)
 
@@ -145,9 +147,11 @@ def test_a_box_whose_swapped_axes_reach_equally_far_keeps_the_separable_window(c
     assert np.array_equal(auto.data, sep.data)
 
 
-def test_a_hexagonal_box_and_an_explicit_ellipsoid_are_as_before():
-    """The 6-fold mixes H and K: the ellipsoid for that reason, with no note;
-    an explicit ellipsoid on an unequal box is the one "auto" now takes."""
+def test_a_hexagonal_box_and_the_explicit_windows_are_as_before():
+    """The 6-fold mixes H and K: the ellipsoid for that reason, with no note.
+    An explicit window on an unequal box is that window over the whole box,
+    with no note; "auto" is the separable window cut to the shortest reach,
+    which is the separable window of the box cropped to it."""
     vol, _ = _symmetric_volume(HEXAGONAL, n=33)
     auto = compute_delta_pdf(vol, crop_hkl=(2.0, 4.0, 4.0))
     ell = compute_delta_pdf(vol, crop_hkl=(2.0, 4.0, 4.0), window_shape="ellipsoid")
@@ -155,9 +159,16 @@ def test_a_hexagonal_box_and_an_explicit_ellipsoid_are_as_before():
     assert np.array_equal(auto.data, ell.data)
     vol, _ = _symmetric_volume(TETRAGONAL, n=33)
     auto = compute_delta_pdf(vol, crop_hkl=(2.0, 4.0, 4.0))
+    sep = compute_delta_pdf(vol, crop_hkl=(2.0, 4.0, 4.0), window_shape="separable")
     ell = compute_delta_pdf(vol, crop_hkl=(2.0, 4.0, 4.0), window_shape="ellipsoid")
-    assert auto.window_note is not None and ell.window_note is None
-    assert np.array_equal(auto.data, ell.data)
+    assert auto.window_note is not None and sep.window_note is None and ell.window_note is None
+    assert sep.window_shape == "separable" and ell.window_shape == "ellipsoid"
+    assert not np.array_equal(auto.data, sep.data)
+    # along K the taper is H's, and zero past |k| = 2
+    wh, wk, _ = auto.window_axes
+    k = np.asarray(auto.k_axis_c)
+    assert np.array_equal(wk[np.abs(k) <= 2.0 + 1e-9], wh) and not wk[np.abs(k) > 2.0 + 1e-9].any()
+    assert np.array_equal(sep.window_axes[0], wh)
 
 
 def test_when_two_extents_are_equal():
@@ -168,15 +179,19 @@ def test_when_two_extents_are_equal():
     l_ax = np.linspace(-2.0, 2.0, 17)
 
     def shape(h, k):
-        _, ell = _apodization_window("auto", "gaussian", 0.4, (h, k, l_ax), ub)
-        return "separable" if ell is None else "ellipsoid"
+        """"whole" when the window is the separable one over the box, "cut" when not."""
+        window, ell = _apodization_window("auto", "gaussian", 0.4, (h, k, l_ax), ub)
+        whole, _ = _apodization_window("separable", "gaussian", 0.4, (h, k, l_ax), ub)
+        assert ell is None
+        same = all(np.array_equal(a, b) for a, b in zip(window, whole))
+        return "whole" if same else "cut"
 
     linspace = np.linspace(-4.0, 4.0, 33)
     arange = (np.arange(33) - 16) * 0.25  # the same grid by other arithmetic
-    assert shape(linspace, arange) == "separable"
-    assert shape(linspace, linspace * (1 + 1e-12)) == "separable"
-    assert shape(linspace, np.linspace(-4.25, 4.25, 35)) == "ellipsoid"  # one voxel more
-    assert shape(linspace, np.linspace(-4.0, 4.0, 17)) == "separable"   # twice the step
+    assert shape(linspace, arange) == "whole"
+    assert shape(linspace, linspace * (1 + 1e-12)) == "whole"
+    assert shape(linspace, np.linspace(-4.25, 4.25, 35)) == "cut"  # one voxel more
+    assert shape(linspace, np.linspace(-4.0, 4.0, 17)) == "whole"   # twice the step
 
 
 def test_no_window_stays_no_window_on_an_unequal_box():
@@ -210,19 +225,23 @@ def _run_as_before(raw, proc, p, monkeypatch):
     """The ΔPDF as the code before P2-A made it: the separable window on
     unequal extents, and the ΔPDF's number then."""
     with monkeypatch.context() as m:
-        m.setattr(dpdf_mod, "_unequal_swapped_axes", lambda *a, **k: None)
+        m.setattr(dpdf_mod, "_swap_reaches", lambda *a, **k: {})
         m.setitem(stages.STAGE, "pdf", dataclasses.replace(stages.STAGE["pdf"],
                                                            calculation=1))
         return run_pipeline(raw, p, proc_dir=proc)
 
 
-def test_the_record_says_why_the_ellipsoid_was_taken(tmp_path):
+def test_the_record_and_the_log_say_why_the_window_was_cut(tmp_path):
     raw = _raw(tmp_path, TETRAGONAL)
-    paths = run_pipeline(raw, _params((2.0, 4.0, 4.0)), proc_dir=tmp_path / "p")
+    messages = []
+    paths = run_pipeline(raw, _params((2.0, 4.0, 4.0)), proc_dir=tmp_path / "p",
+                         progress=lambda stage, status, frac, msg: messages.append((stage, msg)))
     logs = load_delta_pdf(paths.delta_pdf, read_data=False).logs
-    assert logs["window_shape"] == "ellipsoid"
+    assert logs["window_shape"] == "separable"
     note = str(logs["window_note"])
-    assert "H onto K" in note and 'window_shape "separable"' in note
+    assert "along K at 2 r.l.u. (the box reaches 4)" in note
+    assert 'window_shape "separable" keeps' in note
+    assert [m for stage, m in messages if stage == "pdf" and note in m]
     # an equal box records no note
     paths = run_pipeline(raw, _params((4.0, 4.0, 4.0)), proc_dir=tmp_path / "q")
     assert "window_note" not in load_delta_pdf(paths.delta_pdf, read_data=False).logs
@@ -273,3 +292,71 @@ def test_an_old_delta_pdf_whose_input_cannot_be_read_is_made_again(tmp_path, mon
     paths = _run_as_before(raw, proc, p, monkeypatch)
     assert pipeline._auto_window_kept(paths.delta_pdf)
     assert not pipeline._auto_window_kept(paths.delta_pdf, tmp_path / "gone.nxs")
+
+
+def test_a_check_only_run_on_a_raw_input_in_another_folder_keeps_its_old_dpdf(
+        tmp_path, monkeypatch):
+    """Every cleanup stage off: the ΔPDF is made from the raw input, in the
+    raw folder, not beside it.  A run of the check alone reads that ΔPDF, made
+    by the number before; the rule left it as it was (an equal box), and the
+    run is not refused: the ΔPDF is judged against its own input."""
+    raw = _raw(tmp_path, TETRAGONAL)
+    proc = tmp_path / "p"
+    off = dict(rings_enabled=False, punch_enabled=False, backfill_enabled=False,
+               flatten_enabled=False)
+    p = PipelineParams(**off, delta_pdf=DeltaPdfParams(crop_hkl=(4.0, 4.0, 2.0)))
+    paths = _run_as_before(raw, proc, p, monkeypatch)
+    assert load_delta_pdf(paths.delta_pdf, read_data=False).logs["calculation"] == 1
+    assert raw.parent != paths.delta_pdf.parent
+    plan = pipeline.resume_plan(raw, p, proc_dir=proc, stages=("pdf_check",))
+    pipeline.refuse_out_of_date_inputs(plan)  # no StaleInputError
+    run_pipeline(raw, p, proc_dir=proc, stages=("pdf_check",))
+    # an unequal box is another matter: that one this change moved
+    q = PipelineParams(**off, delta_pdf=DeltaPdfParams(crop_hkl=(2.0, 4.0, 4.0)))
+    _run_as_before(raw, tmp_path / "q", q, monkeypatch)
+    plan = pipeline.resume_plan(raw, q, proc_dir=tmp_path / "q", stages=("pdf_check",))
+    with pytest.raises(pipeline.StaleInputError, match="ΔPDF"):
+        pipeline.refuse_out_of_date_inputs(plan)
+
+
+@pytest.mark.parametrize(("cell", "cut"), [
+    ((3.82, 3.886, 11.68, 90.0, 90.0, 90.0), True),   # b/a = 1.017: tetragonal to 5 %
+    ((5.4, 5.5, 7.7, 90.0, 90.0, 90.0), True),        # b/a = 1.019
+    ((5.0, 6.0, 5.0, 90.0, 100.0, 90.0), True),       # monoclinic, a = c: H and L swap
+    ((4.0, 4.2, 6.0, 90.0, 90.0, 90.0), False),       # b/a = 1.05: orthorhombic
+])
+def test_a_nearly_tetragonal_cell_counts_as_tetragonal(cell, cut):
+    """The lattice's symmetry is read from the UB to 5 % of its metric, so a
+    cell whose b/a is within about 2.5 % of 1 has its window cut as a
+    tetragonal one's; the note says so."""
+    from nebula3d.analysis.delta_pdf import unequal_axes_window_note
+
+    axes = (np.linspace(-2, 2, 21), np.linspace(-4, 4, 41), np.linspace(-4, 4, 41))
+    note = unequal_axes_window_note(axes, ub_from_lattice(*cell))
+    assert (note is not None) == cut
+    if cut:
+        assert "read from the UB, to 5 % of its metric" in note
+
+
+def test_where_the_coverage_ends_inside_an_unequal_box_the_ellipsoid_is_fitted_to_it():
+    """A support whose coverage ends inside the box: "auto" takes the
+    ellipsoid fitted to it when the cut separable window would still put
+    weight on unmeasured space, as on any box; the note still says why the
+    window does not reach the box's long axes."""
+    vol, ops = _symmetric_volume(TETRAGONAL, n=33)
+    h, k, l_ = np.meshgrid(vol.h_axis, vol.k_axis, vol.l_axis, indexing="ij")
+    support = (h * h + k * k + l_ * l_) <= 1.6 ** 2
+    dp = compute_delta_pdf(vol, crop_hkl=(2.0, 4.0, 4.0), support=support)
+    assert dp.window_shape == "ellipsoid" and dp.window_ellipsoid.scale < 1.0
+    assert dp.window_note is not None
+    assert _asymmetry(dp, ops) < 1e-12
+
+
+def test_a_box_without_q0_inside_keeps_the_whole_separable_window():
+    """Q = 0 off the box: no reach to cut to; the window is the whole box's,
+    as before (the transform refuses such a grid before its window anyway)."""
+    ub = ub_from_lattice(*TETRAGONAL)
+    axes = (np.linspace(0.5, 2.5, 11), np.linspace(-4, 4, 41), np.linspace(-2, 2, 21))
+    window, ell = _apodization_window("auto", "gaussian", 0.4, axes, ub)
+    whole, _ = _apodization_window("separable", "gaussian", 0.4, axes, ub)
+    assert ell is None and all(np.array_equal(a, b) for a, b in zip(window, whole))

@@ -203,9 +203,10 @@ CALCULATION_HISTORY: dict[tuple[str, int], str] = {
     ("punch", 2): "the own-width footprint in the reciprocal metric on oblique cells "
                   "(THY-113 P0-A, pull request 241): punches on cells whose reciprocal axes "
                   "meet at right angles kept every bit",
-    ("pdf", 2): "the automatic window takes the ellipsoid on a box whose axes the lattice "
-                "maps onto each other but whose extents differ, a tetragonal or cubic box "
-                "cropped unequally (THY-113 P2-A): every other ΔPDF kept every bit",
+    ("pdf", 2): "the automatic window reaches zero at the shortest reach of axes the "
+                "lattice maps onto each other, on a box whose extents along them differ, a "
+                "tetragonal or cubic box cropped unequally (THY-113 P2-A, pull request "
+                "247): every other ΔPDF kept every bit",
 }
 
 #: Each stage by name.

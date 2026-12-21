@@ -361,15 +361,19 @@ server `pdf_window_shape`, the *Window shape* select in the web app):
 - `"auto"` (default): `"ellipsoid"` when a lattice symmetry mixes the axes,
   i.e. is not a signed permutation of H, K, L. This is the case for
   hexagonal cells in hexagonal axes, which no separable window can follow.
-  Also `"ellipsoid"` when a symmetry maps one axis onto another that the box
-  reaches to a different distance from `Q = 0`: a tetragonal or cubic box
-  cropped unequally, such as 4/mmm with `crop_hkl=(4, 8, 8)`. Two reaches
-  are equal when they differ by at most 0.001 of a step. The ΔPDF then
-  records why (`window_note`), and `"separable"` keeps the separable window.
-  Otherwise `"separable"`: orthogonal, monoclinic and triclinic cells, and
-  tetragonal and cubic boxes whose swapped axes reach equally far, keep the
-  old window bit-for-bit (without a support; see below).
-  `apodization="none"` stays no window.
+  Otherwise `"separable"`. Where a symmetry maps one axis onto another that
+  the box reaches to a different distance from `Q = 0` (a tetragonal or
+  cubic box cropped unequally, such as 4/mmm with `crop_hkl=(4, 8, 8)`),
+  the taper along each such axis reaches zero at the shortest reach, exactly
+  as along the shortest axis, so the window keeps the lattice's symmetry;
+  the data beyond get no weight. Two reaches are equal when they differ by
+  at most 0.001 of a step. The ΔPDF records and logs why (`window_note`),
+  and `"separable"` keeps the window over the whole box. The lattice's
+  symmetry is read from the UB to 5 % of its metric (below), so a nearly
+  tetragonal cell, b/a within about 2.5 % of 1, counts as tetragonal here.
+  Orthogonal, monoclinic and triclinic cells, and tetragonal and cubic boxes
+  whose swapped axes reach equally far, keep the old window bit-for-bit
+  (without a support; see below). `apodization="none"` stays no window.
 
 **Finding the ellipsoid.** The lattice point group is read off the UB: the
 integer matrices `R` with entries in {−1, 0, 1} and `Rᵀ G* R = G*`
@@ -425,14 +429,15 @@ same in all three in-plane directions, slightly coarser than the separable
 window's along a and b, and it is slightly coarser along c too. ΔPDF
 amplitudes drop modestly, on the raw volume and on the pipeline input alike.
 
-On an unequally cropped box the cost is larger. The ellipsoid fits inside
-the shortest reach, so the data beyond it get no weight. With
-`crop_hkl=(4, 8, 8)` on 4/mmm (a Gaussian σ = 0.4, a synthetic box), `Σw` is
-0.45 of the separable window's, a ΔPDF value's signal-to-noise ratio 0.65 of
-it, and the resolution along b coarsens from 0.51 to 1.11 Å, as coarse as
-along a (1.02 Å before). On m-3m `Σw` is 0.23, and b and c both coarsen. Most
-of that loss comes with exact symmetry on such a box: the separable window on
-the box cropped to the shortest reach, (4, 4, 8), keeps 0.50.
+On an unequally cropped box `"auto"` gives up the data beyond the shortest
+reach of the axes the lattice swaps, and with them weight and resolution;
+any window with the lattice's symmetry must. On 4/mmm with
+`crop_hkl=(4, 8, 8)` (a Gaussian σ = 0.4, a synthetic box) `Σw` is 0.50 of
+the whole box's separable window, a ΔPDF value's signal-to-noise ratio
+0.71 of it, and the resolution along b coarsens from 0.51 to 1.02 Å, as
+along a; the ellipsoid would keep 0.45, and 1.11 Å. One voxel short, 0.98
+(the ellipsoid 0.88); at (6, 8, 8), 0.75 (0.68); on m-3m at (4, 8, 8), 0.25
+(0.23).
 
 **Alternative rejected.** A product of tapers along h, k and h+k,
 `f(h/X)·f(k/X)·f((h+k)/X)·f(l/X_L)`, is also 6-fold invariant and keeps the
