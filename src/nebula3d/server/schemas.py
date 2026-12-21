@@ -70,7 +70,9 @@ class RegridIn(BaseModel):
 
 class RegridRefusalOut(BaseModel):
     """Why nothing was written: a code to act on, a reason to show."""
-    code: str  # target_exists | symmetrised_without_source | turn_below_noise | cannot_symmetrise | regridded_without_source
+    # target_exists | symmetrised_without_source | turn_below_noise | cannot_symmetrise
+    # | regridded_without_source
+    code: str
     reason: str
 
 
