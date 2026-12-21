@@ -18,6 +18,16 @@ export class DownloadError extends Error {
   }
 }
 
+/** The words of whatever was thrown: anything can be, null and undefined too, and some of it throws when read. */
+export function thrownText(e: unknown): string {
+  const none = "no reason given";
+  try {
+    return String((e as { message?: unknown } | null | undefined)?.message ?? e ?? none) || none;
+  } catch {
+    return none;
+  }
+}
+
 /** What the boot fetches and compiles through: the worker's global scope. */
 export interface DownloadScope {
   fetch: typeof fetch;
@@ -42,7 +52,7 @@ export const isWebPage = (res: Response): boolean => /^text\/html\b/i.test(res.h
 // Anything else is not the download's doing: no memory for the file, or a
 // browser that cannot compile it.
 function bodyFailure(url: string, e: unknown): Error {
-  const why = (e as Error).message;
+  const why = thrownText(e);
   if (/\bMIME type\b/i.test(why)) return new DownloadError(`something else came instead of ${url} (${why})`);
   const lost = e instanceof TypeError || e instanceof DOMException || e instanceof SyntaxError;
   return lost ? new DownloadError(`${url} did not arrive whole (${why})`) : new Error(`${url} could not be used (${why})`);
@@ -84,7 +94,7 @@ export async function watchDownloads<T>(
     } catch (e) {
       // No answer, or one the browser refused (a package whose digest is wrong):
       // it gives no status for either.
-      fail(new DownloadError(`could not fetch ${url} (${(e as Error).message})`));
+      fail(new DownloadError(`could not fetch ${url} (${thrownText(e)})`));
       throw e;
     }
     if (!res.ok) {

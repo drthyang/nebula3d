@@ -75,6 +75,18 @@ describe("the worker's boot", () => {
     expect(phases()).toEqual(["runtime", "packages"]); // not the next step, which the page would blame
   });
 
+  it.each([
+    ["null", null, "no reason given"],
+    ["undefined", undefined, "no reason given"],
+    ["a string", "it broke", "it broke"],
+    ["an error without words", new Error(""), "no reason given"],
+    ["an object that cannot be read", Object.create(null) as unknown, "no reason given"],
+  ])("answers when %s is thrown, and goes on answering", async (_, thrown, words) => {
+    pyodide.install.mockImplementationOnce(async () => { throw thrown; });
+    expect(await boot()).toEqual({ id: 1, type: "error", message: words });
+    expect(await boot()).toMatchObject({ type: "result" });
+  });
+
   it("is never ready without a file it asked for", async () => {
     pyodide.install.mockImplementation(async () => { await fetchIt("https://example.invalid/refused.whl"); });
     expect(await boot()).toMatchObject({ type: "error", code: "download" });
