@@ -76,17 +76,23 @@ function postBoot(phase: string, message: string, ready: boolean): void {
   post({ id: null, type: "boot_status", phase, message, ready });
 }
 
-async function boot(wheelBase: string, mobile: boolean): Promise<string> {
-  postBoot("runtime", "Downloading Python runtime (~10 MB)…", false);
+async function boot(wheelBase: string, mobile: boolean, arrived: () => void): Promise<string> {
+  // A step begins only when the files so far arrived: loadPackage() logs a
+  // package that did not and resolves, and the page would blame the next step.
+  const step: typeof postBoot = (...status) => {
+    arrived();
+    postBoot(...status);
+  };
+  step("runtime", "Downloading Python runtime (~10 MB)…", false);
   py = await loadPyodideRuntime();
 
   // No matplotlib: the browser never renders a figure (webbridge skips the
   // native pdf_check PNG) and nebula3d.visualization imports it lazily, so
   // the boot skips ~9 MB of matplotlib + pillow + fonttools downloads.
-  postBoot("packages", "Loading numpy, scipy, h5py…", false);
+  step("packages", "Loading numpy, scipy, h5py…", false);
   await py.loadPackage(["numpy", "scipy", "h5py", "micropip"]);
 
-  postBoot("wheel", "Installing the nebula3d reduction package…", false);
+  step("wheel", "Installing the nebula3d reduction package…", false);
   const wheelUrl = await resolveWheelUrl(wheelBase);
   py.globals.set("_nebula3d_wheel_url", wheelUrl);
   await py.runPythonAsync(
@@ -112,7 +118,7 @@ async function boot(wheelBase: string, mobile: boolean): Promise<string> {
     (heapBytes) => post({ id: null, type: "memory", heapBytes, budget }),
   );
 
-  postBoot("ready", "Ready — compute runs locally in your browser.", true);
+  step("ready", "Ready — compute runs locally in your browser.", true);
   // Probe WebGPU in the background so the ΔPDF-engine status (and the
   // admission decision Python makes) is known before the first run.
   void (self as unknown as { nebulaGpu: NebulaGpu }).nebulaGpu.init();
@@ -139,7 +145,7 @@ async function dispatch(req: WorkerRequest): Promise<void> {
   try {
     switch (req.type) {
       case "boot": {
-        const wheelUrl = await watchDownloads(self, () => boot(req.wheelBase, req.mobile ?? false));
+        const wheelUrl = await watchDownloads(self, (arrived) => boot(req.wheelBase, req.mobile ?? false, arrived));
         // The resolved wheel URL travels back so the ring workers install the
         // EXACT same wheel (no independent manifest fetch → no version skew).
         reply(wheelUrl);

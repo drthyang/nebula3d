@@ -66,8 +66,9 @@ export async function loadPyodideRuntime(): Promise<PyodideAPI> {
 export async function resolveWheelUrl(wheelBase: string): Promise<string> {
   const manifestUrl = `${wheelBase}wheels/manifest.json`;
   const res = await fetch(manifestUrl, { cache: "no-cache" });
-  // The dev server answers its index page for a file it does not have.
-  if (res.status === 404 || isWebPage(res)) {
+  // The dev server answers its index page (HTTP 200) for a file it does not
+  // have. A refusal brings a page too, and is not a missing manifest.
+  if (res.status === 404 || (res.ok && isWebPage(res))) {
     throw new DownloadError(
       `wheel manifest missing (${manifestUrl}, ${res.ok ? "a web page came instead" : `HTTP ${res.status}`}) — ` +
         "build it with `make web-wheel` (CI does this automatically on deploy)",

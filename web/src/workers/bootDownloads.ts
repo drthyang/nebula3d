@@ -21,15 +21,32 @@ const urlOf = (input: RequestInfo | URL): string => (input instanceof Request ? 
 /** Whether an answer is a web page. No file of the boot is one: a block page, a sign-in page, a server's index. */
 export const isWebPage = (res: Response): boolean => /^text\/html\b/i.test(res.headers.get("content-type") ?? "");
 
-/** Runs *work*; rejects with a DownloadError as soon as a fetch made through *scope* fails. */
-export async function watchDownloads<T>(scope: { fetch: typeof fetch }, work: () => Promise<T>): Promise<T> {
+/**
+ * Runs *work* with the fetches made through *scope* watched. Once one of them
+ * failed the result is a DownloadError, whatever *work* makes of it: it may
+ * wait for ever, throw something else, or go on and succeed. Its own
+ * DownloadError stands (resolveWheelUrl: a missing manifest has its own
+ * advice). *work* is given `arrived`, which throws the failure if there was
+ * one: to be called before a step that builds on the files so far.
+ */
+export async function watchDownloads<T>(
+  scope: { fetch: typeof fetch },
+  work: (arrived: () => void) => Promise<T>,
+): Promise<T> {
   const real = scope.fetch;
-  let fail: (e: DownloadError) => void = () => undefined;
-  const failed = new Promise<never>((_, reject) => {
-    // A turn later, so a caller that checks its own answer is heard first
-    // (resolveWheelUrl: a missing manifest has its own advice).
-    fail = (e) => setTimeout(() => reject(e), 0);
-  });
+  const failures: DownloadError[] = []; // the first one is the reason
+  let stop: (e: DownloadError) => void = () => undefined;
+  const stopped = new Promise<never>((_, reject) => { stop = reject; });
+  const fail = (e: DownloadError) => {
+    failures.push(e);
+    // Only for work that would wait for ever; what the outcome is does not
+    // depend on when this runs. A turn later, so work that throws a
+    // DownloadError of its own on this answer has done so.
+    setTimeout(() => stop(e), 0);
+  };
+  const arrived = () => {
+    if (failures.length) throw failures[0];
+  };
   scope.fetch = async (input, init) => {
     let res: Response;
     try {
@@ -48,7 +65,12 @@ export async function watchDownloads<T>(scope: { fetch: typeof fetch }, work: ()
     return res;
   };
   try {
-    return await Promise.race([work(), failed]);
+    const result = await Promise.race([work(arrived), stopped]);
+    arrived();
+    return result;
+  } catch (e) {
+    if (!(e instanceof DownloadError)) arrived();
+    throw e;
   } finally {
     scope.fetch = real;
   }
