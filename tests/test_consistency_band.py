@@ -185,9 +185,11 @@ def test_in_the_browser_the_pages_dpdf_is_the_runs(tmp_path, monkeypatch, gpu):
                   flatten_enabled=True, force=True)
     if gpu:
         from nebula3d.server.params import build_params
+        gpu_params = build_params(webbridge._make_request(params, True))
+        # as run_async sets it: the browser's float32, in which the stages above ran
+        webbridge._browser_settings(gpu_params, params, run=True)
         done = asyncio.run(webbridge._run_pdf_stages_gpu(
-            build_params(webbridge._make_request(params, True)), ("pdf", "pdf_check"), True,
-            None, None, _FakeGpu()))
+            gpu_params, ("pdf", "pdf_check"), True, None, None, _FakeGpu()))
         assert done
     run = load_delta_pdf(next((tmp_path / "processed").glob("*_delta_pdf.h5")))
     assert ("gpu" in run.logs["transform_config"].lower()) is gpu

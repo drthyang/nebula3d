@@ -317,3 +317,111 @@ def test_a_right_angled_punch_from_before_050_is_made_again(tmp_path, monkeypatc
         fh["MDHistoWorkspace/nebula3d"].attrs["version"] = "0.4.0"
     plan = resume_plan(raw, _params(), proc_dir=proc)
     assert "calculation 1, now 2" in plan["punch"] and set(plan) == {"punch", *LATER}
+
+
+# ---------------------------------------------------------------------------
+# Review round 2: one rule, from what the run reads and keeps
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def old_punch(tmp_path, monkeypatch):
+    """A hexagonal dataset punched before 241 (its punch's number 1), run whole."""
+    raw = _raw(tmp_path, HEXAGONAL, n=41)
+    proc = tmp_path / "processed"
+    with monkeypatch.context() as old:
+        _as_before_241(old)
+        paths = run_pipeline(raw, _params(), proc_dir=proc)
+    return raw, proc, paths
+
+
+def _refused(raw, proc, **kwargs) -> str:
+    plan = resume_plan(raw, kwargs.pop("params", _params()), proc_dir=proc, **kwargs)
+    (reason,) = [r for r in plan.values() if r.startswith(pipeline.INPUT_OUT_OF_DATE)]
+    return reason
+
+
+@pytest.mark.parametrize("how", [dict(force=True), dict(force_from="backfill")],
+                         ids=["forced", "forced from the backfill"])
+def test_a_forced_run_of_later_stages_refuses(old_punch, how):  # case a
+    raw, proc, _ = old_punch
+    assert "run from the Bragg punch" in _refused(raw, proc, stages=LATER_ONLY, **how)
+    with pytest.raises(pipeline.StaleInputError, match="run from the Bragg punch"):
+        run_pipeline(raw, _params(), proc_dir=proc, stages=LATER_ONLY, **how)
+
+
+def test_a_run_of_later_stages_with_an_output_missing_refuses(old_punch):  # case b
+    raw, proc, paths = old_punch
+    paths.backfilled.unlink()
+    assert "run from the Bragg punch" in _refused(raw, proc, stages=LATER_ONLY)
+
+
+def test_the_dpdf_alone_made_from_an_old_punch_refuses(old_punch):  # case c
+    """The flatten's own number is current, but it was made from the old punch."""
+    raw, proc, paths = old_punch
+    p = _params(delta_pdf=pipeline.DeltaPdfParams(gaussian_sigma=0.3))
+    reason = _refused(raw, proc, params=p, stages=("pdf", "pdf_check"))
+    assert f"made from {paths.braggpunched.name}" in reason
+    assert "run from the Bragg punch" in reason
+
+
+def test_a_tuning_trial_on_an_old_punch_refuses(old_punch, tmp_path):  # case d
+    raw, _, paths = old_punch
+    trial = tmp_path / "trial"
+    reason = _refused(raw, trial, stages=("backfill",), inputs={"punch": paths.braggpunched})
+    assert "run from the Bragg punch" in reason
+
+
+def test_an_output_with_no_record_cannot_be_checked_and_says_so(old_punch):  # case e
+    """A stage output that records nothing (an earlier version's, or one put
+    there by hand) cannot be checked.  A full run makes it again; a run of
+    later stages reads it as it is, as such runs always have, and says in its
+    log that it cannot be checked; it does not call it this version's."""
+    raw, proc, paths = old_punch
+    with h5py.File(paths.braggpunched, "a") as fh:
+        del fh["MDHistoWorkspace/nebula3d"].attrs["stage_record"]
+    assert resume_plan(raw, _params(), proc_dir=proc)["punch"] == pipeline.NO_RECORD_REASON
+    plan = resume_plan(raw, _params(), proc_dir=proc, stages=LATER_ONLY)
+    assert not any(r.startswith(pipeline.INPUT_OUT_OF_DATE) for r in plan.values())
+    events: list[tuple] = []
+    run_pipeline(raw, _params(), proc_dir=proc, stages=LATER_ONLY,
+                 progress=lambda *e: events.append(e))
+    said = [e[3] for e in events if "cannot be checked" in str(e[3])]
+    assert said == [f"{paths.braggpunched.name} records nothing, so which version made it "
+                    "cannot be checked: it is read as it is"]
+
+
+def test_a_processed_volume_given_as_the_input_is_the_input(old_punch, tmp_path):  # case f
+    """A flattened volume given as the raw input, every cleanup stage off, in
+    float32, the ΔPDF alone: the repeat is not refused for what that file
+    records of the run that made it."""
+    _, _, paths = old_punch
+    raw = tmp_path / "given" / "raw" / "flattened_given.h5"
+    raw.parent.mkdir(parents=True)
+    shutil.copy(paths.flattened, raw)
+    off = _params(precision="float32", rings_enabled=False, punch_enabled=False,
+                  backfill_enabled=False, flatten_enabled=False)
+    proc = tmp_path / "given" / "processed"
+    run_pipeline(raw, off, proc_dir=proc, stages=("pdf", "pdf_check"))
+    plan = resume_plan(raw, off, proc_dir=proc, stages=("pdf", "pdf_check"))
+    # (the ΔPDF of the raw input is made again on every run: THY-123, "edge trim
+    # 1.0, now 1", older than this and left; what matters here is no refusal)
+    assert not any(r.startswith(pipeline.INPUT_OUT_OF_DATE) for r in plan.values())
+    run_pipeline(raw, off, proc_dir=proc, stages=("pdf", "pdf_check"))  # not refused
+
+
+def test_following_the_refusal_gives_the_fresh_result(old_punch, tmp_path):
+    """Refused, then run from the stage it names, as the page does (every
+    stage, from that one forced): the outputs are those of a fresh run, bit
+    for bit, and nothing is out of date after."""
+    raw, proc, paths = old_punch
+    with pytest.raises(pipeline.StaleInputError, match="run from the Bragg punch"):
+        run_pipeline(raw, _params(), proc_dir=proc, stages=LATER_ONLY)
+    run_pipeline(raw, _params(), proc_dir=proc, force_from="punch")
+    fresh = run_pipeline(raw, _params(), proc_dir=tmp_path / "fresh")
+    for field in ("braggpunched", "backfilled", "flattened"):
+        a, b = nebula3d.load(getattr(paths, field)), nebula3d.load(getattr(fresh, field))
+        assert np.array_equal(a.data, b.data) and np.array_equal(a.mask, b.mask), field
+    from nebula3d.io import load_delta_pdf
+
+    assert np.array_equal(load_delta_pdf(paths.delta_pdf).data,
+                          load_delta_pdf(fresh.delta_pdf).data)
+    assert resume_plan(raw, _params(), proc_dir=proc, stages=LATER_ONLY) == {}

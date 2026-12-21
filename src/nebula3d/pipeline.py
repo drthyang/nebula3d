@@ -3582,24 +3582,6 @@ def resume_plan(
         return (f"its input {src.name} is made again first"
                 if up is not None and up in plan else None)
 
-    def input_out_of_date(src: Path) -> str | None:
-        # A stage output this run reads and does not make (a run of later
-        # stages, a tuning trial on a dataset's outputs) that another number of
-        # its stage's calculation, or another precision, made: the run refuses
-        # (run_pipeline), rather than build on it.  Its stage is read from its
-        # own record.
-        if made_by.get(src) in plan or not src.exists():
-            return None
-        record = read_stage_record(src)
-        if record is None:
-            return None
-        stage = record.get("stage")
-        if not isinstance(stage, str) or stage not in STAGE or stage in selected:
-            return None
-        why = (calculation_difference(stage, recorded_calculation(record), src)
-               or precision_difference(src, p))
-        return None if why is None else _out_of_date_input(src, stage, why)
-
     for stage in _CLEANUP_STAGES:
         if stage not in selected or not p.stage_enabled(stage):
             continue
@@ -3611,7 +3593,7 @@ def resume_plan(
             plan[stage] = MISSING_REASON
             continue
         src = _stage_input(stage, p, paths, selected, inputs)
-        reason = input_made_again(src) or input_out_of_date(src)
+        reason = input_made_again(src)
         if reason is None:
             try:
                 reason = (_symmetrized_staleness(p, paths)
@@ -3631,8 +3613,7 @@ def resume_plan(
         else:
             configs = (pdf_configs if pdf_configs is not None
                        else (delta_pdf_transform_config(p.delta_pdf),))
-            reason = (input_made_again(pdf_input) or input_out_of_date(pdf_input)
-                      or _pdf_reason(p, paths, pdf_input, configs))
+            reason = input_made_again(pdf_input) or _pdf_reason(p, paths, pdf_input, configs)
             if reason is not None:
                 plan["pdf"] = reason
     if "pdf_check" in selected and p.pdf_check_enabled:
@@ -3640,27 +3621,130 @@ def resume_plan(
             plan["pdf_check"] = FORCED_REASON
         elif "pdf" in plan:
             plan["pdf_check"] = f"its input {paths.delta_pdf.name} is made again first"
-        elif ("pdf" not in selected and paths.delta_pdf.exists()
-              and (why := _pdf_own_difference(paths.delta_pdf, p)) is not None):
-            plan["pdf_check"] = _out_of_date_input(paths.delta_pdf, "pdf", why)
         elif not all(getattr(paths, f).exists() for f in _stage_files("pdf_check", p)):
             plan["pdf_check"] = MISSING_REASON
         elif (reason := check_staleness(paths.pdf_check_json, paths.delta_pdf)) is not None:
             plan["pdf_check"] = reason
+    # One check, whatever the reason each stage runs: every saved output the run
+    # reads and does not make again, through the outputs it was made from, back
+    # to the raw input, must be this version's (number, precision, a record).
+    refused, _unchecked = _out_of_date_reads(p, paths, plan, selected, inputs)
+    if refused is not None:
+        stage, reason = refused
+        plan[stage] = reason
     return plan
 
 
-#: The start of the reason :func:`resume_plan` gives a stage whose input is an
-#: output this run does not make again and that another number of its stage's
-#: calculation, or another precision, made; :func:`run_pipeline` refuses such
-#: a run (:class:`StaleInputError`).
+#: The start of the reason :func:`resume_plan` gives the first stage of a run
+#: that would read a saved output it does not make again, and that output, or
+#: one it was made from, is out of date (another number of its stage's
+#: calculation, another precision, or no record to check); :func:`run_pipeline`
+#: refuses such a run (:class:`StaleInputError`).
 INPUT_OUT_OF_DATE = "its input is out of date"
 
 
-def _out_of_date_input(src: Path, stage: str, why: str) -> str:
-    name = STAGE[stage].log_name
-    return (f"{INPUT_OUT_OF_DATE}: {src.name} ({why}), and this run does not make the "
-            f"{name} again; run from the {name}")
+def _stage_of_file(path: Path) -> str | None:
+    """The stage whose output (or side file) *path* is, by the end of its name
+    (the stage table's names extend the one before's); None for another file."""
+    names = _file_names("")
+    ends = sorted(((names[f.field], s.name) for s in STAGE_TABLE for f in s.files),
+                  key=lambda end: -len(end[0]))
+    for end, stage in ends:
+        if path.name.endswith(end) and path.name != end:
+            return stage
+    return None
+
+
+def _out_of_date_from(start: Path, raw: Path, p: PipelineParams
+                      ) -> tuple[tuple[str, Path, str] | None, Path | None]:
+    """The earliest output out of date among *start* and the outputs it was
+    made from, back to the raw input *raw* (its stage, the file, why); None
+    when every one is this version's.
+
+    Each file's record names its source (``source_file``, in the file's own
+    folder; the ΔPDF's run log alike).  A file is out of date when another
+    number of its stage's calculation made it, when it was written in another
+    precision than the run's.  A stage output that records nothing (one an
+    earlier version wrote, or one put there by hand) cannot be checked: the
+    walk stops there and returns it as the second value, read as it is.  The
+    raw input is never judged: what the user gives as the input is the input,
+    whatever it records.  The walk stops at a source that is not there:
+    nothing earlier can be read."""
+    found: tuple[str, Path, str] | None = None
+    unchecked: Path | None = None
+    seen: set[Path] = set()
+    current: Path | None = start
+    while current is not None and current not in seen:
+        seen.add(current)
+        if current == raw or current.name == raw.name or not current.exists():
+            break
+        record = read_stage_record(current)
+        source: object = None
+        if record is not None:
+            stage = record.get("stage")
+            if isinstance(stage, str) and stage in STAGE:
+                why = (calculation_difference(stage, recorded_calculation(record), current)
+                       or precision_difference(current, p))
+                if why is not None:
+                    found = (stage, current, why)
+            source = record.get("source_file")
+        elif _stage_of_file(current) == "pdf":
+            why = _pdf_own_difference(current, p)
+            if why is not None:
+                found = ("pdf", current, why)
+            try:
+                source = load_delta_pdf(current, read_data=False).logs.get("source_file")
+            except Exception:
+                source = None
+        else:
+            if _stage_of_file(current) is not None:
+                unchecked = current
+            break  # nothing recorded: neither checked, nor followed further
+        current = (current.parent / source
+                   if isinstance(source, str) and source else None)
+    return found, unchecked
+
+
+def _out_of_date_reads(p: PipelineParams, paths: PipelinePaths, plan: Mapping[str, str],
+                       selected: Collection[str], inputs: Mapping[str, Path] | None
+                       ) -> tuple[tuple[str, str] | None, list[Path]]:
+    """The first stage of the run that reads, or keeps, a saved output it does
+    not make again and that is out of date, or made from one that is
+    (:func:`_out_of_date_from`), with the reason to refuse; None when there is
+    none.  Decided from the files themselves, never from why a stage runs: a
+    stage *plan* makes again reads its input (the check also the ΔPDF); a
+    selected stage it reuses keeps its output on disk as the run's result.
+    The second value: the stage outputs read that record nothing, which
+    cannot be checked (:func:`_out_of_date_from`)."""
+    unchecked: list[Path] = []
+    made_again = {_output_of(stage, paths) for stage in _CLEANUP_STAGES if stage in plan}
+    if "pdf" in plan:
+        made_again.add(paths.delta_pdf)
+    for stage in STAGES:
+        if stage not in selected or not _switched_on(stage, p):
+            continue
+        if stage in plan:
+            reads = ([paths.delta_pdf, _stage_input("pdf", p, paths, selected, inputs)]
+                     if stage == "pdf_check"
+                     else [_stage_input(stage, p, paths, selected, inputs)])
+        elif stage == "pdf_check":
+            reads = [paths.delta_pdf]  # the check kept describes the ΔPDF on disk
+        else:
+            reads = [paths.delta_pdf if stage == "pdf" else _output_of(stage, paths)]
+        for src in reads:
+            if src in made_again or src == paths.input:
+                continue
+            found, blank = _out_of_date_from(src, paths.input, p)
+            if blank is not None and blank not in unchecked:
+                unchecked.append(blank)
+            if found is None:
+                continue
+            old_stage, old, why = found
+            name = STAGE[old_stage].log_name
+            via = "" if old == src else f", made from {old.name}"
+            return (stage, (f"{INPUT_OUT_OF_DATE}: it reads {src.name}{via}: {why}; this run "
+                            f"does not make the {name} again: run from the {name}")), unchecked
+    return None, unchecked
 
 
 def _pdf_own_difference(pdf_path: Path, p: PipelineParams) -> str | None:
@@ -4094,6 +4178,12 @@ def run_pipeline(
         plan = resume_plan(input_path, p, proc_dir=proc_dir, stages=stages,
                            force=force, force_from=force_from, inputs=inputs)
         refuse_out_of_date_inputs(plan)
+        # Saved outputs the run reads that record nothing cannot be checked
+        # (THY-121): read as they are, and said so.
+        for blank in _out_of_date_reads(p, paths, plan, selected, inputs)[1]:
+            _emit(progress, _stage_of_file(blank) or "pipeline", "progress", None,
+                  f"{blank.name} records nothing, so which version made it cannot be "
+                  "checked: it is read as it is")
 
         def stale_notice(stage: str, path: Path) -> None:
             # The log line of an output computed again because it is stale, as the
