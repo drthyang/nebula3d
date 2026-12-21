@@ -22,17 +22,18 @@
     curvature and the coverage, and it is not bounded by the old shelf: the
     shelf partly cancelled the blur's own bias where the background falls
     towards the edge, and there the new background can leave more. On the
-    same ball (a support given, the background alone, no modulation), the
-    largest |ΔPDF|:
-    - 50 + 8·h: the bias is at most 3.7 (the old shelf 42.3) with 0.5 r.l.u.
-      and 11.8 (54.8) with 1.5;
-    - 50·(1 − (r/2.5)²), falling to 0 at the edge: 3.8 × 10⁴ → 8.7 × 10⁴
-      with 0.5 r.l.u., 2.8 × 10⁵ → 3.2 × 10⁵ with 1.5 (3.4 × 10⁵ with the
-      option off);
-    - 50·exp(−r²/2): 1.25 × 10⁵ → 1.46 × 10⁵ with 0.5, 3.6 × 10⁵ →
-      3.8 × 10⁵ with 1.5 (4.0 × 10⁵ off);
-    - 50·(1 − ½(r/2.5)²): 5.0 × 10⁴ → 4.4 × 10⁴ with 0.5, 8.1 × 10⁴ →
-      1.6 × 10⁵ with 1.5 (1.7 × 10⁵ off).
+    same ball (a support given, the background alone, no modulation):
+    - on 50 + 8·h, the largest |I − background| is 3.7 (the old shelf 42.3)
+      with 0.5 r.l.u. and 11.8 (54.8) with 1.5;
+    - the largest |ΔPDF|, old → new, on backgrounds that fall towards the
+      edge:
+      - 50·(1 − (r/2.5)²), falling to 0 at the edge: 3.8 × 10⁴ → 8.7 × 10⁴
+        with 0.5 r.l.u., 2.8 × 10⁵ → 3.2 × 10⁵ with 1.5 (3.4 × 10⁵ with the
+        option off);
+      - 50·exp(−r²/2): 1.25 × 10⁵ → 1.46 × 10⁵ with 0.5, 3.6 × 10⁵ →
+        3.8 × 10⁵ with 1.5 (4.0 × 10⁵ off);
+      - 50·(1 − ½(r/2.5)²): 5.0 × 10⁴ → 4.4 × 10⁴ with 0.5, 8.1 × 10⁴ →
+        1.6 × 10⁵ with 1.5 (1.7 × 10⁵ off).
   - The background kept with the ΔPDF is 0 where nothing was measured. With
     a support the inverse transform returns 0 there (it returned the old
     blurred background). Without one, a voxel with no data can still come
