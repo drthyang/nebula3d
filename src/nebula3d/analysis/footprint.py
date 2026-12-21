@@ -667,6 +667,14 @@ class Footprints:
         the peak's excess falls to ``profile_n_sigma`` × the local noise, at
         least half the FWHM, capped at ``profile_max_radius_q``, plus
         ``margin`` (both in Å⁻¹, taken along each axis).
+
+        The hole reaches each radius along its axis in the reciprocal metric:
+        ``A_ij = G*_ij / (R_i·R_j)``, ``R_i`` the radius in Å⁻¹
+        (:func:`shape_from_q_radii`, as ``punch_q_radii``).  Where the axes
+        meet at right angles that is ``diag(1/r²)`` in r.l.u., computed so;
+        on an oblique cell (hexagonal, monoclinic) ``diag(1/r²)`` would be a
+        sphere in hkl, which falls short of the radii between the axes
+        (THY-113 P0-A).
         """
         fwhm, reference = measured.fwhm, measured.reference
         if fwhm is None or reference is None:
@@ -686,7 +694,13 @@ class Footprints:
         cap = float(self._s.profile_max_radius_q) / q_per_rlu
         radii = np.minimum(np.maximum(reach, 0.5 * width), np.maximum(cap, 0.5 * width))
         radii = radii + max(0.0, float(self._s.margin)) / q_per_rlu
-        return np.diag(1.0 / radii**2)
+        if reciprocal_axes_orthogonal(self._ub):
+            return np.diag(1.0 / radii**2)
+        # R_i = rᵢ·|a*ᵢ| (Å⁻¹), and A_ij = G*_ij / (R_i·R_j) (r.l.u.⁻²): A_ii = 1/rᵢ², and
+        # the cross terms G*_ij (a*ᵢ·a*ⱼ) are kept
+        q_radii = radii * q_per_rlu
+        return shape_from_q_radii(
+            self._ub, (float(q_radii[0]), float(q_radii[1]), float(q_radii[2])))
 
     def _profile(
         self, at_hkl: tuple[float, float, float], measured: Measured,

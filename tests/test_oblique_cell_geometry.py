@@ -13,6 +13,7 @@ cell the result stays bit for bit what it was.
 
 from __future__ import annotations
 
+import dataclasses
 from types import SimpleNamespace
 
 import numpy as np
@@ -445,3 +446,96 @@ def test_fallback_width_is_the_floors_half_extent_in_each_rlu_coordinate(section
     for p in peaks:
         want = _floor_extents(vol, np.asarray(p["hkl"]), ax, ay, punch.punch_spherical_radii)
         assert p["floor_w"] == pytest.approx(want, rel=1e-9)
+
+
+# ---------------------------------------------------------------------------
+# Bragg sensing: the own footprint of a measured width (THY-113 P0-A)
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("section", [_HK0, _H0L, _HK0_RIGHT],
+                         ids=["hexagonal hk0", "monoclinic h0l", "cubic hk0"])
+def test_sensing_own_footprint_of_equal_q_widths_is_the_q_disk(section, monkeypatch):
+    """The sensing models the punch's own-width hole on each section.  Every
+    peak is given the same measured width w = 0.3 r.l.u. on both of the
+    section's axes and an excess below the noise level, so each radius is
+    w/2 exactly (no margin); the section's two axes have one length here
+    (a = b, or a = c), so the hole is the disk |ΔQ| ≤ |a*|·w/2 about the
+    centroid in the plane.  Judged voxel by voxel from the plane's Q
+    offsets, written with the section's angle by hand (60°, or 90° on the
+    cubic cell).  Before the fix the oblique sections' hole was the ellipse
+    (x/r)² + (y/r)² ≤ 1 in r.l.u., which is not that disk."""
+    cell, thin_axis, name = section
+    vol = _elongated_peaks(section, (1.0, 0.0))
+    punch = PunchParams(margin=0.0)
+    peaks, _ = bragg_sense._peaks(vol, punch, ((name, 0.0), (name, 1.0)))
+    assert len(peaks) >= 8
+    w = 0.3
+    for p in peaks:
+        p["fw"] = (w, w)
+        p["amp"] = 0.25 * p["noise"]  # below profile_n_sigma (0.5) × the noise
+    holes: list[np.ndarray] = []
+    left = bragg_sense._left
+
+    def record(p, hole):
+        holes.append(hole)
+        return left(p, hole)
+
+    monkeypatch.setattr(bragg_sense, "_left", record)
+    bragg_sense._footprints(peaks, punch)
+    # _left is called once per footprint per peak, the own footprint first
+    own = holes[:: len(bragg_sense.FOOTPRINTS)]
+    assert len(own) == len(peaks)
+    cos = 0.0 if section is _HK0_RIGHT else 0.5
+    for p, hole in zip(peaks, own):
+        x, y = p["gx"], p["gy"]  # r.l.u. from the centroid along the section's two axes
+        # |ΔQ|² / |a*|² = x² + y² + 2·cos·x·y; inside when that is ≤ (w/2)²
+        quad = (x * x + y * y + 2.0 * cos * x * y) / (0.5 * w) ** 2
+        assert float(np.abs(quad - 1.0).min()) > 1e-9
+        np.testing.assert_array_equal(hole, quad <= 1.0)
+
+
+# ---------------------------------------------------------------------------
+# hole_rings: distances in the reciprocal metric (THY-113 P2-B)
+# ---------------------------------------------------------------------------
+def _hex_q(offset: np.ndarray) -> np.ndarray:
+    """|ΔQ| (Å⁻¹) of index offsets (…, 3) on the 0.1 r.l.u. grid of the
+    hexagonal cell above, written out by hand: a* = A·(1, 0, 0),
+    b* = A·(½, √3/2, 0), c* = C·(0, 0, 1), A = 4π/(√3·a), C = 2π/c."""
+    a, _, c = HEXAGONAL[:3]
+    big_a, big_c = 4 * np.pi / (np.sqrt(3.0) * a), 2 * np.pi / c
+    d = 0.1 * offset
+    qx = big_a * (d[..., 0] + 0.5 * d[..., 1])
+    qy = big_a * np.sqrt(3.0) / 2 * d[..., 1]
+    qz = big_c * d[..., 2]
+    return np.sqrt(qx * qx + qy * qy + qz * qz)
+
+
+def test_hole_rings_on_a_hexagonal_cell_are_shells_in_q():
+    """Two one-voxel holes: every other voxel within the last edge belongs to
+    the nearer hole by |ΔQ| and to the shell of that distance.  The counts
+    and the median of each shell (the data are the distance to the nearer
+    hole, so a voxel in the wrong shell moves it) against a brute-force
+    count.  Before the fix the distance was taken as if a* and b* met at a
+    right angle, off by up to 41 % on this cell."""
+    from nebula3d.analysis.bragg_qa import hole_rings
+
+    vol = _noise_volume(HEXAGONAL)
+    centres = np.array([(12, 18, 20), (27, 23, 21)])
+    punched = np.zeros((N, N, N), dtype=bool)
+    punched[tuple(centres.T)] = True
+    index = np.stack(np.meshgrid(*(np.arange(N),) * 3, indexing="ij"), axis=-1)
+    dist = np.stack([_hex_q(index - c) for c in centres])  # (2, N, N, N)
+    near, d = np.argmin(dist, axis=0), np.min(dist, axis=0)
+    edges = np.array([0.0, 0.25, 0.5, 0.75, 1.0])
+    reach = (d > 0) & (d <= edges[-1])
+    # no voxel within reach is as far from one hole as from the other, nor on an edge
+    assert float(np.abs(dist[0] - dist[1])[reach].min()) > 1e-9
+    assert float(np.abs(d[reach][:, None] - edges[None, :]).min()) > 1e-9
+    data = np.where(punched, 100.0, d)
+    rings = hole_rings(dataclasses.replace(vol, data=data, mask=~punched), punched,
+                       edges_q=edges, min_count=1)
+    for hole in range(2):
+        for i in range(edges.size - 1):
+            shell = reach & (near == hole) & (d >= edges[i]) & (d < edges[i + 1])
+            assert int(rings.count[hole, i]) == int(shell.sum()), (hole, i)
+            assert float(rings.median[hole, i]) == pytest.approx(float(np.median(d[shell])),
+                                                                 rel=1e-12)
