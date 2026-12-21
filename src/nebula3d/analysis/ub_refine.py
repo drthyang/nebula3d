@@ -826,15 +826,11 @@ def _index_map(vol: HKLVolume, ub: NDArray[np.floating]
                ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """The affine map from a voxel index of *vol* regridded onto *ub* to the
     (fractional) index of *vol* it samples: i ↦ matrix·i + offset."""
-    axes = [np.asarray(a, dtype=np.float64) for a in (vol.h_axis, vol.k_axis, vol.l_axis)]
-    start = np.array([a[0] for a in axes])
-    step = np.array([(a[-1] - a[0]) / (a.size - 1) if a.size > 1 else 1.0 for a in axes])
-    # Same Q: UB_vol·h_in = UB·h_out, so h_in = T·h_out with T = UB_vol⁻¹·UB.  With
-    # h = a₀ + S·i (a₀ the first bin, S = diag(steps)): i_in = S⁻¹·T·S·i_out + S⁻¹·(T − I)·a₀.
-    t = np.linalg.inv(np.asarray(vol.ub_matrix, dtype=np.float64)) @ np.asarray(ub, np.float64)
-    matrix = t * step[None, :] / step[:, None]  # S⁻¹·T·S: output index → input index
-    offset = ((t - np.eye(3)) @ start) / step  # S⁻¹·(T − I)·a₀
-    return matrix, offset
+    # The same map the punch reads back from a regridded file's two UBs
+    # (nebula3d.analysis.regrid_noise), so the two cannot part.
+    from nebula3d.analysis.regrid_noise import index_map
+
+    return index_map((vol.h_axis, vol.k_axis, vol.l_axis), vol.ub_matrix, ub)
 
 
 def outside_grid(vol: HKLVolume, ub: NDArray[np.floating], *,

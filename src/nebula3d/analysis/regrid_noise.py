@@ -1,0 +1,173 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Tsung-han Yang
+
+"""The noise neighbouring voxels share after a regrid.
+
+:func:`nebula3d.analysis.ub_refine.regrid` gives each new voxel ``I′ = Σ w·I``
+over eight measured voxels of the old grid, trilinearly.  Neighbouring new
+voxels share old ones, so their errors are correlated: a sum over a region of
+them varies more than their σ added in quadrature says.  The punch's tests sum
+over apertures and shells (``BraggRemover._peak_significance``,
+``_broader_than_bragg``); without this they read peaks in pure noise.
+
+The weights follow from the two UBs a regridded file records
+(``regrid_ub_start``, the UB its data were measured on, and ``regrid_ub``, its
+own) and its axes, which the regrid keeps: no data beyond the file's own.
+:meth:`RegridNoise.sum_factor` gives, for a set of new voxels,
+
+    F = Var(Σ I′) / Σ σ′²  =  Σ_c (Σ_o w_oc)²  /  Σ_o s_o,
+
+the old voxels' errors independent and of one σ around the set, with
+``s_o = Σ_c w_oc²`` where the file's σ is each voxel's propagated σ (this
+version, ``regrid_sigma = "propagated"``) and ``s_o = (Σ_c w_oc)² = 1`` where it
+is the interpolated Σ w·σ of earlier versions (no marker).  ``Var(Σ I′) =
+F · Σ σ′²`` is then exact wherever σ is even across the set; a set many voxels
+across tends to F ≈ 1 / mean(Σ_c w²) for the first and to ≈ 1 for the second.
+"""
+
+from __future__ import annotations
+
+import itertools
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+from numpy.typing import NDArray
+
+#: The regridded file's attribute that says what its σ is (``regrid_dataset``
+#: writes it): each voxel's propagated σ, √(Σ w²σ²).  A regridded file without
+#: it holds the interpolated σ, Σ w·σ, of the versions before.
+SIGMA_ATTR = "regrid_sigma"
+PROPAGATED = "propagated"
+INTERPOLATED = "interpolated"
+
+
+def index_map(axes: Sequence[NDArray[np.floating]], ub_from: NDArray[np.floating],
+              ub_to: NDArray[np.floating]) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """The affine map from a voxel index of the grid *axes* regridded from UB
+    *ub_from* onto UB *ub_to* to the (fractional) index of the old grid it
+    samples: ``i ↦ matrix·i + offset`` (:func:`~nebula3d.analysis.ub_refine.regrid`'s)."""
+    ax = [np.asarray(a, dtype=np.float64) for a in axes]
+    start = np.array([a[0] for a in ax])
+    step = np.array([(a[-1] - a[0]) / (a.size - 1) if a.size > 1 else 1.0 for a in ax])
+    # Same Q: UB_vol·h_in = UB·h_out, so h_in = T·h_out with T = UB_vol⁻¹·UB.  With
+    # h = a₀ + S·i (a₀ the first bin, S = diag(steps)): i_in = S⁻¹·T·S·i_out + S⁻¹·(T − I)·a₀.
+    t = np.linalg.inv(np.asarray(ub_from, dtype=np.float64)) @ np.asarray(ub_to, np.float64)
+    matrix = t * step[None, :] / step[:, None]  # S⁻¹·T·S: output index → input index
+    offset = ((t - np.eye(3)) @ start) / step  # S⁻¹·(T − I)·a₀
+    return matrix, offset
+
+
+@dataclass(frozen=True)
+class RegridNoise:
+    """A regridded volume's map back to the grid its data were measured on,
+    and what its σ is (:data:`PROPAGATED` or :data:`INTERPOLATED`)."""
+
+    matrix: NDArray[np.float64]
+    offset: NDArray[np.float64]
+    sigma: str = PROPAGATED
+
+    @classmethod
+    def read(cls, path: str | Path) -> RegridNoise | None:
+        """The noise model of the regridded file *path*, from its ``/entry``
+        (``regrid_ub_start``, ``regrid_ub``, the axes, ``regrid_sigma``), or
+        None when it records no regrid, or cannot be read."""
+        import h5py
+
+        try:
+            with h5py.File(path, "r") as f:
+                if "entry" not in f:
+                    return None
+                entry = f["entry"]
+                attrs = entry.attrs
+                if "regrid_ub_start" not in attrs or "regrid_ub" not in attrs:
+                    return None
+                ub_from = np.asarray(attrs["regrid_ub_start"], dtype=np.float64)
+                ub_to = np.asarray(attrs["regrid_ub"], dtype=np.float64)
+                axes = [np.asarray(entry[f"{n}_axis"], dtype=np.float64) for n in "hkl"]
+                kind = attrs.get(SIGMA_ATTR, INTERPOLATED)
+        except (OSError, KeyError, ValueError):
+            return None
+        if isinstance(kind, bytes):
+            kind = kind.decode("utf-8", "replace")
+        matrix, offset = index_map(axes, ub_from, ub_to)
+        return cls(matrix=matrix, offset=offset,
+                   sigma=PROPAGATED if str(kind) == PROPAGATED else INTERPOLATED)
+
+    def _corners(self, points: NDArray[np.float64]
+                 ) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
+        """The old voxels each new voxel at *points* ``(m, 3)`` is interpolated
+        from, and their trilinear weights: keys ``(8, m, 3)``, weights ``(8, m)``."""
+        x = points @ self.matrix.T + self.offset
+        base = np.floor(x)
+        frac = x - base
+        lower = base.astype(np.int64)
+        keys = []
+        weights = []
+        for corner in itertools.product((0, 1), repeat=3):
+            w = np.ones(points.shape[0])
+            for d in range(3):
+                w = w * (frac[:, d] if corner[d] else 1.0 - frac[:, d])
+            keys.append(lower + np.array(corner))
+            weights.append(w)
+        return np.stack(keys), np.stack(weights)
+
+    def _own(self, weights: NDArray[np.float64]) -> NDArray[np.float64]:
+        """Each new voxel's σ′², in units of the old σ²: Σ_c w² (propagated) or
+        (Σ_c w)² (interpolated)."""
+        if self.sigma == PROPAGATED:
+            return np.asarray((weights * weights).sum(axis=0))
+        return np.asarray(weights.sum(axis=0) ** 2)
+
+    @staticmethod
+    def _shared(keys: NDArray[np.int64], weights: NDArray[np.float64]) -> float:
+        """Σ_c (Σ_o w_oc)²: the old voxels' weights summed over the new ones."""
+        _, inverse = np.unique(keys.reshape(-1, 3), axis=0, return_inverse=True)
+        shared = np.bincount(inverse.ravel(), weights=weights.ravel())
+        return float((shared * shared).sum())
+
+    def sum_factor(self, idx: NDArray[np.integer]) -> float:
+        """``Var(Σ I′) / Σ σ′²`` over the new voxels at indices *idx*, shape
+        ``(n, 3)``: the factor the variance of their sum takes from the old
+        voxels they share (the module docstring).  1 for one voxel of
+        propagated σ, and for none."""
+        points = np.asarray(idx, dtype=np.float64).reshape(-1, 3)
+        if points.shape[0] == 0:
+            return 1.0
+        keys, weights = self._corners(points)
+        own = float(self._own(weights).sum())
+        return self._shared(keys, weights) / own if own > 0 else 1.0
+
+    def sum_factor_over(self, idx: NDArray[np.integer],
+                        images: Sequence[tuple[NDArray[np.integer], NDArray[np.integer]]],
+                        shape: Sequence[int]) -> float:
+        """:meth:`sum_factor` for data symmetrised after the regrid with the
+        index maps *images* (``(R, t)``, ``i′ = R·i + t``) on a grid of
+        *shape*, by the symmetry average: each voxel o the mean of its
+        distinct images D_o within the grid, its σ ``√(Σ σ′²) / |D_o|``.  A sum
+        over the set is then Σ_v c_v·I′_v with ``c_v = Σ 1/|D_o|`` over the o
+        whose images include v, so its variance is ``Σ_c (Σ_v c_v w_vc)²``
+        old σ², exact for one old σ, near a symmetry element too, where an
+        orbit's images fall in the set together."""
+        idx = np.asarray(idx, dtype=np.int64).reshape(-1, 3)
+        if idx.shape[0] == 0:
+            return 1.0
+        dims = np.asarray(shape, dtype=np.int64)
+        owner, flat = [], []
+        for r, t in images:
+            moved = idx @ np.asarray(r, dtype=np.int64).T + np.asarray(t, dtype=np.int64)
+            inside = np.all((moved >= 0) & (moved < dims), axis=1)
+            owner.append(np.flatnonzero(inside))
+            flat.append(np.ravel_multi_index(moved[inside].T, tuple(int(d) for d in dims)))
+        pairs = np.unique(np.stack([np.concatenate(owner), np.concatenate(flat)], axis=1),
+                          axis=0)  # (o, v), each distinct image once
+        size = np.bincount(pairs[:, 0], minlength=idx.shape[0]).astype(np.float64)
+        voxels, which = np.unique(pairs[:, 1], return_inverse=True)
+        coeff = np.bincount(which, weights=1.0 / size[pairs[:, 0]])  # c_v
+        points = np.stack(np.unravel_index(voxels, tuple(int(d) for d in dims)),
+                          axis=1).astype(np.float64)
+        keys, weights = self._corners(points)
+        own_v = self._own(weights)  # σ′² of each image, in old σ²
+        own = float((own_v[which] / size[pairs[:, 0]] ** 2).sum())  # Σ_o σ_o²
+        return self._shared(keys, weights * coeff) / own if own > 0 else 1.0

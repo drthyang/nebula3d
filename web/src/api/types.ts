@@ -427,7 +427,7 @@ export interface LaueProgress {
 export interface RegridResult {
   id: string; // the dataset asked for
   written: boolean;
-  // Why nothing was written: target_exists | symmetrised_without_source | turn_below_noise | cannot_symmetrise.
+  // Why nothing was written: target_exists | symmetrised_without_source | turn_below_noise | cannot_symmetrise | regridded_without_source.
   refusal: { code: string; reason: string } | null;
   dataset_id: string | null; // the new dataset, or the existing one a target_exists refusal names
   file: string | null; // ... its file, beside the raw one

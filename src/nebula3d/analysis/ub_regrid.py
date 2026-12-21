@@ -36,6 +36,7 @@ from pathlib import Path
 import numpy as np
 
 import nebula3d
+from nebula3d.analysis.regrid_noise import PROPAGATED, SIGMA_ATTR, RegridNoise
 from nebula3d.analysis.ub_refine import (
     UB_TURN,
     Ops,
@@ -58,6 +59,7 @@ TARGET_EXISTS = "target_exists"
 SYMMETRISED_WITHOUT_SOURCE = "symmetrised_without_source"
 TURN_BELOW_NOISE = "turn_below_noise"
 CANNOT_SYMMETRISE = "cannot_symmetrise"
+REGRIDDED_WITHOUT_SOURCE = "regridded_without_source"
 
 _VOLUME_SUFFIXES = (".nxs", ".h5", ".hdf5")
 
@@ -82,7 +84,8 @@ class Regridded:
     target: Path  # the new file: written, or the one that would have been
     refusal: RegridRefusal | None
     fit: str | None = None  # the fit that applies (a refusal before fitting) or was made
-    refined_on: Path | None = None  # whose peaks were fitted and whose data regridded
+    refined_on: Path | None = None  # whose peaks were fitted (data: see data_from)
+    data_from: Path | None = None  # whose data were regridded, when not refined_on's
     check: UBCheck | None = None  # the refinement, as the UB check makes it
     source_symmetrised: bool | None = None  # the source; None where not judged
     symmetrised: bool = False  # the new file is symmetrised and declares its operations
@@ -125,6 +128,32 @@ def unsymmetrised_source(path: str | Path) -> tuple[str | None, Path | None]:
     if not other.is_file() or _same_file(other, path):
         return name, None
     return name, other
+
+
+def regridded_source(path: str | Path) -> tuple[str | None, Path | None]:
+    """The volume a regridded file was regridded from: the name its
+    ``source_file`` gives, followed while that one records a regrid too (a file
+    earlier versions regridded twice), and the first that records none when
+    it is beside *path*; ``(None, None)`` when *path* records no regrid.  Only
+    names are taken from the attributes, never a folder."""
+    path = Path(path)
+    if RegridNoise.read(path) is None:
+        return None, None
+    named: str | None = None
+    seen = {path}
+    current = path
+    while True:
+        name = _declared(current, "source_file")
+        if name is None:
+            return named, None
+        named = named or name
+        other = path.parent / Path(name).name
+        if not other.is_file() or other in seen:
+            return named, None
+        if RegridNoise.read(other) is None:
+            return named, other
+        seen.add(other)
+        current = other
 
 
 def regrid_dataset(
@@ -183,7 +212,17 @@ def regrid_dataset(
       :data:`~nebula3d.analysis.ub_refine.UB_TURN` (0.05°), the UB check's
       rule: within the fit's own noise, a regrid would only resample;
     - ``cannot_symmetrise``: *symmetrise* without operations, or with
-      operations that do not map the grid onto itself.
+      operations that do not map the grid onto itself;
+    - ``regridded_without_source``: *source* is a regridded file and the
+      volume it was regridded from (its ``source_file``) is not beside it.
+      When it is, the UB is refined on *source*, as always, and that volume
+      is regridded onto it: the data are interpolated once, so the new file's
+      σ and the punch's tests follow its noise exactly
+      (:mod:`~nebula3d.analysis.regrid_noise`).
+
+    The new file says what its σ is (``regrid_sigma``: ``"propagated"``, each
+    voxel's propagated σ); files regridded by earlier versions do not, and
+    hold the interpolated Σ w·σ.
 
     ``ValueError`` (from the fit) when too few peaks are found.
     """
@@ -237,6 +276,17 @@ def regrid_dataset(
                           "symmetrised export naming it as its source. Nothing was written.",
                           fit=fit)
         sym_ops = ops
+    data_from: Path | None = None  # a regridded source: the volume it came from
+    if fit != "symmetric":
+        named_from, data_from = regridded_source(source)
+        if named_from is not None and data_from is None:
+            return refuse(REGRIDDED_WITHOUT_SOURCE,
+                          f"{source.name} is itself regridded, from {named_from}, which is not "
+                          f"beside it. Regridding it again would interpolate its data a second "
+                          "time, and neither its σ nor the punch's tests could then follow "
+                          "the noise its neighbouring voxels share. Put the volume it was "
+                          "regridded from beside it, or regrid that one. Nothing was written.",
+                          fit=fit)
     sym = None
     if sym_ops is not None:
         try:
@@ -258,11 +308,20 @@ def regrid_dataset(
                       "data. Nothing was written.",
                       fit=check.fit, refined_on=refined_on, check=check)
 
+    if data_from is not None:
+        # Refined on the regridded file; its data come from the volume it was
+        # regridded from, onto the new UB, interpolated once.
+        from nebula3d.preprocessing.sampling import trim_coverage_edge
+
+        del vol
+        vol = nebula3d.load(data_from, dtype=dtype)
+        trim_coverage_edge(vol, edge_trim)
     measured_before = int(np.count_nonzero(vol.mask))
     new = regrid(vol, f.ub)
     lost = outside_grid(vol, f.ub)
     lost &= vol.mask
     instrument = vol.instrument
+    ub_start = np.asarray(vol.ub_matrix, dtype=np.float64)
     del vol
     if sym is not None:
         _symmetrise(new, sym)
@@ -273,14 +332,15 @@ def regrid_dataset(
              if ops_text and ops_from else None)
     attrs = _provenance(source, refined_on, check, cell=cell, q_max=q_max,
                         edge_trim=edge_trim, ops=ops, ops_from=ops_from, ops_text=ops_text,
-                        label=label, instrument=instrument)
+                        label=label, instrument=instrument, data_from=data_from,
+                        ub_start=ub_start)
     if not _write_new(target, new, attrs):
         return refuse(TARGET_EXISTS,
                       f"{target.name} appeared beside {source.name} while the regrid ran: "
                       "regridding never overwrites a file, and nothing was written.",
                       fit=check.fit, refined_on=refined_on, check=check)
     return Regridded(source=source, target=target, refusal=None, fit=check.fit,
-                     refined_on=refined_on, check=check,
+                     refined_on=refined_on, data_from=data_from, check=check,
                      source_symmetrised=source_symmetrised, symmetrised=sym is not None,
                      symmetry_ops=ops_text, measured_before=measured_before,
                      measured_after=int(np.count_nonzero(new.mask)),
@@ -366,19 +426,24 @@ def _symmetrise(vol: HKLVolume, sym: GridSymmetry) -> None:
 def _provenance(source: Path, refined_on: Path, check: UBCheck, *,
                 cell: tuple[int, int, int], q_max: float | None, edge_trim: int,
                 ops: Ops | None, ops_from: str | None, ops_text: str | None,
-                label: str | None, instrument: str) -> dict[str, object]:
-    """The new file's ``/entry`` attributes: what was done, and from what."""
+                label: str | None, instrument: str, data_from: Path | None = None,
+                ub_start: np.ndarray | None = None) -> dict[str, object]:
+    """The new file's ``/entry`` attributes: what was done, and from what.
+    ``regrid_ub_start`` is the UB of the data regridded (*ub_start*): with
+    ``regrid_ub`` it gives the regrid's weights back
+    (:class:`~nebula3d.analysis.regrid_noise.RegridNoise`)."""
     from nebula3d import __version__
 
     f = check.refinement.fit
     attrs: dict[str, object] = {
         # The NeXus Viewer's name for the file the data came from.
-        "source_file": refined_on.name,
+        "source_file": (data_from or refined_on).name,
         "regrid_dataset_file": source.name,
         "regrid_fit": f.fit,
         "regrid_turn_deg": float(f.angle_deg),
         "regrid_turn_axis_uvw": np.asarray(f.axis_uvw, dtype=np.float64),
-        "regrid_ub_start": np.asarray(f.ub_start, dtype=np.float64),
+        "regrid_ub_start": np.asarray(f.ub_start if ub_start is None else ub_start,
+                                      dtype=np.float64),
         "regrid_ub": np.asarray(f.ub, dtype=np.float64),
         "regrid_cell_start": np.asarray(f.cell_start, dtype=np.float64),
         "regrid_cell": np.asarray(f.cell, dtype=np.float64),
@@ -391,9 +456,16 @@ def _provenance(source: Path, refined_on: Path, check: UBCheck, *,
         "ub_refinement": (
             f"regrid_dataset fit={f.fit} cell={tuple(cell)} from {refined_on.name}: RMS "
             f"{f.rms_start:.4f} -> {f.rms:.4f} 1/A over {f.n_used} peaks, turned "
-            f"{f.angle_deg:.4f} deg; regridded" + (" and symmetrised" if ops_text else "")),
+            f"{f.angle_deg:.4f} deg; regridded"
+            + (f" from {data_from.name}" if data_from is not None else "")
+            + (" and symmetrised" if ops_text else "")),
         "nebula3d_version": __version__,
+        # What the file's σ is: each voxel's propagated σ (a file without it
+        # holds the interpolated σ of earlier versions).
+        SIGMA_ATTR: PROPAGATED,
     }
+    if data_from is not None:  # refined on one file, data from another
+        attrs["regrid_refined_on"] = refined_on.name
     if q_max is not None:
         attrs["regrid_q_max"] = float(q_max)
     if ops is not None:  # what constrained the cell, under a name the pipeline does not read
