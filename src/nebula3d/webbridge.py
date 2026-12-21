@@ -1280,6 +1280,9 @@ def stale_outputs_json(dataset_id: str, params_json: str, flatten_enabled: bool)
     if ds is None:
         raise KeyError(f"unknown dataset id {dataset_id!r}")
     params = build_params(_make_request(params_json, flatten_enabled))
+    # As a browser run is set (its storage precision above all: an output
+    # written in another precision is made again, THY-121).
+    _browser_settings(params, params_json, run=True)
     cpu = delta_pdf_transform_config(params.delta_pdf)
     return _json({"stale": _ds.stale_outputs(cfg, ds, params,
                                              pdf_configs=(cpu, cpu + _GPU_FFT_TOKEN))})

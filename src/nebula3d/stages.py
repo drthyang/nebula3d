@@ -58,6 +58,7 @@ __all__ = [
     "STAGE",
     "STAGES",
     "STAGE_TABLE",
+    "CALCULATION_HISTORY",
     "CLEANUP_STAGES",
     "TUNE_STAGES",
     "TRIAL_STAGES",
@@ -133,6 +134,16 @@ class Stage:
     listing: Literal["hkl", "delta_pdf"] | None = None
     #: The skip line of a run that reuses it: "<file> exists", "<file> is current".
     reused: str = "exists"
+    #: The number of its calculation (THY-121): raised by one, by hand, with
+    #: any change that moves its results, and recorded with what it writes
+    #: (:func:`nebula3d.pipeline.stage_record`, the ΔPDF's ``calculation`` log,
+    #: the check's JSON).  A resumed run reuses an output only when it was made
+    #: by this number (one recorded without a number was made by the first, 1),
+    #: so an upgrade makes again the stages whose numbers rose, and the stages
+    #: after them.  The same-bits gate fails when a stage's output moves and its
+    #: number did not (:mod:`nebula3d.validation.same_bits`).  What each raise
+    #: was for is listed in :data:`CALCULATION_HISTORY`.
+    calculation: int = 1
 
     @property
     def files(self) -> tuple[StageFile, ...]:
@@ -163,7 +174,7 @@ STAGE_TABLE: tuple[Stage, ...] = (
           # The punch record is a dataset of the output itself.
           side_files=(StageFile("bragg_profile_json", "braggpunched", "_profile.json"),),
           switch="punch_enabled", cleanup=True, left_undone="no Bragg peaks punched",
-          record="stage", tune="punch", listing="hkl"),
+          record="stage", tune="punch", listing="hkl", calculation=2),
     Stage("backfill", "backfill",
           output=StageFile("backfilled", "braggpunched", "_backfilled.h5"),
           switch="backfill_enabled", cleanup=True, left_undone="no punched voxels filled",
@@ -184,6 +195,14 @@ STAGE_TABLE: tuple[Stage, ...] = (
                                 when="pdf_check_figure", values=frozenset({True}))),
           switch="pdf_check_enabled", tune="pdf"),
 )
+
+#: Why each stage's number was raised: (stage, number) → what changed, the
+#: pull request and the outputs it moved.  Every number above 1 is here.
+CALCULATION_HISTORY: dict[tuple[str, int], str] = {
+    ("punch", 2): "the own-width footprint in the reciprocal metric on oblique cells "
+                  "(THY-113 P0-A, pull request 241): punches on cells whose reciprocal axes "
+                  "meet at right angles kept every bit",
+}
 
 #: Each stage by name.
 STAGE: dict[str, Stage] = {s.name: s for s in STAGE_TABLE}

@@ -46,6 +46,7 @@ from typing import Any
 from nebula3d.io.delta_pdf_file import load_delta_pdf
 from nebula3d.pipeline import (
     DeltaPdfParams,
+    check_metrics,
     consistency_reconstruction,
     delta_pdf_settings_from_config,
     delta_pdf_transform_config,
@@ -253,7 +254,7 @@ def saved_check(cfg: ServerConfig, dataset_id: str) -> dict | None:
     if path.exists() and not (
         dpdf.exists() and dpdf.stat().st_mtime > path.stat().st_mtime
     ):
-        metrics = _finite(json.loads(path.read_text(encoding="utf-8")))
+        metrics = _finite(check_metrics(json.loads(path.read_text(encoding="utf-8"))))
     return {
         "dataset_id": dataset_id,
         "check_path": str(path),
