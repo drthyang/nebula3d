@@ -1,0 +1,55 @@
+// The boot's downloads, watched for the first one that fails.
+//
+// Pyodide 0.27.7 and micropip 0.9.0 do not say when a file they fetch is
+// refused. An HTTP error for the WebAssembly runtime leaves loadPyodide()
+// pending for ever; one for a package is logged, and the boot goes on without
+// it; one for a wheel is unzipped, error page and all ("File is not a zip
+// file"). So while the boot runs, the worker's fetch answers through here and
+// the first failed download ends the boot, naming the file and the status.
+// The requests themselves are passed on as they are.
+
+/** A file of the boot that did not arrive; its message says which, and how. */
+export class DownloadError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DownloadError";
+  }
+}
+
+const urlOf = (input: RequestInfo | URL): string => (input instanceof Request ? input.url : String(input));
+
+/** Whether an answer is a web page. No file of the boot is one: a block page, a sign-in page, a server's index. */
+export const isWebPage = (res: Response): boolean => /^text\/html\b/i.test(res.headers.get("content-type") ?? "");
+
+/** Runs *work*; rejects with a DownloadError as soon as a fetch made through *scope* fails. */
+export async function watchDownloads<T>(scope: { fetch: typeof fetch }, work: () => Promise<T>): Promise<T> {
+  const real = scope.fetch;
+  let fail: (e: DownloadError) => void = () => undefined;
+  const failed = new Promise<never>((_, reject) => {
+    // A turn later, so a caller that checks its own answer is heard first
+    // (resolveWheelUrl: a missing manifest has its own advice).
+    fail = (e) => setTimeout(() => reject(e), 0);
+  });
+  scope.fetch = async (input, init) => {
+    let res: Response;
+    try {
+      res = await real.call(scope, input, init);
+    } catch (e) {
+      // No answer, or one the browser refused (a package whose digest is wrong):
+      // it gives no status for either.
+      fail(new DownloadError(`could not fetch ${urlOf(input)} (${(e as Error).message})`));
+      throw e;
+    }
+    if (!res.ok) {
+      fail(new DownloadError(`HTTP ${res.status} for ${urlOf(input)}`));
+    } else if (isWebPage(res)) {
+      fail(new DownloadError(`a web page came instead of ${urlOf(input)}`));
+    }
+    return res;
+  };
+  try {
+    return await Promise.race([work(), failed]);
+  } finally {
+    scope.fetch = real;
+  }
+}

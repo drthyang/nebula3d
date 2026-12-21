@@ -10,7 +10,8 @@
 //  id: null  — fire-and-forget events (boot_status, pipeline progress,
 //              gpu_status, memory: the WASM heap's size, see heapReport.ts)
 //  id: number — RPC responses (result / result_binary / error; the size
-//              gate's refusal is an error with code "size_gate" and its report)
+//              gate's refusal is an error with code "size_gate" and its report,
+//              a boot whose file did not arrive one with code "download")
 //
 // Binary results (slice envelopes) are posted with an ArrayBuffer in the
 // transfer list (zero-copy from Worker to main thread).
@@ -19,6 +20,7 @@
 
 import { installGpuGlobal } from "../gpu";
 import type { NebulaGpu } from "../gpu";
+import { DownloadError, watchDownloads } from "./bootDownloads";
 import { startHeapReporter, wasmHeapBytes } from "./heapReport";
 import type { HeapReporter } from "./heapReport";
 import { loadPyodideRuntime, resolveWheelUrl, RUN_STAGES } from "./pyodideShared";
@@ -68,8 +70,10 @@ let heap: HeapReporter | null = null;
 // ---------------------------------------------------------------------------
 // Boot
 // ---------------------------------------------------------------------------
-function postBoot(phase: string, message: string, ready: boolean, error?: string): void {
-  post({ id: null, type: "boot_status", phase, message, ready, error });
+// The steps of a boot under way. A boot that fails says so in its RPC's error
+// answer, and the main thread, which knows the step, tells the page.
+function postBoot(phase: string, message: string, ready: boolean): void {
+  post({ id: null, type: "boot_status", phase, message, ready });
 }
 
 async function boot(wheelBase: string, mobile: boolean): Promise<string> {
@@ -125,12 +129,17 @@ async function dispatch(req: WorkerRequest): Promise<void> {
   const replyBinary = (buf: ArrayBuffer): void =>
     post({ id, type: "result_binary", payload: buf }, [buf]);
   const replyError = (e: unknown): void =>
-    post({ id, type: "error", message: (e as Error).message ?? String(e) });
+    post({
+      id,
+      type: "error",
+      message: (e as Error).message ?? String(e),
+      ...(e instanceof DownloadError ? { code: "download" } : {}),
+    });
 
   try {
     switch (req.type) {
       case "boot": {
-        const wheelUrl = await boot(req.wheelBase, req.mobile ?? false);
+        const wheelUrl = await watchDownloads(self, () => boot(req.wheelBase, req.mobile ?? false));
         // The resolved wheel URL travels back so the ring workers install the
         // EXACT same wheel (no independent manifest fetch → no version skew).
         reply(wheelUrl);
