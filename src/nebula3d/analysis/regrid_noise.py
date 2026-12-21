@@ -35,6 +35,8 @@ from pathlib import Path
 import numpy as np
 from numpy.typing import NDArray
 
+from nebula3d.utils.counting import bincount
+
 #: The regridded file's attribute that says what its σ is (``regrid_dataset``
 #: writes it): each voxel's propagated σ, √(Σ w²σ²).  A regridded file without
 #: it holds the interpolated σ, Σ w·σ, of the versions before.
@@ -124,7 +126,7 @@ class RegridNoise:
     def _shared(keys: NDArray[np.int64], weights: NDArray[np.float64]) -> float:
         """Σ_c (Σ_o w_oc)²: the old voxels' weights summed over the new ones."""
         _, inverse = np.unique(keys.reshape(-1, 3), axis=0, return_inverse=True)
-        shared = np.bincount(inverse.ravel(), weights=weights.ravel())
+        shared = bincount(inverse.ravel(), weights=weights.ravel())
         return float((shared * shared).sum())
 
     def sum_factor(self, idx: NDArray[np.integer]) -> float:
@@ -162,9 +164,9 @@ class RegridNoise:
             flat.append(np.ravel_multi_index(moved[inside].T, tuple(int(d) for d in dims)))
         pairs = np.unique(np.stack([np.concatenate(owner), np.concatenate(flat)], axis=1),
                           axis=0)  # (o, v), each distinct image once
-        size = np.bincount(pairs[:, 0], minlength=idx.shape[0]).astype(np.float64)
+        size = bincount(pairs[:, 0], minlength=idx.shape[0]).astype(np.float64)
         voxels, which = np.unique(pairs[:, 1], return_inverse=True)
-        coeff = np.bincount(which, weights=1.0 / size[pairs[:, 0]])  # c_v
+        coeff = bincount(which, weights=1.0 / size[pairs[:, 0]])  # c_v
         points = np.stack(np.unravel_index(voxels, tuple(int(d) for d in dims)),
                           axis=1).astype(np.float64)
         keys, weights = self._corners(points)
