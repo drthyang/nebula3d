@@ -152,6 +152,10 @@ transform_config = ";".join(
         f"subtract_mean={int(subtract_mean)}",
         f"crop_hkl={_param_string(crop_hkl)}",
         f"subtract_bg={_param_string(subtract_bg)}",
+        # the smooth background is the blur normalised over the voxels that hold
+        # data (2026-12-21): a ΔPDF made with the old blur has no such key and
+        # reads as stale in run_pipeline.py (as in nebula3d.pipeline)
+        *(("smooth_bg=normalised",) if subtract_bg else ()),
     )
 )
 
