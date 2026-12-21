@@ -22,7 +22,10 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
+import shutil
 
+import h5py
 import numpy as np
 import pytest
 
@@ -201,3 +204,116 @@ def test_the_check_keeps_its_number_out_of_its_metrics(made):
     assert saved[pipeline.CHECK_CALCULATION_KEY] == stages.STAGE["pdf_check"].calculation
     metrics = pipeline.check_metrics(saved)
     assert pipeline.CHECK_CALCULATION_KEY not in metrics and "pearson_r" in metrics
+
+
+# ---------------------------------------------------------------------------
+# Review round 1: later stages alone, a missing input, the check
+# ---------------------------------------------------------------------------
+LATER_ONLY = ("backfill", "flatten", "pdf", "pdf_check")
+
+
+def test_a_run_of_later_stages_on_an_out_of_date_punch_refuses(tmp_path, monkeypatch):
+    """Data punched before 241, then a run of the stages after the punch only:
+    it would build on the old punch.  The plan names it, and the run refuses,
+    naming the stage to run from; it never calls the results current."""
+    raw = _raw(tmp_path, HEXAGONAL, n=41)
+    proc = tmp_path / "processed"
+    with monkeypatch.context() as old:
+        _as_before_241(old)
+        run_pipeline(raw, _params(), proc_dir=proc)
+    plan = resume_plan(raw, _params(), proc_dir=proc, stages=LATER_ONLY)
+    assert plan["backfill"].startswith(pipeline.INPUT_OUT_OF_DATE)
+    assert "run from the Bragg punch" in plan["backfill"]
+    assert "calculation 1, now 2" in plan["backfill"]
+    with pytest.raises(pipeline.StaleInputError, match="run from the Bragg punch"):
+        run_pipeline(raw, _params(), proc_dir=proc, stages=LATER_ONLY)
+    # the whole run makes the punch again, and the stages after it
+    run_pipeline(raw, _params(), proc_dir=proc)
+    assert resume_plan(raw, _params(), proc_dir=proc, stages=LATER_ONLY) == {}
+
+
+def test_a_dpdf_whose_input_is_gone_is_still_held_to_its_number_and_precision(tmp_path):
+    """The ΔPDF of the raw input (every cleanup stage off), the raw file gone:
+    what the ΔPDF records of itself is still compared."""
+    raw = _raw(tmp_path, ORTHORHOMBIC, n=33)
+    proc = tmp_path / "processed"
+    off = dict(rings_enabled=False, punch_enabled=False, backfill_enabled=False,
+               flatten_enabled=False)
+    paths = run_pipeline(raw, _params(**off), proc_dir=proc)
+    raw.rename(tmp_path / "gone.nxs")
+    assert resume_plan(raw, _params(**off), proc_dir=proc) == {}
+    plan = resume_plan(raw, _params(precision="float32", **off), proc_dir=proc)
+    assert plan["pdf"] == "it was computed in float64, and this run computes in float32"
+    with h5py.File(paths.delta_pdf, "a") as fh:
+        fh["MDHistoWorkspace/experiment0/logs/calculation/value"][...] = 2
+    plan = resume_plan(raw, _params(**off), proc_dir=proc)
+    assert "later version of the ΔPDF" in plan["pdf"]
+
+
+def test_a_dpdf_number_that_is_no_number_reads_as_the_first(made, tmp_path):
+    raw, proc = made
+    paths = pipeline.pipeline_paths(raw, proc_dir=proc)
+    copy = tmp_path / "p"
+    shutil.copytree(proc, copy)
+    dpdf = pipeline.pipeline_paths(raw, proc_dir=copy).delta_pdf
+    with h5py.File(dpdf, "a") as fh:
+        fh["MDHistoWorkspace/experiment0/logs/calculation/value"][...] = np.inf
+    # read as the first number, as one that does not read as a number; no crash
+    # (the edit makes the ΔPDF newer than its check, which is made again for that)
+    assert resume_plan(raw, _params(), proc_dir=copy, stages=("pdf",)) == {}
+    assert paths.delta_pdf.exists()
+
+
+@pytest.mark.parametrize("damage", ["other number", "unreadable", "older than its ΔPDF"])
+def test_a_check_that_is_not_this_versions_is_made_again_and_not_served(tmp_path, damage):
+    """The check's JSON made by another number, unreadable, or older than its
+    ΔPDF: the plan makes it again, and the server serves no check for it
+    (it raised on an unreadable one)."""
+    from fastapi.testclient import TestClient
+
+    from nebula3d.server import consistency
+    from nebula3d.server.app import create_app
+    from nebula3d.server.config import ServerConfig
+
+    cfg = ServerConfig(data_root=tmp_path)
+    cfg.raw_dir.mkdir(parents=True)
+    (tmp_path / "x").mkdir()
+    raw = _raw(tmp_path / "x", ORTHORHOMBIC, n=33)
+    shutil.move(str(raw), cfg.raw_dir / raw.name)
+    raw = cfg.raw_dir / raw.name
+    paths = run_pipeline(raw, _params(), proc_dir=cfg.processed_dir)
+    (ds,) = TestClient(create_app(cfg)).get("/api/datasets").json()
+    assert consistency.saved_check(cfg, ds["id"])["has_check"] is True
+    check = paths.pdf_check_json
+    if damage == "other number":
+        saved = json.loads(check.read_text())
+        saved[pipeline.CHECK_CALCULATION_KEY] = 7
+        check.write_text(json.dumps(saved))
+        want = ("it was made by a later version of the consistency check "
+                "(calculation 7; this version has 1)")
+    elif damage == "unreadable":
+        check.write_text("{not json")
+        want = "its file cannot be read"
+    else:
+        t = paths.delta_pdf.stat().st_mtime
+        os.utime(check, (t - 60, t - 60))
+        want = f"it is older than {paths.delta_pdf.name}"
+    assert resume_plan(raw, _params(), proc_dir=cfg.processed_dir) == {"pdf_check": want}
+    served = consistency.saved_check(cfg, ds["id"])
+    assert served["has_check"] is False and served["metrics"] is None
+
+
+def test_a_right_angled_punch_from_before_050_is_made_again(tmp_path, monkeypatch):
+    """Pull request 215 (0.5.0) changed the peak widths a punch records on
+    right-angled cells that are not cubic: a punch of number 1 written before
+    0.5.0 is made again, though 241 left right-angled punches as they were."""
+    raw = _raw(tmp_path, ORTHORHOMBIC, n=33)
+    proc = tmp_path / "processed"
+    with monkeypatch.context() as old:
+        _as_before_241(old)
+        paths = run_pipeline(raw, _params(), proc_dir=proc)
+    assert resume_plan(raw, _params(), proc_dir=proc) == {}
+    with h5py.File(paths.braggpunched, "a") as fh:
+        fh["MDHistoWorkspace/nebula3d"].attrs["version"] = "0.4.0"
+    plan = resume_plan(raw, _params(), proc_dir=proc)
+    assert "calculation 1, now 2" in plan["punch"] and set(plan) == {"punch", *LATER}

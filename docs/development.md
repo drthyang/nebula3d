@@ -636,7 +636,8 @@ code:
 
 | verdict | exit code | when |
 |---|---|---|
-| identical | 0 | at least one file and one HDF5 dataset were compared, and nothing differs |
+| identical | 0 | at least one file and one HDF5 dataset were compared, and nothing differs: no bit moved but in the clock fields |
+| declared | 0 | nothing differs but what the stages' calculation numbers declare (below): a stage whose number was raised, the stages after one that moved, and their records. Not identical: the report names the stages, and the gate script says "passed with declared changes" |
 | different | 1 | something differs |
 | could not compare | 2 | a file or an object could not be read or compared: an unreadable file, variable-length numbers, references, a compound with variable-length fields. Never a pass, never "different" |
 | nothing compared | 2 | no file, or no HDF5 dataset, was compared: a gate that compared nothing has not passed |
@@ -773,7 +774,11 @@ Each stage of the pipeline has a number for its calculation
 stage record, the ΔPDF's `calculation` log, the check's JSON), and a resumed
 run reuses an output only when it was made by the stage's number of this
 version (one recorded before the numbers: 1) and in the run's storage
-precision. Raise a stage's number by one, by hand, with any change that moves
+precision. A run of later stages only (`stages=`, a tuning trial on a
+dataset's outputs) that would read an out-of-date output it does not make
+refuses (`pipeline.StaleInputError`, "run from the …"): the page and NEBULA
+Pilot run every enabled stage and let the resume rule decide the earlier
+ones, so they make it again instead. Raise a stage's number by one, by hand, with any change that moves
 its results, and say why in `nebula3d.stages.CALCULATION_HISTORY`: an upgrade
 then makes that stage again, and the stages after it, and keeps the rest.
 Where the raise leaves some earlier outputs as they were, bit for bit (pull
@@ -783,14 +788,25 @@ request 241 on right-angled cells), a test on the file's metadata keeps them
 The gate holds the numbers to the outputs. A stage's output may move between
 the base and the head only when its number was raised, or a stage before it
 in the same run moved (it then read a moved input); those moves are listed
-as declared, and the verdict stays "identical". A stage whose output moved
+as declared, and the verdict is "declared", which passes but is not
+"identical" (only a run in which no bit moved is). A stage whose output moved
 with neither fails the gate, and the report says to raise its number; a
 number that went down fails too. The records themselves may differ in their
 numbers and, after a stage that changed, in the digests of their inputs; a
 stage record that differs in anything else counts. On the code before pull
 request 241, the oblique run moves the punch: with its number raised to 2 the
-gate passes, with the number left at 1 it fails and names the punch; the
-cubic demo passes either way.
+gate passes with the change declared, with the number left at 1 it fails and
+names the punch; the cubic demo passes either way.
+
+**Not caught: a forgotten number behind a stage that moved.** A stage whose
+output moved after a stage before it moved is declared with it: whether its
+own calculation changed too cannot be told from these runs, so its number is
+not checked there. If the rings and the flatten both change and only the
+rings' number is raised, the gate passes, and a dataset run with the rings
+off keeps its old flatten. The report lists every such stage ("not checked:
+… its output moved after a stage before it moved"): read them, and raise
+their numbers where their own code changed. Running each stage of the head on
+the base's own input would close this; it is not built.
 
 What the gate's runs do not cover stays unguarded: a change that moves
 results only on data none of them holds. Not covered: monoclinic and

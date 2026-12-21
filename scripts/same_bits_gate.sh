@@ -159,8 +159,9 @@ case $? in
         exit 2 ;;
 esac
 
-PYTHONPATH="$REPO/src" "$PY" -m nebula3d.validation same-bits "$WORK/base" "$WORK/head"
-status=$?
+PYTHONPATH="$REPO/src" "$PY" -m nebula3d.validation same-bits "$WORK/base" "$WORK/head" \
+    | tee "$WORK/report.txt"
+status=${PIPESTATUS[0]}
 if [ "$status" -ne 0 ] || [ -n "$not_stated" ]; then
     keep=1
 fi
@@ -174,7 +175,15 @@ if [ -n "$not_stated" ]; then
     exit 2
 fi
 case "$status" in
-    0) echo "[same-bits] passed: the head's outputs are the base's, bit for bit"; exit 0 ;;
+    0)
+        # "IDENTICAL" only when no bit moved; with changes the stages'
+        # calculation numbers declare, the verdict says so, and so does this.
+        if grep -q '^DECLARED' "$WORK/report.txt"; then
+            echo "[same-bits] passed with declared changes (above): no bit moved but where a raised calculation number, or a stage that moved before, declares it; not identical"
+        else
+            echo "[same-bits] passed: the head's outputs are the base's, bit for bit"
+        fi
+        exit 0 ;;
     1) exit 1 ;;
     *) exit 2 ;;
 esac

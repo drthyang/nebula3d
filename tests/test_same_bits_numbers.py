@@ -77,6 +77,7 @@ def _moved_backfill(monkeypatch) -> None:
 def test_the_same_code_on_both_sides_is_identical(raw, head, tmp_path):
     found = same_bits.compare(_run(raw, tmp_path), head)
     assert found.verdict == "identical" and not found.declared and not found.numbers
+    assert found.identical and "IDENTICAL" in found.report()
 
 
 def test_a_base_from_before_the_numbers_against_the_head(raw, head, tmp_path, monkeypatch):
@@ -105,7 +106,9 @@ def test_a_base_from_before_the_numbers_against_the_head(raw, head, tmp_path, mo
     base = _run(raw, tmp_path)
     monkeypatch.undo()
     found = same_bits.compare(base, head)
-    assert found.verdict == "identical", found.report()
+    assert found.verdict == "declared", found.report()
+    assert found.exit_code == 0 and not found.identical
+    assert "DECLARED" in found.report() and "IDENTICAL" not in found.report()
     assert found.numbers == {"punch": (1, 2)}
     assert found.declared and all(same_bits._is_record_field(d) for d in found.declared)
 
@@ -115,7 +118,7 @@ def test_a_raised_number_alone_declares_its_records(raw, head, tmp_path, monkeyp
     reach the change): its records differ, the computed values do not."""
     _number(monkeypatch, "backfill", 2)
     found = same_bits.compare(head, _run(raw, tmp_path))
-    assert found.verdict == "identical", found.report()
+    assert found.verdict == "declared", found.report()
     assert found.numbers == {"backfill": (1, 2)}
     assert found.declared and all(same_bits._is_record_field(d) for d in found.declared)
 
@@ -138,8 +141,11 @@ def test_a_raised_number_declares_its_moved_output(raw, head, tmp_path, monkeypa
     _moved_backfill(monkeypatch)
     _number(monkeypatch, "backfill", 2)
     found = same_bits.compare(head, _run(raw, tmp_path))
-    assert found.verdict == "identical", found.report()
+    assert found.verdict == "declared", found.report()
     assert found.numbers == {"backfill": (1, 2)} and not found.forgotten
+    # the stages after it moved with it: declared, their own numbers not checked
+    assert any("flatten" in place for place in found.unchecked), found.report()
+    assert "not checked:" in found.report()
     assert any(d.where == "/MDHistoWorkspace/data/signal" and "_backfilled.h5" in d.file
                for d in found.declared)
 

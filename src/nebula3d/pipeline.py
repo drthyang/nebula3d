@@ -143,6 +143,7 @@ __all__ = [
     "PipelineParams",
     "PipelinePaths",
     "STAGES",
+    "StaleInputError",
     "default_modulation",
     "declared_group",
     "resolve_symmetry_average",
@@ -1232,6 +1233,31 @@ def _right_angled_cell(path: Path) -> bool:
     return ub is not None and reciprocal_axes_orthogonal(ub)
 
 
+def _made_by_version(path: Path) -> tuple[int, ...] | None:
+    """The package version a stage output records (``0.5.0`` → ``(0, 5, 0)``),
+    or None when it records none that reads as one."""
+    text = _read_text_attr(path, "version")
+    if text is None:
+        return None
+    parts: list[int] = []
+    for part in text.split("."):
+        digits = "".join(c for c in part if c.isdigit()) if part[:1].isdigit() else ""
+        if not digits:
+            break
+        parts.append(int(digits))
+    return tuple(parts) if parts else None
+
+
+def _right_angled_punch_since_215(path: Path) -> bool:
+    """A punch made by number 1 that pull request 241 left as it was: on a
+    right-angled cell (:func:`_right_angled_cell`) and written by 0.5.0 or
+    later.  Before 0.5.0 (pull request 215) the punch recorded other peak
+    widths on right-angled cells that are not cubic, so such a file is made
+    again once; so is one whose version cannot be read."""
+    made = _made_by_version(path)
+    return made is not None and made >= (0, 5, 0) and _right_angled_cell(path)
+
+
 #: Raises of a stage's number that left some of its earlier outputs as they
 #: were, bit for bit: (stage, the number raised to) → whether the output at a
 #: path is one of them.  An output made by an earlier number stays valid when
@@ -1240,7 +1266,9 @@ def _right_angled_cell(path: Path) -> bool:
 #: pull request that raised the number (:data:`nebula3d.stages.CALCULATION_HISTORY`).
 _RAISES_THAT_KEPT: dict[tuple[str, int], Callable[[Path], bool]] = {
     # Pull request 241 changed the own-width footprint on oblique cells only.
-    ("punch", 2): _right_angled_cell,
+    # (Nor a punch made with another footprint than "own"; but no hashes were
+    # taken of those, so on an oblique cell it is made again, once.)
+    ("punch", 2): _right_angled_punch_since_215,
 }
 
 
@@ -3340,6 +3368,21 @@ def _pdf_staleness(pdf_path: Path, expected_src: str, expected_config: str,
         return f"it was made from {made_from}, not {expected_src}"
     if logs.get("transform_config", "") != expected_config:
         return "it was made with other ΔPDF settings"
+    if precision is not None:
+        # What the ΔPDF records of itself, whether or not its input is there:
+        # the number of its calculation (none recorded, or none readable: 1) and
+        # the precision its file records (its data's dtype, the run's precision).
+        made = logs.get("calculation", 1)
+        try:
+            made = int(made)  # type: ignore[call-overload]
+        except (TypeError, ValueError, OverflowError):
+            made = 1
+        made_in = stored_precision(pdf_path)
+        reason = calculation_difference("pdf", made, pdf_path) or (
+            None if made_in == precision
+            else f"it was computed in {made_in}, and this run computes in {precision}")
+        if reason is not None:
+            return reason
     if expected_record is None:
         return None
     if not logs.get("source_record"):
@@ -3351,18 +3394,7 @@ def _pdf_staleness(pdf_path: Path, expected_src: str, expected_config: str,
     if str(logs.get("source_record")) != expected_record:
         name = src_path.name if src_path is not None else expected_src
         return f"{name} changed since it was made"
-    if precision is None:
-        return None
-    made = logs.get("calculation", 1)
-    try:
-        made = int(made)  # type: ignore[call-overload]
-    except (TypeError, ValueError):
-        made = 1
-    # the precision its file records (its data's dtype, the run's precision)
-    made_in = stored_precision(pdf_path)
-    return calculation_difference("pdf", made, pdf_path) or (
-        None if made_in == precision
-        else f"it was computed in {made_in}, and this run computes in {precision}")
+    return None
 
 
 def _pdf_is_current(pdf_path: Path, expected_src: str, expected_config: str,
@@ -3550,6 +3582,22 @@ def resume_plan(
         return (f"its input {src.name} is made again first"
                 if up is not None and up in plan else None)
 
+    def input_out_of_date(src: Path) -> str | None:
+        # A stage output this run reads and does not make (a run of later
+        # stages, a tuning trial on a dataset's outputs) that another number of
+        # its stage's calculation, or another precision, made: the run refuses
+        # (run_pipeline), rather than build on it.  Its stage is read from its
+        # own record.
+        if made_by.get(src) in plan or not src.exists():
+            return None
+        record = read_stage_record(src)
+        stage = record.get("stage") if record is not None else None
+        if not isinstance(stage, str) or stage not in STAGE or stage in selected:
+            return None
+        why = (calculation_difference(stage, recorded_calculation(record), src)
+               or precision_difference(src, p))
+        return None if why is None else _out_of_date_input(src, stage, why)
+
     for stage in _CLEANUP_STAGES:
         if stage not in selected or not p.stage_enabled(stage):
             continue
@@ -3561,7 +3609,7 @@ def resume_plan(
             plan[stage] = MISSING_REASON
             continue
         src = _stage_input(stage, p, paths, selected, inputs)
-        reason = input_made_again(src)
+        reason = input_made_again(src) or input_out_of_date(src)
         if reason is None:
             try:
                 reason = (_symmetrized_staleness(p, paths)
@@ -3581,7 +3629,8 @@ def resume_plan(
         else:
             configs = (pdf_configs if pdf_configs is not None
                        else (delta_pdf_transform_config(p.delta_pdf),))
-            reason = input_made_again(pdf_input) or _pdf_reason(p, paths, pdf_input, configs)
+            reason = (input_made_again(pdf_input) or input_out_of_date(pdf_input)
+                      or _pdf_reason(p, paths, pdf_input, configs))
             if reason is not None:
                 plan["pdf"] = reason
     if "pdf_check" in selected and p.pdf_check_enabled:
@@ -3589,11 +3638,61 @@ def resume_plan(
             plan["pdf_check"] = FORCED_REASON
         elif "pdf" in plan:
             plan["pdf_check"] = f"its input {paths.delta_pdf.name} is made again first"
+        elif ("pdf" not in selected and paths.delta_pdf.exists()
+              and (why := _pdf_own_difference(paths.delta_pdf, p)) is not None):
+            plan["pdf_check"] = _out_of_date_input(paths.delta_pdf, "pdf", why)
         elif not all(getattr(paths, f).exists() for f in _stage_files("pdf_check", p)):
             plan["pdf_check"] = MISSING_REASON
-        elif (reason := _check_reason(paths.pdf_check_json)) is not None:
+        elif (reason := check_staleness(paths.pdf_check_json, paths.delta_pdf)) is not None:
             plan["pdf_check"] = reason
     return plan
+
+
+#: The start of the reason :func:`resume_plan` gives a stage whose input is an
+#: output this run does not make again and that another number of its stage's
+#: calculation, or another precision, made; :func:`run_pipeline` refuses such
+#: a run (:class:`StaleInputError`).
+INPUT_OUT_OF_DATE = "its input is out of date"
+
+
+def _out_of_date_input(src: Path, stage: str, why: str) -> str:
+    name = STAGE[stage].log_name
+    return (f"{INPUT_OUT_OF_DATE}: {src.name} ({why}), and this run does not make the "
+            f"{name} again; run from the {name}")
+
+
+def _pdf_own_difference(pdf_path: Path, p: PipelineParams) -> str | None:
+    """Why the ΔPDF on disk was not made by this version's calculation in the
+    run's precision (None when it was), from what it records of itself."""
+    try:
+        logs = load_delta_pdf(pdf_path, read_data=False).logs
+    except Exception:
+        return "its file cannot be read"
+    try:
+        made = int(logs.get("calculation", 1))  # type: ignore[call-overload]
+    except (TypeError, ValueError, OverflowError):
+        made = 1
+    made_in = stored_precision(pdf_path)
+    return calculation_difference("pdf", made, pdf_path) or (
+        None if made_in == p.precision
+        else f"it was computed in {made_in}, and this run computes in {p.precision}")
+
+
+class StaleInputError(ValueError):
+    """A run reads an output it does not make again, and that output is out of
+    date: another number of its stage's calculation, or another precision,
+    made it (:data:`INPUT_OUT_OF_DATE`).  Run from that stage."""
+
+
+def refuse_out_of_date_inputs(plan: Mapping[str, str]) -> None:
+    """Refuse the run of *plan* (:func:`resume_plan`'s) when a stage it runs
+    reads an output it does not make again and that is out of date
+    (:class:`StaleInputError`, naming the stage and the output): what it
+    would make would build on a result this version no longer computes."""
+    refused = [f"{_STAGE_NAMES.get(stage, stage)}: {reason}"
+               for stage, reason in plan.items() if reason.startswith(INPUT_OUT_OF_DATE)]
+    if refused:
+        raise StaleInputError("; ".join(refused))
 
 
 def ring_stage_pending(
@@ -3831,14 +3930,20 @@ def check_metrics(saved: Mapping[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in saved.items() if k != CHECK_CALCULATION_KEY}
 
 
-def _check_reason(path: Path) -> str | None:
-    """Why the check's JSON at *path* is not what this version computes: made
-    by another number of the check's calculation (none recorded: 1)."""
+def check_staleness(path: Path, delta_pdf: Path | None = None) -> str | None:
+    """Why the check's JSON at *path* does not hold what this version computes
+    for the ΔPDF *delta_pdf* (None when it does): it cannot be read, it is
+    older than the ΔPDF (written before the ΔPDF was made again), or another
+    number of the check's calculation made it (none recorded: 1)."""
     try:
         saved = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        saved = None  # it records nothing: the first number, as before the numbers
-    made = saved.get(CHECK_CALCULATION_KEY, 1) if isinstance(saved, dict) else 1
+        return "its file cannot be read"
+    if not isinstance(saved, dict):
+        return "its file cannot be read"
+    if delta_pdf is not None and _older_than(path, delta_pdf):
+        return f"it is older than {delta_pdf.name}"
+    made = saved.get(CHECK_CALCULATION_KEY, 1)
     if not isinstance(made, int) or isinstance(made, bool):
         made = 1
     return calculation_difference("pdf_check", made, path)
@@ -3986,6 +4091,7 @@ def run_pipeline(
         # also when the ΔPDF is made again.  The rest is reused.
         plan = resume_plan(input_path, p, proc_dir=proc_dir, stages=stages,
                            force=force, force_from=force_from, inputs=inputs)
+        refuse_out_of_date_inputs(plan)
 
         def stale_notice(stage: str, path: Path) -> None:
             # The log line of an output computed again because it is stale, as the

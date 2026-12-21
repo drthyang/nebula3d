@@ -11,18 +11,34 @@
     it was made (calculation 1, now 2)"). Outputs of stages whose number did
     not change stay valid, and so do outputs written before the numbers (they
     read as the first, 1).
-  - The punch's number is 2, for pull request 241. Its change touched oblique
-    cells only, so an earlier punch on a cubic, tetragonal or orthorhombic cell
-    stays valid (read from the file's cell, at no cost); on a hexagonal,
+  - The punch's number is 2, for pull request 241. Its change touched the
+    own-width footprint on oblique cells only, so an earlier punch on a cubic,
+    tetragonal or orthorhombic cell, written by 0.5.0 or later, stays valid
+    (read from the file's cell and version, at no cost); on a hexagonal,
     monoclinic or triclinic cell the punch and every stage after it are made
-    once more. The other stages, the ΔPDF and the consistency check are 1.
+    once more, a punch made with another footprint than "own" too (no hashes
+    were taken of those). A right-angled punch from before 0.5.0 is made once
+    more as well: pull request 215 changed the peak widths it records. The
+    other stages, the ΔPDF and the consistency check are 1.
+  - A run of later stages only (`run_pipeline(stages=…)`, a tuning trial on a
+    dataset's outputs) that would read an out-of-date output it does not make
+    refuses, naming the stage to run from; it never builds on it. The page
+    and NEBULA Pilot run every enabled stage and make that output again.
   - An output written in another storage precision than the run's is made
     again ("it was computed in float64, and this run computes in float32"),
     read from the precision every file already records, so files written
     before are judged by theirs.
+  - The consistency check is made again, and served as no check, when its
+    file cannot be read, when it is older than its ΔPDF (a run stopped between
+    the two), or when another number made it.
   - Nothing computed changes. The records gain the number (the stage record's
     `calculation`; the ΔPDF's `calculation` log; the check's JSON, whose
     number the server leaves out of the metrics it serves).
   - The same-bits gate now fails when a stage's output moves and its number
     did not, and it runs the pipeline on a synthetic hexagonal volume too,
-    where a change like pull request 241's shows; the cubic demo cannot.
+    where a change like pull request 241's shows; the cubic demo cannot. A
+    comparison with declared changes has a verdict of its own, "declared"
+    (it passes); "identical" now means that no bit moved. It does not see a
+    forgotten number behind a stage that moved, and lists such stages.
+  - `examples/run_pipeline.py` still skips a stage whose output exists,
+    whichever version made it: run it with FORCE after an upgrade.

@@ -1109,6 +1109,7 @@ async def _run_pdf_stages_gpu(
         _pdf_source_record,
         _run_paths,
         _stage_input,
+        refuse_out_of_date_inputs,
         resume_plan,
         write_check_stage,
         write_pdf_stage,
@@ -1138,6 +1139,9 @@ async def _run_pdf_stages_gpu(
                        proc_dir=proc, stages=tuple(s for s in stages if s in _GPU_STAGES),
                        force=force, force_from=force_from,
                        inputs=inputs, pdf_configs=(gpu_cfg,))
+    # A ΔPDF or check that would read an out-of-date output this path does not
+    # make again refuses, as run_pipeline does (THY-121).
+    refuse_out_of_date_inputs(plan)
 
     async def forward_dpdf(vol: HKLVolume) -> DeltaPDF | None:
         plan = _prepare_forward(

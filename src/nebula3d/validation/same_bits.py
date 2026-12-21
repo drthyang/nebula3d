@@ -41,7 +41,12 @@ places it could not compare (``errors``), what was compared, a readable
 ``report()`` and one ``verdict``:
 
 - ``identical``: something was compared (at least one file and one HDF5
-  dataset), and nothing differs;
+  dataset), and nothing differs, bit for bit: no field moved but the clock
+  fields;
+- ``declared``: nothing differs but what the stages' calculation numbers
+  declare (:func:`_stage_numbers`): a stage whose number was raised, the
+  stages after one that moved, and their records. No bit of the rest moved.
+  Exit code 0 too, but never reported as identical;
 - ``different``: something differs (exit code 1 on the command line);
 - ``could not compare``: a file or an object could not be read or compared,
   such as variable-length numbers (exit code 2); never reported as a
@@ -50,7 +55,8 @@ places it could not compare (``errors``), what was compared, a readable
   2): a gate that compared nothing has not passed.
 
 :func:`same_bits` returns the differences and the places not compared: an
-empty list is "nothing differs" (see ``verdict`` for "something was compared").
+empty list is "nothing differs" but what the calculation numbers declare (see
+``verdict`` for "something was compared", and for "declared").
 
 The records the server computes before a run (UB check, Laue comparison, ring
 survey, Bragg sensing, shell floors) are written as JSON files by
@@ -191,11 +197,17 @@ class Comparison:
     #: differences are counted, and the report says to raise the number.
     forgotten: list[tuple[str, int]] = field(default_factory=list)
 
+    #: The stages whose output moved after a stage before them moved (in the
+    #: same run), with their number the same on both sides: declared with that
+    #: stage, so whether their own calculation changed is not seen here
+    #: ("folder/stage (name)").
+    unchecked: list[str] = field(default_factory=list)
+
     @property
     def identical(self) -> bool:
-        """Nothing differs and everything met was compared (see :attr:`verdict`
-        for whether anything was compared at all)."""
-        return not self.differences and not self.errors
+        """Nothing differs, nothing is declared, and everything met was compared
+        (see :attr:`verdict` for whether anything was compared at all)."""
+        return not self.differences and not self.errors and not self.declared
 
     @property
     def compared_nothing(self) -> bool:
@@ -204,20 +216,22 @@ class Comparison:
 
     @property
     def verdict(self) -> str:
-        """``"could not compare"``, ``"different"``, ``"nothing compared"`` or
-        ``"identical"``, in that order of precedence."""
+        """``"could not compare"``, ``"different"``, ``"nothing compared"``,
+        ``"declared"`` or ``"identical"``, in that order of precedence."""
         if self.errors:
             return "could not compare"
         if self.differences:
             return "different"
         if self.compared_nothing:
             return "nothing compared"
+        if self.declared:
+            return "declared"
         return "identical"
 
     @property
     def exit_code(self) -> int:
-        """The command line's: 0 identical, 1 different, 2 otherwise."""
-        return {"identical": 0, "different": 1}.get(self.verdict, 2)
+        """The command line's: 0 identical or declared, 1 different, 2 otherwise."""
+        return {"identical": 0, "declared": 0, "different": 1}.get(self.verdict, 2)
 
     def report(self, limit: int = 60) -> str:
         """A readable report: what was compared, what was skipped, and every
@@ -260,8 +274,17 @@ class Comparison:
             lines += [f"  - {d.line()}" for d in self.differences[:limit]]
             if len(self.differences) > limit:
                 lines.append(f"  ... and {len(self.differences) - limit} more")
+        for place in self.unchecked:
+            lines.append(f"not checked: {place}: its output moved after a stage before it "
+                         "moved, so whether its own calculation changed (and its number "
+                         "should rise) is not seen here")
         if self.verdict == "nothing compared":
             lines.append("NOTHING COMPARED: no file, or no HDF5 dataset, was compared")
+        elif self.verdict == "declared":
+            stages = sorted({s for s in self.numbers}
+                            | {p.split(" (")[0].split("/")[-1] for p in self.unchecked})
+            lines.append("DECLARED: no bit moved but where the stages' calculation numbers "
+                         f"declare it ({', '.join(stages) or 'records only'}); not identical")
         elif self.verdict == "identical":
             lines.append("IDENTICAL")
         return "\n".join(lines)
@@ -269,8 +292,9 @@ class Comparison:
 
 def same_bits(a: str | Path, b: str | Path) -> list[Difference]:
     """The differences between the output folders *a* and *b*, and the places
-    that could not be compared: an empty list when nothing differs, bit for
-    bit (this module's rules)."""
+    that could not be compared: an empty list when nothing differs but what
+    the stages' calculation numbers declare (this module's rules).  Bit for
+    bit only when :func:`compare`'s verdict is ``"identical"``."""
     found = compare(a, b)
     return found.differences + found.errors
 
@@ -806,7 +830,7 @@ def _number_in(path: Path, stage: str) -> int | None:
     def whole(value: object) -> int:
         try:
             number = int(value)  # type: ignore[call-overload]
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return 1
         return number if number >= 1 else 1
 
@@ -931,6 +955,8 @@ def _stage_numbers(out: Comparison) -> None:
             if content:
                 if n_b > n_a or moved_before:
                     out.declared += content
+                    if n_b <= n_a:
+                        out.unchecked.append(f"{where}{stage} ({name})")
                 else:
                     kept += content
                     out.forgotten.append((f"{where}{stage} ({name})", n_a))
