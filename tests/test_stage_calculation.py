@@ -245,7 +245,8 @@ def test_a_dpdf_whose_input_is_gone_is_still_held_to_its_number_and_precision(tm
     plan = resume_plan(raw, _params(precision="float32", **off), proc_dir=proc)
     assert plan["pdf"] == "it was computed in float64, and this run computes in float32"
     with h5py.File(paths.delta_pdf, "a") as fh:
-        fh["MDHistoWorkspace/experiment0/logs/calculation/value"][...] = 2
+        fh["MDHistoWorkspace/experiment0/logs/calculation/value"][...] = (
+            stages.STAGE["pdf"].calculation + 1)
     plan = resume_plan(raw, _params(**off), proc_dir=proc)
     assert "later version of the ΔPDF" in plan["pdf"]
 

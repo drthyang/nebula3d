@@ -75,12 +75,18 @@ from nebula3d.analysis.delta_pdf import (
     WindowShape,
     _q_max_from_axes,
     real_space_radius,
+    unequal_axes_window_note,
 )
 from nebula3d.analysis.footprint import RESOLUTION_RADII_Q, Footprints
 from nebula3d.analysis.tail_sweep import TailSweep
 from nebula3d.core import HKLVolume, sigma_note
 from nebula3d.io.delta_pdf_file import load_delta_pdf, save_delta_pdf
-from nebula3d.io.mantid_nxs import NEBULA3D_GROUP, Compression, working_compression
+from nebula3d.io.mantid_nxs import (
+    NEBULA3D_GROUP,
+    Compression,
+    read_volume_header,
+    working_compression,
+)
 from nebula3d.modulation import (
     MIN_HITS,
     SHARP_RATIO,
@@ -1258,24 +1264,70 @@ def _right_angled_punch_since_215(path: Path) -> bool:
     return made is not None and made >= (0, 5, 0) and _right_angled_cell(path)
 
 
+def _auto_window_kept(path: Path, source: Path | None = None) -> bool:
+    """A ΔPDF made by number 1 that THY-113 P2-A left as it was.  That change
+    made ``"auto"`` take the ellipsoid on a box whose axes the lattice maps
+    onto each other but whose extents differ; it changed nothing else.  So a
+    ΔPDF made with another window setting, with no window, or whose ``"auto"``
+    took the ellipsoid already, is kept; one whose ``"auto"`` took the
+    separable window is kept when its box has no such axes
+    (:func:`~nebula3d.analysis.delta_pdf.unequal_axes_window_note`).  That box
+    is its input's axes cut by the recorded ``crop_hkl``, read from its input's
+    header only: *source* when the caller has it, else the file its
+    ``source_file`` names beside it.  A ΔPDF whose record or input cannot be
+    read so is made again."""
+    try:
+        logs = load_delta_pdf(path, read_data=False).logs
+        settings = delta_pdf_settings_from_config(str(logs.get("transform_config", "")))
+    except Exception:
+        return False
+    if (settings.get("window_shape", "auto") != "auto"
+            or settings.get("apodization", "gaussian") == "none"
+            or logs.get("window_shape") == "ellipsoid"):
+        return True
+    if source is None:
+        name = logs.get("source_file")
+        source = path.parent / Path(str(name)).name if name else None
+    if source is None:
+        return False
+    try:
+        header = read_volume_header(source)
+    except Exception:
+        return False
+    axes = [np.asarray(a, dtype=np.float64)
+            for a in (header.h_axis, header.k_axis, header.l_axis)]
+    crop = settings.get("crop_hkl")
+    if crop is not None:  # as the transform crops: |h| ≤ h_max on each axis
+        kept = [np.where(np.abs(a) <= m)[0] for a, m in zip(axes, crop)]
+        if any(k.size == 0 for k in kept):
+            return False
+        axes = [a[k[0]:k[-1] + 1] for a, k in zip(axes, kept)]
+    return unequal_axes_window_note((axes[0], axes[1], axes[2]), header.ub_matrix) is None
+
+
 #: Raises of a stage's number that left some of its earlier outputs as they
 #: were, bit for bit: (stage, the number raised to) → whether the output at a
-#: path is one of them.  An output made by an earlier number stays valid when
-#: every raise since passes its test (read from the file's metadata, cheaply);
-#: else it is made again.  Each entry's claim is checked by the hashes of the
-#: pull request that raised the number (:data:`nebula3d.stages.CALCULATION_HISTORY`).
-_RAISES_THAT_KEPT: dict[tuple[str, int], Callable[[Path], bool]] = {
+#: path, made from the input at the second path when the caller knows it, is
+#: one of them.  An output made by an earlier number stays valid when every
+#: raise since passes its test (read from the files' metadata, cheaply); else
+#: it is made again.  Each entry's claim is checked by the hashes of the pull
+#: request that raised the number (:data:`nebula3d.stages.CALCULATION_HISTORY`).
+_RAISES_THAT_KEPT: dict[tuple[str, int], Callable[[Path, Path | None], bool]] = {
     # Pull request 241 changed the own-width footprint on oblique cells only.
     # (Nor a punch made with another footprint than "own"; but no hashes were
     # taken of those, so on an oblique cell it is made again, once.)
-    ("punch", 2): _right_angled_punch_since_215,
+    ("punch", 2): lambda out, _source: _right_angled_punch_since_215(out),
+    # THY-113 P2-A changed the automatic window on unequally extended boxes only.
+    ("pdf", 2): _auto_window_kept,
 }
 
 
-def calculation_difference(stage: str, made: int, out: Path) -> str | None:
+def calculation_difference(stage: str, made: int, out: Path,
+                           source: Path | None = None) -> str | None:
     """Why an output of *stage* made by its calculation number *made* is not
     the one this version makes (None when it is, or when every raise since
-    left it as it was: :data:`_RAISES_THAT_KEPT`)."""
+    left it as it was: :data:`_RAISES_THAT_KEPT`, given the output's input
+    *source* when the caller knows it)."""
     now = STAGE[stage].calculation
     if made == now:
         return None
@@ -1283,7 +1335,7 @@ def calculation_difference(stage: str, made: int, out: Path) -> str | None:
     if made > now:
         return (f"it was made by a later version of the {name} (calculation {made}; "
                 f"this version has {now})")
-    if all(_RAISES_THAT_KEPT.get((stage, n), lambda _p: False)(out)
+    if all(_RAISES_THAT_KEPT.get((stage, n), lambda _o, _s: False)(out, source)
            for n in range(made + 1, now + 1)):
         return None
     return f"the {name} has changed since it was made (calculation {made}, now {now})"
@@ -2811,6 +2863,9 @@ def write_delta_pdf_h5(dpdf: DeltaPDF, vol: HKLVolume, p: DeltaPdfParams,
             "window_shape": dpdf.window_shape,  # resolved: separable | ellipsoid
             "window_scale": (dpdf.window_ellipsoid.scale
                              if dpdf.window_ellipsoid is not None else 1.0),
+            # why "auto" took the ellipsoid on a box of unequal axes (THY-113 P2-A)
+            **({"window_note": str(note)}
+               if (note := getattr(dpdf, "window_note", None)) else {}),
             **({"window_open_weight": float(open_weight)}
                if (open_weight := getattr(dpdf, "window_open_weight", None)) is not None
                else {}),
@@ -3378,7 +3433,7 @@ def _pdf_staleness(pdf_path: Path, expected_src: str, expected_config: str,
         except (TypeError, ValueError, OverflowError):
             made = 1
         made_in = stored_precision(pdf_path)
-        reason = calculation_difference("pdf", made, pdf_path) or (
+        reason = calculation_difference("pdf", made, pdf_path, src_path) or (
             None if made_in == precision
             else f"it was computed in {made_in}, and this run computes in {precision}")
         if reason is not None:

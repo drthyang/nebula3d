@@ -187,7 +187,8 @@ STAGE_TABLE: tuple[Stage, ...] = (
     # viewers and the multi-volume auto-detection look for that name.
     Stage("pdf", "ΔPDF",
           output=StageFile("delta_pdf", "backfilled", "_delta_pdf.h5"),
-          record="source", tune="pdf", listing="delta_pdf", reused="is current"),
+          record="source", tune="pdf", listing="delta_pdf", reused="is current",
+          calculation=2),
     Stage("pdf_check", "consistency check",
           output=None,
           side_files=(StageFile("pdf_check_json", "delta_pdf", "_consistency.json"),
@@ -202,6 +203,9 @@ CALCULATION_HISTORY: dict[tuple[str, int], str] = {
     ("punch", 2): "the own-width footprint in the reciprocal metric on oblique cells "
                   "(THY-113 P0-A, pull request 241): punches on cells whose reciprocal axes "
                   "meet at right angles kept every bit",
+    ("pdf", 2): "the automatic window takes the ellipsoid on a box whose axes the lattice "
+                "maps onto each other but whose extents differ, a tetragonal or cubic box "
+                "cropped unequally (THY-113 P2-A): every other ΔPDF kept every bit",
 }
 
 #: Each stage by name.

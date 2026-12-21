@@ -137,11 +137,15 @@ def test_hexagonal_ellipsoid_is_q_perp_and_q_par_over_the_face_distances():
 @pytest.mark.parametrize(("cell", "expected"), [
     ((8.0, 8.0, 10.0, 90.0, 90.0, 120.0), "ellipsoid"),
     ((5.0, 6.0, 9.0, 90.0, 90.0, 90.0), "separable"),
-    ((5.0, 5.0, 5.0, 90.0, 90.0, 90.0), "separable"),
+    # cubic: the lattice maps L onto H and K, which reach 3 r.l.u. against L's 2
+    # (THY-113 P2-A; the separable window before)
+    ((5.0, 5.0, 5.0, 90.0, 90.0, 90.0), "ellipsoid"),
+    # tetragonal, c unique: only H and K swap, and they reach equally far
+    ((5.0, 5.0, 9.0, 90.0, 90.0, 90.0), "separable"),
     ((8.0, 9.0, 10.0, 90.0, 110.0, 90.0), "separable"),
     ((4.5, 5.0, 6.0, 75.0, 100.0, 115.0), "separable"),
 ])
-def test_auto_uses_the_ellipsoid_only_where_axes_mix(cell, expected):
+def test_auto_uses_the_ellipsoid_where_axes_mix_or_swap_with_another_extent(cell, expected):
     axes = (np.linspace(-3, 3, 31), np.linspace(-3, 3, 31), np.linspace(-2, 2, 21))
     ub = ub_from_lattice(*cell)
     window_axes, ell = _apodization_window("auto", "gaussian", 0.4, axes, ub)
