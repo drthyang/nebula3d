@@ -9,9 +9,10 @@
   decision of 2026-12-12: warn, and keep accepting it). The run now says so
   once, in a ⚠ line of the log and in the symmetry average's record
   (`grid_warning`): which operations do not fit, the steps where they
-  differ, and that re-binning with equal steps, the bins placed so that the
-  operations carry each onto another (centred on Q = 0, for example),
-  averages it exactly. A run that reuses the average says it again, read
-  from the output's axes, so also for an average made before. The check
+  differ, and that re-binning with equal steps and a voxel centred at
+  Q = 0 on each of those axes averages it exactly. A run that reuses the
+  average says it again, read from the output's axes, so also for an
+  average made before; so does a run given an input averaged already (a
+  NeXus Viewer export), from the operations it declares. The check
   runs at every thread count, the browser's one included; it takes a few
   milliseconds. No result changes.

@@ -81,10 +81,12 @@ where their product does. Some voxels are then reached by two orbits and
 some by none, which stay unaveraged. Such a grid is still averaged, as
 before. The run warns in a ⚠ line of the log, naming the operations, and
 the steps where they differ; its record keeps the warning
-(`grid_warning`), and a run that reuses the average says it again, from
-the output's axes. Re-binning the volume with equal steps along those axes,
-its bins placed so that the operations carry each onto another (centred on
-`Q = 0`, for example), averages it exactly; equal steps alone may not.
+(`grid_warning`). A run that reuses the average says it again, from the
+output's axes, and so does a run given an input averaged already, from the
+operations it declares. Re-binning the volume with equal steps along those
+axes and a voxel centred at `Q = 0` on each of them (an odd number of
+voxels, centred on 0) averages it exactly; equal steps alone may not, nor a
+grid centred on `Q = 0` whose bins lie half a step off it.
 
 ## The average
 

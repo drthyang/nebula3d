@@ -64,7 +64,8 @@ def test_the_issues_grid_warns_once_naming_the_operations():
     assert "k,-h,l after k,-h,l lands 1 voxel from where -h,-k,l does" in warning
     assert "H and K differ by 0.042 %" in warning
     assert "some left unaveraged" in warning
-    assert "re-bin the volume with equal steps along H and K, its bins placed" in warning
+    assert ("re-bin the volume with equal steps along H and K and a voxel centred at Q = 0 "
+            "on each of them") in warning
     record = vol._symmetry_average  # type: ignore[attr-defined]
     assert record["grid_warning"] == warning[2].upper() + warning[3:] + "."
 
@@ -213,5 +214,32 @@ def test_the_numbers_read_right_on_unusual_grids():
     same = words(up, np.arange(11) * 0.02 - 0.01)
     assert "differ by" not in same and "lands 2 voxels" in same
     assert "one or more voxels off" in same
-    assert ("re-bin the volume with equal steps along H and K, its bins placed so that the "
-            "operations carry each onto another, for example centred on Q = 0") in same
+    assert ("re-bin the volume with equal steps along H and K and a voxel centred at Q = 0 "
+            "on each of them (an odd number of voxels, centred on 0)") in same
+
+
+
+@pytest.mark.parametrize("grid", ["no group", "a group"])
+def test_an_input_averaged_already_says_it_too(tmp_path, grid):
+    """An input that declares the symmetry it was averaged over (a NeXus
+    Viewer export, its /entry): the stage passes it through, and says the
+    warning when its grid's maps under those operations are no group."""
+    from nebula3d.analysis.ub_regrid import _write_new
+
+    vol = _grid_233() if grid == "no group" else _volume((41, 41, 1), (-2.0, -2.0, 0.0),
+                                                         (0.1, 0.1, 1.0))
+    raw = tmp_path / "raw" / "averaged.nxs"
+    raw.parent.mkdir()
+    assert _write_new(raw, vol, {"symmetry_ops": "h,k,l; k,-h,l; -h,-k,l; -k,h,l",
+                                 "symmetry": "4"})
+    p = PipelineParams(symmetry_average_enabled=True,
+                       symmetry_average=SymmetryAverageParams(laue="k,-h,l"))
+    messages = []
+    run_pipeline(raw, p, proc_dir=tmp_path / "p", stages=("symmetry_average",),
+                 progress=lambda stage, status, frac, msg: messages.append((stage, status, msg)))
+    assert any("symmetrized already" in m for _s, _st, m in messages)
+    warned = _warnings(messages)
+    if grid == "no group":
+        assert len(warned) == 1 and warned[0].startswith("⚠ the 4 operations do not carry")
+    else:
+        assert warned == []
