@@ -127,8 +127,8 @@ one for the whole run; the stages and helpers read the one in effect,
   console.
 - `RunPolicy.browser()`, the browser build's, which `nebula3d.webbridge`
   hands to every call: lean memory, the thinner sample, float32, no figure,
-  one thread, no processes, and the working files gzipped where they live in
-  memory. A test runs it natively by passing it
+  one thread, no processes, and the working files stored with LZF + shuffle
+  where they live in memory (the file it hands out stays gzip). A test runs it natively by passing it
   (`with use_policy(RunPolicy.browser()): ...`), with no process-wide switch.
 
 Two of its parts are easy to confuse. **Lean memory** gives the same values
@@ -601,7 +601,7 @@ NEB_N=365 timeout 1800 node --experimental-wasm-jspi run_bridge.mjs ../..
 them (JSON), and `NEB_ENDPOINTS=min` keeps to the cheaper analysis calls. Some
 tests cannot pass there for reasons of the environment, not numpy: the native
 server's multiprocessing, subprocesses, threads, file times in whole seconds,
-and the package's browser-only choices (gzip working files). They are listed,
+and the package's browser-only choices (LZF working files). They are listed,
 by reason, in `scripts/wasm32/env-only.txt`, and `run_pytest.mjs
 --skip-env-only` (first after the repository root) leaves them out, as CI
 does; a new test that cannot run in Pyodide is added there with its reason.

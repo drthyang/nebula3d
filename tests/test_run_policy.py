@@ -51,7 +51,7 @@ def test_the_environment_unset_is_the_native_default(clean_env):
     assert (p.lean_memory, p.thin_sample, p.precision, p.figures, p.threads) == (
         False, False, None, True, None)
     assert p.processes == (sys.platform != "emscripten")
-    assert p.compression == ("gzip" if sys.platform == "emscripten" else None)
+    assert p.compression == ("lzf" if sys.platform == "emscripten" else None)
     assert p.thread_budget == min(DEFAULT_MAX_THREADS, os.cpu_count() or 1)
 
 
@@ -68,8 +68,8 @@ def test_low_memory_mode_is_lean_memory_and_the_thinner_sample(clean_env):
 def test_the_platform_decides_compression_and_processes(clean_env):
     clean_env.setattr(sys, "platform", "emscripten")
     p = RunPolicy.from_environment()
-    assert (p.compression, p.processes) == ("gzip", False)
-    assert RunPolicy.browser().compression == "gzip"
+    assert (p.compression, p.processes) == ("lzf", False)
+    assert RunPolicy.browser().compression == "lzf"
 
 
 @pytest.mark.parametrize(("env", "threads"), [

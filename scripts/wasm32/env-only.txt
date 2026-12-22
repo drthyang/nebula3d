@@ -88,7 +88,7 @@ tests/test_webbridge_read_once.py::test_a_version_never_names_two_contents
 tests/test_webbridge_read_once.py::test_no_stale_slice_after_a_set_aside_and_a_restore
 
 # Off-browser behaviour: under Emscripten the package writes its working files
-# gzip-compressed, as the browser build does (io.mantid_nxs.working_compression).
+# with LZF + shuffle, as the browser build does (io.mantid_nxs.working_compression).
 tests/test_stage_file_compression.py::test_a_run_writes_its_stage_files_and_dpdf_uncompressed
 tests/test_stage_file_compression.py::test_a_stage_record_does_not_depend_on_how_its_input_is_stored
 tests/test_stage_file_compression.py::test_outputs_written_with_gzip_are_reused_and_read
