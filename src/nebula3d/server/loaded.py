@@ -33,6 +33,10 @@ SUFFIXES: tuple[str, ...] = (".nxs", ".h5", ".hdf5")
 #: The demo volume's file in ``raw/``: never to pass for measured data.
 DEMO_FILE = "synthetic_rocksalt.nxs"
 
+#: The root attribute that marks the demo volume's file as the demo (its
+#: value is :data:`DEMO_FILE`).
+DEMO_MARK = "nebula3d_demo"
+
 #: Grid points per axis of the demo volume, as in the in-browser build.
 DEMO_N = 161
 
@@ -226,18 +230,54 @@ def load_demo(cfg: ServerConfig) -> Loaded:
     from nebula3d.io.mantid_nxs import save_mantid_nxs
 
     dest = cfg.raw_dir / DEMO_FILE
-    if not dest.is_file():
+    with _LOCK:  # no volume is loaded under its name meanwhile
+        if os.path.lexists(dest):
+            if not _is_demo(dest):
+                what = (f"a link to {link_target(dest)}" if dest.is_symlink()
+                        else "a file this console did not write as the demo")
+                raise LoadRefused(
+                    f"raw/{DEMO_FILE} in this data folder is not the demo volume: it is "
+                    f"{what}. To use the demo, rename or remove it, or choose another "
+                    "data folder.")
+            return Loaded(_ds._slug(dest.stem), dest)
         _make_folder(cfg.raw_dir)
         # Under another name until it is whole: a page may list raw/ meanwhile.
         part = dest.with_suffix(f".{secrets.token_hex(4)}.part")
         try:
             save_mantid_nxs(demo_volume(DEMO_N), part)
+            _mark_demo(part)
             os.replace(part, dest)
         except (OSError, RuntimeError) as exc:  # RuntimeError: HDF5's, on a full disk
             raise LoadRefused(f"Could not write the demo volume to {dest}: {exc}.") from exc
         finally:
             part.unlink(missing_ok=True)
     return Loaded(_ds._slug(dest.stem), dest)
+
+
+def _mark_demo(path: Path) -> None:
+    """Say in the file that it is the demo volume this console wrote."""
+    import h5py
+
+    with h5py.File(path, "a") as f:
+        f.attrs[DEMO_MARK] = DEMO_FILE
+
+
+def _is_demo(path: Path) -> bool:
+    """Whether *path* is the demo volume, by what its file says (the mark
+    :func:`_mark_demo` left), not by its name: a volume loaded, linked or
+    copied under that name is not."""
+    import h5py
+
+    if path.is_symlink():  # Load volume…'s, to a volume elsewhere
+        return False
+    try:
+        with h5py.File(path, "r") as f:
+            mark = f.attrs.get(DEMO_MARK)
+    except (OSError, ValueError):
+        return False
+    if isinstance(mark, bytes):
+        mark = mark.decode(errors="replace")
+    return bool(mark == DEMO_FILE)
 
 
 def loose_volumes(cfg: ServerConfig) -> int:

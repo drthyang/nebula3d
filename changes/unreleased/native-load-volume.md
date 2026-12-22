@@ -10,7 +10,9 @@
     listed with a number after its name (`volume_2`), and keeps the temperature
     its own name gives.
   - **Use demo** writes the simulated volume to the data folder
-    (`raw/synthetic_rocksalt.nxs`, about 45 MB), and says so.
+    (`raw/synthetic_rocksalt.nxs`, about 45 MB), and says so. When `raw/` holds
+    another file of that name (a volume loaded or copied there), it is not taken
+    for the demo: the page says so.
   - A data folder with volumes directly in it and none in `raw/` now says that,
     beside *0 datasets*.
   - Where no file window can open (a server without a desktop, one started over

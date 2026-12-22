@@ -539,6 +539,30 @@ def test_the_demo_is_written_once_and_named_as_simulated(root, client, monkeypat
     assert [p.name for p in (root / "raw").iterdir()] == [dest.name]
 
 
+@pytest.mark.parametrize("how", ["loaded", "copied"])
+def test_use_demo_gives_the_demo_only(tmp_path, root, client, pick, monkeypatch, how):
+    """A measured volume under the demo's name is never passed off as the demo,
+    whether Load volume… linked it or it was put in raw/ by hand."""
+    monkeypatch.setattr(loaded, "DEMO_N", 9)
+    measured = _file(tmp_path / "beamtime" / "synthetic_rocksalt.nxs", seed=4)
+    there = root / "raw" / "synthetic_rocksalt.nxs"
+    if how == "loaded":
+        assert pick(measured).json()["raw_name"] == there.name
+    else:
+        there.parent.mkdir()
+        there.write_bytes(measured.read_bytes())
+    listed = client.get("/api/datasets").json()
+    before = _state(measured), _state(there)
+
+    got = client.post("/api/load/demo", headers=LOCAL)
+    assert got.status_code == 422
+    assert "is not the demo volume" in got.json()["detail"]
+    assert (str(measured) in got.json()["detail"]) == (how == "loaded")
+    assert client.get("/api/datasets").json() == listed
+    assert (_state(measured), _state(there)) == before
+    assert [p.name for p in there.parent.iterdir()] == [there.name]
+
+
 def test_a_demo_that_cannot_be_written_leaves_nothing(root, client, monkeypatch):
     from nebula3d.io import mantid_nxs
 
