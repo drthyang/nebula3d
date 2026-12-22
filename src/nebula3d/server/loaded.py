@@ -128,10 +128,40 @@ def _check_volume(path: Path) -> None:
     try:
         with h5py.File(path, "r") as f:
             legacy = "MDHistoWorkspace" not in f and "entry/data" in f
+            if legacy:
+                _check_legacy(f["entry"])
         if not legacy:
             read_volume_header(path)
     except (OSError, ValueError, KeyError) as exc:
         raise LoadRefused(f"{path.name} cannot be read as a volume: {exc}") from exc
+
+
+def _check_legacy(entry: object) -> None:
+    """ValueError unless *entry* holds a volume in the legacy layout
+    (hkl_reader._load_hdf5): a 3D ``data`` array, an ``h_axis``, ``k_axis`` and
+    ``l_axis`` of its lengths, and a ``sigma`` and ``mask`` of its shape when
+    there are any.  Shapes only: no array is read.  Another file with an
+    ``entry/data`` (a 2D NeXus data file, an empty group) is not a volume."""
+    import h5py
+
+    def array(name: str) -> h5py.Dataset:
+        item = entry.get(name) if isinstance(entry, h5py.Group) else None
+        if not isinstance(item, h5py.Dataset):
+            what = "a group" if isinstance(item, h5py.Group) else "missing"
+            raise ValueError(f"its entry/{name} is {what}, where a volume in the older "
+                             "NEBULA3D layout has an array")
+        return item
+
+    data = array("data")
+    if data.ndim != 3:
+        raise ValueError(f"its entry/data is {data.ndim}D, not a 3D volume of H, K and L")
+    for i, axis in enumerate(("h_axis", "k_axis", "l_axis")):
+        if array(axis).shape != (data.shape[i],):
+            raise ValueError(f"its entry/{axis} does not match entry/data, which has "
+                             f"{data.shape[i]} points along it")
+    for name in ("sigma", "mask"):
+        if name in entry and array(name).shape != data.shape:  # type: ignore[operator]
+            raise ValueError(f"its entry/{name} is not of entry/data's shape")
 
 
 def _names(cfg: ServerConfig, source: Path) -> Iterator[str]:

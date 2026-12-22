@@ -394,6 +394,45 @@ def test_a_file_that_is_no_volume_is_refused_and_leaves_nothing(tmp_path, root, 
     assert list(root.iterdir()) == []
 
 
+def _legacy(path, data_shape=(4, 5, 6), axes=None):
+    """A file in the older NEBULA3D layout (hkl_reader._load_hdf5)."""
+    axes = axes or data_shape
+    with h5py.File(path, "w") as f:
+        entry = f.create_group("entry")
+        entry["data"] = np.ones(data_shape)
+        for name, n in zip(("h_axis", "k_axis", "l_axis"), axes):
+            entry[name] = np.linspace(-1, 1, n)
+    return path
+
+
+def test_a_file_with_an_entry_data_that_is_no_volume_is_refused(tmp_path, root, client, pick):
+    """The older layout's entry/data is checked as the Mantid one is: by what
+    the file says of itself, before anything is registered."""
+    empty = tmp_path / "empty.nxs"
+    with h5py.File(empty, "w") as f:
+        f.create_group("entry/data")
+    image = tmp_path / "detector_image.nxs"  # an ordinary 2D NeXus data file
+    with h5py.File(image, "w") as f:
+        f["entry/data/data"] = np.ones((8, 8))
+        f["entry/data"].attrs["signal"] = "data"
+    for path, words in ((empty, "entry/data is a group"), (image, "entry/data is a group"),
+                        (_legacy(tmp_path / "flat.h5", data_shape=(4, 5)), "2D, not a 3D"),
+                        (_legacy(tmp_path / "axes.h5", axes=(4, 5, 7)), "entry/l_axis does not"),
+                        (_legacy(tmp_path / "noaxes.h5", axes=(4, 5)), "entry/l_axis is missing")):
+        got = pick(path)
+        assert got.status_code == 422, path
+        assert "cannot be read as a volume" in got.json()["detail"]
+        assert words in got.json()["detail"], got.json()["detail"]
+        assert path.name in got.json()["detail"]
+    assert list(root.iterdir()) == []
+    assert client.get("/api/datasets").json() == []
+
+    # A volume in that layout still loads, and its preview reads it.
+    got = pick(_legacy(tmp_path / "old_layout.h5"))
+    assert got.status_code == 200
+    assert client.get("/api/volumes/old-layout.raw/meta").status_code == 200
+
+
 def test_a_data_folder_that_cannot_be_written_says_so(tmp_path, root, pick):
     (root / "raw").write_text("a file where the folder should be")
     got = pick(_file(tmp_path / "elsewhere" / "crystal.nxs"))
