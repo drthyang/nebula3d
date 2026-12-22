@@ -236,26 +236,40 @@ def _taken(cfg: ServerConfig, link: Path) -> RenameReason | None:
     return why
 
 
-def _holders(cfg: ServerConfig, link: Path) -> list[str]:
+#: What a file in ``raw/`` would do with the files :func:`_holders` names.
+HoldKind = Literal["outputs", "same_id", "hidden", "changed"]
+
+
+def _holders(cfg: ServerConfig, link: Path) -> dict[HoldKind, list[str]]:
     """The files on disk by which *link* in ``raw/`` would not be a dataset of
-    its own (:func:`_taken`), relative to the data folder: the outputs it
-    would be listed with, and the files of each dataset that has its id or
-    would be listed otherwise with it."""
+    its own (:func:`_taken`), relative to the data folder, by what it would do
+    with them: be listed with these outputs ("outputs"); have the id of the
+    dataset of these files ("same_id"); hide that dataset from the list
+    ("hidden"); or change what it is listed with ("changed").  Kinds with no
+    file are left out."""
     before = _ds.discover_datasets(cfg)
     after = _ds.discover_datasets(cfg, also=link)
     new = next(d for d in after if d.raw_path == link)
-    held = {s.path for s in new.stages if s.exists and s.name != "raw"}
-    changed = [d for d in after if d is not new and (d.id == new.id or d not in before)]
-    changed += [d for d in before if d not in after]
-    for d in changed:
-        held |= {s.path for s in d.stages if s.exists}
+    others = [d for d in after if d is not new]
+    ids_after = {d.id for d in others}
+
+    def files(datasets: list[_ds.Dataset]) -> set[Path]:
+        return {s.path for d in datasets for s in d.stages if s.exists}
+
+    held: dict[HoldKind, set[Path]] = {
+        "outputs": {s.path for s in new.stages if s.exists and s.name != "raw"},
+        "same_id": files([d for d in others if d.id == new.id]),
+        "hidden": files([d for d in before if d.id not in ids_after]),
+        "changed": files([d for d in others if d.id != new.id and d not in before]
+                         + [d for d in before if d.id in ids_after and d not in after]),
+    }
 
     def shown(p: Path) -> str:
         try:
             return p.relative_to(cfg.data_root).as_posix()
         except ValueError:
             return str(p)
-    return sorted(shown(p) for p in held)
+    return {kind: sorted(shown(p) for p in paths) for kind, paths in held.items() if paths}
 
 
 def _link(source: Path, link: Path) -> None:
@@ -331,14 +345,21 @@ def _check_demo_name(cfg: ServerConfig, dest: Path) -> None:
     written under another name: Use demo finds the demo again by its one name,
     and those outputs may be an earlier demo's whose volume was deleted, which
     the user is to keep or remove."""
-    if _taken(cfg, dest) is not None:
-        held = _holders(cfg, dest)
-        files = f" ({', '.join(held)})" if held else ""
-        raise LoadRefused(
-            f"The demo cannot be written as raw/{DEMO_FILE}: this data folder has "
-            f"outputs or a dataset under that name{files}, which the demo would be "
-            f"listed with. To use the demo, move or remove "
-            f"{'it' if len(held) == 1 else 'them'}, or choose another data folder.")
+    if _taken(cfg, dest) is None:
+        return
+    held = _holders(cfg, dest)
+    said = {
+        "outputs": "the demo would be listed with outputs it did not make",
+        "same_id": "it would have the id of another dataset",
+        "hidden": "it would hide another dataset from the list",
+        "changed": "it would change what another dataset is listed with",
+    }
+    why = "; ".join(f"{said[kind]} ({', '.join(files)})" for kind, files in held.items())
+    n = len({f for files in held.values() for f in files})
+    raise LoadRefused(
+        f"The demo cannot be written as raw/{DEMO_FILE}: "
+        f"{why or 'this data folder has a dataset under that name'}. To use the demo, "
+        f"move or remove {'it' if n == 1 else 'them'}, or choose another data folder.")
 
 
 def _found_demo(dest: Path) -> Loaded:

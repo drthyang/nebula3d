@@ -686,10 +686,37 @@ def test_use_demo_takes_no_results_it_did_not_make(tmp_path, root, client, monke
     assert got.status_code == 422
     detail = got.json()["detail"]
     assert "The demo cannot be written as raw/synthetic_rocksalt.nxs" in detail
-    assert f"({', '.join(names)})" in detail, detail
+    assert f"listed with outputs it did not make ({', '.join(names)})" in detail, detail
     assert client.get("/api/datasets").json() == listed
     raw_after = sorted(p.name for p in (root / "raw").glob("*")) if (root / "raw").is_dir() else []
     assert raw_after == raw_before
+
+
+@pytest.mark.parametrize("held, words, names", [
+    ("hidden", "it would hide another dataset from the list",
+     ["processed/synthetic_rocksalt_extra_delta_pdf.h5"]),
+    ("same_id", "it would have the id of another dataset", ["raw/synthetic-rocksalt.nxs"]),
+])
+def test_use_demo_says_how_it_would_change_another_dataset(root, client, monkeypatch, held,
+                                                           words, names):
+    """The refusal says what the demo would do with each file it names: a
+    ΔPDF whose name extends the demo's is its own dataset, which the demo
+    would hide (and not be listed with); a volume whose id is the demo's
+    would share it."""
+    monkeypatch.setattr(loaded, "DEMO_N", 9)
+    if held == "hidden":
+        (root / "processed").mkdir()
+        _dpdf(root / "processed" / "synthetic_rocksalt_extra_delta_pdf.h5")
+    else:
+        _file(root / "raw" / "synthetic-rocksalt.nxs", seed=8)
+    listed = client.get("/api/datasets").json()
+
+    got = client.post("/api/load/demo", headers=LOCAL)
+    assert got.status_code == 422
+    detail = got.json()["detail"]
+    assert f"{words} ({', '.join(names)})" in detail, detail
+    assert "listed with" not in detail, detail
+    assert client.get("/api/datasets").json() == listed
 
 
 @pytest.mark.parametrize("held", ["outputs", "short_named"])
