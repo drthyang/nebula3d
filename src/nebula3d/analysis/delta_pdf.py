@@ -22,7 +22,7 @@ from __future__ import annotations
 import dataclasses
 import functools
 import itertools
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -242,6 +242,9 @@ class DeltaPDF:
     # (where the coverage ends): ~0 means the transform never reached past the
     # measured reciprocal space.  None without a support.
     window_open_weight: float | None = None
+    # Why "auto" cut the window to the shortest reach of axes the lattice maps
+    # onto each other (:func:`unequal_axes_window_note`); None otherwise.
+    window_note: str | None = None
 
     @property
     def window_shape(self) -> str:
@@ -304,6 +307,7 @@ class _ForwardPlan:
     ub_matrix: NDArray[np.float64]
     support: NDArray[np.bool_] | None = None
     window_open_weight: float | None = None
+    window_note: str | None = None
 
 
 def _fft_core_forward(plan: _ForwardPlan) -> NDArray[np.floating]:
@@ -391,6 +395,7 @@ def _finish_forward(
         ub_matrix=plan.ub_matrix.copy(),
         support=plan.support,
         window_open_weight=plan.window_open_weight,
+        window_note=plan.window_note,
     )
 
 
@@ -503,9 +508,15 @@ def compute_delta_pdf(
         - ``"auto"``: ``"ellipsoid"`` when a symmetry of the lattice mixes the
           axes in a way no product of 1-D tapers can follow — the 6-fold axis
           of a hexagonal cell, ``(h, k, l) → (−k, h + k, l)`` — otherwise
-          ``"separable"``, which the Laue groups of orthogonal, monoclinic
-          and triclinic cells already leave unchanged.  ``"none"`` stays
-          no window at all.
+          ``"separable"``.  Where a symmetry maps one axis onto another that
+          the box reaches less far (a tetragonal or cubic box cropped
+          unequally), the taper along each such axis reaches zero at the
+          shortest reach, so the window keeps the lattice's symmetry; the
+          ΔPDF's ``window_note`` says so.  The lattice's symmetry is read from
+          the UB to 5 % of its metric, so a nearly tetragonal cell (b/a within
+          about 2.5 % of 1) counts.  With a *support*, ``"ellipsoid"`` also
+          where the coverage ends inside the box (below).  ``"none"`` stays no
+          window at all.
     support:
         Optional boolean mask on *vol*'s grid: True where the volume holds
         data (measured or filled), False where it does not — e.g. the
@@ -848,6 +859,9 @@ def _prepare_forward(
         ub_matrix=vol.ub_matrix,
         support=kept,
         window_open_weight=open_weight,
+        window_note=(unequal_axes_window_note((h_axis, k_axis, l_axis), vol.ub_matrix)
+                     if window_shape == "auto" and apodization != "none" and ellipsoid is None
+                     else None),
     )
     del data  # the plan owns the compact volume now
     return plan
@@ -1051,22 +1065,25 @@ def _window_axes(
     at 1, ``(g − g_edge) / (1 − g_edge)``; for σ = 0.4 that moves it by at
     most 4.4 % and narrows its FWHM by 3 %.  A single-plane axis keeps 1.
     """
-    def _1d(n: int) -> NDArray[np.float64]:
-        if n == 1:
-            return np.ones(1, dtype=np.float64)
-        if kind == "hann":
-            # Hann: w_i = ½·(1 − cos(2π·i / (n − 1))) = cos²(π·x / 2), x = −1 … 1 across the axis.
-            return np.hanning(n).astype(np.float64)
-        if kind == "gaussian":
-            # g(x) = exp(−x² / (2σ²)), x = −1 … 1 across the axis (box faces at ±1, σ in the same
-            # units); g_edge = g(±1) = exp(−1 / (2σ²));  w = max((g − g_edge) / (1 − g_edge), 0).
-            x = np.linspace(-1, 1, n)
-            g = np.exp(-0.5 * (x / sigma) ** 2)
-            edge = np.exp(-0.5 / sigma**2)
-            return np.clip((g - edge) / (1.0 - edge), 0.0, None).astype(np.float64)
-        return np.ones(n, dtype=np.float64)
+    return (_taper_1d(shape[0], kind, sigma), _taper_1d(shape[1], kind, sigma),
+            _taper_1d(shape[2], kind, sigma))
 
-    return _1d(shape[0]), _1d(shape[1]), _1d(shape[2])
+
+def _taper_1d(n: int, kind: Window, sigma: float) -> NDArray[np.float64]:
+    """The separable window along one axis of *n* points, from face to face."""
+    if n == 1:
+        return np.ones(1, dtype=np.float64)
+    if kind == "hann":
+        # Hann: w_i = ½·(1 − cos(2π·i / (n − 1))) = cos²(π·x / 2), x = −1 … 1 across the axis.
+        return np.hanning(n).astype(np.float64)
+    if kind == "gaussian":
+        # g(x) = exp(−x² / (2σ²)), x = −1 … 1 across the axis (box faces at ±1, σ in the same
+        # units); g_edge = g(±1) = exp(−1 / (2σ²));  w = max((g − g_edge) / (1 − g_edge), 0).
+        x = np.linspace(-1, 1, n)
+        g = np.exp(-0.5 * (x / sigma) ** 2)
+        edge = np.exp(-0.5 / sigma**2)
+        return np.clip((g - edge) / (1.0 - edge), 0.0, None).astype(np.float64)
+    return np.ones(n, dtype=np.float64)
 
 
 def _window_weighted_mean(
@@ -1230,11 +1247,23 @@ def _apodization_window(
 
     Single-plane axes take no part: the symmetry is restricted to the
     operations that leave them alone, and ρ ignores them.  The ellipsoid is
-    centred on ``Q = 0``, with half-widths ``min(−axis[0], axis[-1])``.  With
-    a *support*, unsupported space that reaches the box faces
-    (:func:`_open_space`) is where the coverage ends: ``"auto"`` takes the
-    ellipsoid when the separable window puts more than *tol* of its weight
-    there, and the ellipsoid is shrunk to it (:func:`_fit_to_support`).
+    centred on ``Q = 0``, with half-widths ``min(−axis[0], axis[-1])``.
+
+    ``"auto"`` takes the ellipsoid when a lattice operation mixes two axes:
+    no product of 1-D tapers has that symmetry.  Where the operations only
+    map axes onto each other (signed permutations), it keeps the separable
+    window, and where they map an axis onto another that the box reaches
+    less far (a tetragonal or cubic box cropped unequally), the taper along
+    every axis of such a set, the shortest included, is one function of h
+    about ``Q = 0`` reaching zero at the set's shortest reach
+    (:func:`_swap_reaches`, :func:`_cut_to_reach`), so the window has the
+    lattice's symmetry, on an even axis too; the data beyond get no weight.  With a
+    *support*, unsupported space that reaches the box faces
+    (:func:`_open_space`) is where the coverage ends: ``"auto"`` also takes
+    the ellipsoid when that separable window puts more than *tol* of its
+    weight there, and the ellipsoid is shrunk to it (:func:`_fit_to_support`).
+    An explicit ``"separable"`` or ``"ellipsoid"`` is that window, over the
+    whole box, as before.
     """
     if window_shape not in ("auto", "separable", "ellipsoid"):
         raise ValueError(f"unknown window_shape {window_shape!r}")
@@ -1242,28 +1271,25 @@ def _apodization_window(
     if window_shape == "separable" or (window_shape == "auto" and kind == "none"):
         return _window_axes(shape, kind, sigma), None
 
-    active = [i for i, n in enumerate(shape) if n > 1]
-    ops = _lattice_point_group(ub)
-    for j in (i for i in range(3) if i not in active):
-        unit = np.zeros(3, dtype=np.int64)
-        unit[j] = 1
-        ops = ops[(np.abs(ops[:, j, :]) == unit).all(axis=1)
-                  & (np.abs(ops[:, :, j]) == unit).all(axis=1)]
-    ops = ops[:, active][:, :, active]
-    half = np.array([min(-float(axes[i][0]), float(axes[i][-1])) for i in active])
+    active, ops, half = _box_operations(axes, ub)
 
     open_: NDArray[np.bool_] | None = None
     if window_shape == "auto":
         # A product of 1-D tapers is invariant under signed permutations of
-        # equal axes, never under an operation that mixes two axes; and it
-        # cannot follow a coverage edge inside the box.
+        # axes that reach equally far, never under an operation that mixes two
+        # axes; and it cannot follow a coverage edge inside the box.
         use = bool(np.any(np.count_nonzero(ops, axis=2) != 1))
+        separable: tuple[NDArray[np.float64], ...] = _window_axes(shape, kind, sigma)
+        if not use and np.all(half > 0.0):
+            reach = _swap_reaches(ops, half, _steps(axes, active))
+            if reach:
+                separable = _cut_to_reach(separable, axes,
+                                          {active[i]: r for i, r in reach.items()}, kind, sigma)
         if not use and support is not None:
             open_ = _open_space(support)
-            separable = _window_axes(shape, kind, sigma)
             use = _separable_weight_on(separable, open_) > tol
         if not use or np.any(half <= 0.0):
-            return _window_axes(shape, kind, sigma), None
+            return separable, None
     elif np.any(half <= 0.0):
         raise ValueError("an ellipsoid window needs Q = 0 inside the box")
 
@@ -1280,6 +1306,143 @@ def _apodization_window(
         if open_.any():
             ell = _fit_to_support(ell, open_, tol)
     return None, ell
+
+
+_AXIS_NAMES = ("H", "K", "L")
+
+
+def _box_operations(
+    axes: tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]],
+    ub: NDArray[np.float64],
+) -> tuple[list[int], NDArray[np.int64], NDArray[np.float64]]:
+    """The box's active axes (more than one plane), the lattice's operations
+    restricted to them (those that leave the single-plane axes alone), and
+    each active axis's half-width from ``Q = 0``, ``min(−axis[0], axis[-1])``."""
+    shape = tuple(len(ax) for ax in axes)
+    active = [i for i, n in enumerate(shape) if n > 1]
+    ops = _lattice_point_group(ub)
+    for j in (i for i in range(3) if i not in active):
+        unit = np.zeros(3, dtype=np.int64)
+        unit[j] = 1
+        ops = ops[(np.abs(ops[:, j, :]) == unit).all(axis=1)
+                  & (np.abs(ops[:, :, j]) == unit).all(axis=1)]
+    ops = ops[:, active][:, :, active]
+    half = np.array([min(-float(axes[i][0]), float(axes[i][-1])) for i in active])
+    return active, ops, half
+
+
+def _steps(axes: tuple[NDArray[np.float64], ...], active: Sequence[int]) -> NDArray[np.float64]:
+    """Each active axis's step (r.l.u.)."""
+    return np.array([abs(float(axes[i][1]) - float(axes[i][0])) for i in active])
+
+
+def _swap_reaches(
+    ops: NDArray[np.int64], half: NDArray[np.float64], steps: NDArray[np.float64],
+) -> dict[int, float]:
+    """The axes (positions among the active ones) the window must not reach
+    as far as the box does, each with the reach it should have.
+
+    *ops* are signed permutations of the axes (the lattice's point group on
+    the active axes, read from the UB to :data:`_LATTICE_TOL`), *half* each
+    axis's half-width from ``Q = 0`` and *steps* its step, both in r.l.u.
+    The axes the operations map onto each other form sets (H and K for a
+    tetragonal cell with c unique, all three for a cubic one); a product of
+    1-D windows has the operations' symmetry only when the axes of a set
+    reach equally far, so every axis of a set where one reaches less far
+    gets the set's shortest reach, the shortest axis included; the axes of a
+    set that reach equally far are not returned.
+    Two reaches are equal when they differ by at most
+    :data:`FFT_ORIGIN_TOL` of the set's smallest step (the tolerance the
+    transform allows for ``Q = 0`` on its centre bin): far above rounding
+    and far below a voxel, so a box whose axes are equal keeps its window.
+    """
+    n = len(half)
+    parent = list(range(n))
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            i = parent[i]
+        return i
+
+    for r in np.asarray(ops):
+        for i in range(n):
+            j = int(np.argmax(np.abs(r[i])))
+            a, b = root(i), root(j)
+            if a != b:
+                parent[b] = a
+    out: dict[int, float] = {}
+    for top in {root(i) for i in range(n)}:
+        members = [i for i in range(n) if root(i) == top]
+        shortest = min(float(half[i]) for i in members)
+        tol = FFT_ORIGIN_TOL * min(float(steps[i]) for i in members)
+        if any(float(half[i]) - shortest > tol for i in members):
+            # every axis of the set, the shortest too: its taper is then the same
+            # function of h on each (_cut_to_reach), whatever their steps and lengths
+            out.update({i: shortest for i in members})
+    return out
+
+
+def _cut_to_reach(
+    window_axes: tuple[NDArray[np.float64], ...],
+    axes: tuple[NDArray[np.float64], ...], reach: dict[int, float],
+    kind: Window, sigma: float,
+) -> tuple[NDArray[np.float64], ...]:
+    """*window_axes* with the taper along each axis i of *reach* the 1-D
+    taper's own profile evaluated at ``h / reach[i]`` about ``Q = 0``
+    (:func:`_taper_at`), and zero beyond: the same function of h on every
+    axis of a set, whatever its step or whether its length is even, so the
+    window has the set's symmetry wherever the grids share an h."""
+    out = list(window_axes)
+    for i, r in reach.items():
+        ax = np.asarray(axes[i], dtype=np.float64)
+        out[i] = _taper_at(ax / r, kind, sigma)
+    return tuple(out)
+
+
+def _taper_at(x: NDArray[np.float64], kind: Window, sigma: float) -> NDArray[np.float64]:
+    """:func:`_taper_1d`'s profile at the positions *x* (the box faces at ±1),
+    and zero for ``|x| > 1``: Hann ``cos²(πx/2)``, the Gaussian shifted to zero
+    at ``|x| = 1``, or 1."""
+    inside = np.abs(x) <= 1.0
+    if kind == "hann":
+        # cos²(π·x/2) = ½·(1 + cos(π·x)), the Hann taper of x = −1 … 1 across the axis.
+        w = 0.5 * (1.0 + np.cos(np.pi * x))
+    elif kind == "gaussian":
+        # (g − g_edge) / (1 − g_edge), g(x) = exp(−x² / (2σ²)), g_edge = g(±1).
+        g = np.exp(-0.5 * (x / sigma) ** 2)
+        edge = np.exp(-0.5 / sigma**2)
+        w = np.clip((g - edge) / (1.0 - edge), 0.0, None)
+    else:
+        w = np.ones_like(x)
+    return np.where(inside, w, 0.0).astype(np.float64)
+
+
+def unequal_axes_window_note(
+    axes: tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]],
+    ub: NDArray[np.float64],
+) -> str | None:
+    """Why ``"auto"``'s window does not reach as far as this box along some
+    axis, in words, or None when it does: where the lattice maps an axis
+    onto another that the box reaches less far (:func:`_swap_reaches`).
+    None too where an operation mixes two axes (the ellipsoid then, for that
+    reason) or ``Q = 0`` is not inside the box.  The ΔPDF records it
+    (``window_note``) and logs it; the ΔPDF's number (THY-121) reads it to
+    tell which earlier ΔPDFs this rule changed."""
+    active, ops, half = _box_operations(axes, ub)
+    if np.any(np.count_nonzero(ops, axis=2) != 1) or np.any(half <= 0.0):
+        return None
+    reach = _swap_reaches(ops, half, _steps(axes, active))
+    if not reach:
+        return None
+    names = [_AXIS_NAMES[i] for i in active]
+    cut = ", ".join(f"{names[i]} at {r:.6g} r.l.u. (the box reaches {half[i]:.6g})"
+                    for i, r in sorted(reach.items()) if float(half[i]) > r)
+    return ("The window reaches zero at the shortest reach of the axes the lattice "
+            f"(read from the UB, to {100 * _LATTICE_TOL:g} % of its metric) maps onto each "
+            f"other: along {cut}. A window that is a product of one per axis gives "
+            "directions the lattice makes equivalent the same weight only if those axes "
+            "reach equally far, so the data beyond get no weight. window_shape "
+            "\"separable\" keeps the separable window over the whole box.")
 
 
 def _open_space(support: NDArray[np.bool_]) -> NDArray[np.bool_]:

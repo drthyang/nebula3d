@@ -28,6 +28,7 @@ import {
   parseGateReport,
   type GateReport,
 } from "./browserLimit";
+import { thrownText } from "../workers/bootDownloads";
 import { RUN_STAGES } from "../workers/pyodideShared";
 import { isMobileDevice } from "./device";
 import { clearMainHeap, setMainHeap } from "./engineMemory";
@@ -136,7 +137,10 @@ export function bootNote(status: BootStatus): string {
 }
 function setBoot(s: BootStatus): void {
   bootStatus = s;
-  for (const fn of bootListeners) fn(s);
+  for (const fn of bootListeners) {
+    fn(s);
+    if (bootStatus !== s) return; // it cancelled or started a boot: all have heard of that since
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -185,6 +189,8 @@ let bootPromise: Promise<void> | null = null;
 // `again`) or the engine is reset: the pages' queries call ensureBooted too,
 // and each of their retries would otherwise download and boot once more.
 let bootFailure: BootError | null = null;
+// The step of the boot under way, as its worker last posted it; null before.
+let bootStep: BootStep | null = null;
 let idCounter = 0;
 const pending = new Map<number, {
   type: string; // the request's, so a worker that dies can tell a run was in flight
@@ -211,8 +217,7 @@ function getOrCreateWorker(): Worker {
       // A worker whose script did not load gives an event with no message.
       const msg = ev.message ? `Worker error: ${ev.message}` : "the engine's worker script did not load";
       if ([...pending.values()].some((p) => p.type === "boot")) {
-        rejectAllPending(msg);
-        failBoot(msg, !ev.message, ev.message ? bootStep() : null);
+        failBoot(msg, !ev.message, ev.message ? bootStep : null);
         return;
       }
       // A run in flight died with the worker: the run-it-locally card reads
@@ -246,27 +251,35 @@ function bootReason(raw: string): string {
   const exceptions = raw
     .split(/^.*Traceback \(most recent call last\):.*$/m)
     .slice(1)
-    .map((trace) => trace.split("\n").find((line) => /^\S/.test(line))?.trim() ?? "")
+    .map((trace) => {
+      const lines = trace.split("\n");
+      const at = lines.findIndex((line) => /^\S/.test(line));
+      const own = lines[at]?.trim() ?? "";
+      if (!/^[\w.]+:$/.test(own)) return own;
+      // Its message starts further down (Python's words between two exceptions are none of it).
+      const words = lines.slice(at + 1).find((line) => line.trim()) ?? "";
+      return /^(During handling of|The above exception was) /.test(words) ? own : `${own} ${words.trim()}`.trim();
+    })
     .filter(Boolean);
   const own = exceptions.pop();
   if (own) return exceptions.length ? `${own} (first error: ${exceptions[0]})` : own;
   return raw.trim() || "no reason given";
 }
 
-// The step of the boot under way, as the worker last posted it.
-function bootStep(): BootStep | null {
-  return BOOT_STEPS.find((s) => s === bootStatus.phase) ?? null;
-}
-
 // The boot under way failed: say at which step and why, and let its worker go.
 // A retry needs a new one: this one holds a half-booted Pyodide, and a second
-// boot in it would add another.
-function failBoot(raw: string, download: boolean, step = bootStep()): void {
+// boot in it would add another. What waited in it behind the boot (a load whose
+// file was read while the engine started again) gets the boot's failure, before
+// the page hears of it and may start the next one.
+function failBoot(raw: string, download: boolean, step = bootStep): void {
   const reason = bootReason(raw);
+  const failure = new BootError(reason, download);
   console.error(`In-browser engine: the boot failed (${step ?? "start"}).`, raw);
-  bootFailure = new BootError(reason, download);
+  bootFailure = failure;
   dropWorker();
-  setBoot({ phase: "error", message: bootFailure.message, ready: false, error: reason, failed: { step, download } });
+  for (const p of pending.values()) p.reject(failure);
+  pending.clear();
+  setBoot({ phase: "error", message: failure.message, ready: false, error: reason, failed: { step, download } });
 }
 
 function rejectAllPending(msg: string, stoppedMidRun?: (type: string) => boolean): void {
@@ -285,6 +298,7 @@ function handleWorkerMessage(ev: MessageEvent): void {
   // Fire-and-forget events (id is null).
   if (msg.id === null) {
     if (msg.type === "boot_status") {
+      bootStep = BOOT_STEPS.find((s) => s === msg.phase) ?? null;
       setBoot({
         phase: msg.phase as BootStatus["phase"],
         message: msg.message as string,
@@ -353,11 +367,7 @@ export function ensureBooted({ again = false }: { again?: boolean } = {}): Promi
   if (again) bootFailure = null;
   if (bootFailure) return Promise.reject(bootFailure);
   if (!bootPromise) {
-    // The page shows the new boot at once, not the last failure until the
-    // worker's first message.
-    if (bootStatus.phase === "error") {
-      setBoot({ phase: "runtime", message: "Downloading Python runtime (~10 MB)…", ready: false });
-    }
+    bootStep = null;
     const attempt: Promise<void> = (async () => {
       getOrCreateWorker();
       const base = new URL(
@@ -381,11 +391,18 @@ export function ensureBooted({ again = false }: { again?: boolean } = {}): Promi
       // Not this boot's to tell once it is no longer the current one: it was
       // cancelled, or its worker died and the error listener has told.
       if (bootPromise === attempt) {
-        failBoot((e as Error).message ?? String(e), (e as { download?: boolean }).download === true);
+        failBoot(thrownText(e), (e as { download?: boolean } | null | undefined)?.download === true);
       }
       throw bootFailure ?? e;
     });
     bootPromise = attempt;
+    // The page shows the new boot at once, not the last failure until the
+    // worker's first message. Only now: what hears it may ask for the engine,
+    // which is this boot, or cancel it.
+    if (bootStatus.phase === "error") {
+      setBoot({ phase: "runtime", message: "Downloading Python runtime (~10 MB)…", ready: false });
+    }
+    return attempt;
   }
   return bootPromise;
 }

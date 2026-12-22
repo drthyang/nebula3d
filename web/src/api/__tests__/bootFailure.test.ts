@@ -136,6 +136,12 @@ describe("a boot that fails", () => {
       "ImportError: Error importing numpy: you should not try to import numpy from (first error: ModuleNotFoundError: No module named 'numpy._core._multiarray_umath')",
     ],
     ["an exception without words", `${FRAMES}AssertionError\n`, "AssertionError"],
+    ["a message that starts below its exception's line", `${FRAMES}ImportError: \n\n  the library is not there\nSee: the log\n`, "ImportError: the library is not there"],
+    [
+      "a first error whose message is blank, and not Python's words after it",
+      `${FRAMES}KeyError: \n\nDuring handling of the above exception, another exception occurred:\n\n${FRAMES}OSError: no space\n`,
+      "OSError: no space (first error: KeyError:)",
+    ],
     ["words that are no traceback", "The runtime did not start: see below\nDetails: none", "The runtime did not start: see below\nDetails: none"],
   ])("takes the reason from %s", async (_, raw, reason) => {
     await failedBoot("wheel", raw, "");
@@ -179,6 +185,52 @@ describe("a boot that fails", () => {
   });
 });
 
+// A load reads its file before it asks the worker: the engine may die and be
+// started again meanwhile, and the load then waits behind that boot.
+describe("a load that waits behind a boot", () => {
+  const refused = () => last().fail("wheel", REFUSED, "download");
+  const dies = () => last().emit("error", { message: "out of memory" });
+
+  async function waitingLoad() {
+    const first = mod.ensureBooted();
+    last().succeed();
+    await first;
+    let read: (b: ArrayBuffer) => void = () => undefined;
+    const file = { name: "a.nxs", arrayBuffer: vi.fn(() => new Promise<ArrayBuffer>((r) => { read = r; })) };
+    const load = mod.engine.loadFile(file as unknown as File);
+    await vi.waitFor(() => expect(file.arrayBuffer).toHaveBeenCalled());
+    last().emit("error", { message: "table index is out of bounds" });
+    const boot = mod.ensureBooted();
+    read(new ArrayBuffer(8));
+    await vi.waitFor(() => expect(last().posted.map((m) => m.type)).toEqual(["boot", "load_file"]));
+    return { load, boot };
+  }
+
+  it.each([["is refused a file", refused], ["loses its worker", dies]])("ends with it when the boot %s", async (_, fail) => {
+    const { load, boot } = await waitingLoad();
+    const ended = Promise.allSettled([load, boot]);
+    fail();
+    const [ofLoad, ofBoot] = await ended;
+    expect(ofBoot).toMatchObject({ status: "rejected", reason: expect.any(mod.BootError) as unknown });
+    expect(ofLoad).toEqual(ofBoot); // the boot's own failure: the page shows it once, in the panel
+  });
+
+  it.each([["is refused a file", refused], ["loses its worker", dies]])("does not take the next boot with it when the boot %s", async (_, fail) => {
+    const { load, boot } = await waitingLoad();
+    const ended = Promise.allSettled([load, boot]);
+    let next: Promise<void> | undefined;
+    const off = mod.subscribeBoot((s) => {
+      if (s.phase === "error" && !next) next = mod.ensureBooted({ again: true }); // at once, as the failure is told
+    });
+    fail();
+    await ended;
+    off();
+    last().succeed();
+    await expect(next).resolves.toBeUndefined();
+    expect(mod.getBootStatus().ready).toBe(true);
+  });
+});
+
 describe("a retry", () => {
   it("shows its start at once and gives a working engine, in a new worker", async () => {
     await failedBoot();
@@ -203,6 +255,53 @@ describe("a retry", () => {
     last().succeed();
     await Promise.all(both);
     expect(workers).toHaveLength(2);
+  });
+
+  // The page hears of the new boot while it is being made.
+  it("is one boot when who hears of it asks for the engine", async () => {
+    await failedBoot();
+    let heard: Promise<void> | undefined;
+    const off = mod.subscribeBoot((s) => { if (s.phase === "runtime") heard ??= mod.ensureBooted(); });
+    const again = mod.ensureBooted({ again: true });
+    off();
+    expect(heard).toBe(again);
+    expect(workers).toHaveLength(2);
+    expect(last().posted.map((m) => m.type)).toEqual(["boot"]);
+    last().succeed();
+    await again;
+  });
+
+  it("stays cancelled when who hears of it cancels it", async () => {
+    await failedBoot();
+    const seen: string[] = [];
+    const offs = [
+      mod.subscribeBoot((s) => { if (s.phase === "runtime") mod.cancelPipeline(); }),
+      mod.subscribeBoot((s) => seen.push(s.phase)), // told after it
+    ];
+    const again = mod.ensureBooted({ again: true });
+    await expect(again).rejects.toThrow("Pipeline cancelled");
+    expect(mod.getBootStatus().phase).toBe("idle");
+    expect(seen[seen.length - 1]).toBe("idle");
+    expect(workers.every((w) => w.terminated)).toBe(true);
+    for (const off of offs) off();
+  });
+
+  it("names no step when it fails before its worker began one", async () => {
+    await failedBoot();
+    const dies = mod.ensureBooted({ again: true });
+    last().emit("error", { message: "it broke" });
+    await expect(dies).rejects.toBeInstanceOf(mod.BootError);
+    expect(mod.getBootStatus()).toMatchObject({ phase: "error", failed: { step: null } });
+
+    vi.stubGlobal("Worker", class { constructor() { throw new Error("workers are not allowed"); } });
+    await expect(mod.ensureBooted({ again: true })).rejects.toBeInstanceOf(mod.BootError);
+    expect(mod.getBootStatus()).toMatchObject({ phase: "error", error: "workers are not allowed", failed: { step: null } });
+  });
+
+  it.each([[null], [undefined]])("is told as failed when %s is all that was thrown", async (nothing) => {
+    vi.stubGlobal("Worker", class { constructor() { throw nothing; } });
+    await expect(mod.ensureBooted()).rejects.toBeInstanceOf(mod.BootError);
+    expect(mod.getBootStatus()).toMatchObject({ phase: "error", error: "no reason given", failed: { step: null, download: false } });
   });
 
   it("that fails too stands as the first did", async () => {

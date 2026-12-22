@@ -20,7 +20,7 @@
 
 import { installGpuGlobal } from "../gpu";
 import type { NebulaGpu } from "../gpu";
-import { DownloadError, watchDownloads } from "./bootDownloads";
+import { DownloadError, thrownText, watchDownloads } from "./bootDownloads";
 import { startHeapReporter, wasmHeapBytes } from "./heapReport";
 import type { HeapReporter } from "./heapReport";
 import { loadPyodideRuntime, resolveWheelUrl, RUN_STAGES } from "./pyodideShared";
@@ -138,7 +138,7 @@ async function dispatch(req: WorkerRequest): Promise<void> {
     post({
       id,
       type: "error",
-      message: (e as Error).message ?? String(e),
+      message: thrownText(e),
       ...(e instanceof DownloadError ? { code: "download" } : {}),
     });
 
