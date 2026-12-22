@@ -301,25 +301,19 @@ def load_demo(cfg: ServerConfig) -> Loaded:
     with _LOCK:  # no volume is loaded under its name meanwhile
         if os.path.lexists(dest):
             return _found_demo(dest)
-        # The demo would be listed with outputs it did not make, or change how
-        # another dataset is listed, as Load volume… would not let a volume do.
-        # Refused rather than written under another name: Use demo finds the
-        # demo again by its one name, and those outputs may be an earlier
-        # demo's whose volume was deleted, which the user is to keep or remove.
-        if _taken(cfg, dest) is not None:
-            held = _holders(cfg, dest)
-            files = f" ({', '.join(held)})" if held else ""
-            raise LoadRefused(
-                f"The demo cannot be written as raw/{DEMO_FILE}: this data folder has "
-                f"outputs or a dataset under that name{files}, which the demo would be "
-                f"listed with. To use the demo, move or remove "
-                f"{'it' if len(held) == 1 else 'them'}, or choose another data folder.")
+        _check_demo_name(cfg, dest)
         _make_folder(cfg.raw_dir)
         # Under another name until it is whole: a page may list raw/ meanwhile.
         part = dest.with_suffix(f".{secrets.token_hex(4)}.part")
         try:
             save_mantid_nxs(demo_volume(DEMO_N), part)
             _mark_demo(part)
+            # Again, for outputs written meanwhile (writing the demo takes
+            # about a second); what appears in the moment between this check
+            # and the name is not seen.
+            if os.path.lexists(dest):
+                raise FileExistsError(dest)
+            _check_demo_name(cfg, dest)
             _publish(part, dest)
         except FileExistsError:  # put there meanwhile, by another program
             return _found_demo(dest)
@@ -328,6 +322,23 @@ def load_demo(cfg: ServerConfig) -> Loaded:
         finally:
             part.unlink(missing_ok=True)
     return Loaded(_ds._slug(dest.stem), dest)
+
+
+def _check_demo_name(cfg: ServerConfig, dest: Path) -> None:
+    """:class:`LoadRefused` when the demo at *dest*, which is not there, would
+    be listed with outputs it did not make, or change how another dataset is
+    listed, as Load volume… would not let a volume do.  Refused rather than
+    written under another name: Use demo finds the demo again by its one name,
+    and those outputs may be an earlier demo's whose volume was deleted, which
+    the user is to keep or remove."""
+    if _taken(cfg, dest) is not None:
+        held = _holders(cfg, dest)
+        files = f" ({', '.join(held)})" if held else ""
+        raise LoadRefused(
+            f"The demo cannot be written as raw/{DEMO_FILE}: this data folder has "
+            f"outputs or a dataset under that name{files}, which the demo would be "
+            f"listed with. To use the demo, move or remove "
+            f"{'it' if len(held) == 1 else 'them'}, or choose another data folder.")
 
 
 def _found_demo(dest: Path) -> Loaded:

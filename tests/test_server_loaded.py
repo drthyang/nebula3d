@@ -692,6 +692,32 @@ def test_use_demo_takes_no_results_it_did_not_make(tmp_path, root, client, monke
     assert raw_after == raw_before
 
 
+@pytest.mark.parametrize("held", ["outputs", "short_named"])
+def test_use_demo_takes_no_results_put_there_while_it_is_written(root, client, monkeypatch,
+                                                                 held):
+    """Outputs that appear under the demo's name while the demo is written
+    (another server's run, another program) are refused as those found
+    before it: the demo is not published, and nothing of it is left."""
+    monkeypatch.setattr(loaded, "DEMO_N", 9)
+    proc = root / "processed"
+    real_mark = loaded._mark_demo
+
+    def mark_then_output(part):
+        real_mark(part)
+        if held == "outputs":
+            _file(pipeline_paths(root / "raw" / loaded.DEMO_FILE, proc_dir=proc).ringremoved,
+                  seed=5)
+        else:
+            proc.mkdir(exist_ok=True)
+            _dpdf(proc / "synthetic_delta_pdf.h5")
+    monkeypatch.setattr(loaded, "_mark_demo", mark_then_output)
+
+    got = client.post("/api/load/demo", headers=LOCAL)
+    assert got.status_code == 422
+    assert "The demo cannot be written as raw/synthetic_rocksalt.nxs" in got.json()["detail"]
+    assert list((root / "raw").iterdir()) == []  # neither the demo nor its .part
+
+
 @pytest.mark.parametrize("placed", ["measured", "demo"])
 def test_a_file_put_at_the_demos_name_while_it_is_written_is_kept(root, client, monkeypatch,
                                                                    placed):
