@@ -55,6 +55,27 @@ hosted — the privacy-preserving path to a public, fully-functional app.
   panel covers the ~15 MB WASM download (cached after first load). The boot
   loads only numpy, scipy and h5py — no matplotlib: nothing in the browser
   renders a figure.
+- **A boot that fails** shows in the same panel on the Configure page: the step
+  it stopped at, the reason (the file, and the HTTP status where the browser
+  gives one) and **Try again**. When a file did not arrive the panel adds that a
+  network or security filter may be blocking it; that is a possibility, not a
+  diagnosis. It also points to the native version. Pyodide and micropip
+  hide a file that did not arrive: a refused WebAssembly runtime, or one that
+  breaks off halfway, leaves the boot waiting for ever, a refused package is
+  only logged, and a refused wheel reads *File is not a zip file*. So the worker
+  watches the boot's own requests (`web/src/workers/bootDownloads.ts`), and what
+  Pyodide reads from their answers, and ends the boot at the first file that
+  fails: an HTTP error, no answer, a web page in the file's place, or a body
+  that breaks off. The requests and answers are passed on as they are: nothing
+  is downloaded or held twice, and the runtime is still compiled as it arrives.
+  Only a development build (`npm run dev:pyodide`) suggests `make web-wheel`
+  when the wheel's manifest is not there. A failed boot stands: its worker is
+  terminated, and the pages' queries get the failure back instead of booting
+  again. **Try again**, **Load volume…**, **Use demo** and a run each boot once
+  more, in a new worker (`ensureBooted` in `web/src/api/pyodideEngine.ts`). An
+  engine that started and died later shows in the panel as *Compute engine
+  stopped*. A download that stalls, before any answer or partway through the
+  file, is not a failure the browser reports: the panel keeps waiting.
 - **Parallel ring removal (legacy ring models).** The default `pooled` ring
   model fits the whole volume and runs serially in the pipeline worker. With the
   per-plane models (`patched`, `parametric`) the ring stage instead fans its
@@ -245,7 +266,8 @@ the punch's log line and its assessment):
 3. viewer → this app: `nebula3d-import` with the `File`, schema `nexus-viewer/1` and
    provenance `meta` (source file, symmetry, mask), or `nebula3d-import-cancel`;
 4. this app loads it like **Load volume…** (the banner shows the in-browser engine's
-   start-up if it is still booting), selects it as the dataset, clears the
+   start-up if it is still booting; an engine that failed to start is tried
+   once more), selects it as the dataset, clears the
    parameters from the address bar and answers `nebula3d-import-loaded` (or
    `nebula3d-import-error`), which the viewer shows next to its button.
 

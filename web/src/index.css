@@ -3261,6 +3261,10 @@ input[type="range"]::-moz-range-track {
 .boot-panel-error {
   font-size: 11px;
   color: var(--red);
+  overflow-wrap: anywhere; /* a failed download names its URL */
+}
+.boot-panel-retry {
+  align-self: flex-start;
 }
 .boot-panel-bar {
   height: 3px;

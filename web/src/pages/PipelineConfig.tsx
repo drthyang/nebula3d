@@ -9,14 +9,10 @@ import { useShallow } from "zustand/react/shallow";
 
 import { browseDataRoot, checkModulation, fetchDatasets, fetchMeta, fetchStaleOutputs, fetchVolumeCoverage, setDataRoot } from "../api/client";
 import { datasetCount, folderCount } from "./configSections";
-import {
-  bootPercent,
-  engine,
-  PYODIDE_MODE,
-  type BootStatus,
-} from "../api/pyodideEngine";
+import { BootError, bootInProgress, engine, ensureBooted, PYODIDE_MODE } from "../api/pyodideEngine";
 import { useBootStatus, useBraggProfile, useDataRoot, useDatasets } from "../api/hooks";
 import type { Lattice, StageParamsIn, VolumeMeta } from "../api/types";
+import { BootProgressPanel } from "../components/BootProgressPanel";
 import { LaueCompare } from "../components/LaueCompare";
 import { LocalHandoffNotice } from "../components/LocalHandoff";
 import { PunchPreview } from "../components/PunchPreview";
@@ -206,57 +202,6 @@ function qSpanFromMeta(meta: {
   return G ? boxQMax(G, [h, k, l]) : 0;
 }
 
-// ---------------------------------------------------------------------------
-// In-browser boot progress panel (shown during the one-time WASM download)
-// ---------------------------------------------------------------------------
-
-const BOOT_PHASE_LABELS: Record<string, string> = {
-  runtime: "Downloading Python runtime (~10 MB)…",
-  packages: "Loading numpy, scipy, h5py…",
-  wheel: "Installing nebula3d package…",
-  ready: "Compute engine ready",
-  error: "Boot failed",
-};
-
-function BootProgressPanel({ status }: { status: BootStatus }) {
-  const pct = bootPercent(status);
-  const isError = status.phase === "error";
-  const isReady = status.phase === "ready";
-
-  return (
-    <div className={`boot-panel${isError ? " boot-panel--error" : isReady ? " boot-panel--ready" : ""}`}>
-      <div className="boot-panel-icon">
-        {isError ? (
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-            <circle cx="7" cy="7" r="6" stroke="currentColor" strokeWidth="1.5" />
-            <path d="M5 5l4 4M9 5l-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-          </svg>
-        ) : isReady ? (
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-            <circle cx="7" cy="7" r="6" stroke="currentColor" strokeWidth="1.5" />
-            <path d="M4.5 7l2 2 3-3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        ) : (
-          <span className="spin" />
-        )}
-      </div>
-      <div className="boot-panel-body">
-        <span className="boot-panel-label">
-          {BOOT_PHASE_LABELS[status.phase] ?? status.message}
-        </span>
-        {!isReady && !isError && (
-          <div className="boot-panel-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-            <div className="boot-panel-fill" style={{ width: `${pct}%` }} />
-          </div>
-        )}
-        {isError && <span className="boot-panel-error">{status.error}</span>}
-      </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-
 // Hand a text file to the browser's downloads.
 function downloadText(name: string, type: string, text: string) {
   const url = URL.createObjectURL(new Blob([text], { type }));
@@ -293,7 +238,8 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
   // In-browser (Pyodide) mode: the user supplies a volume file that is loaded
   // into the local runtime instead of pointing the server at a data folder.
   const bootStatus = useBootStatus();
-  const bootBusy = PYODIDE_MODE && !bootStatus.ready && bootStatus.phase !== "idle";
+  const bootBusy = PYODIDE_MODE && bootInProgress(bootStatus);
+  const bootFailed = PYODIDE_MODE && bootStatus.phase === "error"; // a load is allowed: it boots again
   const volumeInputRef = useRef<HTMLInputElement>(null);
   const [loadBusy, setLoadBusy] = useState(false);
   const [loadNote, setLoadNote] = useState<string | null>(null);
@@ -310,7 +256,8 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
       setLoadNote(`Loaded ${label}`);
     } catch (e) {
       setLoadNote(null);
-      setLoadError((e as Error).message);
+      // A boot that failed is the boot panel's to tell, and gone once a retry works.
+      if (!(e instanceof BootError)) setLoadError((e as Error).message);
     } finally {
       setLoadBusy(false);
     }
@@ -926,8 +873,11 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
                     Use demo
                   </button>
                 </div>
-                {bootBusy ? (
-                  <BootProgressPanel status={bootStatus} />
+                {bootBusy || bootFailed ? (
+                  <BootProgressPanel
+                    status={bootStatus}
+                    onRetry={() => void ensureBooted({ again: true }).catch(() => undefined)}
+                  />
                 ) : (
                   <span className={`data-root-status${loadError ? " error" : ""}`}>
                     {loadError ??
