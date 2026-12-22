@@ -45,12 +45,20 @@ Why the bits stay
   to n − 1 along an axis of n voxels first (:func:`clipped_widths`), which
   leaves the cut box as it was, so a box is laid out at most 2·n − 1 voxels
   along an axis and under twice its cut window.
-- **No arithmetic the node-at-a-time functions do not do**: a median takes
-  the mean of the middle two only for a run of even length, the window's
-  robust σ only where there is an excess, and where those functions work in
-  Python floats (the excess at a node, 1.4826·MAD, z) an overflow gives inf
-  silently here too; so no warning or floating-point error comes from here
-  that would not come from them.
+- **Floating-point errors and warnings as the node-at-a-time functions give
+  them**: those functions skip some arithmetic (a window of under 3 measured
+  voxels, a node without an excess, a core they reject) and take some in
+  Python floats, which never raise; this module takes it for many rows at
+  once, in numpy. So a node or peak whose window or box holds a finite value
+  out of :data:`SAFE_MIN` to :data:`SAFE_MAX` (data; σ where the significance
+  or the width test uses it; every voxel of a fit window, all of which enter
+  its excess) is handed back before any arithmetic on it, and within the
+  bounds nothing here can overflow or underflow (the reasons beside the
+  bounds). On such values the node-at-a-time functions run as they always
+  have, errors and warnings included. Besides, as those functions do: a
+  median takes the mean of the middle two only for a run of even length, the
+  window's robust σ only where there is an excess, and a core's moments only
+  for the cores they measure.
 - **Zeros of both signs** are the exception: −0.0 and 0.0 compare equal, so
   which of them is a maximum or a middle value is the sort's choice. A node
   whose window has a zero maximum or median, or whose background shell has a
@@ -82,8 +90,9 @@ The window's own numbers (maximum, median, MAD) are taken in the volume's
 storage precision, as the node-at-a-time function takes them (single
 precision in the browser's build), everything after in double precision.
 
-Hand-backs: the nodes above whose zeros could take either sign, and a node
-without a frame (the origin), go to ``_detect_integer_per_node``, run on those
+Hand-backs: the nodes above whose zeros could take either sign, a node
+without a frame (the origin), and a node whose window or box holds a value
+out of the safe bounds go to ``_detect_integer_per_node``, run on those
 nodes alone (a node's verdict does not depend on the other nodes); a peak
 record so marked is measured by ``measure_peak_covariance``. A node whose Q
 lies along c\\* (its frame is built another way) or whose frame is not finite,
@@ -128,6 +137,28 @@ CHUNK = 1 << 17
 LEAN_CHUNK = 1 << 16
 #: Nodes on which a stacked 3×3 routine is checked against one call per node.
 PROBE = 48
+
+#: The magnitudes the many-at-once steps take: a node or peak whose window or
+#: box holds a finite value (data; σ where it is used) of magnitude above
+#: SAFE_MAX or below SAFE_MIN (zero aside) is handed back (:func:`extreme_rows`).
+#: Within them no sum, difference, product, square or quotient these steps
+#: take can overflow or underflow, in float64 or in float32 (the browser's
+#: storage), so no floating-point error or warning can come from a step the
+#: node-at-a-time functions skip, or take in Python floats:
+#:
+#: - float32 (the windows' medians and MADs): a + b and a − b are at most
+#:   2·10³⁰ (the largest float32 is 3.4·10³⁸); a non-zero difference is at
+#:   least ulp(10⁻³⁰) ≈ 1.2·10⁻³⁷, above the smallest normal float32, 1.2·10⁻³⁸;
+#: - float64: σ² and noise² lie within 10⁻⁹² and 10⁶² (a non-zero difference
+#:   of two values is at least 10⁻⁴⁶, a non-zero sum of such at least 10⁻⁶²);
+#:   a sum over a box of up to 2⁴⁰ voxels stays under 10⁷⁵; z = excess / √var
+#:   is at most 2⁴¹·10³⁰ / 10⁻⁴⁶ ≈ 10⁸⁹, and a non-zero one at least
+#:   10⁻⁶² / 10³⁷ ≈ 10⁻⁹⁹; all far from 1.8·10³⁰⁸ and 2.2·10⁻³⁰⁸.
+#:
+#: Measured data are counts or intensities far inside these bounds, so on
+#: them nothing is handed back (none on the demo).
+SAFE_MAX = 1e30
+SAFE_MIN = 1e-30
 
 #: Says, at debug level only, when a stacked 3×3 routine's sample differed and
 #: a call went one node at a time. The package configures no logging, so the
@@ -230,6 +261,18 @@ def quadratic_form(a: F64, dh: F64, dk: F64, dl: F64) -> F64:
     quad: F64 = (a00 * hh * hh + a11 * kk * kk + a22 * ll * ll
                  + 2.0 * a01 * hh * kk + 2.0 * a02 * hh * ll + 2.0 * a12 * kk * ll)
     return quad
+
+
+def extreme_rows(values: NDArray[Any], chosen: Bool) -> Bool:
+    """For each row (n, ...): whether its *chosen* values hold a finite one of
+    magnitude above :data:`SAFE_MAX`, or a non-zero one below :data:`SAFE_MIN`.
+    Comparisons of finite numbers only: no floating-point flag is raised."""
+    n = values.shape[0]
+    finite = chosen & np.isfinite(values)
+    size = np.abs(np.where(finite, values, 0.0).astype(np.float64, copy=False))
+    per_row = int(np.prod(values.shape[1:]))
+    out = ((size > SAFE_MAX) | ((size > 0) & (size < SAFE_MIN))).reshape(n, per_row).any(axis=1)
+    return np.asarray(out, dtype=bool)
 
 
 def nearest(axis: F64, values: I64) -> I64:
@@ -704,6 +747,10 @@ def node_test(remover: bragg.BraggRemover, vol: HKLVolume, fp: Footprints, *,
         rows, size = part
         box = _Box(grid, at[rows], size)
         ok = box.measured().reshape(box.n, -1)
+        # A window holding a value outside the safe bounds is handed back
+        # before any arithmetic: none is done on it here.
+        extreme = extreme_rows(box.data.reshape(box.n, -1), ok)
+        ok &= ~extreme[:, None]
         n = np.count_nonzero(ok, axis=1)
         win = np.where(ok, box.data.reshape(box.n, -1), -np.inf)
         where = win.argmax(axis=1)                      # the first of the brightest, in C order
@@ -712,19 +759,18 @@ def node_test(remover: bragg.BraggRemover, vol: HKLVolume, fp: Footprints, *,
         values = win[ok]
         med = group_medians(values, n)
         # The robust σ only where the node-at-a-time function takes it: a window
-        # of 3 or more measured voxels with an excess (peak − median > 0, in
-        # Python floats there, which overflow to inf silently). Elsewhere it
-        # would be arithmetic that function never does. NaN where not taken.
-        with np.errstate(over="ignore", invalid="ignore"):
+        # of 3 or more measured voxels with an excess (peak − median > 0).
+        # Elsewhere it would be arithmetic that function never does. NaN where
+        # not taken.
+        with np.errstate(invalid="ignore"):     # empty windows: −inf − NaN
             excess = (n >= 3) & (top.astype(np.float64) - med.astype(np.float64) > 0)
         taken = np.repeat(excess, n)
         spread_of = np.where(excess, n, 0)
         mad = group_medians(np.abs(values[taken] - np.repeat(med, n)[taken]), spread_of)
         zero = zero_with_either_sign(values, n, med, also=top == 0) & (n >= 3)
-        with np.errstate(over="ignore"):    # float(MAD) · 1.4826 in Python floats there
-            spread = mad.astype(np.float64) * 1.4826
+        spread = mad.astype(np.float64) * 1.4826
         return (rows, n, top, med, spread,
-                at[rows] + np.where((n > 0)[:, None], off, 0), zero)
+                at[rows] + np.where((n > 0)[:, None], off, 0), zero | extreme)
 
     every = np.arange(total)
     for rows, n, top, med, spread, where, zero in _in_order(window,
@@ -735,8 +781,7 @@ def node_test(remover: bragg.BraggRemover, vol: HKLVolume, fp: Footprints, *,
     # A node is examined when its window holds 3 measured voxels; a window
     # whose maximum is its median holds no excess at all.
     examined = (count >= 3) & ~back
-    # prom = peak − local_bg in Python floats there, which overflow to inf silently
-    with np.errstate(invalid="ignore", over="ignore"):
+    with np.errstate(invalid="ignore"):
         alive = examined & (peak - local_bg > 0)
     centre = np.stack([axis[voxel[:, ax]] for ax, axis in enumerate(grid.axes)], axis=1)
 
@@ -759,14 +804,16 @@ def node_test(remover: bragg.BraggRemover, vol: HKLVolume, fp: Footprints, *,
     def shell_of(part: tuple[I64, I64]) -> tuple[Any, ...]:
         rows, size = part
         box = _Box(grid, voxel[rows], size)
+        measured = box.measured()
+        extreme = extreme_rows(box.data, measured)          # handed back, no arithmetic
         quad = quadratic_form(shape1[rows], *box.offsets(centre[rows]))
-        shell = (quad > 1.0) & (quad <= 4.0) & box.measured()
+        shell = (quad > 1.0) & (quad <= 4.0) & measured
         n = box.counts(shell)
-        enough = n >= min_voxels
+        enough = (n >= min_voxels) & ~extreme
         values = box.values(shell & enough[:, None, None, None])
         used = np.where(enough, n, 0)
         med = group_medians(values, used)
-        return rows, n, med, zero_with_either_sign(values, used, med)
+        return rows, n, med, zero_with_either_sign(values, used, med) | extreme
 
     # A/4 is the ellipsoid with every radius doubled: the shell's outer edge
     shell_half = sizes.half_boxes(shape1[idx] / 4.0)
@@ -799,9 +846,13 @@ def node_test(remover: bragg.BraggRemover, vol: HKLVolume, fp: Footprints, *,
     def significance(part: tuple[I64, I64]) -> tuple[Any, ...]:
         rows, size = part
         box = _Box(grid, voxel[rows], size)
+        measured = box.measured()
+        extreme = extreme_rows(box.data, measured)          # handed back, no arithmetic
+        if by_sigma:
+            extreme |= extreme_rows(box.grid.sigma[box.flat], measured)
         inside = quadratic_form(shape_a[rows], *box.offsets(centre[rows])) <= 1.0
         box.at_centre(inside)[:] = True
-        use = inside & box.measured()
+        use = inside & measured & ~extreme[:, None, None, None]
         n = box.counts(use)
         excess = group_sums(box.values(use) - np.repeat(background[rows], n), n)
         if by_sigma:
@@ -811,14 +862,14 @@ def node_test(remover: bragg.BraggRemover, vol: HKLVolume, fp: Footprints, *,
             var = group_sums(np.where(usable, sigma * sigma, np.repeat(noise2[rows], n)), n)
         else:
             var = noise2[rows] * n
-        # excess / float(√var) in Python floats there (var ≤ 0 is never divided by)
-        with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
+        with np.errstate(invalid="ignore", divide="ignore"):   # var ≤ 0 is not divided by
             zz = np.where(var <= 0, np.inf, excess / np.sqrt(var))
-        return rows, np.where(n == 0, -np.inf, zz)
+        return rows, np.where(n == 0, -np.inf, zz), extreme
 
     aperture_half = sizes.half_boxes(shape_a[idx])
-    for rows, zz in _in_order(significance, _parts(idx, aperture_half, halves=True)):
-        z[rows] = zz
+    for rows, zz, extreme in _in_order(significance, _parts(idx, aperture_half, halves=True)):
+        z[rows], back[rows] = zz, back[rows] | extreme
+    alive &= ~back
     idx = np.flatnonzero(alive)
     threshold = {int(n): remover._window_threshold(int(n)) for n in np.unique(count[idx])}
     with np.errstate(invalid="ignore"):
@@ -830,15 +881,19 @@ def node_test(remover: bragg.BraggRemover, vol: HKLVolume, fp: Footprints, *,
     #    Bragg peak is not one.
     if remover.integer_max_shell_fraction is not None:
         idx = np.flatnonzero(alive)
-        alive[idx] = ~_broader_than_bragg(remover, grid, sizes, voxel[idx], centre[idx],
-                                          shape1[idx], noise[idx], aperture, min_voxels)
+        broader, extreme = _broader_than_bragg(remover, grid, sizes, voxel[idx], centre[idx],
+                                               shape1[idx], noise[idx], aperture, min_voxels)
+        alive[idx] = ~broader & ~extreme
+        back[idx] |= extreme
 
     # 5. The nodes handed back, by the node-at-a-time function on those nodes
     #    alone; the record of every kept node, its fit made here for all of
     #    them at once; both in the nodes' order.
     kept: dict[int, bragg._PeakPunch] = {}
-    floor = set(np.flatnonzero(under_floor).tolist())
-    n_examined = int(np.count_nonzero(examined))
+    # a node handed back at any step is the node-at-a-time function's alone
+    floor = set(np.flatnonzero(under_floor & ~back).tolist())
+    n_examined = int(np.count_nonzero(examined & ~back))
+    alive &= ~back
     handed = np.flatnonzero(back)
     if handed.size:
         place = {nodes[i]: int(i) for i in handed.tolist()}
@@ -872,8 +927,9 @@ def node_test(remover: bragg.BraggRemover, vol: HKLVolume, fp: Footprints, *,
 # Twin of BraggRemover._broader_than_bragg: keep the two in step.
 def _broader_than_bragg(remover: bragg.BraggRemover, grid: _Grid, sizes: StackedSizes,
                         voxel: I64, centre: F64, shape: F64, noise: F64, aperture: float,
-                        min_voxels: int) -> Bool:
-    """``BraggRemover._broader_than_bragg`` at every voxel.
+                        min_voxels: int) -> tuple[Bool, Bool]:
+    """``BraggRemover._broader_than_bragg`` at every voxel, and the voxels
+    whose box holds a value outside the safe bounds (handed back).
 
     Against the median of a far shell (3× to 4× the node ellipsoid), the share
     of the core's excess that the 1× to 2× shell still holds; broader when that
@@ -885,11 +941,14 @@ def _broader_than_bragg(remover: bragg.BraggRemover, grid: _Grid, sizes: Stacked
     fill = np.where(np.isfinite(noise), noise, 0.0)     # stands in for σ where the volume has none
     max_fraction = float(remover.integer_max_shell_fraction)  # type: ignore[arg-type]
 
-    def judge(part: tuple[I64, I64]) -> tuple[I64, Bool]:
+    def judge(part: tuple[I64, I64]) -> tuple[I64, Bool, Bool]:
         rows, size = part
         box = _Box(grid, voxel[rows], size)
         quad = quadratic_form(shape[rows], *box.offsets(centre[rows]))
         ok = box.measured()
+        # handed back, no arithmetic on their values: data or σ out of the safe bounds
+        extreme = extreme_rows(box.data, ok) | extreme_rows(box.grid.sigma[box.flat], ok)
+        ok = ok & ~extreme[:, None, None, None]
         # core: δᵀAδ ≤ aperture², the voxel itself counted when measured; a shell: lo² < δᵀAδ ≤ hi²
         core = ok & (quad <= aperture * aperture)
         box.at_centre(core)[:] = box.at_centre(ok)
@@ -899,7 +958,7 @@ def _broader_than_bragg(remover: bragg.BraggRemover, grid: _Grid, sizes: Stacked
         judged = (n_near >= min_voxels) & (n_far >= min_voxels) & (n_core > 0)
         verdict = np.zeros(box.n, dtype=bool)
         if not judged.any():
-            return rows, verdict
+            return rows, verdict, extreme
         keep = judged[:, None, None, None]
         stat = []
         for chosen, n in ((near, n_near), (far, n_far), (core, n_core)):
@@ -931,14 +990,15 @@ def _broader_than_bragg(remover: bragg.BraggRemover, grid: _Grid, sizes: Stacked
             err = float(np.sqrt(near_err[j] ** 2 + (far_err[j] * (1.0 - frac)) ** 2
                                 + (frac * c_err) ** 2)) / excess
             verdict[j] = bool(frac - max_fraction > 2.0 * err)
-        return rows, verdict
+        return rows, verdict, extreme
 
     # A/16: every radius × 4, the far shell's outer edge
     every = np.arange(len(voxel))
     far_half = sizes.half_boxes(shape / 16.0)
-    for rows, verdict in _in_order(judge, _parts(every, far_half, halves=True)):
-        out[rows] = verdict
-    return out
+    handed = np.zeros(len(voxel), dtype=bool)
+    for rows, verdict, extreme in _in_order(judge, _parts(every, far_half, halves=True)):
+        out[rows], handed[rows] = verdict, extreme
+    return out, handed
 
 
 # ---------------------------------------------------------------------------
@@ -948,10 +1008,12 @@ def _broader_than_bragg(remover: bragg.BraggRemover, grid: _Grid, sizes: Stacked
 
 # Twin of BraggRemover._core_moments: keep the two in step.
 def core_moments(remover: bragg.BraggRemover, vol: HKLVolume, grid: _Grid, voxel: I64,
-                 local_bg: F64, lo: I64, hi: I64) -> tuple[Bool, F64, F64]:
+                 local_bg: F64, lo: I64, hi: I64) -> tuple[Bool, F64, F64, Bool]:
     """``remover._core_moments(vol, voxel[i], local_bg[i], window i)`` for every
     i, the window ``lo[i]`` to ``hi[i]`` (exclusive) along H, K, L. Returns
-    where a fit exists, the centroids (n, 3) and the covariances (n, 3, 3).
+    where a fit exists, the centroids (n, 3), the covariances (n, 3, 3), and
+    the windows handed back (a value out of the safe bounds), which the
+    caller measures one at a time.
 
     The rules are ``_core_moments``', in its order: the core is the region
     connected to the voxel whose excess over the background is at least
@@ -969,20 +1031,27 @@ def core_moments(remover: bragg.BraggRemover, vol: HKLVolume, grid: _Grid, voxel
     mean = np.zeros((total, 3))
     cov = np.zeros((total, 3, 3))
     if total == 0:
-        return ok, mean, cov
+        return ok, mean, cov, np.zeros(0, dtype=bool)
     frac = max(0.0, float(remover.integer_fit_threshold_frac))
     n_mad = max(0.0, float(remover.integer_fit_noise_n_mad))
     kappa = _core_variance_fraction(frac)
     full = (np.ones((3, 3, 3), dtype=bool))
 
-    def fit(part: tuple[I64, I64]) -> tuple[I64, F64, F64]:
+    def fit(part: tuple[I64, I64]) -> tuple[I64, F64, F64, I64]:
         rows, dims = part
-        n = rows.size
+        size = int(np.prod(dims))                       # voxels a window
         flat, index = _flat_windows(grid, lo[rows], dims)
         win = grid.data[flat].astype(np.float64, copy=False)
+        # win − background runs over every voxel of a window (measured or not),
+        # so a window holding any finite value out of the safe bounds is handed
+        # back before any arithmetic, and the rest worked on alone
+        extreme = extreme_rows(win, np.ones(win.shape, dtype=bool))
+        rows, flat, win = rows[~extreme], flat[~extreme], win[~extreme]
+        index = [i[~extreme] for i in index]
+        n = rows.size
         good = grid.mask[flat] & np.isfinite(win)
         loc = (np.arange(n), *(voxel[rows, ax] - lo[rows, ax] for ax in range(3)))
-        count = np.count_nonzero(good.reshape(n, -1), axis=1)
+        count = np.count_nonzero(good.reshape(n, size), axis=1)
         alive = good[loc] & (count >= 3)
         excess = np.where(good, win - local_bg[rows][:, None, None, None], 0.0)
         peak_excess = excess[loc]
@@ -1003,30 +1072,35 @@ def core_moments(remover: bragg.BraggRemover, vol: HKLVolume, grid: _Grid, voxel
         labels, _ = ndimage.label(laid.reshape(-1, int(dims[1]), int(dims[2])), structure=full)
         labels = labels.reshape(laid.shape)[:, :int(dims[0])]
         core = labels == labels[loc][:, None, None, None]
-        alive &= np.count_nonzero(core.reshape(n, -1), axis=1) >= 3
-        weights = np.where(core, excess, 0.0)
-        wsum = weights.reshape(n, -1).sum(axis=1)
-        with np.errstate(invalid="ignore"):
-            alive &= ~(wsum <= 0)
+        alive &= np.count_nonzero(core.reshape(n, size), axis=1) >= 3
+        # The weights' sum and the moments only for the cores the node-at-a-time
+        # function goes on to measure (each a sum over its own row: the same bits).
+        a = np.flatnonzero(alive)
+        weights = np.where(core[a], excess[a], 0.0)
+        wsum = weights.reshape(a.size, size).sum(axis=1)
+        a, weights, wsum = a[wsum > 0], weights[wsum > 0], wsum[wsum > 0]
         # centroid = Σw·x / Σw and Cᵢⱼ = Σw·dᵢ·dⱼ / Σw over the core, d = x − centroid,
         # every Σ over a whole window in its own (C) order; C then divided by κ
-        shapes = ((n, -1, 1, 1), (n, 1, -1, 1), (n, 1, 1, -1))
-        coords = [grid.axes[ax][index[ax]].reshape(shapes[ax]) for ax in range(3)]
-        with np.errstate(invalid="ignore", divide="ignore"):
-            centre = [(weights * c).reshape(n, -1).sum(axis=1) / wsum for c in coords]
-            d = [c - o[:, None, None, None] for c, o in zip(coords, centre)]
-            c2 = np.empty((n, 3, 3))
-            for i in range(3):
-                wd = weights * d[i]
-                for j in range(i, 3):
-                    c2[:, i, j] = c2[:, j, i] = (wd * d[j]).reshape(n, -1).sum(axis=1) / wsum
-            c2 = c2 / kappa
-        return rows[alive], np.stack(centre, axis=1)[alive], c2[alive]
+        m = a.size
+        dh, dk, dl = (int(x) for x in dims)
+        shapes = ((m, dh, 1, 1), (m, 1, dk, 1), (m, 1, 1, dl))
+        coords = [grid.axes[ax][index[ax][a]].reshape(shapes[ax]) for ax in range(3)]
+        centre = [(weights * c).reshape(m, size).sum(axis=1) / wsum for c in coords]
+        d = [c - o[:, None, None, None] for c, o in zip(coords, centre)]
+        c2 = np.empty((m, 3, 3))
+        for i in range(3):
+            wd = weights * d[i]
+            for j in range(i, 3):
+                c2[:, i, j] = c2[:, j, i] = (wd * d[j]).reshape(m, size).sum(axis=1) / wsum
+        c2 = c2 / kappa
+        return rows[a], np.stack(centre, axis=1).reshape(m, 3), c2, part[0][extreme]
 
-    for keep, centroid, covariance in _in_order(fit, _parts(np.arange(total), hi - lo,
-                                                            halves=False)):
+    handed = np.zeros(total, dtype=bool)
+    for keep, centroid, covariance, extreme in _in_order(fit, _parts(np.arange(total), hi - lo,
+                                                                     halves=False)):
+        handed[extreme] = True
         ok[keep], mean[keep], cov[keep] = True, centroid, covariance
-    return ok, mean, cov
+    return ok, mean, cov, handed
 
 
 # Twin of Footprints.window: keep the two in step.
@@ -1067,8 +1141,9 @@ def _fits_of_kept(remover: bragg.BraggRemover, vol: HKLVolume, grid: _Grid,
     radius, has_ceiling = sizes.ceilings(centre)
     lo, hi, made = _windows(sizes, vol.shape, voxel, radius)
     rows = np.flatnonzero(has_ceiling & made)
-    ok, mean, cov = core_moments(remover, vol, grid, voxel[rows], local_bg[rows],
-                                 lo[rows], hi[rows])
+    ok, mean, cov, extreme = core_moments(remover, vol, grid, voxel[rows], local_bg[rows],
+                                          lo[rows], hi[rows])
+    rows_back = set(rows[extreme].tolist())     # fitted by _fit_integer_peak itself
     shapes, has_shape = np.zeros((len(rows), 3, 3)), np.zeros(len(rows), dtype=bool)
     if remover.integer_optimize_shape and ok.any():
         fitted = np.flatnonzero(ok)
@@ -1078,6 +1153,8 @@ def _fits_of_kept(remover: bragg.BraggRemover, vol: HKLVolume, grid: _Grid,
         # no frame at the voxel: the record keeps the voxel's own centre
         out[i] = ((float(centre[i, 0]), float(centre[i, 1]), float(centre[i, 2])), None)
     for j, i in enumerate(rows.tolist()):
+        if i in rows_back:
+            continue
         voxel_hkl = (float(centre[i, 0]), float(centre[i, 1]), float(centre[i, 2]))
         if not ok[j]:
             out[i] = (voxel_hkl, None)          # no measurable core: the voxel's centre
@@ -1093,7 +1170,7 @@ def _fits_of_kept(remover: bragg.BraggRemover, vol: HKLVolume, grid: _Grid,
 # Twin of BraggRemover._measure_core and measure_peak_covariance: keep the two in step.
 def peak_covariances(remover: bragg.BraggRemover, vol: HKLVolume,
                      centres: Sequence[tuple[float, float, float]],
-                     fp: Footprints) -> list[F64 | None]:
+                     fp: Footprints, *, stats: dict[str, Any] | None = None) -> list[F64 | None]:
     """``remover.measure_peak_covariance(vol, centre, fp)`` for every centre,
     made at once.
 
@@ -1131,13 +1208,15 @@ def peak_covariances(remover: bragg.BraggRemover, vol: HKLVolume,
         flat, _ = _flat_windows(grid, lo[rows], dims)
         win = grid.data[flat].reshape(n, -1)
         good = grid.mask[flat].reshape(n, -1) & np.isfinite(win)
+        extreme = extreme_rows(win, good)               # handed back, no arithmetic
+        good &= ~extreme[:, None]
         count = np.count_nonzero(good, axis=1)
         values = win[good]
         med = group_medians(values, count)
         where = np.where(good, win, -np.inf).argmax(axis=1)
         return (rows, count >= 3, med,
                 lo[rows] + np.stack(np.unravel_index(where, tuple(int(x) for x in dims)), axis=1),
-                zero_with_either_sign(values, count, med) & (count >= 3))
+                (zero_with_either_sign(values, count, med) & (count >= 3)) | extreme)
 
     parts = _parts(np.arange(total), hi - lo, halves=False)
     for rows, enough, med, brightest, zero in _in_order(window, parts):
@@ -1148,14 +1227,17 @@ def peak_covariances(remover: bragg.BraggRemover, vol: HKLVolume,
     lo2[~has_ceiling], hi2[~has_ceiling] = lo[~has_ceiling], hi[~has_ceiling]
     back |= measured & has_ceiling & ~made
     rows = np.flatnonzero(measured & ~back)
-    ok, _, cov = core_moments(remover, vol, grid, voxel[rows], local_bg[rows],
-                              lo2[rows], hi2[rows])
+    ok, _, cov, extreme = core_moments(remover, vol, grid, voxel[rows], local_bg[rows],
+                                       lo2[rows], hi2[rows])
+    back[rows[extreme]] = True
     out: list[F64 | None] = [None] * total
     for j, i in enumerate(rows.tolist()):
-        if ok[j]:
+        if ok[j] and not back[i]:
             out[i] = cov[j].copy()
     for i in np.flatnonzero(back).tolist():
         out[i] = remover.measure_peak_covariance(vol, centres[i], fp)
+    if stats is not None:
+        stats.update(peaks=total, handed_back=int(np.count_nonzero(back)))
     return out
 
 

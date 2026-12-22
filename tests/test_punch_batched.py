@@ -420,40 +420,49 @@ def test_a_window_whose_maximum_is_a_zero_of_either_sign_is_handed_back() -> Non
 # ---- extreme values and extreme grids (review round 2 of pull request 251) ------
 
 
-def _outcome(fn: Any) -> tuple[str, Any]:
-    """What *fn* does under ``np.errstate(all="raise")``: ("ok", its result's
-    bit form) or the name of what it raised; and the warnings it gave."""
-    with warnings.catch_warnings(record=True) as said:
-        warnings.simplefilter("always")
+MODES = ("errors raised", "warnings as errors")
+
+
+def _outcome(fn: Any, mode: str) -> tuple[str, Any]:
+    """What *fn* does: ("ok", its result's bit form) or the name of what it
+    raised, under ``np.errstate(all="raise")`` or with warnings as errors."""
+    with warnings.catch_warnings():
+        if mode == "errors raised":
+            warnings.simplefilter("ignore")
+            state = np.errstate(all="raise")
+        else:
+            warnings.simplefilter("error")
+            state = np.errstate()
         try:
-            with np.errstate(all="raise"):
-                result: tuple[str, Any] = ("ok", _bits(fn()))
+            with state:
+                return "ok", _bits(fn())
         except Exception as error:      # compared below, not handled
-            result = (type(error).__name__, None)
-    return result, sorted({str(w.message) for w in said})
+            return type(error).__name__, None
 
 
 def _alike(vol: HKLVolume, remover: Any = None, centres: list[Any] | None = None) -> None:
     """The node test and the record's cores, all at once and one at a time,
-    under ``np.errstate(all="raise")``: the same results, or the same error,
-    and no warning the node-at-a-time functions do not give."""
+    under ``np.errstate(all="raise")`` and with warnings as errors: in each,
+    the same results and report, or the same error."""
     def made() -> BraggRemover:
         return remover() if remover is not None else BraggRemover(
             integer_detect="significance", min_significance=1)
 
-    ours, theirs = made(), made()
-    got, got_warned = _outcome(lambda: bragg_batch.node_test(ours, vol, ours._bind(vol)))
-    want, want_warned = _outcome(
-        lambda: theirs._detect_integer_per_node(vol, None, fp=theirs._bind(vol)))
-    assert got == want and set(got_warned) <= set(want_warned), (got[0], want[0], got_warned)
-    assert _bits(ours._node_report) == _bits(theirs._node_report)
-    if centres:
-        r = made()
-        fp = r._bind(vol)
-        got, got_warned = _outcome(lambda: r.measure_peak_covariances(vol, centres, fp))
-        want, want_warned = _outcome(lambda: [r.measure_peak_covariance(vol, c, fp)
-                                              for c in centres])
-        assert got == want and set(got_warned) <= set(want_warned), (got[0], want[0])
+    for mode in MODES:
+        ours, theirs = made(), made()
+        got = _outcome(lambda: bragg_batch.node_test(ours, vol, ours._bind(vol)), mode)
+        want = _outcome(
+            lambda: theirs._detect_integer_per_node(vol, None, fp=theirs._bind(vol)), mode)
+        assert got == want, (mode, got[0], want[0])
+        if got[0] == "ok":
+            assert _bits(ours._node_report) == _bits(theirs._node_report), mode
+        if centres:
+            r = made()
+            fp = r._bind(vol)
+            got = _outcome(lambda: bragg_batch.peak_covariances(r, vol, centres, fp), mode)
+            want = _outcome(lambda: [r.measure_peak_covariance(vol, c, fp) for c in centres],
+                            mode)
+            assert got == want, (mode, got[0], want[0])
 
 
 @pytest.mark.parametrize("dtype, value", [(np.float32, 2e38), (np.float64, 1e308)])
@@ -551,6 +560,151 @@ def _tiny_steps(n: int, peak: bool) -> HKLVolume:
     return HKLVolume(data=data, sigma=np.ones(data.shape), mask=np.ones(data.shape, bool),
                      h_axis=np.arange(n) * 1e-20, k_axis=np.array([0.9, 1.0, 1.1]),
                      l_axis=np.array([0.9, 1.0, 1.1]), ub_matrix=np.eye(3))
+
+
+def _codex_volume(case: str) -> tuple[HKLVolume, Any]:
+    """The six inputs of Codex's second check of pull request 251 (3×3×3
+    float64 unless said, axes 0.9 to 1.1, identity UB, σ = 1): each window
+    holds a value whose arithmetic overflows or underflows, which the two
+    paths took in different places before the safe bounds."""
+    def remover(**more: Any) -> Any:
+        return lambda: BraggRemover(integer_detect="significance", min_significance=1, **more)
+
+    flat = {
+        "1: two measured voxels of 1e308": [1e308] * 27,
+        "2: a rejected core of -7e307 and 1e308": [-7e307] * 13 + [1e308] * 14,
+        "3: 1.4826 x a MAD of 1.3e308": [-1.3e308] * 13 + [0.0] + [1.0] * 12 + [1.3e308],
+        "4: noise² x n with noise from 8e153": [-8e153] * 13 + [0.0] + [8e153] * 12 + [9e153],
+        "5a: subnormal values": [-1e-320] * 13 + [0.0] * 13 + [1e-320],
+    }
+    if case in flat:
+        vol = _cube(np.array(flat[case]).reshape(3, 3, 3))
+        if case.startswith("1"):
+            mask = np.zeros(27, dtype=bool)
+            mask[:2] = True
+            vol = dataclasses.replace(vol, mask=mask.reshape(3, 3, 3))
+        if case.startswith("4"):
+            return vol, remover(significance_noise="mad", significance_aperture=2)
+        return vol, remover()
+    if case.startswith("5b"):
+        data = np.zeros((3, 3, 3))
+        data[1, 1, 1] = 1e-200
+        return _cube(data, sigma=1e150), remover()
+    # 6: a far shell of 1e308 that only the node-at-a-time function took a median of
+    n = 17
+    axis = np.linspace(0.6, 1.4, n)
+    data, mask = np.zeros((n, n, n)), np.zeros((n, n, n), dtype=bool)
+    far = [(0, j, k) for j in range(9, 12) for k in range(6, 9)] + [(1, 6, 5)]
+    for p in [(8, 8, 8), (8, 8, 9), (8, 9, 8)] + far:
+        mask[p] = True
+    data[8, 8, 8] = 100.0
+    for p in far:
+        data[p] = 1e308
+    vol = HKLVolume(data=data, sigma=np.ones(data.shape), mask=mask, h_axis=axis.copy(),
+                    k_axis=axis.copy(), l_axis=axis.copy(), ub_matrix=np.eye(3))
+    return vol, remover(integer_max_shell_fraction=0.15)
+
+
+CODEX_CASES = ["1: two measured voxels of 1e308", "2: a rejected core of -7e307 and 1e308",
+               "3: 1.4826 x a MAD of 1.3e308", "4: noise² x n with noise from 8e153",
+               "5a: subnormal values", "5b: 1e-200 over σ of 1e150",
+               "6: a far shell of 1e308"]
+
+
+@pytest.mark.parametrize("case", CODEX_CASES)
+def test_values_out_of_the_safe_bounds_run_as_one_node_at_a_time(case: str) -> None:
+    """Each window holding a value out of the safe bounds is handed back
+    before any arithmetic, so the node test and the record behave as the
+    node-at-a-time functions do, errors and warnings included (review round 3)."""
+    vol, remover = _codex_volume(case)
+    _alike(vol, remover=remover, centres=[(1.0, 1.0, 1.0)])
+
+
+def test_a_fit_window_out_of_the_safe_bounds_is_handed_back() -> None:
+    """A flat detection window (no excess: the node-at-a-time function stops
+    before any median) inside a fit window whose outer voxels hold 1e308, an
+    even count of measured ones: the fit window is checked too, so its median
+    is not taken here either."""
+    n, c = 13, 6
+    axis = np.linspace(0.4, 1.6, n)
+    flat = HKLVolume(data=np.ones((n, n, n)), sigma=np.ones((n, n, n)),
+                     mask=np.ones((n, n, n), bool), h_axis=axis.copy(), k_axis=axis.copy(),
+                     l_axis=axis.copy(), ub_matrix=np.eye(3))
+    remover = BraggRemover(integer_detect="significance", min_significance=1)
+    fp = remover._bind(flat)
+    window = fp.window((c, c, c), fp.ceiling((1.0, 1.0, 1.0)))
+    detect = tuple(slice(c - h, c + h + 1) for h in remover._detect_half_widths(flat))
+    ring = np.zeros((n, n, n), dtype=bool)
+    ring[window] = True
+    ring[detect] = False
+    assert ring.sum() > 100                          # the fit window reaches past the detection one
+    data, mask = np.ones((n, n, n)), np.zeros((n, n, n), dtype=bool)
+    data[ring] = 1e308
+    mask[window] = True
+    mask[tuple(np.argwhere(ring)[0])] = False        # an even count of measured voxels
+    vol = dataclasses.replace(flat, data=data, mask=mask)
+    _alike(vol, remover=lambda: BraggRemover(integer_detect="significance", min_significance=1),
+           centres=[(1.0, 1.0, 1.0)])
+
+
+def _edge_cube(value: float, where: str) -> HKLVolume:
+    """A 3×3×3 grid with a peak of 50 on a background of about 1, and *value*
+    in the data of a corner voxel, or in the σ of the node's own voxel (σ is
+    checked where the significance uses it, and it always uses that one)."""
+    data = 1.0 + 0.01 * np.arange(27.0).reshape(3, 3, 3)
+    data[1, 1, 1] = 50.0
+    sigma = np.ones((3, 3, 3))
+    if where == "data":
+        data[0, 0, 0] = value
+    else:
+        sigma[1, 1, 1] = value
+    vol = _cube(data)
+    return dataclasses.replace(vol, sigma=sigma)
+
+
+@pytest.mark.parametrize("where", ["data", "sigma"])
+@pytest.mark.parametrize("edge, outside", [(bragg_batch.SAFE_MAX, np.inf),
+                                           (bragg_batch.SAFE_MIN, 0.0),
+                                           (-bragg_batch.SAFE_MAX, -np.inf),
+                                           (-bragg_batch.SAFE_MIN, -0.0)])
+def test_a_value_just_inside_the_bounds_stays_and_just_outside_is_handed_back(
+        where: str, edge: float, outside: float) -> None:
+    """At the bound a node stays in the many-at-once steps; one float further
+    out it is handed back, the record's peak likewise for data, and the
+    results are the node-at-a-time functions' either way."""
+    remover = BraggRemover(integer_detect="significance", min_significance=1)
+    for value, handed in ((edge, 0), (float(np.nextafter(edge, outside)), 1)):
+        vol = _edge_cube(value, where)
+        stats: dict[str, Any] = {}
+        ours, theirs = (BraggRemover(integer_detect="significance", min_significance=1)
+                        for _ in range(2))
+        got = bragg_batch.node_test(ours, vol, ours._bind(vol), stats=stats)
+        want = theirs._detect_integer_per_node(vol, None, fp=theirs._bind(vol))
+        assert _differences(got, want) == []
+        if where == "data":                 # (a σ of 1e30 at the node leaves no peak)
+            assert len(want) == 1
+        assert stats["handed_back"] == handed, (value, stats)
+        if where == "data":
+            fp = remover._bind(vol)
+            stats = {}
+            got_c = bragg_batch.peak_covariances(remover, vol, [(1.0, 1.0, 1.0)], fp, stats=stats)
+            assert _differences(got_c, [remover.measure_peak_covariance(vol, (1.0, 1.0, 1.0),
+                                                                        fp)]) == []
+            assert stats["handed_back"] == handed, (value, stats)
+
+
+def test_nothing_is_handed_back_on_the_demo() -> None:
+    """On the demo (161³) no node and no record's peak is out of the safe bounds."""
+    vol = demo_volume(161)
+    remover = bragg_remover(PunchParams())
+    stats: dict[str, Any] = {}
+    peaks = bragg_batch.node_test(remover, vol, remover._bind(vol), stats=stats)
+    assert stats["handed_back"] == 0 and len(peaks) > 100
+    stats = {}
+    fp = remover._bind(vol)
+    bragg_batch.peak_covariances(remover, vol, [tuple(p.center_hkl) for p in peaks], fp,
+                                 stats=stats)
+    assert stats == {"peaks": len(peaks), "handed_back": 0}
 
 
 def test_widths_wider_than_the_grid_behave_as_one_node_at_a_time() -> None:

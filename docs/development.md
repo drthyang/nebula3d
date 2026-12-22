@@ -797,6 +797,24 @@ exactly as they are:
   hold every stacked result to one call per node on thousands of centres
   (`tests/test_punch_batched.py`), on each machine CI runs.
 
+The punch's many-at-once steps also keep the node-at-a-time functions'
+floating-point errors and warnings, not only their bits. Those functions skip
+some arithmetic (a window of under 3 measured voxels, a node without an
+excess, a core they reject) and take some in Python floats, which never
+raise; `bragg_batch` takes the same steps for many rows at once in numpy. So
+a node or peak whose window or box holds a finite value of magnitude above
+`SAFE_MAX` (10³⁰) or below `SAFE_MIN` (10⁻³⁰, zero aside) is handed back to
+those functions before any arithmetic on it: the data, the σ where the
+significance or the width test uses it, and every voxel of a fit window. On
+such values the punch runs exactly as it did, errors and warnings included.
+Within the bounds nothing the many-at-once steps take can overflow or
+underflow, in float32 (the windows' medians: sums of two at most 2·10³⁰, a
+non-zero difference at least 1.2·10⁻³⁷) or float64 (σ² and noise² within
+10⁻⁹² and 10⁶², sums over up to 2⁴⁰ voxels under 10⁷⁵, z at most about
+10⁸⁹), so a step one path skips or takes in Python floats cannot raise or
+warn in the other. Measured counts and intensities lie far inside the
+bounds: nothing is handed back on the demo.
+
 
 #### The stages' calculation numbers
 
