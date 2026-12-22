@@ -106,8 +106,11 @@ def _same_computer(request: Request) -> bool:
 
 
 def _require_page(request: Request) -> None:
-    """Only the console's own page asks for this: another site's cannot send
-    the header without the server's leave (CORS), which it does not have."""
+    """Only the console's own page sends this header.  A page of another site
+    that calls the server by its address cannot add it without the server's
+    leave (CORS), which only pages served from the development server's port
+    have.  It does not stop one that reaches the server under a name
+    of its own (DNS rebinding): the Host header is not checked."""
     if request.headers.get("x-nebula3d-local") != "1":
         raise HTTPException(status_code=403, detail="Missing local request header")
 

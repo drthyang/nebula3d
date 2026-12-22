@@ -41,13 +41,29 @@ moved. The page then shows where the volume is (*Loaded from …*) and where its
 outputs go (*Outputs in …*).
 
 - **The path comes from that window, never from the page.** The server has no
-  login, so it takes no file path from a request. The page's request carries a
-  header that another site's page cannot send.
+  login, so it takes no file path from a request.
+- **What the request's header does, and does not.** The page's request carries
+  a header (`X-Nebula3d-Local`), without which the server opens no window and
+  writes no demo (*Load volume…*, *Use demo* and the folder button). A page of
+  another site that calls the server by its address (`127.0.0.1`,
+  `localhost`) cannot add that header: the browser asks the server first
+  (CORS), and the server allows it only to pages served from port 5173 of
+  this computer, the development server's (whatever program serves them).
+  The header does not stop a page that reaches the server under a name of its
+  own pointed at this computer (DNS rebinding): the server does not check the
+  `Host` header, for these requests or any other. Such a page could open the
+  file window (only a file the user then picks is loaded) or write the demo,
+  as it can make the server's other requests.
 - **The link's name** is the file's own, `raw/<name>.nxs`. When the folder has a
-  dataset or outputs of that name already, the name of the file's folder goes
-  before it (`45K_volume.nxs`), so that two files of one name keep separate
-  outputs and nothing the folder has changes. The same file loaded again is the
-  same dataset.
+  dataset or outputs of that name already, a number goes after it
+  (`FeGe_300K_2.nxs`), so that two files of one name keep separate outputs and
+  nothing the folder has changes; the page says which of these it was. Nothing
+  goes before the name: a dataset's temperature is read from its name, and the
+  link keeps the one the file's own name gives (or none). Where an older ΔPDF
+  of a shorter name would be taken for every numbered name (a
+  `processed/<start of the name>_delta_pdf.h5` from the old scripts), the link
+  is `loaded_<name>.nxs`. Twenty names at most are tried; when none is free the
+  load is refused, saying so. The same file loaded again is the same dataset.
 - **To take a loaded volume off the list**, delete its link in `raw/` (and its
   outputs in `processed/`, by which it stays listed). When the volume itself is
   moved, its outputs can still be seen, but a run says that it is not there any
@@ -57,7 +73,9 @@ outputs go (*Outputs in …*).
   failing that the page says so. A volume is never copied.
 - **Where no window can open**, the page says why: a server without a desktop,
   one started over SSH, or a page open on another computer than the server. Put
-  the volume in a data folder's `raw/` there, and enter that folder.
+  the volume in a data folder's `raw/` there, and enter that folder. *Use demo*
+  is refused to a page open on another computer too, since it writes about
+  45 MB into the server's data folder.
 
 When a data folder has volumes directly in it and none in its `raw/`, the line
 under the folder's path says so.
@@ -275,8 +293,10 @@ neighbour vectors agree in sign and to within ~20 % in relative size
 `demo_volume(components=(...), noise=False)` returns any single component, and
 the native console's **Use demo** writes the whole volume, in float64, to
 `raw/synthetic_rocksalt.nxs` in the data folder (about 45 MB), once: pressed
-again it selects the one that is there. The button's tooltip and the line under
-it say so. Its outputs go to `processed/` like any dataset's; delete both to be
+again it selects the one that is there: the file says it is the demo (a
+`nebula3d_demo` attribute). Another file of that name in `raw/`, a volume loaded
+or copied there, is never taken for it: *Use demo* then says what the file is
+and loads nothing. The button's tooltip and the line under it say so. Its outputs go to `processed/` like any dataset's; delete both to be
 rid of it.
 
 ### Import from the NeXus Viewer
@@ -926,8 +946,8 @@ In-browser: Browser (React/TS SPA) ──RPC──►  Web Worker → Pyodide  �
 | GET | `/api/rings/{dataset_id}/diagnostics` | what the ring stage recorded in its diagnostics: their `status`, and `unconfirmed_at_grid`, the ring candidates (powder rings or the crystal's own scattering) the pooled model detected and could not confirm on its grid, which it did not subtract (`count`, `needs`, the `notice` its run log ends on, `q_centers`), else null. Diagnostics older than the ring-removed volume give none (`has_diagnostics` false). The bridge's `ring_diagnostics_json` returns the same fields. See [which shells are rings](pipeline.md#which-shells-are-rings-and-the-grid-that-takes) |
 | GET, PUT | `/api/data-root` | the data root the server reads (with `processed_dir`, and `loose_volumes`, the volumes directly in it while `raw/` has none), and changing it |
 | POST | `/api/data-root/browse` | pick the data root in a native folder dialog |
-| POST | `/api/load/browse` | [*Load volume…*](#a-volume-from-anywhere-load-volume): open a native file dialog on the server's computer and link the volume picked there into `raw/`; `{dataset_id, raw_name, loaded_from, processed_dir}`, all null when the user cancels. No path is taken from the request. 422 for a file that is no volume or a folder that cannot be written, 501 where no dialog can open |
-| POST | `/api/load/demo` | *Use demo*: write the [demo volume](#demo-volume) to `raw/` unless it is there; the same answer |
+| POST | `/api/load/browse` | [*Load volume…*](#a-volume-from-anywhere-load-volume): open a native file dialog on the server's computer and link the volume picked there into `raw/`; `{dataset_id, raw_name, loaded_from, processed_dir, renamed_because}`, all null when the user cancels; `renamed_because` says why `raw_name` is not the file's own (`taken`, `outputs`, `listing`, `no_id`). No path is taken from the request. 422 for a file that is no volume, a folder that cannot be written, or no free name, 501 where no dialog can open |
+| POST | `/api/load/demo` | *Use demo*: write the [demo volume](#demo-volume) to `raw/` unless it is there; the same answer. 422 when `raw/synthetic_rocksalt.nxs` is another file, 403 for a page open on another computer |
 | GET | `/api/health` | liveness |
 | GET | `/api/memory` | the [memory bar](#memory-bar)'s measurement: `{measured, kind, used_bytes, ceiling_bytes, ceiling_source, processes: [{role, pid, bytes, peak_bytes}]}`, the server and each running pipeline process (`role` `"server"` / `"run"`) against the RAM (`ceiling_source` `"ram"`, or `"container"` for a lower cgroup v2 limit). `kind` is `"rss"` on Linux, `"footprint"` on macOS; elsewhere `measured` is false (`nebula3d.server.memory`, standard library only) |
 | POST | `/api/pipeline/run` | start a job; returns `{id, status, ...}`. `stages` are the stages to run: one left out is a partial re-run, the stages after it reading its output on disk. `params.rings_enabled`, `punch_enabled` or `backfill_enabled` false (the flatten's: `flatten_enabled`) switches a stage off: it is not run, and its input passes through to the next stage. The symmetry average (stage `symmetry_average`, first) runs only with `params.symmetry_average_enabled` true and a Laue class in `symmetry_average_laue` (a preset name or generators; one the viewer would not read is a 400), refuses operations that change the cell's metric by more than 2 % unless `symmetry_average_allow_metric_change` (the run then records a warning), and passes an input that declares a symmetry through unless `symmetry_average_reaverage`. With `tuning: {run_id, trial}` the job is one tuning trial: it runs only that stage, into the trial's folder |

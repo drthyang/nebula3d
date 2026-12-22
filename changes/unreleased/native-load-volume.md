@@ -16,6 +16,6 @@
   - A data folder with volumes directly in it and none in `raw/` now says that,
     beside *0 datasets*.
   - Where no file window can open (a server without a desktop, one started over
-    SSH, or a page open on another computer), the page says why. The folder field
-    works as before, and existing data folders, sessions and outputs are
-    unchanged.
+    SSH, or a page open on another computer), the page says why. *Use demo* is
+    refused to a page open on another computer too. The folder field works as
+    before, and existing data folders, sessions and outputs are unchanged.
