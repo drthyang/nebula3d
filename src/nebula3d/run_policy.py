@@ -71,6 +71,8 @@ COVERED = (
     "memory budget (laue_compare._slab_threads)",
     "the UB check's worker processes, on a volume past its size gate, at most "
     "ub_refine.node_workers_max (ub_refine.node_workers)",
+    "the Bragg punch's node test and the record's peak cores, their units of boxes "
+    "(bragg_batch._in_order)",
 )
 
 
