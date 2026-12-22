@@ -179,9 +179,16 @@ _BROWSER_PEAK_BUDGET_BYTES = 3_200_000_000
 # under Pyodide 0.27.7 on the 161³ demo (4.2 M voxels): the runtime + numpy/scipy/
 # h5py + nebula3d are ~0.55 GB resident before any data, and a full run adds
 # ~125 B/voxel on top (the WASM heap's high-water mark, the MEMFS input and
-# stage outputs, JS-side slices).  150 B/voxel leaves room for a Mantid input,
-# which stores float64 signal + errors (~15 B/voxel more than the float32
-# demo).  A 1.3 GB tab then admits 5 M voxels (≈ 171³; the demo is 4.2 M).
+# stage outputs, JS-side slices), measured with gzip working files.  The
+# working files are now LZF (RunPolicy.browser): the demo's stage outputs and
+# ΔPDF are 42 B/voxel against 30 with gzip (written natively; MEMFS grows
+# each buffer a little past its file), so a demo run is ~138 B/voxel.
+# 150 B/voxel then leaves ~12 B/voxel for a Mantid input, which stores
+# float64 signal + errors (~15 B/voxel more than the float32 demo): a little
+# less than it adds, so such an input at the ceiling is estimated ~1% over
+# the 1.3 GB target.  A 1.3 GB tab admits 5 M voxels (≈ 171³; the demo is
+# 4.2 M).  (With no filter the files are 73 B/voxel: the demo itself would
+# be over 150.)
 # The limit itself is not published: an iPhone 18 Pro Max killed the pre-fix
 # demo run (~2.2 GB with its two ring workers), and the fixed run measures
 # ~1.1 GB, so 1.3 GB is a target with margin, not a device-verified bound.
@@ -194,11 +201,14 @@ _PHONE_BYTES_PER_VOXEL = 150
 # files' size again from the tab for as long as it is held.  On a desktop it
 # is taken only up to this cap; larger outputs are not set aside, and the
 # caller runs the pipeline again as before.  The synthetic demo (161³) sets
-# aside 126 MB from the ring removal on (five gzip files of 16–29 MB and the
-# side files); in Chromium the tab's renderer then peaked 0.1–0.2 GB higher
+# aside 175 MB from the ring removal on (five LZF files of 18–40 MB and the
+# side files; 126 MB when the working files were gzip, five files of 16–29 MB).
+# With the gzip files, in Chromium the tab's renderer peaked 0.1–0.2 GB higher
 # during the fix's run than without it (3.2–3.3 GB against 3.1 GB), the WASM
-# heap unchanged.  The cap is four times the demo's, a bound on what the tab
-# is asked for, not a measured limit of any browser.
+# heap unchanged.  The cap is about three times the demo's (four times with
+# gzip files), a bound on what the tab is asked for, not a measured limit of
+# any browser.  The larger LZF files reach it at a smaller volume: on the
+# demo's sizes, about 12 M voxels from the ring removal on, against 17 M.
 # On a phone or tablet nothing is set aside: there the whole tab is budgeted
 # (_PHONE_TAB_BUDGET_BYTES), and the outputs twice over do not fit in it.
 _SET_ASIDE_MAX_BYTES = 512_000_000

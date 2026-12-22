@@ -51,7 +51,7 @@ def test_the_environment_unset_is_the_native_default(clean_env):
     assert (p.lean_memory, p.thin_sample, p.precision, p.figures, p.threads) == (
         False, False, None, True, None)
     assert p.processes == (sys.platform != "emscripten")
-    assert p.compression == ("gzip" if sys.platform == "emscripten" else None)
+    assert p.compression == ("lzf" if sys.platform == "emscripten" else None)
     assert p.thread_budget == min(DEFAULT_MAX_THREADS, os.cpu_count() or 1)
 
 

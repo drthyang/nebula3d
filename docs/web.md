@@ -183,14 +183,36 @@ hosted — the privacy-preserving path to a public, fully-functional app.
   at most (int32 indices under wasm32), far below the later stages' peaks, so
   the gate is unchanged (`tests/test_memory_peaks.py` guards it too).
 
+  **Working files.** A run's stage outputs and its ΔPDF live in Pyodide's
+  in-memory filesystem (MEMFS), in the tab's memory but outside the WASM heap
+  the gate budgets. The browser's policy (`RunPolicy.browser()`) stores their
+  `signal` and `errors_squared` with h5py's LZF filter and the byte shuffle:
+  written several times faster than gzip, which took a large part of a run's
+  time between the stages, and a little larger. On the demo the five files
+  take 42 B/voxel against 30 with gzip and 73 with no filter (written natively,
+  sizes only). The values are the same bits whichever filter stores them.
+  Only h5py reads LZF, and only the package's h5py reads these files: the one
+  file the browser hands out, the Consistency page's **Download ΔPDF**, is
+  written with gzip, which Mantid and every HDF5 reader decode. The desktop
+  gate counts the heap only, so it admits the same volumes as with gzip files;
+  the tab holds the files' extra size besides, of the order of 1 GB at most at
+  the gate's ceiling on the demo's sizes (measured data shrink less under
+  gzip, so the difference is smaller for them).
+
   **Phones and tablets get a smaller, tab-wide gate: ~5 M voxels** (≈ 171³;
   the 161³ demo is 4.2 M). There every worker shares one content process that
   the OS kills at a memory limit far below 4 GB, and the browser then reloads
   the page, losing the run. So the budget covers the whole tab, not just the
   pipeline's heap: ~0.55 GB of runtime + numpy/scipy/h5py (resident before any
   data) plus 150 B/voxel against 1.3 GB. The 150 B/voxel is the ~125 B/voxel a
-  full demo run measured (heap high-water mark, MEMFS input and stage outputs,
-  JS slices) plus room for a Mantid input's float64 signal and errors. The page
+  full demo run measured with gzip working files (heap high-water mark, MEMFS
+  input and stage outputs, JS slices) plus room for a Mantid input's float64
+  signal and errors (~15 B/voxel). The LZF working files add ~12 B/voxel to
+  the demo's run (~138 B/voxel, estimated from the files' sizes), which leaves
+  ~12 B/voxel of that room: a Mantid input at the ceiling is then estimated at
+  about 1% over the 1.3 GB, itself a target with margin rather than a
+  device-verified limit. (Files with no filter would add ~45 B/voxel and put
+  the demo itself over the 150.) The page
   detects the device (`web/src/api/device.ts`; only the main thread can tell
   iPadOS from a Mac) and passes it in the worker's boot message to
   `webbridge.setup(mobile=…)`. A larger file is refused with a message that

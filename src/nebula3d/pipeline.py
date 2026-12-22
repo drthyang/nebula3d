@@ -2961,8 +2961,9 @@ def write_delta_pdf_h5(dpdf: DeltaPDF, vol: HKLVolume, p: DeltaPdfParams,
     records its input's identity (*source_record*, :func:`_pdf_source_record`)
     and, made from the raw input, the *edge_trim* its load took, so a resumed
     run tells when it no longer follows from them.  *compression*: a run
-    writes its working ΔPDF with :func:`~nebula3d.io.mantid_nxs.working_compression`;
-    a ΔPDF saved for the user keeps the default, the smaller file.
+    writes its working ΔPDF with :func:`~nebula3d.io.mantid_nxs.working_compression`
+    (no filter on a disk, LZF in the browser); a ΔPDF saved for the user keeps
+    the default, gzip: the smaller file, and one every HDF5 reader decodes.
     """
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)

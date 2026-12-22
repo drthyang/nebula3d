@@ -103,29 +103,38 @@ _PARAMETER_MAP_DESCRIPTION = (
     "|detID:id-value;param-type;param-name;param-value| for a detector or  "
     "|comp-name;param-type;param-name;param-value| for other components.")
 
-# gzip level 1 + byte-shuffle (Mantid writes level 6): ~1.6× faster to write and
-# still smaller than the gzip default on float volumes; a standard HDF5 filter
-# every reader decodes.  Lossless.
-_COMPRESSION: dict[str, object] = {
-    "compression": "gzip", "compression_opts": 1, "shuffle": True}
+#: The filters of :data:`Compression`, each with the byte shuffle; lossless.
+#: gzip level 1 (Mantid writes level 6): ~1.6× faster to write than gzip's
+#: default and still smaller on float volumes; a standard HDF5 filter every
+#: reader decodes.  LZF: h5py's own filter, several times faster to write than
+#: gzip level 1 and a little larger, but readable only where h5py's LZF filter
+#: is (h5py itself, natively and in Pyodide; not Mantid or plain HDF5 tools
+#: without the plugin), so for files that never leave the package.
+_FILTERS: dict[str, dict[str, object]] = {
+    "gzip": {"compression": "gzip", "compression_opts": 1, "shuffle": True},
+    "lzf": {"compression": "lzf", "shuffle": True},
+}
 
 #: How a writer stores ``signal`` and ``errors_squared``: ``"gzip"`` (the
-#: filter above: the smaller file, for one that is kept or passed on) or
-#: ``None`` (no filter: the same chunks stored as they are).  gzip is most of
-#: the time a write takes: about 4 s against 0.1 s per array of some 50
-#: million voxels, for a larger file without it (8 B per voxel).  Either
-#: way the file is standard HDF5 in the same layout, the values are the same
-#: bits, and :func:`load_mantid_nxs` reads both.
-Compression = Literal["gzip"] | None
+#: smaller file, for one that is kept or passed on: the default), ``"lzf"``
+#: (the browser's working files, which live in memory and are read only by
+#: h5py: written faster than gzip, larger) or ``None`` (no filter: the same
+#: chunks stored as they are).  gzip is most of the time a write takes: about
+#: 4 s against 0.1 s per array of some 50 million voxels, for a larger file
+#: without it (8 B per voxel).  Either way the file is HDF5 in the same
+#: layout, the values are the same bits, and :func:`load_mantid_nxs` reads
+#: all three.
+Compression = Literal["gzip", "lzf"] | None
 
 
 def working_compression() -> Compression:
     """The compression of a pipeline run's working files (its stage outputs
     and ΔPDF), as the run policy has it
     (:attr:`nebula3d.run_policy.RunPolicy.compression`): none where they are
-    files on a disk, since the run is the one waiting for the write; gzip in
+    files on a disk, since the run is the one waiting for the write; LZF in
     the browser build, whose files live in memory (Pyodide's in-memory
-    filesystem, inside the tab's memory limit)."""
+    filesystem, inside the tab's memory limit) and never leave it.  A file
+    handed to the user is written with the writers' default, gzip."""
     return current_policy().compression
 
 
@@ -327,8 +336,9 @@ def write_md_histo(
     its *log_units* (blank by default).
 
     *compression* is how ``signal`` and ``errors_squared`` are stored
-    (:data:`Compression`): gzip, or no filter for a file written faster and
-    larger.  The layout, the values and what reads the file are the same.
+    (:data:`Compression`): gzip; LZF, for a file written faster and a little
+    larger that only h5py reads; or no filter, for one written faster still
+    and larger.  The layout and the values are the same.
 
     What Mantid does not know goes in ``MDHistoWorkspace/nebula3d``: the
     format and package versions, *content* (``"hkl_volume"``,
@@ -859,17 +869,17 @@ def _write_volume(
 
     *compression* (:data:`Compression`) is for signal and errors_squared, the
     two arrays of measured numbers, which gzip shrinks little and slowly.
-    num_events and mask are zeros and ones: gzip takes them to almost nothing
-    in a fraction of a second, so they are compressed either way.
+    num_events and mask are zeros and ones: a filter takes them to almost
+    nothing in a fraction of a second, so they are compressed either way, with
+    *compression*'s filter, gzip when it is None.
     """
-    if compression not in ("gzip", None):
-        raise ValueError(f"compression must be 'gzip' or None, got {compression!r}")
+    if compression is not None and compression not in _FILTERS:
+        raise ValueError(
+            f"compression must be 'gzip', 'lzf' or None, got {compression!r}")
     shape = signal.shape
-    layout: dict[str, object] = {
-        "shape": shape, "chunks": (1, shape[1], shape[2]), **_COMPRESSION}
-    values: dict[str, object] = (
-        layout if compression == "gzip"
-        else {"shape": shape, "chunks": (1, shape[1], shape[2])})
+    plain: dict[str, object] = {"shape": shape, "chunks": (1, shape[1], shape[2])}
+    layout: dict[str, object] = {**plain, **_FILTERS[compression or "gzip"]}
+    values = layout if compression is not None else plain
     sig_ds = grp.create_dataset("signal", dtype="<f8", **values)
     _set_text_attrs(sig_ds, axes="D2:D1:D0")
     sig_ds.attrs.create("signal", np.int32(1))
