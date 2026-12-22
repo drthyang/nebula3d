@@ -331,17 +331,35 @@ def _found_demo(dest: Path) -> Loaded:
 def _publish(part: Path, dest: Path) -> None:
     """Give the whole file *part* the name *dest*, never replacing a file put
     there since *dest* was found free (writing the demo takes about a second):
-    FileExistsError then.  A hard link of *part* at *dest* fails when the name
-    is taken; the caller removes *part* after it."""
+    FileExistsError then.  A hard link of *part* at *dest*, or a copy to a
+    file made only if the name is free, fails when the name is taken; the
+    caller removes *part* after it."""
     try:
         os.link(part, dest)
     except FileExistsError:
         raise
     except OSError:
-        # No hard links on this file system (FAT, exFAT, some network shares):
-        # a rename, as before.  On Windows it too fails when the name is taken;
-        # on macOS and Linux it replaces a file put there in that second.
-        os.rename(part, dest)
+        # No hard links on this file system (FAT, exFAT, some network shares).
+        # Not a rename: on macOS and Linux that replaces a file put there.
+        _copy_to_new(part, dest)
+
+
+def _copy_to_new(part: Path, dest: Path) -> None:
+    """Copy *part* to *dest*, a file made here (FileExistsError when the name
+    is taken, as a hard link would fail).  *dest* is listed half-written for
+    as long as the copy takes (a fraction of a second for the demo), and
+    removed when the copy breaks off."""
+    import shutil
+
+    # O_BINARY: no newline translation on Windows.
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    fd = os.open(dest, flags, 0o666)
+    try:
+        with os.fdopen(fd, "wb") as out, open(part, "rb") as src:
+            shutil.copyfileobj(src, out)
+    except BaseException:
+        dest.unlink(missing_ok=True)  # made by this copy: O_EXCL
+        raise
 
 
 def _mark_demo(path: Path) -> None:

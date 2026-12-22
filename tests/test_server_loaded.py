@@ -699,7 +699,7 @@ def test_a_file_put_at_the_demos_name_while_it_is_written_is_kept(root, client, 
 
 def test_without_hard_links_the_demo_is_still_written(root, client, monkeypatch):
     """A file system with no hard links (FAT, exFAT, some network shares): the
-    demo gets its name by a rename, as before."""
+    demo is still written, under its name, and is the demo."""
     import errno
 
     def no_link(*_args, **_kwargs):
@@ -711,6 +711,62 @@ def test_without_hard_links_the_demo_is_still_written(root, client, monkeypatch)
     dest = root / "raw" / loaded.DEMO_FILE
     assert loaded._is_demo(dest)
     assert [p.name for p in dest.parent.iterdir()] == [dest.name]
+
+
+@pytest.mark.parametrize("placed", ["measured", "demo"])
+def test_without_hard_links_a_file_put_at_the_demos_name_is_kept(root, client, monkeypatch,
+                                                                  placed):
+    """As above, on a file system with no hard links (an exFAT or FAT drive):
+    the demo's name is still never taken from a file put there meanwhile."""
+    import errno
+
+    def no_link(*_args, **_kwargs):
+        raise OSError(errno.EPERM, "Operation not permitted")
+    monkeypatch.setattr(loaded, "DEMO_N", 9)
+    monkeypatch.setattr(loaded.os, "link", no_link)
+    dest = root / "raw" / loaded.DEMO_FILE
+    real_mark = loaded._mark_demo
+    put = {}
+
+    def mark_then_place(part):
+        real_mark(part)
+        if placed == "measured":
+            _file(dest, seed=7)
+        else:
+            dest.write_bytes(part.read_bytes())
+        put["state"] = _state(dest)
+    monkeypatch.setattr(loaded, "_mark_demo", mark_then_place)
+
+    got = client.post("/api/load/demo", headers=LOCAL)
+    if placed == "measured":
+        assert got.status_code == 422
+        assert "is not the demo volume" in got.json()["detail"]
+    else:
+        assert got.status_code == 200
+    assert _state(dest) == put["state"]
+    assert [p.name for p in dest.parent.iterdir()] == [dest.name]
+
+
+def test_without_hard_links_a_demo_that_cannot_be_copied_leaves_nothing(root, client,
+                                                                        monkeypatch):
+    """The copy that stands in for the hard link breaks off (a full disk):
+    neither the half-written demo nor the file being written is left."""
+    import errno
+    import shutil
+
+    def no_link(*_args, **_kwargs):
+        raise OSError(errno.EXDEV, "Cross-device link")
+
+    def full(src, dst, *_a, **_k):
+        dst.write(src.read(100))
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(loaded, "DEMO_N", 9)
+    monkeypatch.setattr(loaded.os, "link", no_link)
+    monkeypatch.setattr(shutil, "copyfileobj", full)
+    got = client.post("/api/load/demo", headers=LOCAL)
+    assert got.status_code == 422
+    assert "No space left on device" in got.json()["detail"]
+    assert list((root / "raw").iterdir()) == []
 
 
 def test_a_demo_that_cannot_be_written_leaves_nothing(root, client, monkeypatch):
