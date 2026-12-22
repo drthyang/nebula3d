@@ -428,8 +428,16 @@ def test_the_path_comes_from_the_window_only(tmp_path, root, client, pick):
     assert client.get("/api/datasets").json() == []
 
 
-def test_another_site_cannot_ask(client):
-    for url in ("/api/load/browse", "/api/load/demo"):
+def test_another_site_cannot_ask(client, monkeypatch):
+    # Stand-ins: a request the guard let through fails here, and no window
+    # opens on the computer that runs the tests, nor is the demo written.
+    def let_through(what):
+        return lambda *_a, **_k: pytest.fail(f"another site's request {what}")
+    monkeypatch.setattr(routes, "_choose_volume", let_through("opened the file window"))
+    monkeypatch.setattr(routes, "_choose_directory", let_through("opened the folder window"))
+    monkeypatch.setattr(picker.subprocess, "run", let_through("ran a window's command"))
+    monkeypatch.setattr(loaded, "load_demo", let_through("wrote the demo"))
+    for url in ("/api/load/browse", "/api/load/demo", "/api/data-root/browse"):
         assert client.post(url).status_code == 403
         preflight = client.options(url, headers={
             "Origin": "https://example.invalid", "Access-Control-Request-Method": "POST",
