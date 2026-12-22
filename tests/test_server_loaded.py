@@ -657,6 +657,53 @@ def test_use_demo_takes_no_results_it_did_not_make(tmp_path, root, client, monke
     assert raw_after == raw_before
 
 
+@pytest.mark.parametrize("placed", ["measured", "demo"])
+def test_a_file_put_at_the_demos_name_while_it_is_written_is_kept(root, client, monkeypatch,
+                                                                   placed):
+    """Another program puts a file at raw/synthetic_rocksalt.nxs after Use demo
+    found the name free and before the demo has its name: that file is never
+    replaced. It is taken only when it is the demo itself (another server's)."""
+    monkeypatch.setattr(loaded, "DEMO_N", 9)
+    dest = root / "raw" / loaded.DEMO_FILE
+    real_mark = loaded._mark_demo
+    put = {}
+
+    def mark_then_place(part):
+        real_mark(part)
+        if placed == "measured":
+            _file(dest, seed=7)
+        else:
+            dest.write_bytes(part.read_bytes())
+        put["state"] = _state(dest)
+    monkeypatch.setattr(loaded, "_mark_demo", mark_then_place)
+
+    got = client.post("/api/load/demo", headers=LOCAL)
+    if placed == "measured":
+        assert got.status_code == 422
+        assert "is not the demo volume" in got.json()["detail"]
+    else:
+        assert got.status_code == 200
+        assert got.json()["raw_name"] == dest.name
+    assert _state(dest) == put["state"]  # the file put there, as it was put
+    assert [p.name for p in dest.parent.iterdir()] == [dest.name]  # no .part left
+
+
+def test_without_hard_links_the_demo_is_still_written(root, client, monkeypatch):
+    """A file system with no hard links (FAT, exFAT, some network shares): the
+    demo gets its name by a rename, as before."""
+    import errno
+
+    def no_link(*_args, **_kwargs):
+        raise OSError(errno.EPERM, "Operation not permitted")
+    monkeypatch.setattr(loaded, "DEMO_N", 9)
+    monkeypatch.setattr(loaded.os, "link", no_link)
+    got = client.post("/api/load/demo", headers=LOCAL)
+    assert got.status_code == 200
+    dest = root / "raw" / loaded.DEMO_FILE
+    assert loaded._is_demo(dest)
+    assert [p.name for p in dest.parent.iterdir()] == [dest.name]
+
+
 def test_a_demo_that_cannot_be_written_leaves_nothing(root, client, monkeypatch):
     from nebula3d.io import mantid_nxs
 

@@ -284,14 +284,7 @@ def load_demo(cfg: ServerConfig) -> Loaded:
     dest = cfg.raw_dir / DEMO_FILE
     with _LOCK:  # no volume is loaded under its name meanwhile
         if os.path.lexists(dest):
-            if not _is_demo(dest):
-                what = (f"a link to {link_target(dest)}" if dest.is_symlink()
-                        else "a file this console did not write as the demo")
-                raise LoadRefused(
-                    f"raw/{DEMO_FILE} in this data folder is not the demo volume: it is "
-                    f"{what}. To use the demo, rename or remove it, or choose another "
-                    "data folder.")
-            return Loaded(_ds._slug(dest.stem), dest)
+            return _found_demo(dest)
         # The demo would be listed with outputs it did not make, or change how
         # another dataset is listed, as Load volume… would not let a volume do.
         # Refused rather than written under another name: Use demo finds the
@@ -311,12 +304,43 @@ def load_demo(cfg: ServerConfig) -> Loaded:
         try:
             save_mantid_nxs(demo_volume(DEMO_N), part)
             _mark_demo(part)
-            os.replace(part, dest)
+            _publish(part, dest)
+        except FileExistsError:  # put there meanwhile, by another program
+            return _found_demo(dest)
         except (OSError, RuntimeError) as exc:  # RuntimeError: HDF5's, on a full disk
             raise LoadRefused(f"Could not write the demo volume to {dest}: {exc}.") from exc
         finally:
             part.unlink(missing_ok=True)
     return Loaded(_ds._slug(dest.stem), dest)
+
+
+def _found_demo(dest: Path) -> Loaded:
+    """The demo at *dest*, which is there: :class:`LoadRefused` when the file
+    there is not the demo."""
+    if not _is_demo(dest):
+        what = (f"a link to {link_target(dest)}" if dest.is_symlink()
+                else "a file this console did not write as the demo")
+        raise LoadRefused(
+            f"raw/{DEMO_FILE} in this data folder is not the demo volume: it is "
+            f"{what}. To use the demo, rename or remove it, or choose another "
+            "data folder.")
+    return Loaded(_ds._slug(dest.stem), dest)
+
+
+def _publish(part: Path, dest: Path) -> None:
+    """Give the whole file *part* the name *dest*, never replacing a file put
+    there since *dest* was found free (writing the demo takes about a second):
+    FileExistsError then.  A hard link of *part* at *dest* fails when the name
+    is taken; the caller removes *part* after it."""
+    try:
+        os.link(part, dest)
+    except FileExistsError:
+        raise
+    except OSError:
+        # No hard links on this file system (FAT, exFAT, some network shares):
+        # a rename, as before.  On Windows it too fails when the name is taken;
+        # on macOS and Linux it replaces a file put there in that second.
+        os.rename(part, dest)
 
 
 def _mark_demo(path: Path) -> None:
