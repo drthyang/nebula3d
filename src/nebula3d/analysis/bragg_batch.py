@@ -85,7 +85,8 @@ significance, another dtype or layout) goes to the node-at-a-time function
 whole.
 
 Threads and memory: boxes of one size are stacked, at most :data:`CHUNK`
-voxels a unit (an eighth of it in lean memory, the browser's path). A unit
+voxels a unit (:data:`LEAN_CHUNK` in lean memory, the browser's path), and
+more only where one box is larger. A unit
 reads its own boxes and writes nothing, so the units run on the run's threads
 (``run_policy.units_in_order``) with the same results on any number of them;
 lean memory, ``NEBULA3D_THREADS=1`` and the browser run them in turn.
@@ -110,9 +111,11 @@ Bool = NDArray[np.bool_]
 _T = TypeVar("_T")
 _R = TypeVar("_R")
 
-#: Voxels one unit works on at a time natively (it holds a few arrays of this
-#: size); an eighth of it in lean memory.
-CHUNK = 1 << 19
+#: Voxels one unit works on at a time natively: it holds about 54 B a voxel
+#: of working memory (7 MiB), and up to ``NEBULA3D_THREADS`` units run at once.
+CHUNK = 1 << 17
+#: The same in lean memory (the browser's path), where units run in turn.
+LEAN_CHUNK = 1 << 16
 #: Nodes on which a stacked 3×3 routine is checked against one call per node.
 PROBE = 48
 
@@ -223,8 +226,8 @@ def _in_order(unit: Callable[[_T], _R], items: Sequence[_T]) -> Iterator[_R]:
 
 
 def _chunk() -> int:
-    """Voxels a unit works on at a time: :data:`CHUNK`, an eighth in lean memory."""
-    return CHUNK // 8 if current_policy().lean_memory else CHUNK
+    """Voxels a unit works on at a time: :data:`CHUNK`, :data:`LEAN_CHUNK` in lean memory."""
+    return LEAN_CHUNK if current_policy().lean_memory else CHUNK
 
 
 def _parts(rows: I64, keys: I64, *, halves: bool) -> list[tuple[I64, I64]]:

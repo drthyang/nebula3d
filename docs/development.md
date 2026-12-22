@@ -301,14 +301,15 @@ thread count:
   `_Gather` as before.
   The Bragg punch's node test and its record's peak cores
   (`analysis/bragg_batch.py`): a unit is a stack of boxes of one size
-  about nodes or peaks, at most 2¹⁹ voxels (2¹⁶ in lean memory), and holds
-  about 54 B a box voxel of working memory (about 27 MiB for a full unit,
-  traced); it returns a few numbers a node. At `T` threads up to `T` units
-  run at once. They never make a volume-sized array: on the demo at 161³,
-  one thread, the node test's traced peak is 27.1 MiB natively and 3.8 MiB
-  in lean memory, where the node-at-a-time function's is 4.2 MiB (its
-  volume-sized map of measured voxels); the record's peak cores 7.6 and
-  3.5 MiB (0.1 MiB one peak at a time).
+  about nodes or peaks, at most 2¹⁷ voxels (2¹⁶ in lean memory; one box
+  alone where a box is larger), and holds about 54 B a box voxel of working
+  memory (about 7 MiB for a full unit); it returns a few numbers a node. At
+  `T` threads up to `T` units run at once. They never make a volume-sized
+  array: on the demo at 161³, in lean memory, the node test's traced peak
+  is 3.8 MiB, where the node-at-a-time function's is 4.2 MiB (its
+  volume-sized map of measured voxels). Units of 2¹⁹ voxels were tried
+  first: at 8 threads they took a measured volume's job peak close to the
+  native memory ceiling, so the unit was cut to 2¹⁷.
 - The gate: `tests/test_same_bits.py` runs the pipeline at each of
   `THREAD_COUNTS` (1, 2, 4, 8, 12) against the default, but a routine's
   threads are capped at the machine's cores (`threads_for`), so CI's

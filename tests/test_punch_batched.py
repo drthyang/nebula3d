@@ -173,7 +173,7 @@ def _gaps() -> HKLVolume:
     v.mask &= ~gap
     v.data[gap] = 0.0
     v.sigma[gap] = 0.0
-    rng = np.random.default_rng(4471)
+    rng = np.random.default_rng(8462)
     bad = rng.integers(0, 400, v.data.shape) == 0
     v.data[bad & (rng.integers(0, 2, v.data.shape) == 0)] = np.nan
     v.data[bad & ~np.isnan(v.data)] = np.inf
@@ -330,6 +330,29 @@ def test_the_punch_takes_the_node_test_for_all_nodes_and_the_floors_one_at_a_tim
     assert not bragg_batch.covers(_remover(PunchParams()), half)
 
 
+def test_a_unit_holds_at_most_its_share_of_voxels() -> None:
+    """A unit stacks boxes of one size up to CHUNK voxels natively and
+    LEAN_CHUNK in lean memory (the units of a step run at once on threads, so
+    their size sets the step's memory), and a box larger than that alone."""
+    assert bragg_batch.CHUNK == 1 << 17 and bragg_batch.LEAN_CHUNK == 1 << 16
+    halves = np.array([[6, 6, 6]] * 500 + [[2, 3, 1]] * 3000 + [[40, 40, 40]] * 3)
+    rows = np.arange(len(halves))
+    for policy, chunk in ((RunPolicy(threads=8), bragg_batch.CHUNK),
+                          (RunPolicy.browser(), bragg_batch.LEAN_CHUNK)):
+        with use_policy(policy):
+            parts = bragg_batch._parts(rows, halves, halves=True)
+        assert sorted(np.concatenate([p[0] for p in parts]).tolist()) == rows.tolist()
+        for members, half in parts:
+            assert (halves[members] == half).all()
+            box = int(np.prod(2 * half + 1))
+            assert len(members) * box <= chunk or len(members) == 1
+        windows = halves[:600] + 1
+        with use_policy(policy):
+            parts = bragg_batch._parts(rows[:600], windows, halves=False)
+        for members, dims in parts:
+            assert len(members) * int(np.prod(dims)) <= chunk
+
+
 def test_a_volume_without_nodes() -> None:
     v = demo_volume(21, extent=0.4)
     assert _remover(PunchParams()).enumerate_bragg(v) == []
@@ -373,7 +396,7 @@ def peak_covariance_differences(vol: HKLVolume, params: PunchParams | None = Non
     remover = _remover(params or PunchParams(), integer_fit_noise_n_mad=0.0, **more)
     fp = remover._bind(vol)
     centres = [tuple(float(x) for x in p.center_hkl) for p in remover.detect(vol, fp).peaks]
-    rng = np.random.default_rng(23)
+    rng = np.random.default_rng(9173)
     axes = (vol.h_axis, vol.k_axis, vol.l_axis)
     centres += [tuple(float(rng.choice(a)) + float(rng.uniform(-0.03, 0.03)) for a in axes)
                 for _ in range(300)]
@@ -436,7 +459,7 @@ def _centres(vol: HKLVolume, n: int, seed: int) -> np.ndarray:
 def test_every_node_ellipsoid_box_and_ceiling_stacked_as_one_by_one(name: str) -> None:
     vol = _volume(name)
     fp = _remover(PunchParams())._bind(vol)
-    centres = _centres(vol, 3000, 3)
+    centres = _centres(vol, 3000, 5527)
     steps = np.abs(np.asarray(fp.steps))
     for scale in (1.0, 0.5):
         got = bragg_batch.node_shapes_stacked(fp, centres, scale)
@@ -462,8 +485,8 @@ def test_every_fitted_footprint_stacked_as_one_by_one(name: str, setting: str) -
     centres, the origin and the pole among them."""
     vol = _volume(name)
     fp = _remover(SETTINGS[setting])._bind(vol)
-    rng = np.random.default_rng(11)
-    centres = _centres(vol, 400, 5) + rng.uniform(-0.02, 0.02, (400, 3))
+    rng = np.random.default_rng(6091)
+    centres = _centres(vol, 400, 7319) + rng.uniform(-0.02, 0.02, (400, 3))
     centres[:2] = [[0, 0, 0], [0, 0, 1]]
     basis = rng.standard_normal((400, 3, 3))
     widths = 10.0 ** rng.uniform(-3.5, -0.3, (400, 3))
@@ -479,7 +502,7 @@ def test_every_fitted_footprint_stacked_as_one_by_one(name: str, setting: str) -
 def test_a_frame_other_than_the_spherical_is_sized_one_by_one() -> None:
     vol = _volume("hexagonal")
     fp = _remover(SETTINGS["q frame"])._bind(vol)
-    centres = _centres(vol, 50, 7)
+    centres = _centres(vol, 50, 4826)
     assert bragg_batch.node_shapes_stacked(fp, centres, 1.0) is None
     sizes = bragg_batch.StackedSizes(fp)
     got = sizes.node_shapes(centres)
@@ -532,7 +555,7 @@ def _runs(rng: np.random.Generator, longest: int) -> np.ndarray:
 
 @pytest.mark.parametrize("dtype", [np.float64, np.float32])
 def test_group_sums_add_in_numpys_order(dtype: type) -> None:
-    rng = np.random.default_rng(5)
+    rng = np.random.default_rng(3907)
     for longest in (4, 12, 40, 300, 9000, 20000):
         for _ in range(12 if longest > 1000 else 60):
             counts = _runs(rng, longest)
@@ -548,7 +571,7 @@ def test_group_sums_add_in_numpys_order(dtype: type) -> None:
 def test_a_window_sum_is_a_row_sum_at_any_size() -> None:
     """The core fit sums a whole window (3-D, C order) where it stacks windows
     and sums rows: the same numbers, past numpy's buffer size too."""
-    rng = np.random.default_rng(9)
+    rng = np.random.default_rng(2654)
     for dims in ((3, 3, 3), (9, 11, 13), (21, 21, 21), (31, 29, 27)):
         stack = rng.standard_normal((5, *dims)) * 10.0 ** rng.integers(-3, 4, (5, 1, 1, 1))
         rows = stack.reshape(5, -1).sum(axis=1)
@@ -558,7 +581,7 @@ def test_a_window_sum_is_a_row_sum_at_any_size() -> None:
 
 @pytest.mark.parametrize("dtype", [np.float64, np.float32])
 def test_group_medians_are_numpys(dtype: type) -> None:
-    rng = np.random.default_rng(7)
+    rng = np.random.default_rng(1738)
     for trial in range(300):
         counts = _runs(rng, int(rng.choice([4, 12, 40, 300])))
         if trial % 6 == 0:
