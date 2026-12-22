@@ -34,6 +34,7 @@ import json
 import logging
 import re
 import struct
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -416,6 +417,175 @@ def test_a_window_whose_maximum_is_a_zero_of_either_sign_is_handed_back() -> Non
     assert sum(p.intensity == 0 for p in peaks) == 5
 
 
+# ---- extreme values and extreme grids (review round 2 of pull request 251) ------
+
+
+def _outcome(fn: Any) -> tuple[str, Any]:
+    """What *fn* does under ``np.errstate(all="raise")``: ("ok", its result's
+    bit form) or the name of what it raised; and the warnings it gave."""
+    with warnings.catch_warnings(record=True) as said:
+        warnings.simplefilter("always")
+        try:
+            with np.errstate(all="raise"):
+                result: tuple[str, Any] = ("ok", _bits(fn()))
+        except Exception as error:      # compared below, not handled
+            result = (type(error).__name__, None)
+    return result, sorted({str(w.message) for w in said})
+
+
+def _alike(vol: HKLVolume, remover: Any = None, centres: list[Any] | None = None) -> None:
+    """The node test and the record's cores, all at once and one at a time,
+    under ``np.errstate(all="raise")``: the same results, or the same error,
+    and no warning the node-at-a-time functions do not give."""
+    def made() -> BraggRemover:
+        return remover() if remover is not None else BraggRemover(
+            integer_detect="significance", min_significance=1)
+
+    ours, theirs = made(), made()
+    got, got_warned = _outcome(lambda: bragg_batch.node_test(ours, vol, ours._bind(vol)))
+    want, want_warned = _outcome(
+        lambda: theirs._detect_integer_per_node(vol, None, fp=theirs._bind(vol)))
+    assert got == want and set(got_warned) <= set(want_warned), (got[0], want[0], got_warned)
+    assert _bits(ours._node_report) == _bits(theirs._node_report)
+    if centres:
+        r = made()
+        fp = r._bind(vol)
+        got, got_warned = _outcome(lambda: r.measure_peak_covariances(vol, centres, fp))
+        want, want_warned = _outcome(lambda: [r.measure_peak_covariance(vol, c, fp)
+                                              for c in centres])
+        assert got == want and set(got_warned) <= set(want_warned), (got[0], want[0])
+
+
+@pytest.mark.parametrize("dtype, value", [(np.float32, 2e38), (np.float64, 1e308)])
+def test_a_window_of_the_largest_values_behaves_as_one_node_at_a_time(dtype: type,
+                                                                       value: float) -> None:
+    """A 3×3×3 volume of one value near the largest of its precision: the
+    window's median takes no mean of the middle two when the count is odd, as
+    np.median does, so the node test gives no overflow warning or error the
+    node-at-a-time function does not (Codex's case, review round 2)."""
+    axis = np.linspace(0.9, 1.1, 3)
+    vol = HKLVolume(data=np.full((3, 3, 3), value, dtype=dtype),
+                    sigma=np.ones((3, 3, 3), dtype=dtype), mask=np.ones((3, 3, 3), bool),
+                    h_axis=axis.copy(), k_axis=axis.copy(), l_axis=axis.copy(),
+                    ub_matrix=np.eye(3))
+    _alike(vol, centres=[(1.0, 1.0, 1.0), (0.9, 1.1, 1.0)])
+    remover = BraggRemover(integer_detect="significance", min_significance=1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert bragg_batch.node_test(remover, vol, remover._bind(vol)) == []
+    assert remover._node_report["examined"] == 1
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_odd_runs_take_no_mean(dtype: type) -> None:
+    """group_medians of runs of odd length near the precision's largest value
+    raises nothing under np.errstate(all="raise"), as np.median does not; an
+    even run takes the mean, and overflows as np.median's does."""
+    big = np.finfo(dtype).max / 1.5
+    values = np.array([big, big, big, -big, big, 1.0, big], dtype=dtype)
+    counts = np.array([3, 3, 1], dtype=np.intp)
+    with np.errstate(all="raise"):
+        got = bragg_batch.group_medians(values, counts)
+        for g, (start, n) in enumerate(((0, 3), (3, 3), (6, 1))):
+            assert got[g].tobytes() == median_1d(values[start:start + n]).tobytes()
+        with pytest.raises(FloatingPointError):
+            bragg_batch.group_medians(values[:2], np.array([2], dtype=np.intp))
+        with pytest.raises(FloatingPointError):
+            median_1d(values[:2])
+
+
+def _cube(data: np.ndarray, sigma: float = 1.0) -> HKLVolume:
+    """A 3×3×3 grid about the node (1, 1, 1), identity UB, all measured."""
+    axis = np.linspace(0.9, 1.1, 3)
+    return HKLVolume(data=data, sigma=np.full(data.shape, sigma), mask=np.ones(data.shape, bool),
+                     h_axis=axis.copy(), k_axis=axis.copy(), l_axis=axis.copy(),
+                     ub_matrix=np.eye(3))
+
+
+def test_a_window_without_an_excess_takes_no_robust_sigma() -> None:
+    """A window whose maximum is its median (13 × −1e308, 14 × +1e308) has no
+    excess: the node-at-a-time function takes no MAD of it, and the batched
+    one takes none either, so no |x − median| overflows (review round 2)."""
+    data = np.array([-1e308] * 13 + [1e308] * 14).reshape(3, 3, 3)
+    _alike(_cube(data))
+    remover = BraggRemover(integer_detect="significance", min_significance=1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert bragg_batch.node_test(remover, _cube(data), remover._bind(_cube(data))) == []
+    assert remover._node_report["examined"] == 1
+
+
+def test_what_the_node_at_a_time_function_takes_in_python_floats_never_raises() -> None:
+    """Where the node-at-a-time function works in Python floats (the window's
+    σ, 1.4826·MAD; z = excess / √var), an overflow gives inf silently: the
+    batched arrays give inf too, under np.errstate(all="raise") (review round 2)."""
+    big = 1.3e308
+    data = np.ones((3, 3, 3))          # MAD of `big`: 14 of 27 voxels at |x − median| = big
+    corners = [(i, j, k) for i in (0, 2) for j in (0, 2) for k in (0, 2)]
+    edges = [p for p in np.ndindex(3, 3, 3) if sorted(p).count(1) == 1]
+    for p in corners + edges[:5]:
+        data[p] = -big
+    data[edges[5]] = 0.0
+    data[1, 1, 1] = big
+    _alike(_cube(data))
+    data = np.full((3, 3, 3), 0.01)    # z = 1e308 / √(1e-300): past the largest float
+    data[1, 1, 1] = 1e308
+    _alike(_cube(data, sigma=1e-150))
+
+
+def _tiny_steps(n: int, peak: bool) -> HKLVolume:
+    """H steps of 1e-20 r.l.u.: every window and ellipsoid is astronomically
+    many voxels wide along H (Codex's case, review round 2); with *peak*, a
+    bright voxel that reaches the shell, the significance and the fit."""
+    data = np.ones((n, 3, 3))
+    if peak:
+        data[0, 1, 1] = 50.0
+    return HKLVolume(data=data, sigma=np.ones(data.shape), mask=np.ones(data.shape, bool),
+                     h_axis=np.arange(n) * 1e-20, k_axis=np.array([0.9, 1.0, 1.1]),
+                     l_axis=np.array([0.9, 1.0, 1.1]), ub_matrix=np.eye(3))
+
+
+def test_widths_wider_than_the_grid_behave_as_one_node_at_a_time() -> None:
+    """Window and box widths far past the grid (more voxels than an int64
+    holds) are clipped to the grid before they are counted in int64, as the
+    node-at-a-time function cuts its Python ints: the same results."""
+    vol = HKLVolume(data=np.ones((3, 1, 1)), sigma=np.ones((3, 1, 1)),
+                    mask=np.ones((3, 1, 1), bool), h_axis=np.array([0.0, 1e-20, 2e-20]),
+                    k_axis=np.array([1.0]), l_axis=np.array([1.0]), ub_matrix=np.eye(3))
+    _alike(vol)
+    remover = BraggRemover(integer_detect="significance", min_significance=1)
+    assert bragg_batch.node_test(remover, vol, remover._bind(vol)) == []
+    assert remover._node_report["examined"] == 1
+    def fits() -> BraggRemover:
+        return dataclasses.replace(
+            bragg_remover(PunchParams(integer_max_shell_fraction=0.15)),
+            integer_detect="significance", min_significance=1.0, integer_fit_noise_n_mad=0.0)
+
+    for peak in (False, True):
+        _alike(_tiny_steps(5, peak), remover=fits,
+               centres=[(0.0, 1.0, 1.0), (2e-20, 0.95, 1.05)])
+
+
+def test_a_box_is_its_window_and_at_most_twice_the_grid() -> None:
+    """A box of any half-width about any voxel holds, in C order, exactly the
+    voxels of the node-at-a-time window (``BraggRemover._box``, Python ints of
+    any size), and is laid out at most 2·n − 1 voxels along an axis of n."""
+    vol = _volume("thin")
+    grid = bragg_batch._Grid(vol)
+    remover = bragg_remover(PunchParams())
+    rng = np.random.default_rng(7243)
+    for half in ([1, 2, 3], [6, 6, 6], [40, 3, 1], [10**30, 10**25, 7]):
+        voxels = np.stack([rng.integers(0, n, 30) for n in vol.shape], axis=1)
+        clipped = bragg_batch.clipped_widths(half, vol.shape)
+        box = bragg_batch._Box(grid, voxels, clipped)
+        assert all(d <= 2 * n - 1 for d, n in zip(box.dims, vol.shape))
+        on_grid = (box._inside if box._inside is not None
+                   else np.ones((box.n, *box.dims), dtype=bool))
+        for j, v in enumerate(voxels.tolist()):
+            window = remover._box(vol, (v[0], v[1], v[2]), (half[0], half[1], half[2]))
+            assert box.data[j][on_grid[j]].tobytes() == vol.data[window].reshape(-1).tobytes()
+
+
 def _float32_axes(vol: HKLVolume) -> HKLVolume:
     return dataclasses.replace(vol, h_axis=vol.h_axis.astype(np.float32),
                                k_axis=vol.k_axis.astype(np.float32),
@@ -561,12 +731,14 @@ def test_every_node_ellipsoid_box_and_ceiling_stacked_as_one_by_one(name: str) -
         assert got[0].tobytes() == want[0].tobytes()
         keep = want[1]
         for divide in (1.0, 4.0, 16.0):
-            assert np.array_equal(bragg_batch.half_boxes_stacked(want[0][keep] / divide, steps),
-                                  bragg_batch.half_boxes_one_by_one(want[0][keep] / divide, steps))
-    sizes = bragg_batch.StackedSizes(fp)
+            a = want[0][keep] / divide
+            stacked = bragg_batch.half_boxes_stacked(a, steps, vol.shape)
+            assert stacked is not None
+            assert np.array_equal(stacked, bragg_batch.half_boxes_one_by_one(a, steps, vol.shape))
+    sizes = bragg_batch.StackedSizes(fp, vol.shape)
     sizes._sample = lambda n: np.arange(0)   # type: ignore[method-assign]   # no sample: all stacked
     got_c = sizes.ceilings(centres)
-    want_c = bragg_batch.StackedSizes(fp)._ceilings_one_by_one(centres)
+    want_c = bragg_batch.StackedSizes(fp, vol.shape)._ceilings_one_by_one(centres)
     assert got_c[0].tobytes() == want_c[0].tobytes() and np.array_equal(got_c[1], want_c[1])
 
 
@@ -596,7 +768,7 @@ def test_a_frame_other_than_the_spherical_is_sized_one_by_one() -> None:
     fp = _remover(SETTINGS["q frame"])._bind(vol)
     centres = _centres(vol, 50, 4826)
     assert bragg_batch.node_shapes_stacked(fp, centres, 1.0) is None
-    sizes = bragg_batch.StackedSizes(fp)
+    sizes = bragg_batch.StackedSizes(fp, vol.shape)
     got = sizes.node_shapes(centres)
     want = bragg_batch.node_shapes_one_by_one(fp, centres, 1.0)
     assert _differences(got, want) == [] and sizes.stacked

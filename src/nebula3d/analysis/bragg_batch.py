@@ -41,7 +41,16 @@ Why the bits stay
   found in. One partition per stack finds every median (:func:`group_medians`).
   A box cut by the grid's edge keeps its full size with the voxels beyond the
   edge marked unmeasured, which changes none of these, and a selection keeps
-  the box's own (C) order, as ``win[mask]`` does.
+  the box's own (C) order, as ``win[mask]`` does. Its half-widths are clipped
+  to n − 1 along an axis of n voxels first (:func:`clipped_widths`), which
+  leaves the cut box as it was, so a box is laid out at most 2·n − 1 voxels
+  along an axis and under twice its cut window.
+- **No arithmetic the node-at-a-time functions do not do**: a median takes
+  the mean of the middle two only for a run of even length, the window's
+  robust σ only where there is an excess, and where those functions work in
+  Python floats (the excess at a node, 1.4826·MAD, z) an overflow gives inf
+  silently here too; so no warning or floating-point error comes from here
+  that would not come from them.
 - **Zeros of both signs** are the exception: −0.0 and 0.0 compare equal, so
   which of them is a maximum or a middle value is the sort's choice. A node
   whose window has a zero maximum or median, or whose background shell has a
@@ -160,9 +169,12 @@ def group_medians(values: NDArray[Any], counts: NDArray[np.intp]) -> NDArray[Any
                          + np.repeat(np.arange(groups) * width + left - starts, counts)] = values
     rows.partition((width // 2 - 1, width // 2), axis=1)
     low, high = rows[:, width // 2 - 1], rows[:, width // 2]
-    with np.errstate(invalid="ignore"):
-        # np.median: the middle one, or (a + b) / 2 of the middle two
-        out = np.where(counts % 2 == 1, low, (low + high) / 2.0)
+    # np.median: the middle one, or (a + b) / 2 of the middle two. Only the runs
+    # of even length take the mean, as np.median does: no other arithmetic, so
+    # no warning or floating-point error it would not raise.
+    out = low.copy()
+    even = np.flatnonzero((counts % 2 == 0) & (counts > 0))
+    out[even] = (low[even] + high[even]) / 2.0
     out[counts == 0] = np.nan
     return out
 
@@ -331,22 +343,43 @@ def node_shapes_stacked(fp: Footprints, centres: F64, scale: float) -> tuple[F64
     return np.ascontiguousarray(shapes), defined
 
 
-def half_boxes_one_by_one(shapes: F64, steps: F64) -> I64:
+def half_boxes_one_by_one(shapes: F64, steps: F64, grid_shape: tuple[int, ...]) -> I64:
     """The half-widths, in voxels, of the box about each ellipsoid δᵀAδ ≤ 1, as
-    the node-at-a-time function takes them: ``floor(bounding_radii(A) / step + 1e-9)``."""
+    the node-at-a-time function takes them: ``floor(bounding_radii(A) / step + 1e-9)``,
+    at most n − 1 along an axis of n voxels (:func:`clipped_widths`)."""
     out = np.empty((len(shapes), 3), dtype=np.int64)
     for i, a in enumerate(shapes):
-        out[i] = [int(np.floor(e / s + 1e-9)) for e, s in zip(bounding_radii(a), steps)]
+        out[i] = clipped_widths([int(np.floor(e / s + 1e-9))
+                                 for e, s in zip(bounding_radii(a), steps)], grid_shape)
     return out
+
+
+def clipped_widths(widths: Sequence[int], grid_shape: Sequence[int]) -> I64:
+    """Half-widths in voxels (Python ints, any size) clipped to n − 1 along an
+    axis of n voxels, then int64. A box of half-width w about a voxel of the
+    grid, cut at its edges, is the whole axis once w ≥ n − 1, so the cut box is
+    the node-at-a-time function's (which cuts Python ints, of any size), and
+    the box laid out here, 2·w + 1 voxels, is at most 2·n − 1 along the axis
+    and under twice the cut box (which holds at least min(n, w + 1) voxels)."""
+    return np.array([min(int(w), int(n) - 1) for w, n in zip(widths, grid_shape)],
+                    dtype=np.int64)
 
 
 # Twin of footprint.bounding_radii and the node-at-a-time boxes' floor(e / s + 1e-9):
 # keep the two in step.
-def half_boxes_stacked(shapes: F64, steps: F64) -> I64:
-    """:func:`half_boxes_one_by_one` with the inverse taken on the stack."""
+def half_boxes_stacked(shapes: F64, steps: F64, grid_shape: tuple[int, ...]) -> I64 | None:
+    """:func:`half_boxes_one_by_one` with the inverse taken on the stack, the
+    widths clipped as there before they become int64. None where a width is
+    not finite: one at a time, :func:`int` then raises on it as the
+    node-at-a-time function does."""
     inv = np.linalg.inv(shapes)
     ext = np.sqrt(np.maximum(np.diagonal(inv, axis1=1, axis2=2), 0.0))
-    return np.floor(ext / steps[None, :] + 1e-9).astype(np.int64)
+    with np.errstate(over="ignore", divide="ignore", invalid="ignore"):
+        reach = np.floor(ext / steps[None, :] + 1e-9)
+    if not np.isfinite(reach).all():
+        return None
+    most = np.array(grid_shape, dtype=np.float64)[None, :] - 1.0
+    return np.minimum(reach, most).astype(np.int64)
 
 
 # Twin of footprint.clip_ellipsoid: keep the two in step.
@@ -419,8 +452,9 @@ class StackedSizes:
     node at a time (from the first call whose sample differs, for the rest of
     the call this belongs to)."""
 
-    def __init__(self, fp: Footprints) -> None:
+    def __init__(self, fp: Footprints, grid_shape: tuple[int, ...]) -> None:
         self.fp = fp
+        self.grid_shape = tuple(int(n) for n in grid_shape)
         self.steps = np.abs(np.asarray(fp.steps, dtype=np.float64))
         self.stacked = True
         self.probes = 0
@@ -455,13 +489,15 @@ class StackedSizes:
     def half_boxes(self, shapes: F64) -> I64:
         """The half-widths in voxels of the box about each ellipsoid."""
         if self.stacked and len(shapes):
-            got = half_boxes_stacked(shapes, self.steps)
-            rows = self._sample(len(shapes))
-            self.probes += rows.size
-            if np.array_equal(got[rows], half_boxes_one_by_one(shapes[rows], self.steps)):
-                return got
-            self._one_at_a_time("box half-widths")
-        return half_boxes_one_by_one(shapes, self.steps)
+            got = half_boxes_stacked(shapes, self.steps, self.grid_shape)
+            if got is not None:
+                rows = self._sample(len(shapes))
+                self.probes += rows.size
+                one = half_boxes_one_by_one(shapes[rows], self.steps, self.grid_shape)
+                if np.array_equal(got[rows], one):
+                    return got
+                self._one_at_a_time("box half-widths")
+        return half_boxes_one_by_one(shapes, self.steps, self.grid_shape)
 
     # Twin of Footprints.ceiling and Footprints._fit_ceiling: keep the two in step.
     def ceilings(self, centres: F64) -> tuple[F64, Bool]:
@@ -531,6 +567,8 @@ class _Box:
     A cut box keeps its full size here with the voxels beyond the edge marked
     unmeasured, which changes no count, median or selection: a box's voxels
     are in C order, the cut window's order with the outside ones left out.
+    *half* is clipped to the grid (:func:`clipped_widths`), so a box is at
+    most 2·n − 1 voxels along an axis of n.
     """
 
     def __init__(self, grid: _Grid, voxels: I64, half: I64) -> None:
@@ -645,13 +683,13 @@ def node_test(remover: bragg.BraggRemover, vol: HKLVolume, fp: Footprints, *,
     nodes = remover.enumerate_bragg(vol)
     total = len(nodes)
     grid = _Grid(vol)
-    sizes = StackedSizes(fp)
+    sizes = StackedSizes(fp, vol.shape)
     node = np.array(nodes, dtype=np.int64).reshape(-1, 3)
 
     # 1. The window about every node: how many measured voxels, the brightest
     #    and where, the median, and the robust σ (1.4826·MAD).
     at = np.stack([nearest(axis, node[:, ax]) for ax, axis in enumerate(grid.axes)], axis=1)
-    half = np.broadcast_to(np.array(remover._detect_half_widths(vol), dtype=np.int64),
+    half = np.broadcast_to(clipped_widths(remover._detect_half_widths(vol), vol.shape),
                            (total, 3))
     count = np.zeros(total, dtype=np.int64)
     peak = np.full(total, np.nan)
@@ -673,9 +711,19 @@ def node_test(remover: bragg.BraggRemover, vol: HKLVolume, fp: Footprints, *,
         off = np.stack(np.unravel_index(where, box.dims), axis=1) - np.array(box.centre)
         values = win[ok]
         med = group_medians(values, n)
-        mad = group_medians(np.abs(values - np.repeat(med, n)), n)
+        # The robust σ only where the node-at-a-time function takes it: a window
+        # of 3 or more measured voxels with an excess (peak − median > 0, in
+        # Python floats there, which overflow to inf silently). Elsewhere it
+        # would be arithmetic that function never does. NaN where not taken.
+        with np.errstate(over="ignore", invalid="ignore"):
+            excess = (n >= 3) & (top.astype(np.float64) - med.astype(np.float64) > 0)
+        taken = np.repeat(excess, n)
+        spread_of = np.where(excess, n, 0)
+        mad = group_medians(np.abs(values[taken] - np.repeat(med, n)[taken]), spread_of)
         zero = zero_with_either_sign(values, n, med, also=top == 0) & (n >= 3)
-        return (rows, n, top, med, mad.astype(np.float64) * 1.4826,
+        with np.errstate(over="ignore"):    # float(MAD) · 1.4826 in Python floats there
+            spread = mad.astype(np.float64) * 1.4826
+        return (rows, n, top, med, spread,
                 at[rows] + np.where((n > 0)[:, None], off, 0), zero)
 
     every = np.arange(total)
@@ -687,7 +735,8 @@ def node_test(remover: bragg.BraggRemover, vol: HKLVolume, fp: Footprints, *,
     # A node is examined when its window holds 3 measured voxels; a window
     # whose maximum is its median holds no excess at all.
     examined = (count >= 3) & ~back
-    with np.errstate(invalid="ignore"):
+    # prom = peak − local_bg in Python floats there, which overflow to inf silently
+    with np.errstate(invalid="ignore", over="ignore"):
         alive = examined & (peak - local_bg > 0)
     centre = np.stack([axis[voxel[:, ax]] for ax, axis in enumerate(grid.axes)], axis=1)
 
@@ -762,7 +811,8 @@ def node_test(remover: bragg.BraggRemover, vol: HKLVolume, fp: Footprints, *,
             var = group_sums(np.where(usable, sigma * sigma, np.repeat(noise2[rows], n)), n)
         else:
             var = noise2[rows] * n
-        with np.errstate(invalid="ignore", divide="ignore"):
+        # excess / float(√var) in Python floats there (var ≤ 0 is never divided by)
+        with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
             zz = np.where(var <= 0, np.inf, excess / np.sqrt(var))
         return rows, np.where(n == 0, -np.inf, zz)
 
@@ -989,7 +1039,10 @@ def _windows(sizes: StackedSizes, shape: tuple[int, int, int], voxel: I64,
         half = np.sqrt(np.clip(np.diagonal(radius, axis1=1, axis2=2), 0.0, None))
         reach = half / sizes.steps[None, :]
         made = np.asarray(np.isfinite(reach).all(axis=1), dtype=bool)
-        w = np.ceil(np.where(made[:, None], reach, 0.0)).astype(np.int64) + 1
+        # ceil(reach) + 1 voxels either side, at most n + 1 (the whole axis from
+        # any voxel), clipped before it becomes int64
+        most = np.array(shape, dtype=np.float64)[None, :]
+        w = np.minimum(np.ceil(np.where(made[:, None], reach, 0.0)), most).astype(np.int64) + 1
     lo = np.maximum(0, voxel - w)
     hi = np.minimum(np.array(shape, dtype=np.int64)[None, :], voxel + w + 1)
     return lo, hi, made
@@ -1056,7 +1109,7 @@ def peak_covariances(remover: bragg.BraggRemover, vol: HKLVolume,
     if not covers_records(vol):
         return [remover.measure_peak_covariance(vol, c, fp) for c in centres]
     grid = _Grid(vol)
-    sizes = StackedSizes(fp)
+    sizes = StackedSizes(fp, vol.shape)
     at_hkl = np.array([[float(v) for v in c] for c in centres], dtype=np.float64)
     at = np.zeros((total, 3), dtype=np.int64)
     for start in range(0, total, 2048):                 # (2048 × an axis) at a time
@@ -1064,7 +1117,7 @@ def peak_covariances(remover: bragg.BraggRemover, vol: HKLVolume,
         for ax, axis in enumerate(grid.axes):
             # int(np.argmin(np.abs(axis − c))) for every centre c
             at[block, ax] = np.abs(axis[None, :] - at_hkl[block, ax][:, None]).argmin(axis=1)
-    w = np.array(remover._detect_half_widths(vol), dtype=np.int64)
+    w = clipped_widths(remover._detect_half_widths(vol), vol.shape)
     lo = np.maximum(0, at - w[None, :])
     hi = np.minimum(np.array(vol.shape, dtype=np.int64)[None, :], at + w[None, :] + 1)
     measured = np.zeros(total, dtype=bool)

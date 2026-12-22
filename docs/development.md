@@ -302,7 +302,9 @@ thread count:
   The Bragg punch's node test and its record's peak cores
   (`analysis/bragg_batch.py`): a unit is a stack of boxes of one size
   about nodes or peaks, at most 2¹⁷ voxels (2¹⁶ in lean memory; one box
-  alone where a box is larger), and holds about 54 B a box voxel of working
+  alone where a box is larger; a box's half-widths are clipped to n − 1 along
+  an axis of n, so it is at most 2·n − 1 voxels along it and under twice the
+  window it stands for), and holds about 54 B a box voxel of working
   memory (about 7 MiB for a full unit); it returns a few numbers a node. At
   `T` threads up to `T` units run at once. They never make a volume-sized
   array: on the demo at 161³, in lean memory, the node test's traced peak
