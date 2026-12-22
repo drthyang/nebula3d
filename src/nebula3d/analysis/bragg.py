@@ -847,6 +847,8 @@ class BraggRemover:
             return keep
         return ~gs.orbit_any(~keep)
 
+    # Twin: bragg_batch.core_moments, many peaks at once. Keep the two in step
+    # (tests/test_punch_batched.py holds them equal, bit for bit).
     def _core_moments(
         self,
         vol: HKLVolume,
@@ -945,6 +947,8 @@ class BraggRemover:
                for i, w, n in zip(idx, half, vol.shape)]
         return out[0], out[1], out[2]
 
+    # Twin: bragg_batch.node_test, step 3 (significance). Keep the two in step
+    # (tests/test_punch_batched.py holds them equal, bit for bit).
     def _peak_significance(
         self,
         vol: HKLVolume,
@@ -1663,6 +1667,8 @@ class BraggRemover:
             return bragg_batch.node_test(self, vol, fp if fp is not None else self._bind(vol))
         return self._detect_integer_per_node(vol, rejected, fp=fp)
 
+    # Twin: bragg_batch.node_test, all nodes at once. Keep the two in step
+    # (tests/test_punch_batched.py holds them equal, bit for bit).
     def _detect_integer_per_node(
         self, vol: HKLVolume, rejected: list[float] | None = None, *,
         fp: Footprints | None = None, nodes: list[tuple[int, int, int]] | None = None,
@@ -1819,6 +1825,8 @@ class BraggRemover:
                 needs_q=self.node_test_limit(vol, fp), left_to_search=leave_to_search)
         return out
 
+    # Twin: bragg_batch.node_test, step 2 (shell_of). Keep the two in step
+    # (tests/test_punch_batched.py holds them equal, bit for bit).
     def _background_shell(
         self, vol: HKLVolume, idx: tuple[int, int, int], fp: Footprints | None = None,
     ) -> NDArray[np.float64] | None:
@@ -1890,6 +1898,8 @@ class BraggRemover:
         v_r = 4.0 / 3.0 * np.pi * det_ub / float(np.sqrt(np.linalg.det(a)))
         return float(((2.0 ** 3 - 1.0) * v_r / _SHELL_MIN_VOXELS) ** (1.0 / 3.0))
 
+    # Twin: bragg_batch._broader_than_bragg, many nodes at once. Keep the two in step
+    # (tests/test_punch_batched.py holds them equal, bit for bit).
     def _broader_than_bragg(
         self, vol: HKLVolume, idx: tuple[int, int, int], noise: float,
         fp: Footprints | None = None,
@@ -2015,6 +2025,8 @@ class BraggRemover:
             significance=z, centre_fitted=fitted,
         )
 
+    # Twin: bragg_batch._fits_of_kept, all kept nodes at once. Keep the two in step
+    # (tests/test_punch_batched.py holds them equal, bit for bit).
     def _fit_integer_peak(
         self,
         vol: HKLVolume,
@@ -2538,6 +2550,8 @@ class BraggRemover:
             return keep
         return self._punch_origin(vol, keep, fp, Footprint.box((rh, rk, rl)))
 
+    # Twin: bragg_batch.peak_covariances, many peaks at once. Keep the two in step
+    # (tests/test_punch_batched.py holds them equal, bit for bit).
     def _measure_core(
         self, vol: HKLVolume, center_hkl: tuple[float, float, float],
         fp: Footprints | None = None,

@@ -30,6 +30,9 @@ its payload; an array by its dtype, shape and bytes):
 from __future__ import annotations
 
 import dataclasses
+import json
+import logging
+import re
 import struct
 from pathlib import Path
 from typing import Any
@@ -38,7 +41,7 @@ import numpy as np
 import pytest
 
 import nebula3d
-from nebula3d import run_policy
+from nebula3d import pipeline, run_policy
 from nebula3d.analysis import bragg_batch
 from nebula3d.analysis.bragg import BraggRemover
 from nebula3d.core import HKLVolume
@@ -359,6 +362,78 @@ def test_a_volume_without_nodes() -> None:
     assert node_test_differences(v, PunchParams()) == []
 
 
+def _zero_tops() -> HKLVolume:
+    """A background of −5 with a little noise and, at five nodes, a 3×3×3
+    block of zeros of both signs, the first in C order a −0.0: each window's
+    maximum is a zero (its median is not), so which zero is the maximum is
+    the reduction's to pick (np.nanmax gives +0.0, the first in C order is
+    −0.0). (Review round 1 of pull request 251.)"""
+    n, step = 41, 0.1
+    axis = (np.arange(n) - n // 2) * step
+    rng = np.random.default_rng(5803)
+    data = -5.0 + 0.01 * rng.standard_normal((n, n, n))
+    for node in ((1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0), (-1, 0, 1)):
+        i, j, k = (int(np.argmin(np.abs(axis - x))) for x in node)
+        block = np.where(rng.integers(0, 2, (3, 3, 3)) == 0, 0.0, -0.0)
+        block.reshape(-1)[0] = -0.0
+        data[i - 1:i + 2, j - 1:j + 2, k - 1:k + 2] = block
+    return HKLVolume(data=data, sigma=np.full(data.shape, 0.1), mask=np.ones(data.shape, bool),
+                     h_axis=axis.copy(), k_axis=axis.copy(), l_axis=axis.copy(),
+                     ub_matrix=np.eye(3) * (2.0 * np.pi / 4.0))
+
+
+def test_a_window_whose_maximum_is_a_zero_of_either_sign_is_handed_back() -> None:
+    """The rule that hands back a window whose maximum is a zero while it
+    holds a −0.0 (``also=top == 0``): without it the records' intensity is
+    the −0.0 the batched maximum finds first, where the node-at-a-time
+    function records np.nanmax's +0.0."""
+    stats: dict[str, Any] = {}
+    params = PunchParams(mode="integer", integer_max_shell_fraction=None)
+    assert node_test_differences(_zero_tops(), params, stats=stats) == []
+    assert stats["handed_back"] == 5
+    remover = bragg_remover(params)
+    vol = _zero_tops()
+    peaks = remover._detect_integer(vol, [], fp=remover._bind(vol))
+    zeros = [p for p in peaks if p.intensity == 0]
+    assert len(zeros) == 5
+    assert all(struct.pack("<d", p.intensity) == struct.pack("<d", 0.0) for p in zeros)
+
+
+def _float32_axes(vol: HKLVolume) -> HKLVolume:
+    return dataclasses.replace(vol, h_axis=vol.h_axis.astype(np.float32),
+                               k_axis=vol.k_axis.astype(np.float32),
+                               l_axis=vol.l_axis.astype(np.float32))
+
+
+def test_float32_axes_go_to_the_node_at_a_time_functions() -> None:
+    """No loader makes float32 axes, but a volume built with them is measured
+    one node and one peak at a time: there a nearest voxel is found in
+    float32 (an array less a Python float), and at a midpoint between two
+    voxels float64 would pick the other (review round 1 of pull request 251)."""
+    vol = _float32_axes(_volume("cubic"))
+    remover = _remover(PunchParams(), integer_fit_noise_n_mad=0.0)
+    assert not bragg_batch.covers(remover, vol) and not bragg_batch.covers_records(vol)
+    assert bragg_batch.covers(remover, _volume("cubic"))
+    assert bragg_batch.covers_records(_volume("cubic"))
+    axes = (vol.h_axis, vol.k_axis, vol.l_axis)
+
+    def mid(a: np.ndarray, j: int) -> float:
+        return (float(a[j]) + float(a[j + 1])) / 2.0
+
+    centres = []
+    for i in range(80):          # midpoints between neighbouring voxels along every axis
+        centres.append((mid(axes[0], i), float(axes[1][(i * 7) % 81]),
+                        float(axes[2][(i * 13) % 81])))
+        centres.append((float(axes[0][(i * 5) % 81]), mid(axes[1], i), mid(axes[2], (i * 3) % 80)))
+    fp = remover._bind(vol)
+    want = [remover.measure_peak_covariance(vol, c, fp) for c in centres]
+    assert sum(w is not None for w in want) > 100
+    assert _differences(remover.measure_peak_covariances(vol, centres, fp), want) == []
+    ours, theirs = bragg_remover(PunchParams()), bragg_remover(PunchParams())
+    got = ours._detect_integer(vol, [], fp=ours._bind(vol))
+    assert _differences(got, theirs._detect_integer_per_node(vol, None, fp=theirs._bind(vol))) == []
+
+
 THREADS = (1, 2, 4, 8, 12)
 
 
@@ -544,6 +619,37 @@ def test_without_the_sample_a_stacked_bit_that_differs_is_seen(
                                  integer_fit_noise_n_mad=0.0) != []
 
 
+def test_a_fall_back_is_logged_at_debug_level_and_nowhere_a_run_shows(
+        caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    """When a stacked routine's sample differs, the call goes one node at a
+    time and says so at debug level, on the module's logger only: not in the
+    punch's log lines (what a run's log and NEBULA Pilot read) nor in its
+    record, and the package configures no logging that would show it."""
+    monkeypatch.setattr(bragg_batch, "node_shapes_stacked",
+                        _one_ulp_off(bragg_batch.node_shapes_stacked))
+    lines: list[str] = []
+    with caplog.at_level(logging.DEBUG, logger="nebula3d.analysis.bragg_batch"):
+        out = pipeline.punch_bragg_output(
+            _volume("hexagonal"), PunchParams(),
+            progress=lambda stage, status, fraction, message: lines.append(str(message)))
+    said = [r for r in caplog.records if r.name == "nebula3d.analysis.bragg_batch"]
+    assert said and all(r.levelno == logging.DEBUG for r in said)
+    assert any("one node at a time" in r.getMessage() for r in said)
+    shown = "\n".join(lines) + json.dumps(out.profile, default=str)
+    words = ("bragg_batch", "one node at a time", "differed from one call per node")
+    assert lines and not any(w in shown for w in words)
+    # No module of the package sets up logging: a debug line reaches no handler.
+    source = Path(bragg_batch.__file__).resolve().parents[1]
+    setup = re.compile(r"basicConfig|addHandler|dictConfig|fileConfig|setLevel\(")
+    assert [str(f) for f in source.rglob("*.py") if setup.search(f.read_text())] == []
+
+
+def test_a_stacked_call_that_agrees_logs_nothing(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.DEBUG, logger="nebula3d.analysis.bragg_batch"):
+        assert node_test_differences(_volume("hexagonal"), PunchParams()) == []
+    assert [r for r in caplog.records if r.name == "nebula3d.analysis.bragg_batch"] == []
+
+
 # ---- the kernels ------------------------------------------------------------------
 
 
@@ -602,6 +708,38 @@ def test_group_medians_are_numpys(dtype: type) -> None:
             if got[g].tobytes() != want.tobytes():
                 # only a zero's sign may differ, and that run is handed back
                 assert want == 0 and got[g] == 0 and suspect[g]
+
+
+def test_the_quadratic_form_is_the_node_at_a_time_expression_bit_for_bit() -> None:
+    """δᵀAδ over stacked boxes against the expression the node-at-a-time
+    functions write (``footprint.ellipsoid_inside``, the background shell, the
+    width test), float by float, on boxes whose matrix is scaled so that one
+    voxel's value sits within an ulp of 1.0 or 4.0, the shell's and the
+    aperture's edges: the order of the terms is part of the bits (review
+    round 1 of pull request 251)."""
+    rng = np.random.default_rng(4417)
+    n = 2000
+    basis = rng.standard_normal((n, 3, 3))
+    a = basis @ np.swapaxes(basis, 1, 2) + np.eye(3) * rng.uniform(0.1, 2.0, (n, 1, 1))
+    a = 0.5 * (a + np.swapaxes(a, 1, 2))
+    dh, dk, dl = (rng.uniform(-0.6, 0.6, (n, m)) for m in (3, 4, 5))
+
+    def per_node(a1: np.ndarray, h: np.ndarray, k: np.ndarray, l: np.ndarray) -> np.ndarray:
+        hh, kk, ll = h[:, None, None], k[None, :, None], l[None, None, :]
+        return (a1[0, 0] * hh * hh + a1[1, 1] * kk * kk + a1[2, 2] * ll * ll
+                + 2.0 * a1[0, 1] * hh * kk + 2.0 * a1[0, 2] * hh * ll + 2.0 * a1[1, 2] * kk * ll)
+
+    # Scale each matrix so its box's voxel (1, 2, 3) sits on 1.0 or 4.0 (half each).
+    edge = np.where(np.arange(n) % 2 == 0, 1.0, 4.0)
+    for i in range(n):
+        a[i] *= edge[i] / per_node(a[i], dh[i], dk[i], dl[i])[1, 2, 3]
+    got = bragg_batch.quadratic_form(a, dh, dk, dl)
+    want = np.stack([per_node(a[i], dh[i], dk[i], dl[i]) for i in range(n)])
+    near = np.abs(want[:, 1, 2, 3] - edge) <= np.spacing(edge)       # within an ulp of the edge
+    assert near[0::2].sum() > 500 and near[1::2].sum() > 500           # of 1.0, and of 4.0
+    assert got.dtype == want.dtype and got.shape == want.shape
+    assert got.tobytes() == want.tobytes()
+    assert got[near].tobytes() == want[near].tobytes()
 
 
 def test_a_zero_median_is_handed_back_only_with_a_negative_zero() -> None:

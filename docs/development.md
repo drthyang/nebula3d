@@ -789,7 +789,8 @@ exactly as they are:
   up to 48 of its nodes, spread evenly, against one call per node, and
   when a bit differs that call and the rest of the node test (or of the
   record) go one node at a time: slower, never other bits on the nodes
-  checked. A BLAS whose stacked and single calls differ on some nodes but
+  checked. A fall-back is said at debug level on the module's logger only
+  (`nebula3d.analysis.bragg_batch`), which nothing in the package shows. A BLAS whose stacked and single calls differ on some nodes but
   agree on every node checked would move the punch's last bits; the tests
   hold every stacked result to one call per node on thousands of centres
   (`tests/test_punch_batched.py`), on each machine CI runs.

@@ -94,6 +94,7 @@ lean memory, ``NEBULA3D_THREADS=1`` and the browser run them in turn.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Iterator, Sequence
 from typing import Any, TypeVar
 
@@ -119,12 +120,19 @@ LEAN_CHUNK = 1 << 16
 #: Nodes on which a stacked 3×3 routine is checked against one call per node.
 PROBE = 48
 
+#: Says, at debug level only, when a stacked 3×3 routine's sample differed and
+#: a call went one node at a time. The package configures no logging, so the
+#: line reaches nothing (no run log, no tool result) unless a developer turns
+#: debug logging on.
+_log = logging.getLogger(__name__)
+
 
 # ---------------------------------------------------------------------------
 # Kernels: many runs of values in one call
 # ---------------------------------------------------------------------------
 
 
+# Twin of np.median / np.nanmedian / utils.lean.median_1d of one run: keep the two in step.
 def group_medians(values: NDArray[Any], counts: NDArray[np.intp]) -> NDArray[Any]:
     """``np.median`` of each run of *values*: run i is the next ``counts[i]``
     of them, none a NaN or an infinity. NaN for an empty run. In the values'
@@ -159,6 +167,7 @@ def group_medians(values: NDArray[Any], counts: NDArray[np.intp]) -> NDArray[Any
     return out
 
 
+# Twin of the sum of one 1-D selection in the node-at-a-time functions: keep the two in step.
 def group_sums(values: F64, counts: NDArray[np.intp]) -> F64:
     """``run.sum()`` of each run of *values* (run i is the next ``counts[i]``),
     in numpy's own order of adding for a 1-D array of that length: the runs of
@@ -197,6 +206,8 @@ def zero_with_either_sign(values: NDArray[Any], counts: NDArray[np.intp],
     return out
 
 
+# Twin of footprint.ellipsoid_inside and the quad of BraggRemover._background_shell and
+# _broader_than_bragg: keep the two in step.
 def quadratic_form(a: F64, dh: F64, dk: F64, dl: F64) -> F64:
     """δᵀAδ over each box: *a* is (n, 3, 3), the offsets (n, H), (n, K), (n, L);
     the result (n, H, K, L). Written as ``footprint.ellipsoid_inside`` writes
@@ -282,6 +293,7 @@ def node_shapes_one_by_one(fp: Footprints, centres: F64, scale: float) -> tuple[
     return shapes, defined
 
 
+# Twin of footprint.spherical_frame and Footprints._spherical_shape_matrix: keep the two in step.
 def node_shapes_stacked(fp: Footprints, centres: F64, scale: float) -> tuple[F64, Bool] | None:
     """:func:`node_shapes_one_by_one` with every routine called on the stack:
     ``footprint.spherical_frame`` and ``Footprints._spherical_shape_matrix``,
@@ -328,6 +340,8 @@ def half_boxes_one_by_one(shapes: F64, steps: F64) -> I64:
     return out
 
 
+# Twin of footprint.bounding_radii and the node-at-a-time boxes' floor(e / s + 1e-9):
+# keep the two in step.
 def half_boxes_stacked(shapes: F64, steps: F64) -> I64:
     """:func:`half_boxes_one_by_one` with the inverse taken on the stack."""
     inv = np.linalg.inv(shapes)
@@ -335,6 +349,7 @@ def half_boxes_stacked(shapes: F64, steps: F64) -> I64:
     return np.floor(ext / steps[None, :] + 1e-9).astype(np.int64)
 
 
+# Twin of footprint.clip_ellipsoid: keep the two in step.
 def _clip_stacked(m: F64, ref: F64, *, upper: bool) -> F64:
     """``footprint.clip_ellipsoid(m, ref, upper=upper)`` on stacks, line for line."""
     w, v = np.linalg.eigh(ref)
@@ -361,6 +376,7 @@ def fitted_shapes_one_by_one(fp: Footprints, centres: F64, cov: F64) -> tuple[F6
     return shapes, defined
 
 
+# Twin of Footprints._tilted and Footprints._shape_from_q_covariance: keep the two in step.
 def fitted_shapes_stacked(fp: Footprints, centres: F64, cov: F64) -> tuple[F64, Bool] | None:
     """:func:`fitted_shapes_one_by_one` with every routine on the stack:
     ``Footprints._tilted`` and ``_shape_from_q_covariance``, line for line.
@@ -418,6 +434,12 @@ class StackedSizes:
         return (got[0][rows].tobytes() == want[0].tobytes()
                 and bool(np.array_equal(got[1][rows], want[1])))
 
+    def _one_at_a_time(self, routine: str) -> None:
+        """From now on, one node at a time: *routine*'s stacked sample differed."""
+        self.stacked = False
+        _log.debug("bragg_batch: the stacked %s differed from one call per node on its "
+                   "sample; this call and the rest of its step go one node at a time", routine)
+
     def node_shapes(self, centres: F64, scale: float = 1.0) -> tuple[F64, Bool]:
         """``fp.size(centre, scale=scale).shape`` for every centre (the node
         ellipsoid), and where it is defined."""
@@ -427,7 +449,7 @@ class StackedSizes:
                 rows = self._sample(len(centres))
                 if self._agrees(got, node_shapes_one_by_one(self.fp, centres[rows], scale), rows):
                     return got
-                self.stacked = False
+                self._one_at_a_time("node ellipsoid")
         return node_shapes_one_by_one(self.fp, centres, scale)
 
     def half_boxes(self, shapes: F64) -> I64:
@@ -438,9 +460,10 @@ class StackedSizes:
             self.probes += rows.size
             if np.array_equal(got[rows], half_boxes_one_by_one(shapes[rows], self.steps)):
                 return got
-            self.stacked = False
+            self._one_at_a_time("box half-widths")
         return half_boxes_one_by_one(shapes, self.steps)
 
+    # Twin of Footprints.ceiling and Footprints._fit_ceiling: keep the two in step.
     def ceilings(self, centres: F64) -> tuple[F64, Bool]:
         """``fp.ceiling(centre)`` for every centre (the radius matrix a fitted
         footprint may not exceed), and where it is defined."""
@@ -455,7 +478,7 @@ class StackedSizes:
                 rows = self._sample(len(centres))
                 if self._agrees((got, defined), self._ceilings_one_by_one(centres[rows]), rows):
                     return got, defined
-                self.stacked = False
+                self._one_at_a_time("fit ceiling")
         return self._ceilings_one_by_one(centres)
 
     def _ceilings_one_by_one(self, centres: F64) -> tuple[F64, Bool]:
@@ -481,7 +504,7 @@ class StackedSizes:
                 if self._agrees(got, fitted_shapes_one_by_one(self.fp, centres[rows], cov[rows]),
                                 rows):
                     return got
-                self.stacked = False
+                self._one_at_a_time("fitted footprint")
         return fitted_shapes_one_by_one(self.fp, centres, cov)
 
 
@@ -587,16 +610,28 @@ def _flat_windows(grid: _Grid, lo: I64, dims: I64) -> tuple[NDArray[Any], list[I
 
 def covers(remover: bragg.BraggRemover, vol: HKLVolume) -> bool:
     """Whether :func:`node_test` takes this call: the significance test, on a
-    volume of float64 or float32 data and σ and a boolean mask, C-ordered."""
+    volume of float64 or float32 data and σ and a boolean mask, C-ordered,
+    with float64 axes."""
     return (remover.integer_detect == "significance"
             and vol.data.ndim == 3
             and vol.data.shape == vol.sigma.shape == vol.mask.shape
             and vol.data.dtype in (np.float64, np.float32)
             and vol.sigma.dtype in (np.float64, np.float32)
             and vol.mask.dtype == np.bool_
-            and all(a.flags.c_contiguous for a in (vol.data, vol.sigma, vol.mask)))
+            and all(a.flags.c_contiguous for a in (vol.data, vol.sigma, vol.mask))
+            and _float64_axes(vol))
 
 
+def _float64_axes(vol: HKLVolume) -> bool:
+    """Whether the volume's H, K and L axes are 1-D float64, as every loader
+    makes them. With float32 axes the node-at-a-time functions find a node's
+    or a centre's nearest voxel in float32 (an array less a Python float), and
+    the many-at-once ones would in float64: another voxel at a midpoint."""
+    return all(a.ndim == 1 and a.dtype == np.float64
+               for a in (vol.h_axis, vol.k_axis, vol.l_axis))
+
+
+# Twin of BraggRemover._detect_integer_per_node: keep the two in step.
 def node_test(remover: bragg.BraggRemover, vol: HKLVolume, fp: Footprints, *,
               stats: dict[str, Any] | None = None) -> list[bragg._PeakPunch]:
     """``BraggRemover._detect_integer`` (``integer_detect="significance"``) for
@@ -625,6 +660,8 @@ def node_test(remover: bragg.BraggRemover, vol: HKLVolume, fp: Footprints, *,
     voxel = np.zeros((total, 3), dtype=np.int64)
     back = np.zeros(total, dtype=bool)                  # handed back
 
+    # Twin of the window lines of BraggRemover._detect_integer_per_node (nanmax,
+    # nanmedian, nanargmax): keep the two in step.
     def window(part: tuple[I64, I64]) -> tuple[Any, ...]:
         rows, size = part
         box = _Box(grid, at[rows], size)
@@ -669,6 +706,7 @@ def node_test(remover: bragg.BraggRemover, vol: HKLVolume, fp: Footprints, *,
     shell_n = np.zeros(total, dtype=np.int64)
     shell_bg = np.full(total, np.nan)
 
+    # Twin of BraggRemover._background_shell: keep the two in step.
     def shell_of(part: tuple[I64, I64]) -> tuple[Any, ...]:
         rows, size = part
         box = _Box(grid, voxel[rows], size)
@@ -708,6 +746,7 @@ def node_test(remover: bragg.BraggRemover, vol: HKLVolume, fp: Footprints, *,
     noise2[idx] = [float(x) ** 2 if np.isfinite(x) else 0.0 for x in noise[idx].tolist()]
     by_sigma = remover.significance_noise == "sigma"
 
+    # Twin of BraggRemover._peak_significance: keep the two in step.
     def significance(part: tuple[I64, I64]) -> tuple[Any, ...]:
         rows, size = part
         box = _Box(grid, voxel[rows], size)
@@ -780,6 +819,7 @@ def node_test(remover: bragg.BraggRemover, vol: HKLVolume, fp: Footprints, *,
     return [kept[i] for i in sorted(kept)]
 
 
+# Twin of BraggRemover._broader_than_bragg: keep the two in step.
 def _broader_than_bragg(remover: bragg.BraggRemover, grid: _Grid, sizes: StackedSizes,
                         voxel: I64, centre: F64, shape: F64, noise: F64, aperture: float,
                         min_voxels: int) -> Bool:
@@ -856,6 +896,7 @@ def _broader_than_bragg(remover: bragg.BraggRemover, grid: _Grid, sizes: Stacked
 # ---------------------------------------------------------------------------
 
 
+# Twin of BraggRemover._core_moments: keep the two in step.
 def core_moments(remover: bragg.BraggRemover, vol: HKLVolume, grid: _Grid, voxel: I64,
                  local_bg: F64, lo: I64, hi: I64) -> tuple[Bool, F64, F64]:
     """``remover._core_moments(vol, voxel[i], local_bg[i], window i)`` for every
@@ -938,6 +979,7 @@ def core_moments(remover: bragg.BraggRemover, vol: HKLVolume, grid: _Grid, voxel
     return ok, mean, cov
 
 
+# Twin of Footprints.window: keep the two in step.
 def _windows(sizes: StackedSizes, shape: tuple[int, int, int], voxel: I64,
              radius: F64) -> tuple[I64, I64, Bool]:
     """``fp.window(voxel[i], radius[i])`` for every i, as ``lo`` and ``hi``
@@ -957,6 +999,7 @@ def _windows(sizes: StackedSizes, shape: tuple[int, int, int], voxel: I64,
 Fit = tuple[tuple[float, float, float], Footprint | None]
 
 
+# Twin of BraggRemover._fit_integer_peak: keep the two in step.
 def _fits_of_kept(remover: bragg.BraggRemover, vol: HKLVolume, grid: _Grid,
                   sizes: StackedSizes, voxel: I64, centre: F64,
                   local_bg: F64) -> list[Fit | None]:
@@ -994,6 +1037,7 @@ def _fits_of_kept(remover: bragg.BraggRemover, vol: HKLVolume, grid: _Grid,
     return out
 
 
+# Twin of BraggRemover._measure_core and measure_peak_covariance: keep the two in step.
 def peak_covariances(remover: bragg.BraggRemover, vol: HKLVolume,
                      centres: Sequence[tuple[float, float, float]],
                      fp: Footprints) -> list[F64 | None]:
@@ -1064,7 +1108,8 @@ def peak_covariances(remover: bragg.BraggRemover, vol: HKLVolume,
 
 def covers_records(vol: HKLVolume) -> bool:
     """Whether :func:`peak_covariances` measures on this volume itself: float64
-    or float32 data and a boolean mask, C-ordered, three axes."""
+    or float32 data and a boolean mask, C-ordered, three dimensions, float64 axes."""
     return (vol.data.ndim == 3 and vol.data.shape == vol.mask.shape
             and vol.data.dtype in (np.float64, np.float32) and vol.mask.dtype == np.bool_
-            and vol.data.flags.c_contiguous and vol.mask.flags.c_contiguous)
+            and vol.data.flags.c_contiguous and vol.mask.flags.c_contiguous
+            and _float64_axes(vol))
