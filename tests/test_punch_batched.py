@@ -480,18 +480,26 @@ def test_a_window_of_the_largest_values_behaves_as_one_node_at_a_time(dtype: typ
 def test_odd_runs_take_no_mean(dtype: type) -> None:
     """group_medians of runs of odd length near the precision's largest value
     raises nothing under np.errstate(all="raise"), as np.median does not; an
-    even run takes the mean, and overflows as np.median's does."""
+    even run takes the mean, as np.median's does, and overflows alike (it
+    raises where the platform signals floating-point errors; WebAssembly,
+    the browser's, signals none)."""
     big = np.finfo(dtype).max / 1.5
     values = np.array([big, big, big, -big, big, 1.0, big], dtype=dtype)
     counts = np.array([3, 3, 1], dtype=np.intp)
+
+    def outcome(fn: Any) -> tuple[str, bytes]:
+        try:
+            return "ok", np.asarray(fn()).reshape(-1)[:1].tobytes()
+        except FloatingPointError:
+            return "FloatingPointError", b""
+
     with np.errstate(all="raise"):
         got = bragg_batch.group_medians(values, counts)
         for g, (start, n) in enumerate(((0, 3), (3, 3), (6, 1))):
             assert got[g].tobytes() == median_1d(values[start:start + n]).tobytes()
-        with pytest.raises(FloatingPointError):
-            bragg_batch.group_medians(values[:2], np.array([2], dtype=np.intp))
-        with pytest.raises(FloatingPointError):
-            median_1d(values[:2])
+        even = values[:2]
+        assert (outcome(lambda: bragg_batch.group_medians(even, np.array([2], dtype=np.intp)))
+                == outcome(lambda: median_1d(even)))
 
 
 def _cube(data: np.ndarray, sigma: float = 1.0) -> HKLVolume:
