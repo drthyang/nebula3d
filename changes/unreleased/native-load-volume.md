@@ -12,7 +12,8 @@
   - **Use demo** writes the simulated volume to the data folder
     (`raw/synthetic_rocksalt.nxs`, about 45 MB), and says so. When `raw/` holds
     another file of that name (a volume loaded or copied there), it is not taken
-    for the demo: the page says so.
+    for the demo: the page says so. Nor is it written when the data folder has
+    outputs it would be listed with: the page names them.
   - A data folder with volumes directly in it and none in `raw/` now says that,
     beside *0 datasets*.
   - Where no file window can open (a server without a desktop, one started over

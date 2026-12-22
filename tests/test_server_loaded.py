@@ -625,6 +625,38 @@ def test_use_demo_gives_the_demo_only(tmp_path, root, client, pick, monkeypatch,
     assert [p.name for p in there.parent.iterdir()] == [there.name]
 
 
+@pytest.mark.parametrize("held", ["outputs", "short_named"])
+def test_use_demo_takes_no_results_it_did_not_make(tmp_path, root, client, monkeypatch, held):
+    """Outputs under the demo's name with no demo in raw/ (here an earlier
+    run's, and a ΔPDF made from another volume), or an older short-named ΔPDF
+    whose name begins the demo's (datasets._find_delta_pdf): the demo would be
+    listed with them, so it is refused, naming them, as Load volume… refuses
+    such a name."""
+    monkeypatch.setattr(loaded, "DEMO_N", 9)
+    proc = root / "processed"
+    if held == "outputs":
+        paths = pipeline_paths(root / "raw" / loaded.DEMO_FILE, proc_dir=proc)
+        _file(paths.ringremoved, seed=5)
+        _dpdf(paths.delta_pdf)
+        names = sorted(f"processed/{p.name}" for p in (paths.delta_pdf, paths.ringremoved))
+    else:
+        _file(root / "raw" / "synthetic.nxs", seed=6)
+        proc.mkdir()
+        _dpdf(proc / "synthetic_delta_pdf.h5")
+        names = ["processed/synthetic_delta_pdf.h5"]
+    listed = client.get("/api/datasets").json()
+    raw_before = sorted(p.name for p in (root / "raw").glob("*")) if (root / "raw").is_dir() else []
+
+    got = client.post("/api/load/demo", headers=LOCAL)
+    assert got.status_code == 422
+    detail = got.json()["detail"]
+    assert "The demo cannot be written as raw/synthetic_rocksalt.nxs" in detail
+    assert f"({', '.join(names)})" in detail, detail
+    assert client.get("/api/datasets").json() == listed
+    raw_after = sorted(p.name for p in (root / "raw").glob("*")) if (root / "raw").is_dir() else []
+    assert raw_after == raw_before
+
+
 def test_a_demo_that_cannot_be_written_leaves_nothing(root, client, monkeypatch):
     from nebula3d.io import mantid_nxs
 

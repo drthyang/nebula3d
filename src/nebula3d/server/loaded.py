@@ -220,6 +220,28 @@ def _taken(cfg: ServerConfig, link: Path) -> RenameReason | None:
     return why
 
 
+def _holders(cfg: ServerConfig, link: Path) -> list[str]:
+    """The files on disk by which *link* in ``raw/`` would not be a dataset of
+    its own (:func:`_taken`), relative to the data folder: the outputs it
+    would be listed with, and the files of each dataset that has its id or
+    would be listed otherwise with it."""
+    before = _ds.discover_datasets(cfg)
+    after = _ds.discover_datasets(cfg, also=link)
+    new = next(d for d in after if d.raw_path == link)
+    held = {s.path for s in new.stages if s.exists and s.name != "raw"}
+    changed = [d for d in after if d is not new and (d.id == new.id or d not in before)]
+    changed += [d for d in before if d not in after]
+    for d in changed:
+        held |= {s.path for s in d.stages if s.exists}
+
+    def shown(p: Path) -> str:
+        try:
+            return p.relative_to(cfg.data_root).as_posix()
+        except ValueError:
+            return str(p)
+    return sorted(shown(p) for p in held)
+
+
 def _link(source: Path, link: Path) -> None:
     """Link *link* to *source*.  A hard link where symbolic ones are not to be
     had (Windows without the right to make them; the same disk only)."""
@@ -270,6 +292,19 @@ def load_demo(cfg: ServerConfig) -> Loaded:
                     f"{what}. To use the demo, rename or remove it, or choose another "
                     "data folder.")
             return Loaded(_ds._slug(dest.stem), dest)
+        # The demo would be listed with outputs it did not make, or change how
+        # another dataset is listed, as Load volume… would not let a volume do.
+        # Refused rather than written under another name: Use demo finds the
+        # demo again by its one name, and those outputs may be an earlier
+        # demo's whose volume was deleted, which the user is to keep or remove.
+        if _taken(cfg, dest) is not None:
+            held = _holders(cfg, dest)
+            files = f" ({', '.join(held)})" if held else ""
+            raise LoadRefused(
+                f"The demo cannot be written as raw/{DEMO_FILE}: this data folder has "
+                f"outputs or a dataset under that name{files}, which the demo would be "
+                f"listed with. To use the demo, move or remove "
+                f"{'it' if len(held) == 1 else 'them'}, or choose another data folder.")
         _make_folder(cfg.raw_dir)
         # Under another name until it is whole: a page may list raw/ meanwhile.
         part = dest.with_suffix(f".{secrets.token_hex(4)}.part")

@@ -296,7 +296,11 @@ the native console's **Use demo** writes the whole volume, in float64, to
 again it selects the one that is there: the file says it is the demo (a
 `nebula3d_demo` attribute). Another file of that name in `raw/`, a volume loaded
 or copied there, is never taken for it: *Use demo* then says what the file is
-and loads nothing. The button's tooltip and the line under it say so. Its outputs go to `processed/` like any dataset's; delete both to be
+and loads nothing. Nor is it written when `processed/` has outputs it would be
+listed with (an earlier run's under its name, or an older short-named ΔPDF
+whose name begins its own): *Use demo* names those files and loads nothing,
+as *Load volume…* takes no such name. The demo keeps its one name, by which
+*Use demo* finds it again. The button's tooltip and the line under it say so. Its outputs go to `processed/` like any dataset's; delete both to be
 rid of it.
 
 ### Import from the NeXus Viewer
@@ -947,7 +951,7 @@ In-browser: Browser (React/TS SPA) ──RPC──►  Web Worker → Pyodide  �
 | GET, PUT | `/api/data-root` | the data root the server reads (with `processed_dir`, and `loose_volumes`, the volumes directly in it while `raw/` has none), and changing it |
 | POST | `/api/data-root/browse` | pick the data root in a native folder dialog |
 | POST | `/api/load/browse` | [*Load volume…*](#a-volume-from-anywhere-load-volume): open a native file dialog on the server's computer and link the volume picked there into `raw/`; `{dataset_id, raw_name, loaded_from, processed_dir, renamed_because}`, all null when the user cancels; `renamed_because` says why `raw_name` is not the file's own (`taken`, `outputs`, `listing`, `no_id`). No path is taken from the request. 422 for a file that is no volume, a folder that cannot be written, or no free name, 501 where no dialog can open |
-| POST | `/api/load/demo` | *Use demo*: write the [demo volume](#demo-volume) to `raw/` unless it is there; the same answer. 422 when `raw/synthetic_rocksalt.nxs` is another file, 403 for a page open on another computer |
+| POST | `/api/load/demo` | *Use demo*: write the [demo volume](#demo-volume) to `raw/` unless it is there; the same answer. 422 when `raw/synthetic_rocksalt.nxs` is another file, or when outputs in `processed/` would be listed with the demo (the answer names them), 403 for a page open on another computer |
 | GET | `/api/health` | liveness |
 | GET | `/api/memory` | the [memory bar](#memory-bar)'s measurement: `{measured, kind, used_bytes, ceiling_bytes, ceiling_source, processes: [{role, pid, bytes, peak_bytes}]}`, the server and each running pipeline process (`role` `"server"` / `"run"`) against the RAM (`ceiling_source` `"ram"`, or `"container"` for a lower cgroup v2 limit). `kind` is `"rss"` on Linux, `"footprint"` on macOS; elsewhere `measured` is false (`nebula3d.server.memory`, standard library only) |
 | POST | `/api/pipeline/run` | start a job; returns `{id, status, ...}`. `stages` are the stages to run: one left out is a partial re-run, the stages after it reading its output on disk. `params.rings_enabled`, `punch_enabled` or `backfill_enabled` false (the flatten's: `flatten_enabled`) switches a stage off: it is not run, and its input passes through to the next stage. The symmetry average (stage `symmetry_average`, first) runs only with `params.symmetry_average_enabled` true and a Laue class in `symmetry_average_laue` (a preset name or generators; one the viewer would not read is a 400), refuses operations that change the cell's metric by more than 2 % unless `symmetry_average_allow_metric_change` (the run then records a warning), and passes an input that declares a symmetry through unless `symmetry_average_reaverage`. With `tuning: {run_id, trial}` the job is one tuning trial: it runs only that stage, into the trial's folder |
