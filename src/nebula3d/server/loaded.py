@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,6 +33,13 @@ DEMO_FILE = "synthetic_rocksalt.nxs"
 
 #: Grid points per axis of the demo volume, as in the in-browser build.
 DEMO_N = 161
+
+#: How many names a loaded volume is offered under, its own the first: past
+#: them the load is refused rather than tried for ever.
+MAX_NAMES = 20
+
+#: Loads one at a time (:func:`load_volume`).
+_LOCK = threading.Lock()
 
 #: The name of a pipeline output (nebula3d.stages), which is no volume to load.
 _OUTPUT_RE = re.compile(r"_ringremoved.*\.h5$|_(symmetrized|delta_pdf)\.h5$")
@@ -62,25 +70,33 @@ def link_target(raw_path: Path) -> str | None:
 def load_volume(cfg: ServerConfig, source: Path) -> Loaded:
     """Make the volume *source* a dataset of the data folder, by a link to it
     in ``raw/``; the same file loaded again is the same dataset.  Raises
-    :class:`LoadRefused`."""
+    :class:`LoadRefused`, also when none of the names tried is free (a
+    bounded number: a load always ends)."""
     source = Path(os.path.abspath(source))
     _check_volume(source)
-    if cfg.raw_dir.is_dir():
-        for p in sorted(cfg.raw_dir.glob("*.nxs")):
-            if _same_file(p, source):
-                return Loaded(_ds._slug(p.stem), p)
-    _make_folder(cfg.raw_dir)
-    before = _ds.discover_datasets(cfg)
-    for stem in _names(source):
-        link = cfg.raw_dir / f"{stem}.nxs"
-        if not _is_free(cfg, link, before):
-            continue
-        try:
-            _link(source, link)
-        except FileExistsError:  # made by another request meanwhile
-            continue
-        return Loaded(_ds._slug(stem), link)
-    raise AssertionError("unreachable: _names never ends")
+    # One load at a time in this server: two at once of one file would give it
+    # two links, and each would change the folder under the other's checks.
+    with _LOCK:
+        if cfg.raw_dir.is_dir():
+            for p in sorted(cfg.raw_dir.glob("*.nxs")):
+                if _same_file(p, source):
+                    return Loaded(_ds._slug(p.stem), p)
+        _make_folder(cfg.raw_dir)
+        tried: list[str] = []
+        for stem in _names(source):
+            link = cfg.raw_dir / f"{stem}.nxs"
+            tried.append(link.name)
+            if not _is_free(cfg, link):
+                continue
+            try:
+                _link(source, link)
+            except FileExistsError:  # made meanwhile, by another program
+                continue
+            return Loaded(_ds._slug(stem), link)
+    raise LoadRefused(
+        f"No name in {cfg.raw_dir} gives {source.name} a dataset of its own: the data "
+        f"folder has a dataset or outputs under each of the {len(tried)} tried "
+        f"({tried[0]} to {tried[-1]}). Choose another data folder, or rename the file.")
 
 
 def _check_volume(path: Path) -> None:
@@ -104,30 +120,34 @@ def _check_volume(path: Path) -> None:
 
 def _names(source: Path) -> Iterator[str]:
     """Names for *source*'s dataset, the one to take first: its own, then with
-    its folder's before it, then numbered."""
+    its folder's before it, then numbered; :data:`MAX_NAMES` at most."""
     # A name with no letter or digit an id keeps would give an empty id.
     stem = source.stem if _ds._slug(source.stem) else f"volume_{source.stem}"
     yield stem
     folder = source.parent.name[:60] or "loaded"
     yield f"{folder}_{stem}"
-    n = 2
-    while True:
+    for n in range(2, MAX_NAMES):
         yield f"{folder}-{n}_{stem}"
-        n += 1
 
 
-def _is_free(cfg: ServerConfig, link: Path, before: list[_ds.Dataset]) -> bool:
+def _is_free(cfg: ServerConfig, link: Path) -> bool:
     """Whether *link* in ``raw/`` would be a dataset of its own: under an id
     not in use, with no output on disk yet, and every dataset the folder has
-    (*before*) listed as it is now."""
-    if os.path.lexists(link):
-        return False
-    after = _ds.discover_datasets(cfg, also=link)
-    new = next(d for d in after if d.raw_path == link)
-    others = [d for d in after if d is not new]
-    return (not any(s.exists for s in new.stages)
-            and all(d.id != new.id for d in others)
-            and others == [d for d in before if d.raw_path != link])
+    listed as it is without it.  Read afresh for each name: the folder may
+    change meanwhile (a run writing its outputs, another program), and a
+    name found taken only because it did is read once more."""
+    for _ in range(2):
+        if os.path.lexists(link):
+            return False
+        before = _ds.discover_datasets(cfg)
+        after = _ds.discover_datasets(cfg, also=link)
+        new = next(d for d in after if d.raw_path == link)
+        others = [d for d in after if d is not new]
+        if any(s.exists for s in new.stages) or any(d.id == new.id for d in others):
+            return False
+        if others == [d for d in before if d.raw_path != link]:
+            return True
+    return False
 
 
 def _link(source: Path, link: Path) -> None:

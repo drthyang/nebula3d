@@ -7,7 +7,9 @@ Everything after it is the real server on synthetic volumes.
 import hashlib
 import os
 import subprocess
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import h5py
 import numpy as np
@@ -239,6 +241,94 @@ def test_a_volume_moved_after_it_was_loaded(tmp_path, root, client, pick):
     assert f"{source} is not there any more" in ran.json()["detail"]
     # Loaded from its new place it is a dataset beside the old one's outputs.
     assert pick(tmp_path / "moved.nxs").json()["raw_name"] == "moved.nxs"
+
+
+# ---------------------------------------------------------------------------
+# A load always ends
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def reads(monkeypatch):
+    """The folder's datasets as a load reads them, counted, with *then* run
+    after each read.  Past 500 reads the load is taken to run for ever: it
+    fails rather than hang the suite."""
+    real = loaded._ds.discover_datasets
+    state = SimpleNamespace(n=0, then=None)
+
+    def discover(cfg, **kwargs):
+        state.n += 1
+        if state.n > 500:
+            raise RuntimeError("the load never ends")
+        got = real(cfg, **kwargs)
+        if state.then is not None:
+            state.then(state.n)
+        return got
+    monkeypatch.setattr(loaded._ds, "discover_datasets", discover)
+    return state
+
+
+def test_a_load_ends_when_every_name_is_taken(tmp_path, root, client, pick, reads):
+    """An old short-named ΔPDF (datasets._find_delta_pdf) is taken for every
+    name that begins with its own; here every name tried does."""
+    _file(root / "raw" / "sample.nxs", seed=1)
+    (root / "processed").mkdir()
+    _dpdf(root / "processed" / "sample_delta_pdf.h5")
+    before = client.get("/api/datasets").json()
+    got = pick(_file(tmp_path / "sample_run2" / "sample.nxs", seed=2))
+    assert got.status_code == 422
+    assert "No name in" in got.json()["detail"]
+    assert "Choose another data folder, or rename the file" in got.json()["detail"]
+    assert [p.name for p in (root / "raw").iterdir()] == ["sample.nxs"]
+    assert client.get("/api/datasets").json() == before
+
+
+def test_a_folder_that_changes_during_a_load(tmp_path, root, client, pick, reads):
+    """Another volume comes into raw/ just after the load first reads it."""
+    other = _file(tmp_path / "other.nxs", seed=3)
+
+    def change(n):
+        if n == 1:
+            os.symlink(other, root / "raw" / "other.nxs")
+    reads.then = change
+    got = pick(_file(tmp_path / "elsewhere" / "crystal.nxs"))
+    assert got.status_code == 200
+    assert got.json()["raw_name"] == "crystal.nxs"
+    assert sorted(d["id"] for d in client.get("/api/datasets").json()) == ["crystal", "other"]
+
+
+def test_two_loads_at_once_both_end(tmp_path, root, reads):
+    """Beta is loaded while alpha's load has read the folder and not yet
+    linked its volume."""
+    root.mkdir()
+    cfg = ServerConfig(data_root=root)
+    alpha_read, beta_done = threading.Event(), threading.Event()
+
+    def hold_alpha(_n):
+        if threading.current_thread().name == "alpha" and not alpha_read.is_set():
+            alpha_read.set()
+            beta_done.wait(timeout=1.0)
+    reads.then = hold_alpha
+    got = {}
+
+    def load(name):
+        try:
+            got[name] = loaded.load_volume(cfg, _paths[name]).raw_path.name
+        except Exception as exc:  # noqa: BLE001 - the test reports it
+            got[name] = exc
+        finally:
+            if name == "beta":
+                beta_done.set()
+    _paths = {"alpha": _file(tmp_path / "x" / "alpha.nxs", seed=1),
+              "beta": _file(tmp_path / "y" / "beta.nxs", seed=2)}
+    threads = {name: threading.Thread(target=load, args=(name,), name=name, daemon=True)
+               for name in ("alpha", "beta")}
+    threads["alpha"].start()
+    assert alpha_read.wait(timeout=10)
+    threads["beta"].start()
+    for t in threads.values():
+        t.join(timeout=20)
+        assert not t.is_alive(), f"{t.name}'s load never ended"
+    assert got == {"alpha": "alpha.nxs", "beta": "beta.nxs"}
+    assert sorted(d.id for d in discover_datasets(cfg)) == ["alpha", "beta"]
 
 
 # ---------------------------------------------------------------------------
