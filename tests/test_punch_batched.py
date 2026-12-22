@@ -362,41 +362,58 @@ def test_a_volume_without_nodes() -> None:
     assert node_test_differences(v, PunchParams()) == []
 
 
-def _zero_tops() -> HKLVolume:
+ZERO_TOP_PARAMS = PunchParams(mode="integer", integer_max_shell_fraction=None)
+
+
+def _zero_tops() -> HKLVolume | None:
     """A background of −5 with a little noise and, at five nodes, a 3×3×3
-    block of zeros of both signs, the first in C order a −0.0: each window's
-    maximum is a zero (its median is not), so which zero is the maximum is
-    the reduction's to pick (np.nanmax gives +0.0, the first in C order is
-    −0.0). (Review round 1 of pull request 251.)"""
+    block of zeros of both signs: each window's maximum is a zero (its median
+    is not), so which zero is the maximum is the reduction's to pick. Each
+    block is drawn until ``np.nanmax`` of the node's window, as the
+    node-at-a-time function takes it, gives the zero of the other sign than
+    the first maximum in C order, the one the batched maximum finds: which
+    one ``np.nanmax`` gives depends on numpy and the machine, so it is asked
+    here, in the environment the test runs in. None when no draw gives one.
+    (Review round 1 of pull request 251.)"""
     n, step = 41, 0.1
     axis = (np.arange(n) - n // 2) * step
     rng = np.random.default_rng(5803)
     data = -5.0 + 0.01 * rng.standard_normal((n, n, n))
+    vol = HKLVolume(data=data, sigma=np.full(data.shape, 0.1), mask=np.ones(data.shape, bool),
+                    h_axis=axis.copy(), k_axis=axis.copy(), l_axis=axis.copy(),
+                    ub_matrix=np.eye(3) * (2.0 * np.pi / 4.0))
+    remover = bragg_remover(ZERO_TOP_PARAMS)
+    half = remover._detect_half_widths(vol)
     for node in ((1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0), (-1, 0, 1)):
         i, j, k = (int(np.argmin(np.abs(axis - x))) for x in node)
-        block = np.where(rng.integers(0, 2, (3, 3, 3)) == 0, 0.0, -0.0)
-        block.reshape(-1)[0] = -0.0
-        data[i - 1:i + 2, j - 1:j + 2, k - 1:k + 2] = block
-    return HKLVolume(data=data, sigma=np.full(data.shape, 0.1), mask=np.ones(data.shape, bool),
-                     h_axis=axis.copy(), k_axis=axis.copy(), l_axis=axis.copy(),
-                     ub_matrix=np.eye(3) * (2.0 * np.pi / 4.0))
+        window = remover._box(vol, (i, j, k), half)
+        for _ in range(400):
+            block = np.where(rng.integers(0, 2, (3, 3, 3)) == 0, 0.0, -0.0)
+            data[i - 1:i + 2, j - 1:j + 2, k - 1:k + 2] = block
+            # the window as _detect_integer_per_node takes it, and its two maxima
+            wv = np.where(vol.mask[window] & np.isfinite(data[window]), data[window], np.nan)
+            top, first = np.nanmax(wv), wv.reshape(-1)[int(np.nanargmax(wv))]
+            if top == 0 and bool(np.signbit(top)) != bool(np.signbit(first)):
+                break
+        else:
+            return None
+    return vol
 
 
 def test_a_window_whose_maximum_is_a_zero_of_either_sign_is_handed_back() -> None:
     """The rule that hands back a window whose maximum is a zero while it
-    holds a −0.0 (``also=top == 0``): without it the records' intensity is
-    the −0.0 the batched maximum finds first, where the node-at-a-time
-    function records np.nanmax's +0.0."""
-    stats: dict[str, Any] = {}
-    params = PunchParams(mode="integer", integer_max_shell_fraction=None)
-    assert node_test_differences(_zero_tops(), params, stats=stats) == []
-    assert stats["handed_back"] == 5
-    remover = bragg_remover(params)
+    holds a −0.0 (``also=top == 0``): without it a record's intensity is the
+    zero the batched maximum finds first, where the node-at-a-time function
+    records np.nanmax's, of the other sign here (see :func:`_zero_tops`)."""
     vol = _zero_tops()
+    if vol is None:
+        pytest.skip("np.nanmax here gives the first zero in C order on every draw")
+    stats: dict[str, Any] = {}
+    assert node_test_differences(vol, ZERO_TOP_PARAMS, stats=stats) == []
+    assert stats["handed_back"] == 5
+    remover = bragg_remover(ZERO_TOP_PARAMS)
     peaks = remover._detect_integer(vol, [], fp=remover._bind(vol))
-    zeros = [p for p in peaks if p.intensity == 0]
-    assert len(zeros) == 5
-    assert all(struct.pack("<d", p.intensity) == struct.pack("<d", 0.0) for p in zeros)
+    assert sum(p.intensity == 0 for p in peaks) == 5
 
 
 def _float32_axes(vol: HKLVolume) -> HKLVolume:
