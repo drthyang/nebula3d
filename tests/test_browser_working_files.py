@@ -209,3 +209,17 @@ def test_the_downloaded_dpdf_is_gzip_while_the_working_files_are_lzf(tmp_path, m
     assert set(filters.values()) <= {"gzip", None}, filters
     # and it reads back as the ΔPDF it is
     assert np.isfinite(nebula3d.io.load_delta_pdf(out).data).any()
+
+
+def test_the_set_aside_cap_keeps_the_volumes_the_gzip_cap_kept():
+    """The desktop's cap on outputs kept in memory before an auto-mode fix:
+    512 MB with gzip working files, times the demo's LZF / gzip set-aside
+    ratio (174,755,871 / 126,022,420 bytes from the ring removal on, 161³),
+    so outputs are kept up to the same volume (~17 M voxels) with LZF files."""
+    assert webbridge._SET_ASIDE_MAX_BYTES == 710_000_000
+    ratio = 174_755_871 / 126_022_420
+    assert abs(webbridge._SET_ASIDE_MAX_BYTES - 512_000_000 * ratio) < 1_000_000
+    demo_voxels = 161 ** 3
+    lzf_cap_voxels = webbridge._SET_ASIDE_MAX_BYTES / (174_755_871 / demo_voxels)
+    gzip_cap_voxels = 512_000_000 / (126_022_420 / demo_voxels)
+    assert abs(lzf_cap_voxels / gzip_cap_voxels - 1) < 0.002

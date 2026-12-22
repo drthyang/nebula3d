@@ -205,13 +205,16 @@ _PHONE_BYTES_PER_VOXEL = 150
 # side files; 126 MB when the working files were gzip, five files of 16–29 MB).
 # With the gzip files, in Chromium the tab's renderer peaked 0.1–0.2 GB higher
 # during the fix's run than without it (3.2–3.3 GB against 3.1 GB), the WASM
-# heap unchanged.  The cap is about three times the demo's (four times with
-# gzip files), a bound on what the tab is asked for, not a measured limit of
-# any browser.  The larger LZF files reach it at a smaller volume: on the
-# demo's sizes, about 12 M voxels from the ring removal on, against 17 M.
+# heap unchanged.  The cap was 512 MB with gzip files, four times the demo's:
+# about 17 M voxels from the ring removal on, at the demo's 30 B/voxel.  With
+# LZF files it is that cap times the demo's LZF / gzip set-aside ratio (175 /
+# 126 MB, 1.387): 710 MB, so outputs are set aside up to the same ~17 M voxels
+# (at the demo's 42 B/voxel).  A bound on what the tab is asked for, not a
+# measured limit of any browser; noisier data than the demo reach it a little
+# sooner.
 # On a phone or tablet nothing is set aside: there the whole tab is budgeted
 # (_PHONE_TAB_BUDGET_BYTES), and the outputs twice over do not fit in it.
-_SET_ASIDE_MAX_BYTES = 512_000_000
+_SET_ASIDE_MAX_BYTES = 710_000_000
 #: Storage precision every browser run uses: the browser policy's
 #: (overridable per-run via a ``"precision"`` key in ``params_json``, a
 #: debugging/validation lever).

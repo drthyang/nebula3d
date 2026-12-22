@@ -8,11 +8,16 @@
     in the tab's memory changes.
   - The files are a little larger, so the tab holds a little more memory during
     and after a run (on the demo, 175 MB of files against 126 MB). The size gate
-    admits the same volumes. The phone and tablet budget's margin for a Mantid
-    input is now slightly smaller than that input adds (`docs/web.md`).
-  - Outputs larger than the cap kept in memory are not set aside before a fix in
-    auto mode; LZF files reach that cap at a somewhat smaller volume, and such a
-    fix runs the pipeline again, as it always did above the cap.
+    admits the same volumes. Phones and tablets keep their budget of 150 B/voxel
+    and their ceiling of about 5 M voxels; the room it leaves for a Mantid input
+    is now slightly smaller than that input adds, so such an input at the very
+    largest phone volumes is estimated about 1% over the tab's budget
+    (`docs/web.md`).
+  - The memory auto mode may use to keep a run's outputs before a fix, so that
+    a fix that made things worse is put back without a second run, rises from
+    512 MB to 710 MB on a desktop, in step with the larger files: outputs are
+    kept up to about the same volume as before (about 17 M voxels on the demo's
+    sizes). Above it, such a fix runs the pipeline again, as before.
   - **Download ΔPDF** (Consistency page) still gives a gzip file, which Mantid
     and every HDF5 reader open: LZF is h5py's own filter and stays inside the
     browser.
