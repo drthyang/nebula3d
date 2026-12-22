@@ -139,9 +139,10 @@ def _check_volume(path: Path) -> None:
 
 def _check_legacy(entry: object) -> None:
     """ValueError unless *entry* holds a volume in the legacy layout
-    (hkl_reader._load_hdf5): a 3D ``data`` array, an ``h_axis``, ``k_axis`` and
-    ``l_axis`` of its lengths, and a ``sigma`` and ``mask`` of its shape when
-    there are any.  Shapes only: no array is read.  Another file with an
+    (hkl_reader._load_hdf5): a 3D ``data`` array of numbers with a point or more
+    along each axis, an ``h_axis``, ``k_axis`` and ``l_axis`` of numbers and of
+    its lengths, and a ``sigma`` and ``mask`` of its shape when there are any.
+    Shapes and types only: no array is read.  Another file with an
     ``entry/data`` (a 2D NeXus data file, an empty group) is not a volume."""
     import h5py
 
@@ -153,16 +154,30 @@ def _check_legacy(entry: object) -> None:
                              "NEBULA3D layout has an array")
         return item
 
+    def numbers(item: h5py.Dataset, name: str, kinds: str = "iuf") -> None:
+        # Integers or floats (a mask may also be booleans): what the reader
+        # turns into numbers; words, compound or complex values are not.
+        if item.dtype.kind not in kinds:
+            raise ValueError(f"its entry/{name} holds no numbers (its type is {item.dtype})")
+
     data = array("data")
     if data.ndim != 3:
         raise ValueError(f"its entry/data is {data.ndim}D, not a 3D volume of H, K and L")
+    numbers(data, "data")
+    if 0 in data.shape:
+        raise ValueError(f"its entry/data has no points along "
+                         f"{'HKL'[data.shape.index(0)]} (its shape is {data.shape})")
     for i, axis in enumerate(("h_axis", "k_axis", "l_axis")):
-        if array(axis).shape != (data.shape[i],):
+        values = array(axis)
+        if values.shape != (data.shape[i],):
             raise ValueError(f"its entry/{axis} does not match entry/data, which has "
                              f"{data.shape[i]} points along it")
-    for name in ("sigma", "mask"):
-        if name in entry and array(name).shape != data.shape:  # type: ignore[operator]
-            raise ValueError(f"its entry/{name} is not of entry/data's shape")
+        numbers(values, axis)
+    for name, kinds in (("sigma", "iuf"), ("mask", "biuf")):
+        if name in entry:  # type: ignore[operator]
+            if array(name).shape != data.shape:
+                raise ValueError(f"its entry/{name} is not of entry/data's shape")
+            numbers(array(name), name, kinds)
 
 
 def _names(cfg: ServerConfig, source: Path) -> Iterator[str]:

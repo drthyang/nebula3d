@@ -424,10 +424,22 @@ def test_a_file_with_an_entry_data_that_is_no_volume_is_refused(tmp_path, root, 
     with h5py.File(image, "w") as f:
         f["entry/data/data"] = np.ones((8, 8))
         f["entry/data"].attrs["signal"] = "data"
+    named = _legacy(tmp_path / "named_axis.h5")  # numbers, with an axis of words
+    with h5py.File(named, "a") as f:
+        del f["entry/h_axis"]
+        f["entry/h_axis"] = np.array([b"a", b"b", b"c", b"d"])
+    words_data = _legacy(tmp_path / "words.h5")
+    with h5py.File(words_data, "a") as f:
+        del f["entry/data"]
+        f["entry/data"] = np.full((4, 5, 6), b"x")
     for path, words in ((empty, "entry/data is a group"), (image, "entry/data is a group"),
                         (_legacy(tmp_path / "flat.h5", data_shape=(4, 5)), "2D, not a 3D"),
                         (_legacy(tmp_path / "axes.h5", axes=(4, 5, 7)), "entry/l_axis does not"),
-                        (_legacy(tmp_path / "noaxes.h5", axes=(4, 5)), "entry/l_axis is missing")):
+                        (_legacy(tmp_path / "noaxes.h5", axes=(4, 5)), "entry/l_axis is missing"),
+                        (named, "entry/h_axis holds no numbers"),
+                        (words_data, "entry/data holds no numbers"),
+                        (_legacy(tmp_path / "nothing.h5", data_shape=(0, 0, 0)), "no points"),
+                        (_legacy(tmp_path / "no_l.h5", data_shape=(4, 5, 0)), "no points")):
         got = pick(path)
         assert got.status_code == 422, path
         assert "cannot be read as a volume" in got.json()["detail"]
@@ -436,10 +448,24 @@ def test_a_file_with_an_entry_data_that_is_no_volume_is_refused(tmp_path, root, 
     assert list(root.iterdir()) == []
     assert client.get("/api/datasets").json() == []
 
-    # A volume in that layout still loads, and its preview reads it.
+    # A volume in that layout still loads, and its preview reads it: in single
+    # or double precision, as counts, and with its σ and mask.
     got = pick(_legacy(tmp_path / "old_layout.h5"))
     assert got.status_code == 200
     assert client.get("/api/volumes/old-layout.raw/meta").status_code == 200
+    for name, dtype, axis_dtype in (("single", np.float32, np.float32),
+                                    ("double", np.float64, np.float64),
+                                    ("counts", np.int32, np.float64)):
+        path = _legacy(tmp_path / f"{name}.h5")
+        with h5py.File(path, "a") as f:
+            for key in ("data", "h_axis", "k_axis", "l_axis"):
+                values = f[f"entry/{key}"][()]
+                del f[f"entry/{key}"]
+                f[f"entry/{key}"] = values.astype(dtype if key == "data" else axis_dtype)
+            f["entry/sigma"] = np.ones((4, 5, 6), dtype=dtype)
+            f["entry/mask"] = np.ones((4, 5, 6), dtype=bool)
+        assert pick(path).status_code == 200, name
+        assert client.get(f"/api/volumes/{name}.raw/meta").status_code == 200, name
 
 
 def test_a_data_folder_that_cannot_be_written_says_so(tmp_path, root, pick):
