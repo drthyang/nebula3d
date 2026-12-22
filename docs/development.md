@@ -95,7 +95,8 @@ one for the whole run; the stages and helpers read the one in effect,
   stage, and the regrid that symmetrises, `analysis/ub_regrid`), the Laue
   comparison's slabs (`laue_compare`: the class sums and the |Q|-shell
   passes, within a memory budget, below), the UB check's worker processes
-  (`ub_refine.node_workers`, below), and the ring
+  (`ub_refine.node_workers`, below), the Bragg punch's node test and its
+  record's peak cores (`bragg_batch`: units of boxes, below), and the ring
   stage's worker processes (`pipeline`; the per-plane ring models). It
   does not cover the 3D FFTs (`scipy.fft` with `workers=-1`) or BLAS: they
   use every core whatever it says, so `NEBULA3D_THREADS=1` is not a
@@ -104,7 +105,8 @@ one for the whole run; the stages and helpers read the one in effect,
   Unset, `NEBULA3D_THREADS` leaves each routine at its own count: the ring
   test's slab threads, the ring survey's profile threads, the ring stage's
   planes, the symmetry sharing's blocks, the backfill's batches, the
-  symmetry average's slabs and the Laue comparison's slabs up to 8
+  symmetry average's slabs, the punch's units of boxes and the Laue
+  comparison's slabs up to 8
   and the cores, the UB check's worker processes up to 4, the ring
   stage's worker processes by their own rule
   (Linux, large volumes, within 8 GB). A routine with fewer units uses
@@ -297,6 +299,19 @@ thread count:
   one thread now): a small volume pays the whole budget. One thread and
   lean memory run the serial loop, each slab through the masks' one
   `_Gather` as before.
+  The Bragg punch's node test and its record's peak cores
+  (`analysis/bragg_batch.py`): a unit is a stack of boxes of one size
+  about nodes or peaks, at most 2¹⁷ voxels (2¹⁶ in lean memory; one box
+  alone where a box is larger; a box's half-widths are clipped to n − 1 along
+  an axis of n, so it is at most 2·n − 1 voxels along it and under twice the
+  window it stands for), and holds about 54 B a box voxel of working
+  memory (about 7 MiB for a full unit); it returns a few numbers a node. At
+  `T` threads up to `T` units run at once. They never make a volume-sized
+  array: on the demo at 161³, in lean memory, the node test's traced peak
+  is 3.8 MiB, where the node-at-a-time function's is 4.2 MiB (its
+  volume-sized map of measured voxels). Units of 2¹⁹ voxels were tried
+  first: at 8 threads they took a measured volume's job peak close to the
+  native memory ceiling, so the unit was cut to 2¹⁷.
 - The gate: `tests/test_same_bits.py` runs the pipeline at each of
   `THREAD_COUNTS` (1, 2, 4, 8, 12) against the default, but a routine's
   threads are capped at the machine's cores (`threads_for`), so CI's
@@ -738,7 +753,7 @@ What it does not promise. "Identical" is before against after in one
 environment. Outputs are not the same bits across machines, across numpy,
 scipy or BLAS versions, or between the native run and the browser's
 (low-memory mode differs from the native run at about 1e-14 on the demo).
-Three places are known to tie today's bits to the environment, and are left
+Four places are known to tie today's bits to the environment, and are left
 exactly as they are:
 
 - the ring stage's weighted median (`pooled_rings._weighted_median`, and in
@@ -766,7 +781,39 @@ exactly as they are:
   whatever the length of the array it sits in. Today's kernels do (scalar
   libm on arm64; AVX-512 SVML with masked tails on x86, where CI's same-bits
   job passes); a kernel that took another path for a short tail could move a
-  voxel on a sector edge into the next cell.
+  voxel on a sector edge into the next cell;
+- the Bragg punch's 3×3 matrix work for many nodes at once
+  (`bragg_batch.StackedSizes`: the node ellipsoids, their inverses and
+  boxes, the fits' ceilings and the fitted footprints) calls numpy's
+  `matmul`, `inv` and `eigh` on stacks, which hand BLAS and LAPACK one
+  matrix at a time, as one call per node does; that this gives the same
+  bits is numpy's practice, not its promise. So every stacked call checks
+  up to 48 of its nodes, spread evenly, against one call per node, and
+  when a bit differs that call and the rest of the node test (or of the
+  record) go one node at a time: slower, never other bits on the nodes
+  checked. A fall-back is said at debug level on the module's logger only
+  (`nebula3d.analysis.bragg_batch`), which nothing in the package shows. A BLAS whose stacked and single calls differ on some nodes but
+  agree on every node checked would move the punch's last bits; the tests
+  hold every stacked result to one call per node on thousands of centres
+  (`tests/test_punch_batched.py`), on each machine CI runs.
+
+The punch's many-at-once steps also keep the node-at-a-time functions'
+floating-point errors and warnings, not only their bits. Those functions skip
+some arithmetic (a window of under 3 measured voxels, a node without an
+excess, a core they reject) and take some in Python floats, which never
+raise; `bragg_batch` takes the same steps for many rows at once in numpy. So
+a node or peak whose window or box holds a finite value of magnitude above
+`SAFE_MAX` (10³⁰) or below `SAFE_MIN` (10⁻³⁰, zero aside) is handed back to
+those functions before any arithmetic on it: the data, the σ where the
+significance or the width test uses it, and every voxel of a fit window. On
+such values the punch runs exactly as it did, errors and warnings included.
+Within the bounds nothing the many-at-once steps take can overflow or
+underflow, in float32 (the windows' medians: sums of two at most 2·10³⁰, a
+non-zero difference at least 1.2·10⁻³⁷) or float64 (σ² and noise² within
+10⁻⁹² and 10⁶², sums over up to 2⁴⁰ voxels under 10⁷⁵, z at most about
+10⁸⁹), so a step one path skips or takes in Python floats cannot raise or
+warn in the other. Measured counts and intensities lie far inside the
+bounds: nothing is handed back on the demo.
 
 
 #### The stages' calculation numbers

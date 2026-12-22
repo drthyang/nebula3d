@@ -97,6 +97,8 @@ def window_axes(
     return h[:, None, None], k[None, :, None], l[None, None, :]
 
 
+# Twin: bragg_batch.quadratic_form, the same terms in the same order. Keep the two in step
+# (tests/test_punch_batched.py holds them equal, bit for bit).
 def ellipsoid_inside(
     dh: NDArray[np.float64],
     dk: NDArray[np.float64],
@@ -172,6 +174,8 @@ def capsule_inside(
     return quad - 2.0 * t * proj + t * t * sas <= 1.0
 
 
+# Twin: bragg_batch._clip_stacked, on stacks of matrices. Keep the two in step
+# (tests/test_punch_batched.py holds them equal, bit for bit).
 def clip_ellipsoid(
     m: NDArray[np.float64],
     ref: NDArray[np.float64],
@@ -200,6 +204,8 @@ def clip_ellipsoid(
     return np.asarray(0.5 * (out + out.T), dtype=np.float64)
 
 
+# Twin: bragg_batch.node_shapes_stacked, on stacks of centres. Keep the two in step
+# (tests/test_punch_batched.py holds them equal, bit for bit).
 def spherical_frame(
     ub: NDArray[np.float64],
     center_hkl: tuple[float, float, float],
@@ -280,6 +286,8 @@ def shape_from_q_radii(
     return p.T @ d @ p
 
 
+# Twin: bragg_batch.half_boxes_stacked, on stacks of matrices. Keep the two in step
+# (tests/test_punch_batched.py holds them equal, bit for bit).
 def bounding_radii(shape_matrix: NDArray[np.float64]) -> tuple[float, float, float]:
     """HKL half-extents of ``δᵀAδ ≤ 1`` (for local-window sizing).
 
@@ -544,6 +552,17 @@ class Footprints:
         return self._steps
 
     @property
+    def ub(self) -> NDArray[np.float64]:
+        """The UB matrix the binding sizes by (the grid's, hkl → Q in Å⁻¹)."""
+        return self._ub
+
+    @property
+    def settings(self) -> _Settings:
+        """The punch settings as read at binding (frozen): what the stacked
+        sizing of many centres at once reads (``analysis.bragg_batch``)."""
+        return self._s
+
+    @property
     def box_extent(self) -> tuple[float, float, float]:
         """The HKL bounding box of the base Q ellipsoid.
 
@@ -589,6 +608,8 @@ class Footprints:
         self._last_frame = (ub, u, c, frame)
         return frame
 
+    # Twin: bragg_batch.StackedSizes.ceilings, on stacks of centres. Keep the two in step
+    # (tests/test_punch_batched.py holds them equal, bit for bit).
     def ceiling(self, center_hkl: tuple[float, float, float]) -> NDArray[np.float64] | None:
         """The radius matrix (r.l.u.²) a covariance footprint at *center_hkl*
         may not exceed: the node ellipsoid's radii × ``max_radius_scale``, or
@@ -598,6 +619,8 @@ class Footprints:
             return None
         return self._fit_ceiling(_inverse(a))
 
+    # Twin: bragg_batch._windows, many windows at once. Keep the two in step
+    # (tests/test_punch_batched.py holds them equal, bit for bit).
     def window(self, idx: tuple[int, int, int], radius_hkl: NDArray[np.float64]) -> Box:
         """Grid window around voxel ``idx`` covering ellipsoid ``radius_hkl``.
 
@@ -738,6 +761,8 @@ class Footprints:
         shape = np.asarray(ub.T @ a_q @ ub, dtype=np.float64)
         return 0.5 * (shape + shape.T)
 
+    # Twin: bragg_batch.fitted_shapes_stacked, on stacks of peaks. Keep the two in step
+    # (tests/test_punch_batched.py holds them equal, bit for bit).
     def _tilted(
         self, at_hkl: tuple[float, float, float], measured: Measured,
     ) -> NDArray[np.float64] | None:
@@ -1051,6 +1076,8 @@ class Footprints:
             return (ub.T @ ub) / rho**2
         raise ValueError('punch_frame="q" requires punch_q_radius or punch_q_radii')
 
+    # Twin: bragg_batch.node_shapes_stacked, on stacks of centres. Keep the two in step
+    # (tests/test_punch_batched.py holds them equal, bit for bit).
     def _spherical_shape_matrix(
         self,
         center_hkl: tuple[float, float, float],
@@ -1107,6 +1134,8 @@ class Footprints:
             return self._q_shape_matrix(scale=scale, margin_q=margin_q)
         return None
 
+    # Twin: bragg_batch.fitted_shapes_stacked, on stacks of peaks. Keep the two in step
+    # (tests/test_punch_batched.py holds them equal, bit for bit).
     def _shape_from_q_covariance(
         self,
         cov_hkl: NDArray[np.float64],
@@ -1146,6 +1175,8 @@ class Footprints:
         a = ub.T @ np.linalg.inv(m_q) @ ub
         return np.asarray(0.5 * (a + a.T), dtype=np.float64)
 
+    # Twin: bragg_batch.StackedSizes.ceilings, on stacks of centres. Keep the two in step
+    # (tests/test_punch_batched.py holds them equal, bit for bit).
     def _fit_ceiling(self, floor_hkl: NDArray[np.float64]) -> NDArray[np.float64]:
         """Radius matrix the covariance fit may not exceed (HKL)."""
         if self._s.integer_fit_max_radius_hkl is not None:
