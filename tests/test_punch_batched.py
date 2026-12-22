@@ -1,0 +1,671 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Tsung-han Yang
+
+"""The punch's node test and peak records for many nodes at once
+(``analysis.bragg_batch``) give the bits of the node-at-a-time functions.
+
+Held here, on simulated volumes only, every result compared field by field
+and byte for byte (a float by its 64 bits, so −0.0 is not 0.0 and a NaN is
+its payload; an array by its dtype, shape and bytes):
+
+- the node test's records and the report it leaves, against
+  ``_detect_integer_per_node``, on volumes made to break it: windows cut by
+  the grid's edge, steps that do not divide 1, oblique cells (hexagonal,
+  triclinic), a grid fine against the resolution (large boxes, long runs to
+  add), a coarse one (boxes of a single voxel, shells under the floor), a
+  volume three voxels thin, unmeasured space with NaN, infinite intensities,
+  unusable errors and zeros of both signs, whole-number intensities (ties),
+  and single precision; under twelve settings; at 1, 2, 4, 8 and 12 threads
+  and under the browser's policy;
+- the peak records' covariances against ``measure_peak_covariance``;
+- every stacked node ellipsoid, box, ceiling and fitted footprint against one
+  call per node (not a sample), and the sample check that sends a call back
+  to one node at a time when a stacked bit differs;
+- the kernels (medians, sums) against numpy on adversarial runs;
+- that the comparison is not blind: kernels wrong in the last bit or in a
+  zero's sign are seen;
+- a whole run, every output file, with and without this module.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import struct
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+import nebula3d
+from nebula3d import run_policy
+from nebula3d.analysis import bragg_batch
+from nebula3d.analysis.bragg import BraggRemover
+from nebula3d.core import HKLVolume
+from nebula3d.demo import demo_volume
+from nebula3d.pipeline import PipelineParams, PunchParams, bragg_remover, run_pipeline
+from nebula3d.run_policy import RunPolicy, use_policy
+from nebula3d.utils.lean import median_1d
+from nebula3d.validation import same_bits
+
+# ---- comparing results bit for bit -------------------------------------------
+
+
+def _bits(x: Any) -> Any:
+    """*x* as nested tuples equal only when every part has the same type and
+    the same bytes."""
+    if isinstance(x, np.ndarray):
+        return ("array", x.dtype.str, x.shape, np.ascontiguousarray(x).tobytes())
+    if isinstance(x, (float, np.floating)):
+        return (type(x).__name__, struct.pack("<d", float(x)))
+    if isinstance(x, (bool, int, str, np.integer, np.bool_)) or x is None:
+        return (type(x).__name__, x)
+    if isinstance(x, (tuple, list)):
+        return (type(x).__name__, tuple(_bits(v) for v in x))
+    if isinstance(x, dict):
+        return ("dict", tuple((k, _bits(v)) for k, v in x.items()))
+    if dataclasses.is_dataclass(x):
+        return (type(x).__name__,
+                tuple((f.name, _bits(getattr(x, f.name))) for f in dataclasses.fields(x)))
+    raise TypeError(f"no bit form for {type(x).__name__}")
+
+
+def _differences(got: Any, want: Any, where: str = "") -> list[str]:
+    """Where two results differ, as readable lines (empty: the same bits)."""
+    if _bits(got) == _bits(want):
+        return []
+    if type(got) is not type(want):
+        return [f"{where}: {type(got).__name__} against {type(want).__name__}"]
+    if isinstance(want, (list, tuple)):
+        if len(got) != len(want):
+            return [f"{where}: {len(got)} entries against {len(want)}"]
+        return [d for i, (a, b) in enumerate(zip(got, want))
+                for d in _differences(a, b, f"{where}[{i}]")]
+    if isinstance(want, dict):
+        if list(got) != list(want):
+            return [f"{where}: keys {list(got)} against {list(want)}"]
+        return [d for k in want for d in _differences(got[k], want[k], f"{where}.{k}")]
+    if dataclasses.is_dataclass(want):
+        return [d for f in dataclasses.fields(want)
+                for d in _differences(getattr(got, f.name), getattr(want, f.name),
+                                      f"{where}.{f.name}")]
+    return [f"{where}: {got!r} against {want!r}"]
+
+
+def test_the_comparison_sees_a_signed_zero_and_a_nan_payload() -> None:
+    assert _differences([1.0, (0.0,)], [1.0, (-0.0,)])
+    quiet = np.float64(np.nan)
+    other = np.frombuffer(struct.pack("<Q", 0x7FF8000000000001), "<f8")[0]
+    assert _differences(np.array([quiet]), np.array([other]))
+    assert not _differences({"a": np.zeros(2)}, {"a": np.zeros(2)})
+
+
+# ---- the volumes (all made from the simulated demo) ---------------------------
+
+
+def _cubic() -> HKLVolume:
+    return demo_volume(81, extent=4.0)
+
+
+def _off_grid() -> HKLVolume:
+    """Steps that do not divide 1 and a box of unequal sides: nodes between
+    voxels, windows cut by the box's edge."""
+    v = demo_volume(73, extent=3.3)
+    cut = (slice(None), slice(4, 64), slice(11, 71))
+    return HKLVolume(
+        data=np.ascontiguousarray(v.data[cut]), sigma=np.ascontiguousarray(v.sigma[cut]),
+        mask=np.ascontiguousarray(v.mask[cut]), h_axis=v.h_axis, k_axis=v.k_axis[cut[1]],
+        l_axis=v.l_axis[cut[2]], ub_matrix=v.ub_matrix)
+
+
+def _hexagonal() -> HKLVolume:
+    """a* and b* at 60°: every node ellipsoid tilted in H, K, L."""
+    v = demo_volume(81, extent=4.0)
+    s, c = 1.25, 0.8
+    ub = np.array([[s, s * 0.5, 0.0], [0.0, s * np.sqrt(3.0) / 2.0, 0.0], [0.0, 0.0, c]])
+    return dataclasses.replace(v, ub_matrix=ub)
+
+
+def _triclinic() -> HKLVolume:
+    v = demo_volume(61, extent=3.0)
+    ub = np.array([[1.31, 0.27, -0.18], [0.05, 1.12, 0.33], [-0.09, 0.14, 0.93]])
+    return dataclasses.replace(v, ub_matrix=ub)
+
+
+def _fine() -> HKLVolume:
+    """A grid fine against the resolution: apertures of 8 voxels and more,
+    shells of hundreds, width-test boxes of thousands."""
+    v = demo_volume(121, extent=2.0)
+    return dataclasses.replace(v, ub_matrix=np.eye(3))
+
+
+def _coarse() -> HKLVolume:
+    """A grid coarse against the resolution: boxes of one voxel, shells under the floor."""
+    return demo_volume(33, extent=4.0)
+
+
+def _thin() -> HKLVolume:
+    """Three L planes: every box cut along L."""
+    v = demo_volume(81, extent=4.0)
+    cut = (slice(None), slice(None), slice(39, 42))
+    return HKLVolume(
+        data=np.ascontiguousarray(v.data[cut]), sigma=np.ascontiguousarray(v.sigma[cut]),
+        mask=np.ascontiguousarray(v.mask[cut]), h_axis=v.h_axis, k_axis=v.k_axis,
+        l_axis=v.l_axis[cut[2]], ub_matrix=v.ub_matrix)
+
+
+def _counts() -> HKLVolume:
+    """Whole-number intensities: ties in every median and maximum, zeros of one sign."""
+    v = demo_volume(81, extent=4.0)
+    data = np.maximum(np.round(v.data * 40.0), 0.0) + 0.0
+    return dataclasses.replace(v, data=data, sigma=np.sqrt(np.maximum(data, 1.0)))
+
+
+def _gaps() -> HKLVolume:
+    """Unmeasured space (beyond a sphere and inside a cone), NaN and infinite
+    intensities, a slab without usable errors, and zeros of both signs
+    about some nodes and over a whole window."""
+    n, extent = 81, 4.0
+    v = demo_volume(n, extent=extent)
+    h, k, l = v.h_axis[:, None, None], v.k_axis[None, :, None], v.l_axis[None, None, :]
+    gap = ((h * h + k * k + l * l > (1.05 * extent) ** 2)
+           | (((h * h + k * k) < (0.12 * l) ** 2) & (abs(l) > 0.6 * extent)))
+    v.mask &= ~gap
+    v.data[gap] = 0.0
+    v.sigma[gap] = 0.0
+    rng = np.random.default_rng(4471)
+    bad = rng.integers(0, 400, v.data.shape) == 0
+    v.data[bad & (rng.integers(0, 2, v.data.shape) == 0)] = np.nan
+    v.data[bad & ~np.isnan(v.data)] = np.inf
+    slab = slice(n // 2 + 3, n // 2 + 14)
+    v.sigma[slab] = np.where(rng.integers(0, 3, v.sigma[slab].shape) == 0, np.nan,
+                             -v.sigma[slab] * rng.integers(0, 2, v.sigma[slab].shape))
+    step = float(v.h_axis[1] - v.h_axis[0])
+    w = int(round(0.3 / step))
+
+    def box_at(node: tuple[int, int, int]) -> tuple[slice, slice, slice]:
+        i, j, m = (int(np.argmin(np.abs(a - x))) for a, x in
+                   zip((v.h_axis, v.k_axis, v.l_axis), node))
+        return slice(i - w, i + w + 1), slice(j - w, j + w + 1), slice(m - w, m + w + 1)
+
+    # Zeros of both signs about a few nodes, each node's own voxels left: the
+    # window's median is then a zero whose sign is the sort's to pick.
+    for node in ((2, 0, 0), (-2, 2, 0), (1, 1, 1), (0, -2, 2), (2, 2, 2)):
+        box = box_at(node)
+        keep = np.zeros(v.data[box].shape, dtype=bool)
+        keep[w - 1:w + 2, w - 1:w + 2, w - 1:w + 2] = True
+        zeros = np.where(rng.integers(0, 2, keep.shape) == 0, 0.0, -0.0)
+        v.data[box] = np.where(keep, v.data[box], zeros)
+    # A window of zeros of both signs: its maximum is one too.
+    box = box_at((-1, -1, 1))
+    v.data[box] = np.where(rng.integers(0, 2, v.data[box].shape) == 0, 0.0, -0.0)
+    return v
+
+
+def _single(v: HKLVolume) -> HKLVolume:
+    """*v* stored in single precision, as the browser's build stores a volume."""
+    return dataclasses.replace(v, data=v.data.astype(np.float32),
+                               sigma=v.sigma.astype(np.float32))
+
+
+MAKERS = {
+    "cubic": _cubic,
+    "off-grid": _off_grid,
+    "hexagonal": _hexagonal,
+    "triclinic": _triclinic,
+    "fine": _fine,
+    "coarse": _coarse,
+    "thin": _thin,
+    "counts": _counts,
+    "gaps": _gaps,
+    "fine, float32": lambda: _single(_fine()),
+    "gaps, float32": lambda: _single(_gaps()),
+}
+_MADE: dict[str, HKLVolume] = {}
+
+
+def _volume(name: str) -> HKLVolume:
+    if name not in _MADE:
+        _MADE[name] = MAKERS[name]()
+    return _MADE[name]
+
+
+SETTINGS = {
+    "defaults": PunchParams(),
+    "integer mode": PunchParams(mode="integer"),
+    "MAD noise": PunchParams(significance_noise="mad"),
+    "no width test": PunchParams(integer_max_shell_fraction=None),
+    "Q-sphere window": PunchParams(detect_window_q=0.25),
+    "wide aperture": PunchParams(significance_aperture=1.0, min_significance=4.0),
+    "q frame": PunchParams(punch_frame="q", punch_q_radius=0.16),
+    "fit ceiling in r.l.u.": PunchParams(integer_fit_max_radius_hkl=(0.2, 0.25, 0.3)),
+    "fit unconstrained": PunchParams(integer_fit_unconstrained=True),
+    "position fit only": PunchParams(integer_optimize_shape=False),
+    "no fit": PunchParams(integer_optimize_position=False, integer_optimize_shape=False),
+    "supercell": PunchParams(supercell=(1, 1, 2)),
+}
+
+
+def _remover(params: PunchParams, **more: Any) -> BraggRemover:
+    remover = bragg_remover(params)
+    return dataclasses.replace(remover, **more) if more else remover
+
+
+def node_test_differences(vol: HKLVolume, params: PunchParams, *, at_least: int = 0,
+                          stats: dict[str, Any] | None = None, **more: Any) -> list[str]:
+    """Where the node test for all nodes at once differs from the node-at-a-time
+    function: every record, field by field and byte for byte, and the report."""
+    ours, theirs = _remover(params, **more), _remover(params, **more)
+    want = theirs._detect_integer_per_node(vol, None, fp=theirs._bind(vol))
+    stats = {} if stats is None else stats
+    assert bragg_batch.covers(ours, vol)
+    got = bragg_batch.node_test(ours, vol, ours._bind(vol), stats=stats)
+    assert len(want) >= at_least, f"{len(want)} kept nodes: too few to prove anything"
+    return (_differences(got, want, "peaks")
+            + _differences(ours._node_report, theirs._node_report, "report"))
+
+
+# ---- the node test ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", list(MAKERS))
+def test_node_test_same_bits_on_every_volume(name: str) -> None:
+    stats: dict[str, Any] = {}
+    at_least = 0 if name in ("coarse", "thin") else 20
+    assert node_test_differences(_volume(name), PunchParams(), at_least=at_least,
+                                 stats=stats) == []
+    assert stats["nodes"] > 0 and stats["examined"] > 0
+
+
+@pytest.mark.parametrize("name", ["hexagonal", "gaps", "fine, float32"])
+@pytest.mark.parametrize("setting", [s for s in SETTINGS if s != "defaults"])
+def test_node_test_same_bits_under_every_setting(name: str, setting: str) -> None:
+    assert node_test_differences(_volume(name), SETTINGS[setting]) == []
+
+
+def test_the_core_fits_are_made_here_and_measure_peaks() -> None:
+    """With the noise cut at zero most kept nodes' cores are measured, so the
+    fits made at once are compared on many fitted centres and footprints."""
+    stats: dict[str, Any] = {}
+    for name in ("fine", "hexagonal", "gaps, float32"):
+        assert node_test_differences(_volume(name), PunchParams(), stats=stats,
+                                     integer_fit_noise_n_mad=0.0) == []
+        assert stats["fitted_here"] > 20, name
+    remover = _remover(PunchParams(), integer_fit_noise_n_mad=0.0)
+    peaks = remover._detect_integer(_volume("fine"), [], fp=remover._bind(_volume("fine")))
+    assert sum(p.centre_fitted for p in peaks) > 40
+    assert sum(p.footprint is not None for p in peaks) > 40
+
+
+def test_zeros_of_both_signs_and_the_origin_are_handed_back() -> None:
+    stats: dict[str, Any] = {}
+    assert node_test_differences(_volume("gaps"), PunchParams(mode="integer"), stats=stats) == []
+    assert stats["handed_back"] >= 5
+    stats.clear()
+    assert node_test_differences(_volume("cubic"), PunchParams(), stats=stats) == []
+    assert stats["handed_back"] == 0 and stats["stacked"] and stats["probes"] > 0
+
+
+def test_the_punch_takes_the_node_test_for_all_nodes_and_the_floors_one_at_a_time(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    real = bragg_batch.node_test
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        calls.append("batch")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(bragg_batch, "node_test", spy)
+    vol = _volume("cubic")
+    _remover(PunchParams())._detect_integer(vol, [])
+    assert calls == ["batch"]
+    floors = BraggRemover(mode="integer", min_intensity=1.0)
+    assert not bragg_batch.covers(floors, vol)
+    floors._detect_integer(vol, [])
+    assert calls == ["batch"]
+    # Another layout or dtype goes to the node-at-a-time function whole.
+    strided = dataclasses.replace(vol, data=np.asfortranarray(vol.data))
+    assert not bragg_batch.covers(_remover(PunchParams()), strided)
+    half = dataclasses.replace(vol, data=vol.data.astype(np.float16))
+    assert not bragg_batch.covers(_remover(PunchParams()), half)
+
+
+def test_a_volume_without_nodes() -> None:
+    v = demo_volume(21, extent=0.4)
+    assert _remover(PunchParams()).enumerate_bragg(v) == []
+    assert node_test_differences(v, PunchParams()) == []
+
+
+THREADS = (1, 2, 4, 8, 12)
+
+
+@pytest.mark.parametrize("threads", THREADS)
+def test_node_test_same_bits_on_any_number_of_threads(threads: int,
+                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    """Many small units (20,000 voxels each), on as many threads as asked
+    whatever the machine's cores, against the node-at-a-time function."""
+    monkeypatch.setattr(bragg_batch, "CHUNK", 20_000)
+    monkeypatch.setattr(run_policy, "_cores", lambda: 16)
+    assert RunPolicy(threads=threads).threads_for(100) == threads
+    with use_policy(RunPolicy(threads=threads)):
+        for name in ("gaps", "fine", "hexagonal"):
+            assert node_test_differences(_volume(name), PunchParams(),
+                                         integer_fit_noise_n_mad=0.0) == [], name
+            assert peak_covariance_differences(_volume(name)) == [], name
+
+
+def test_node_test_same_bits_under_the_browsers_policy() -> None:
+    """One thread, lean memory (units an eighth the size), single precision."""
+    with use_policy(RunPolicy.browser()):
+        for name in ("gaps, float32", "fine, float32", "hexagonal"):
+            assert node_test_differences(_volume(name), PunchParams()) == [], name
+            assert peak_covariance_differences(_volume(name)) == [], name
+
+
+# ---- the peak records -----------------------------------------------------------
+
+
+def peak_covariance_differences(vol: HKLVolume, params: PunchParams | None = None,
+                                **more: Any) -> list[str]:
+    """``measure_peak_covariances`` against ``measure_peak_covariance`` at each
+    of a punch's peaks, a few hundred centres anywhere on the grid, the origin
+    and the grid's corners among them."""
+    remover = _remover(params or PunchParams(), integer_fit_noise_n_mad=0.0, **more)
+    fp = remover._bind(vol)
+    centres = [tuple(float(x) for x in p.center_hkl) for p in remover.detect(vol, fp).peaks]
+    rng = np.random.default_rng(23)
+    axes = (vol.h_axis, vol.k_axis, vol.l_axis)
+    centres += [tuple(float(rng.choice(a)) + float(rng.uniform(-0.03, 0.03)) for a in axes)
+                for _ in range(300)]
+    centres += [(0.0, 0.0, 0.0), tuple(float(a[0]) for a in axes),
+                tuple(float(a[-1]) for a in axes)]
+    want = [remover.measure_peak_covariance(vol, c, fp) for c in centres]
+    got = remover.measure_peak_covariances(vol, centres, fp)
+    assert sum(w is not None for w in want) > 20
+    return _differences(got, want, "covariance")
+
+
+@pytest.mark.parametrize("name", list(MAKERS))
+def test_peak_covariances_same_bits(name: str) -> None:
+    if name in ("coarse", "thin"):
+        pytest.skip("too few measurable cores to prove anything")
+    assert peak_covariance_differences(_volume(name)) == []
+
+
+@pytest.mark.parametrize("setting", ["q frame", "fit ceiling in r.l.u.", "Q-sphere window"])
+def test_peak_covariances_same_bits_under_other_settings(setting: str) -> None:
+    assert peak_covariance_differences(_volume("hexagonal"), SETTINGS[setting]) == []
+
+
+def test_the_record_of_a_punch_is_the_same(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The punch's record of its peaks, every row and value, against the
+    record made with one measurement per peak, in the peaks' order."""
+    from nebula3d.pipeline import bragg_profile_from_records
+
+    def one_by_one(self: BraggRemover, v: HKLVolume, centres: Any, fp: Any = None) -> Any:
+        return [self.measure_peak_covariance(v, c, fp) for c in centres]
+
+    measured = 0
+    for name in ("fine", "hexagonal", "gaps"):
+        vol = _volume(name)
+        remover = _remover(PunchParams(), integer_fit_noise_n_mad=0.0)
+        result = remover.punch(vol)
+        args = (vol, remover, result.found.peaks, result.found.footprint)
+        got = bragg_profile_from_records(*args, footprints=result.footprints)
+        with monkeypatch.context() as m:
+            m.setattr(BraggRemover, "measure_peak_covariances", one_by_one)
+            want = bragg_profile_from_records(*args, footprints=result.footprints)
+        assert _differences(got, want, "record") == []
+        measured += sum(row["measured_width_hkl"] is not None for row in want["peaks"])
+    assert measured > 40
+
+
+# ---- the stacked 3×3 routines, every node ------------------------------------------
+
+
+def _centres(vol: HKLVolume, n: int, seed: int) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    axes = (vol.h_axis, vol.k_axis, vol.l_axis)
+    centres = np.stack([rng.choice(a, n) for a in axes], axis=1)
+    # the origin, the pole (Q along c*), a node on each axis, a centre off the grid
+    centres[:6] = [[0, 0, 0], [0, 0, 1], [0, 0, -2], [1, 0, 0], [0, 1, 0], [0.013, -0.02, 0.5]]
+    return centres
+
+
+@pytest.mark.parametrize("name", ["cubic", "hexagonal", "triclinic", "fine"])
+def test_every_node_ellipsoid_box_and_ceiling_stacked_as_one_by_one(name: str) -> None:
+    vol = _volume(name)
+    fp = _remover(PunchParams())._bind(vol)
+    centres = _centres(vol, 3000, 3)
+    steps = np.abs(np.asarray(fp.steps))
+    for scale in (1.0, 0.5):
+        got = bragg_batch.node_shapes_stacked(fp, centres, scale)
+        want = bragg_batch.node_shapes_one_by_one(fp, centres, scale)
+        assert got is not None
+        assert np.array_equal(got[1], want[1]) and not want[1][0] and want[1][1:].all()
+        assert got[0].tobytes() == want[0].tobytes()
+        keep = want[1]
+        for divide in (1.0, 4.0, 16.0):
+            assert np.array_equal(bragg_batch.half_boxes_stacked(want[0][keep] / divide, steps),
+                                  bragg_batch.half_boxes_one_by_one(want[0][keep] / divide, steps))
+    sizes = bragg_batch.StackedSizes(fp)
+    sizes._sample = lambda n: np.arange(0)   # type: ignore[method-assign]   # no sample: all stacked
+    got_c = sizes.ceilings(centres)
+    want_c = bragg_batch.StackedSizes(fp)._ceilings_one_by_one(centres)
+    assert got_c[0].tobytes() == want_c[0].tobytes() and np.array_equal(got_c[1], want_c[1])
+
+
+@pytest.mark.parametrize("name", ["cubic", "hexagonal", "triclinic", "fine"])
+@pytest.mark.parametrize("setting", ["defaults", "fit ceiling in r.l.u.", "fit unconstrained"])
+def test_every_fitted_footprint_stacked_as_one_by_one(name: str, setting: str) -> None:
+    """400 made-up covariances (round, flat, needle-like, tilted) at random
+    centres, the origin and the pole among them."""
+    vol = _volume(name)
+    fp = _remover(SETTINGS[setting])._bind(vol)
+    rng = np.random.default_rng(11)
+    centres = _centres(vol, 400, 5) + rng.uniform(-0.02, 0.02, (400, 3))
+    centres[:2] = [[0, 0, 0], [0, 0, 1]]
+    basis = rng.standard_normal((400, 3, 3))
+    widths = 10.0 ** rng.uniform(-3.5, -0.3, (400, 3))
+    cov = (basis * widths[:, None, :] ** 2) @ np.swapaxes(basis, 1, 2)
+    cov = 0.5 * (cov + np.swapaxes(cov, 1, 2))
+    got = bragg_batch.fitted_shapes_stacked(fp, centres, cov)
+    want = bragg_batch.fitted_shapes_one_by_one(fp, centres, cov)
+    assert got is not None
+    assert np.array_equal(got[1], want[1]) and want[1].sum() == 399
+    assert got[0].tobytes() == want[0].tobytes()
+
+
+def test_a_frame_other_than_the_spherical_is_sized_one_by_one() -> None:
+    vol = _volume("hexagonal")
+    fp = _remover(SETTINGS["q frame"])._bind(vol)
+    centres = _centres(vol, 50, 7)
+    assert bragg_batch.node_shapes_stacked(fp, centres, 1.0) is None
+    sizes = bragg_batch.StackedSizes(fp)
+    got = sizes.node_shapes(centres)
+    want = bragg_batch.node_shapes_one_by_one(fp, centres, 1.0)
+    assert _differences(got, want) == [] and sizes.stacked
+
+
+def _one_ulp_off(real: Any) -> Any:
+    """*real*, a stacked routine, with every defined matrix one unit in the last place up."""
+    def off(*args: Any) -> Any:
+        got = real(*args)
+        if got is not None:
+            got[0][got[1]] = np.nextafter(got[0][got[1]], np.inf)
+        return got
+    return off
+
+
+@pytest.mark.parametrize("routine", ["node_shapes_stacked", "fitted_shapes_stacked"])
+def test_a_stacked_bit_that_differs_sends_the_call_one_node_at_a_time(
+        routine: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stacked routine one unit in the last place off at every node: the
+    sample sees it and the node test goes one node at a time, with the bits of
+    the node-at-a-time function."""
+    monkeypatch.setattr(bragg_batch, routine, _one_ulp_off(getattr(bragg_batch, routine)))
+    stats: dict[str, Any] = {}
+    assert node_test_differences(_volume("hexagonal"), PunchParams(), stats=stats,
+                                 integer_fit_noise_n_mad=0.0) == []
+    assert not stats["stacked"] and stats["fitted_here"] > 20
+
+
+def test_without_the_sample_a_stacked_bit_that_differs_is_seen(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same with no sample taken: the fitted footprints, one unit in the
+    last place off, are in the records, and the comparison sees them."""
+    monkeypatch.setattr(bragg_batch, "fitted_shapes_stacked",
+                        _one_ulp_off(bragg_batch.fitted_shapes_stacked))
+    monkeypatch.setattr(bragg_batch.StackedSizes, "_sample", lambda self, n: np.arange(0))
+    assert node_test_differences(_volume("hexagonal"), PunchParams(),
+                                 integer_fit_noise_n_mad=0.0) != []
+
+
+# ---- the kernels ------------------------------------------------------------------
+
+
+def _runs(rng: np.random.Generator, longest: int) -> np.ndarray:
+    counts = rng.integers(0, longest, int(rng.integers(1, 30)))
+    counts[rng.integers(0, counts.size)] = rng.integers(0, 2)     # an empty or a single run
+    return counts.astype(np.intp)
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+def test_group_sums_add_in_numpys_order(dtype: type) -> None:
+    rng = np.random.default_rng(5)
+    for longest in (4, 12, 40, 300, 9000, 20000):
+        for _ in range(12 if longest > 1000 else 60):
+            counts = _runs(rng, longest)
+            values = (rng.standard_normal(int(counts.sum())) * 10.0 ** rng.integers(-6, 7))
+            values = values.astype(dtype).astype(np.float64)
+            got = bragg_batch.group_sums(values, counts)
+            starts = np.cumsum(counts) - counts
+            for g, (s, n) in enumerate(zip(starts, counts)):
+                want = values[s:s + n].sum() if n else np.float64(0.0)
+                assert got[g].tobytes() == want.tobytes()
+
+
+def test_a_window_sum_is_a_row_sum_at_any_size() -> None:
+    """The core fit sums a whole window (3-D, C order) where it stacks windows
+    and sums rows: the same numbers, past numpy's buffer size too."""
+    rng = np.random.default_rng(9)
+    for dims in ((3, 3, 3), (9, 11, 13), (21, 21, 21), (31, 29, 27)):
+        stack = rng.standard_normal((5, *dims)) * 10.0 ** rng.integers(-3, 4, (5, 1, 1, 1))
+        rows = stack.reshape(5, -1).sum(axis=1)
+        for i in range(5):
+            assert np.ascontiguousarray(stack[i]).sum().tobytes() == rows[i].tobytes()
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+def test_group_medians_are_numpys(dtype: type) -> None:
+    rng = np.random.default_rng(7)
+    for trial in range(300):
+        counts = _runs(rng, int(rng.choice([4, 12, 40, 300])))
+        if trial % 6 == 0:
+            counts[:] = max(1, int(counts.max()))                 # every run fills its row
+        values = rng.standard_normal(int(counts.sum())).astype(dtype)
+        if trial % 3 == 0:
+            values = np.round(values * 3)                          # ties, zeros of both signs
+        got = bragg_batch.group_medians(values, counts)
+        assert got.dtype == np.dtype(dtype)
+        suspect = bragg_batch.zero_with_either_sign(values, counts, got)
+        starts = np.cumsum(counts) - counts
+        for g, (s, n) in enumerate(zip(starts, counts)):
+            if n == 0:
+                assert np.isnan(got[g])
+                continue
+            want = median_1d(values[s:s + n])
+            assert want.dtype == got.dtype
+            if got[g].tobytes() != want.tobytes():
+                # only a zero's sign may differ, and that run is handed back
+                assert want == 0 and got[g] == 0 and suspect[g]
+
+
+def test_a_zero_median_is_handed_back_only_with_a_negative_zero() -> None:
+    values = np.array([0.0, 0.0, 1.0, 1.0, 2.0, 3.0, 0.0, 3.0, 5.0])
+    counts = np.array([3, 3, 3], dtype=np.intp)
+    medians = bragg_batch.group_medians(values, counts)
+    assert list(medians) == [0.0, 2.0, 3.0]
+    assert list(bragg_batch.zero_with_either_sign(values, counts, medians)) == [False] * 3
+    values[1] = -0.0
+    assert list(bragg_batch.zero_with_either_sign(values, counts, medians)) == [True, False, False]
+    # a run whose maximum is a zero (*also*) is handed back when it holds a −0.0
+    values[6] = -0.0
+    assert list(bragg_batch.zero_with_either_sign(values, counts, medians)) == [True, False, False]
+    top_zero = np.array([False, True, True])
+    assert list(bragg_batch.zero_with_either_sign(values, counts, medians, also=top_zero)) == [
+        True, False, True]
+
+
+# ---- the comparison is not blind --------------------------------------------------
+
+
+def _sums_reversed(values: np.ndarray, counts: np.ndarray) -> np.ndarray:
+    """Each run added from its last value to its first: the same sum on paper."""
+    starts = np.cumsum(counts) - counts
+    return np.array([values[s:s + n][::-1].copy().sum() if n else 0.0
+                     for s, n in zip(starts, counts)])
+
+
+def _sums_padded(values: np.ndarray, counts: np.ndarray) -> np.ndarray:
+    """Each run padded with zeros to the longest and summed as one block."""
+    width = int(counts.max()) if counts.size else 0
+    block = np.zeros((counts.size, max(width, 1)))
+    starts = np.cumsum(counts) - counts
+    block[np.repeat(np.arange(counts.size), counts),
+          np.arange(values.size) - np.repeat(starts, counts)] = values
+    return block.sum(axis=1)
+
+
+def _upper_median(values: np.ndarray, counts: np.ndarray) -> np.ndarray:
+    """The upper of the two middle values where ``np.median`` takes their mean."""
+    starts = np.cumsum(counts) - counts
+    return np.array([np.sort(values[s:s + n])[n // 2] if n else np.nan
+                     for s, n in zip(starts, counts)], dtype=values.dtype)
+
+
+def _no_negative_zero(values: np.ndarray, counts: np.ndarray, rows: np.ndarray) -> np.ndarray:
+    """Never hand a zero median back."""
+    return np.zeros(len(rows), dtype=bool)
+
+
+WRONG = {
+    "sums reversed": ("group_sums", _sums_reversed),
+    "sums padded": ("group_sums", _sums_padded),
+    "upper median": ("group_medians", _upper_median),
+    "no hand-back": ("has_negative_zero", _no_negative_zero),
+}
+
+
+@pytest.mark.parametrize("name", list(WRONG))
+def test_a_wrong_kernel_is_seen(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With a kernel wrong in the last bit or in a zero's sign, at least one
+    volume differs: the comparison above is not blind."""
+    monkeypatch.setattr(bragg_batch, *WRONG[name])
+    found = [d for volume in ("gaps", "fine", "counts", "hexagonal")
+             for d in node_test_differences(_volume(volume), PunchParams(mode="integer"),
+                                            integer_fit_noise_n_mad=0.0)]
+    assert found, f"the wrong kernel {name!r} was not noticed"
+
+
+# ---- a whole run ---------------------------------------------------------------------
+
+
+def _one_node_at_a_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every call to this module's node test and records goes to the node-at-a-time functions."""
+    monkeypatch.setattr(bragg_batch, "covers", lambda remover, vol: False)
+    monkeypatch.setattr(bragg_batch, "covers_records", lambda vol: False)
+
+
+def test_a_whole_run_is_the_same_bits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every file of a run (the punched volume, its record, the backfill, the
+    3D-ΔPDF among them) is identical with the node test and records at once
+    and one node at a time, on the volume with gaps and zeros of both signs."""
+    source = tmp_path / "gaps.h5"
+    nebula3d.save(_volume("gaps"), str(source))
+    run_pipeline(source, PipelineParams(), proc_dir=tmp_path / "at once")
+    with monkeypatch.context() as m:
+        _one_node_at_a_time(m)
+        run_pipeline(source, PipelineParams(), proc_dir=tmp_path / "one at a time")
+    result = same_bits.compare(tmp_path / "one at a time", tmp_path / "at once")
+    assert result.verdict == "identical", result.report()

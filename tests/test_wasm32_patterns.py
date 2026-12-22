@@ -58,6 +58,16 @@ INDEX_CAST_REVIEWED: dict[tuple[str, str, str, str], str] = {
         "np.array of Python ints (numpy's default int, intp) indexed by np.nonzero",
     ("analysis/bragg_sense.py", "_mirrors", "take", "keep"): "np.nonzero: intp",
     ("analysis/ub_refine.py", "_solve", "repeat", "3"): "a literal",
+    ("analysis/bragg_batch.py", "group_medians", "repeat", "counts"):
+        "its callers' counts: np.count_nonzero(..., axis=1), intp, or np.where of them and 0",
+    ("analysis/bragg_batch.py", "node_test.window", "repeat", "n"):
+        "np.count_nonzero(..., axis=1): intp",
+    ("analysis/bragg_batch.py", "node_test.significance", "repeat", "n"):
+        "_Box.counts: np.count_nonzero(..., axis=1), intp",
+    ("analysis/bragg_batch.py", "_broader_than_bragg.judge", "repeat", "n"):
+        "np.where(judged, _Box.counts(...), 0): intp",
+    ("analysis/bragg_batch.py", "core_moments.fit", "repeat", "count"):
+        "np.count_nonzero(..., axis=1): intp",
     ("server/modulation.py", "labels_envelope", "take", "0"): "a literal",
     ("preprocessing/ring_survey.py", "survey_rings.plane_profile", "take", "i"):
         "a plane number, a Python int",

@@ -33,6 +33,7 @@ Punch → backfill (``nebula3d.analysis.backfill_bragg``) → ΔPDF.
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -1650,7 +1651,27 @@ class BraggRemover:
         log says so.  ``_node_report`` holds the counts: the nodes examined
         (a measured window), those whose shell was under the floor, and the
         grid against the limit.
+
+        The significance test runs for all nodes at once
+        (:func:`nebula3d.analysis.bragg_batch.node_test`: the same records and
+        report, bit for bit); every other call, and the nodes that one hands
+        back, run :meth:`_detect_integer_per_node`, one node at a time.
         """
+        from nebula3d.analysis import bragg_batch
+
+        if bragg_batch.covers(self, vol):
+            return bragg_batch.node_test(self, vol, fp if fp is not None else self._bind(vol))
+        return self._detect_integer_per_node(vol, rejected, fp=fp)
+
+    def _detect_integer_per_node(
+        self, vol: HKLVolume, rejected: list[float] | None = None, *,
+        fp: Footprints | None = None, nodes: list[tuple[int, int, int]] | None = None,
+    ) -> list[_PeakPunch]:
+        """:meth:`_detect_integer` one node at a time: the reference the node
+        test for all nodes at once is held to, and its fallback.  *nodes* are
+        the nodes to examine (every node of :meth:`enumerate_bragg` when
+        None); a node's verdict does not depend on the others."""
+        nodes = self.enumerate_bragg(vol) if nodes is None else nodes
         nh, nk, nl = vol.shape
         data, valid = vol.data, (vol.mask & np.isfinite(vol.data))
         by_significance = self.integer_detect == "significance"
@@ -1669,7 +1690,7 @@ class BraggRemover:
         out: list[_PeakPunch] = []
         if (not by_significance and self.min_intensity is None
                 and self.integer_n_mad is None):
-            for h, k, l in self.enumerate_bragg(vol):
+            for h, k, l in nodes:
                 ih = nearest(vol.h_axis, h)
                 ik = nearest(vol.k_axis, k)
                 il = nearest(vol.l_axis, l)
@@ -1703,7 +1724,7 @@ class BraggRemover:
             )
 
         wph, wpk, wpl = self._detect_half_widths(vol)
-        for h, k, l in self.enumerate_bragg(vol):
+        for h, k, l in nodes:
             ih, ik, il = (nearest(vol.h_axis, h), nearest(vol.k_axis, k),
                           nearest(vol.l_axis, l))
             hs, he = max(0, ih - wph), min(nh, ih + wph + 1)
@@ -1963,9 +1984,13 @@ class BraggRemover:
         local_bg: float,
         z: float,
         fp: Footprints | None = None,
+        *,
+        fit: tuple[tuple[float, float, float], Footprint | None] | None = None,
     ) -> _PeakPunch:
         """The punch record of an accepted integer-node peak at voxel *idx*,
-        with its fitted centre and shape when those are optimised."""
+        with its fitted centre and shape when those are optimised.  *fit* is
+        :meth:`_fit_integer_peak`'s result made beforehand (the node test makes
+        them for all kept nodes at once); made here when None."""
         ph, pk, pl = idx
         center_hkl = (
             float(vol.h_axis[ph]),
@@ -1976,7 +2001,7 @@ class BraggRemover:
         fitted = False
         if self.integer_optimize_position or self.integer_optimize_shape:
             voxel = center_hkl
-            center_hkl, footprint = self._fit_integer_peak(
+            center_hkl, footprint = fit if fit is not None else self._fit_integer_peak(
                 vol, idx, local_bg, fp if fp is not None else self._bind(vol))
             # The fit returns the voxel's own centre when it cannot measure the peak.
             fitted = center_hkl != voxel
@@ -2585,6 +2610,18 @@ class BraggRemover:
         """
         moments = self._measure_core(vol, center_hkl, fp)
         return None if moments is None else moments[1]
+
+    def measure_peak_covariances(
+        self, vol: HKLVolume, centres: Sequence[tuple[float, float, float]],
+        fp: Footprints | None = None,
+    ) -> list[NDArray[np.float64] | None]:
+        """:meth:`measure_peak_covariance` at every centre, in their order:
+        all at once (:func:`nebula3d.analysis.bragg_batch.peak_covariances`,
+        the same covariances bit for bit), for the punch's record of its peaks."""
+        from nebula3d.analysis import bragg_batch
+
+        fp = fp if fp is not None else self._bind(vol)
+        return bragg_batch.peak_covariances(self, vol, centres, fp)
 
     def apply(self, vol: HKLVolume) -> HKLVolume:
         """Return a new volume with detected Bragg peaks masked out."""

@@ -544,6 +544,17 @@ class Footprints:
         return self._steps
 
     @property
+    def ub(self) -> NDArray[np.float64]:
+        """The UB matrix the binding sizes by (the grid's, hkl → Q in Å⁻¹)."""
+        return self._ub
+
+    @property
+    def settings(self) -> _Settings:
+        """The punch settings as read at binding (frozen): what the stacked
+        sizing of many centres at once reads (``analysis.bragg_batch``)."""
+        return self._s
+
+    @property
     def box_extent(self) -> tuple[float, float, float]:
         """The HKL bounding box of the base Q ellipsoid.
 

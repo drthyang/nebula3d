@@ -322,6 +322,10 @@ def bragg_profile_from_records(
     ub = vol.ub_matrix
     # Per-axis voxel Q-vectors (for the spherical-frame half-voxel pad along û).
     voxel_q = [ub[:, j] * steps[j] for j in range(3)]
+    # Every peak's core measured once, all at once: measure_peak_covariance at
+    # each centre, bit for bit.
+    measured = remover.measure_peak_covariances(
+        vol, [tuple(peak.center_hkl) for peak in peaks], fp)
     rows = []
     for idx, peak in enumerate(peaks):
         if peak.footprint is not None:
@@ -351,7 +355,7 @@ def bragg_profile_from_records(
         # the half-voxel pad / base floor.  ``None`` when the peak is unmeasurable.
         # The core is measured once: these widths are the covariance's
         # (measure_peak_sigmas), and the spherical frame below projects it.
-        cov_hkl_meas = remover.measure_peak_covariance(vol, tuple(peak.center_hkl), fp)
+        cov_hkl_meas = measured[idx]
         sigmas = axis_sigmas(cov_hkl_meas)
         if sigmas is not None:
             measured_width_hkl = [n_sigma * s for s in sigmas]
