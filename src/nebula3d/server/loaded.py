@@ -9,7 +9,8 @@ A dataset is a file in ``raw/`` whose name names its outputs in ``processed/``
 file stays where it is and as it is, nothing of its size is written, and
 everything that reads a dataset reads this one.  The link's name is the file's
 own, unless that would give the new dataset another one's outputs, or hide a
-dataset the folder has: then the name of the file's folder goes before it.
+dataset the folder has: then a number goes after it (``FeGe_300K_2``), which
+leaves the temperature its name gives as it is.
 """
 
 from __future__ import annotations
@@ -33,10 +34,6 @@ DEMO_FILE = "synthetic_rocksalt.nxs"
 
 #: Grid points per axis of the demo volume, as in the in-browser build.
 DEMO_N = 161
-
-#: How many names a loaded volume is offered under, its own the first: past
-#: them the load is refused rather than tried for ever.
-MAX_NAMES = 20
 
 #: Loads one at a time (:func:`load_volume`).
 _LOCK = threading.Lock()
@@ -70,8 +67,8 @@ def link_target(raw_path: Path) -> str | None:
 def load_volume(cfg: ServerConfig, source: Path) -> Loaded:
     """Make the volume *source* a dataset of the data folder, by a link to it
     in ``raw/``; the same file loaded again is the same dataset.  Raises
-    :class:`LoadRefused`, also when none of the names tried is free (a
-    bounded number: a load always ends)."""
+    :class:`LoadRefused`, also when none of the names tried is free (20 at
+    most, :func:`_names`: a load always ends)."""
     source = Path(os.path.abspath(source))
     _check_volume(source)
     # One load at a time in this server: two at once of one file would give it
@@ -83,7 +80,7 @@ def load_volume(cfg: ServerConfig, source: Path) -> Loaded:
                     return Loaded(_ds._slug(p.stem), p)
         _make_folder(cfg.raw_dir)
         tried: list[str] = []
-        for stem in _names(source):
+        for stem in _names(cfg, source):
             link = cfg.raw_dir / f"{stem}.nxs"
             tried.append(link.name)
             if not _is_free(cfg, link):
@@ -118,16 +115,35 @@ def _check_volume(path: Path) -> None:
         raise LoadRefused(f"{path.name} cannot be read as a volume: {exc}") from exc
 
 
-def _names(source: Path) -> Iterator[str]:
-    """Names for *source*'s dataset, the one to take first: its own, then with
-    its folder's before it, then numbered; :data:`MAX_NAMES` at most."""
+def _names(cfg: ServerConfig, source: Path) -> Iterator[str]:
+    """Names for *source*'s dataset, the one to take first, 20 at most: its
+    own, then numbered after it (``FeGe_300K_2``), then after ``loaded_``.
+
+    Nothing that has a number goes before the file's own name: a dataset's
+    temperature is the first "<number> K" in its name
+    (datasets._detect_temp), so a folder's name there (``scan4k``) would
+    label it with another one.  No name is offered whose temperature is not
+    the file's own."""
     # A name with no letter or digit an id keeps would give an empty id.
     stem = source.stem if _ds._slug(source.stem) else f"volume_{source.stem}"
-    yield stem
-    folder = source.parent.name[:60] or "loaded"
-    yield f"{folder}_{stem}"
-    for n in range(2, MAX_NAMES):
-        yield f"{folder}-{n}_{stem}"
+    numbered = [] if _claimed(cfg, stem) else [f"{stem}_{n}" for n in range(2, 16)]
+    loaded = [f"loaded_{stem}", *(f"loaded_{stem}_{n}" for n in range(2, 6))]
+    temperature = _ds._detect_temp(stem)
+    for name in (stem, *numbered, *loaded):
+        if _ds._detect_temp(name) == temperature:
+            yield name
+
+
+def _claimed(cfg: ServerConfig, stem: str) -> bool:
+    """Whether a ΔPDF of an older, shorter name in ``processed/`` is taken for
+    every name that begins with *stem* (datasets._find_delta_pdf takes one
+    whose name begins a dataset's): numbering *stem* is no use then."""
+    tail = "_delta_pdf.h5"
+    try:
+        return any(stem.startswith(p.name[: -len(tail)])
+                   for p in cfg.processed_dir.glob(f"*{tail}"))
+    except OSError:
+        return False
 
 
 def _is_free(cfg: ServerConfig, link: Path) -> bool:

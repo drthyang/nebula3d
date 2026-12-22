@@ -7,7 +7,8 @@
     and a run. The file is not copied, changed or moved: the data folder gets a
     link to it in `raw/`, and its outputs in `processed/`. The page shows both
     places. Two files with the same name keep separate outputs: the second is
-    listed with its folder's name before its own.
+    listed with a number after its name (`volume_2`), and keeps the temperature
+    its own name gives.
   - **Use demo** writes the simulated volume to the data folder
     (`raw/synthetic_rocksalt.nxs`, about 45 MB), and says so.
   - A data folder with volumes directly in it and none in `raw/` now says that,

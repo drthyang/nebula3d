@@ -183,10 +183,10 @@ def test_two_files_of_one_name_keep_their_outputs_apart(tmp_path, root, client, 
     b = _file(tmp_path / "45K" / "volume.nxs", seed=2)
     c = _file(tmp_path / "other" / "45K" / "volume.nxs", seed=3)
     names = [pick(p).json()["raw_name"] for p in (a, b, c)]
-    assert names == ["volume.nxs", "45K_volume.nxs", "45K-2_volume.nxs"]
+    assert names == ["volume.nxs", "volume_2.nxs", "volume_3.nxs"]
 
     listed = {d["id"]: d["loaded_from"] for d in client.get("/api/datasets").json()}
-    assert listed == {"volume": str(a), "45K-volume": str(b), "45K-2-volume": str(c)}
+    assert listed == {"volume": str(a), "volume-2": str(b), "volume-3": str(c)}
     outputs = [_outputs(root, Path(n).stem) for n in names]
     assert not (outputs[0] & outputs[1] or outputs[0] & outputs[2] or outputs[1] & outputs[2])
 
@@ -216,10 +216,39 @@ def test_a_loaded_volume_takes_over_nothing_the_folder_has(tmp_path, root, clien
 
     source = _file(tmp_path / "elsewhere" / "crystal_a.nxs", seed=6)
     got = pick(source).json()
-    assert got["raw_name"] == "elsewhere_crystal_a.nxs"
+    # An old short-named ΔPDF would be taken for crystal_a_2 too.
+    assert got["raw_name"] == ("loaded_crystal_a.nxs" if have == "short_delta_pdf"
+                               else "crystal_a_2.nxs")
     after = {d["id"]: d for d in client.get("/api/datasets").json()}
     new = after.pop(got["dataset_id"])
     assert [s["name"] for s in new["stages"] if s["exists"]] == ["raw"]
+    assert list(after.values()) == before
+
+
+@pytest.mark.parametrize(("name", "temperature"), [("FeGe_300K.nxs", "300K"),
+                                                   ("crystal.nxs", None)])
+def test_a_renamed_link_keeps_the_files_temperature(tmp_path, client, pick, name, temperature):
+    """The folders' names have temperatures of their own: none of them is
+    read as the volume's."""
+    for folder in ("a", "scan4k", "other/scan4k"):
+        assert pick(_file(tmp_path / folder / name)).status_code == 200
+    listed = client.get("/api/datasets").json()
+    assert len(listed) == 3
+    assert [d["temperature"] for d in listed] == [temperature] * 3
+
+
+def test_an_old_short_named_delta_pdf_takes_no_new_name(tmp_path, root, client, pick, reads):
+    """One is taken for every name that begins with its own
+    (datasets._find_delta_pdf): numbering the file's name is no use."""
+    _file(root / "raw" / "sample.nxs", seed=1)
+    (root / "processed").mkdir()
+    _dpdf(root / "processed" / "sample_delta_pdf.h5")
+    before = client.get("/api/datasets").json()
+    got = pick(_file(tmp_path / "sample_run2" / "sample.nxs", seed=2))
+    assert got.status_code == 200
+    assert got.json()["raw_name"] == "loaded_sample.nxs"
+    after = {d["id"]: d for d in client.get("/api/datasets").json()}
+    assert [s["name"] for s in after.pop("loaded-sample")["stages"] if s["exists"]] == ["raw"]
     assert list(after.values()) == before
 
 
@@ -272,6 +301,7 @@ def test_a_load_ends_when_every_name_is_taken(tmp_path, root, client, pick, read
     _file(root / "raw" / "sample.nxs", seed=1)
     (root / "processed").mkdir()
     _dpdf(root / "processed" / "sample_delta_pdf.h5")
+    _dpdf(root / "processed" / "loaded_delta_pdf.h5")
     before = client.get("/api/datasets").json()
     got = pick(_file(tmp_path / "sample_run2" / "sample.nxs", seed=2))
     assert got.status_code == 422
