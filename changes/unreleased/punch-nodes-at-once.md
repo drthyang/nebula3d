@@ -18,12 +18,14 @@
   their nodes against one call per node every time, and go one node at a
   time if a bit differs.
 
-  On the demo (161³), app defaults, medians of 3 alternating runs:
+  On the demo (161³), app defaults, medians of 3 alternating runs, measured
+  with the first unit size of 2¹⁹ voxels (the shipped 2¹⁷ holds a quarter
+  of the memory and takes a little longer on large grids):
   - the node test takes 0.038 s instead of 0.091 s;
   - the punch stage 0.31 s instead of 0.35 s;
   - the whole run 3.30 s against 3.27 s, within the runs' spread.
 
-  In low-memory mode (the browser's path):
+  In low-memory mode (the browser's path, whose unit size did not change):
   - the node test takes 0.030 s instead of 0.088 s;
   - the punch stage 0.47 s instead of 0.53 s;
   - the whole run 5.45 s instead of 5.50 s.
@@ -33,5 +35,5 @@
 
   Memory: a unit holds at most 2¹⁷ voxels of boxes (2¹⁶ in low-memory
   mode), about 54 B a voxel, and no unit makes a volume-sized array. The
-  run's resident peak on the demo is 916 MiB against 914 MiB natively, and
-  729 MiB against 730 MiB in low-memory mode.
+  run's resident peak on the demo is 916 MiB against 914 MiB natively (with
+  the 2¹⁹ units), and 729 MiB against 730 MiB in low-memory mode.
