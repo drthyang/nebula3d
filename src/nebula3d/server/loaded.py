@@ -22,6 +22,7 @@ import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from nebula3d.server import datasets as _ds
 from nebula3d.server.config import ServerConfig
@@ -46,12 +47,22 @@ class LoadRefused(ValueError):
     """The volume was not loaded; the message says why, for the page."""
 
 
+#: Why a loaded volume's link does not have the file's own name, for the page:
+#: the folder has a dataset of that name ("taken") or outputs under it
+#: ("outputs"), that name would change how the folder lists another dataset
+#: ("listing"), or it has no letter or digit, which a dataset's id needs
+#: ("no_id").
+RenameReason = Literal["taken", "outputs", "listing", "no_id"]
+
+
 @dataclass(frozen=True)
 class Loaded:
-    """A loaded volume: its dataset's id and its file in ``raw/``."""
+    """A loaded volume: its dataset's id, its file in ``raw/``, and why that
+    file does not have the volume's own name (None when it does)."""
 
     dataset_id: str
     raw_path: Path
+    renamed_because: RenameReason | None = None
 
 
 def link_target(raw_path: Path) -> str | None:
@@ -80,16 +91,20 @@ def load_volume(cfg: ServerConfig, source: Path) -> Loaded:
                     return Loaded(_ds._slug(p.stem), p)
         _make_folder(cfg.raw_dir)
         tried: list[str] = []
+        # Why the file's own name is not the link's: the first name's reason.
+        reason: RenameReason | None = None if _ds._slug(source.stem) else "no_id"
         for stem in _names(cfg, source):
             link = cfg.raw_dir / f"{stem}.nxs"
             tried.append(link.name)
-            if not _is_free(cfg, link):
-                continue
-            try:
-                _link(source, link)
-            except FileExistsError:  # made meanwhile, by another program
-                continue
-            return Loaded(_ds._slug(stem), link)
+            why = _taken(cfg, link)
+            if why is None:
+                try:
+                    _link(source, link)
+                except FileExistsError:  # made meanwhile, by another program
+                    why = "taken"
+                else:
+                    return Loaded(_ds._slug(stem), link, reason)
+            reason = reason or why
     raise LoadRefused(
         f"No name in {cfg.raw_dir} gives {source.name} a dataset of its own: the data "
         f"folder has a dataset or outputs under each of the {len(tried)} tried "
@@ -146,24 +161,29 @@ def _claimed(cfg: ServerConfig, stem: str) -> bool:
         return False
 
 
-def _is_free(cfg: ServerConfig, link: Path) -> bool:
-    """Whether *link* in ``raw/`` would be a dataset of its own: under an id
-    not in use, with no output on disk yet, and every dataset the folder has
-    listed as it is without it.  Read afresh for each name: the folder may
-    change meanwhile (a run writing its outputs, another program), and a
-    name found taken only because it did is read once more."""
+def _taken(cfg: ServerConfig, link: Path) -> RenameReason | None:
+    """Why *link* in ``raw/`` would not be a dataset of its own, or None when
+    it would be: under an id not in use, with no output on disk yet, and
+    every dataset the folder has listed as it is without it.  Read afresh for
+    each name: the folder may change meanwhile (a run writing its outputs,
+    another program), and a name found taken only because it did is read
+    once more."""
+    why: RenameReason | None = None
     for _ in range(2):
         if os.path.lexists(link):
-            return False
+            return "taken"
         before = _ds.discover_datasets(cfg)
         after = _ds.discover_datasets(cfg, also=link)
         new = next(d for d in after if d.raw_path == link)
         others = [d for d in after if d is not new]
-        if any(s.exists for s in new.stages) or any(d.id == new.id for d in others):
-            return False
+        if any(d.id == new.id for d in others):
+            return "taken"
+        if any(s.exists for s in new.stages):
+            return "outputs"
         if others == [d for d in before if d.raw_path != link]:
-            return True
-    return False
+            return None
+        why = "listing"
+    return why
 
 
 def _link(source: Path, link: Path) -> None:

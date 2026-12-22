@@ -148,7 +148,8 @@ def browse_data_root(
 def _loaded_out(cfg: ServerConfig, got: loaded_mod.Loaded) -> LoadedOut:
     return LoadedOut(dataset_id=got.dataset_id, raw_name=got.raw_path.name,
                      loaded_from=loaded_mod.link_target(got.raw_path),
-                     processed_dir=str(cfg.processed_dir))
+                     processed_dir=str(cfg.processed_dir),
+                     renamed_because=got.renamed_because)
 
 
 @router.post("/load/browse", response_model=LoadedOut)

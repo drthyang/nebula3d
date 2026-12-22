@@ -3,11 +3,13 @@
 
 import { describe, expect, it, vi } from "vitest";
 
-import type { DataRoot, LoadedVolume } from "../../api/types";
+import type { DataRoot, LoadedVolume, RenameReason } from "../../api/types";
 import { demoText, folderText, loadedText, rootText, runLoad, type LoadState } from "../dataSource";
 
 const OUT = "/data/processed";
-const linked = (raw_name: string, loaded_from: string | null): LoadedVolume => ({ dataset_id: "x", raw_name, loaded_from, processed_dir: OUT });
+const linked = (raw_name: string, loaded_from: string | null, renamed_because: RenameReason | null = null): LoadedVolume => ({
+  dataset_id: "x", raw_name, loaded_from, processed_dir: OUT, renamed_because,
+});
 const folder = (over: Partial<DataRoot> = {}): DataRoot => ({
   data_root: "/data", raw_exists: true, processed_exists: false, n_datasets: 0, processed_dir: OUT, loose_volumes: 0, ...over,
 });
@@ -20,10 +22,25 @@ describe("what a load says", () => {
     expect(loadedText(linked("crystal.nxs", "D:\\scans\\crystal.nxs"))).toContain("Loaded crystal.nxs. ");
   });
 
-  it("says under which name, when another file has its own", () => {
-    expect(loadedText(linked("45K_volume.nxs", "/scans/45K/volume.nxs"))).toContain(
-      "Loaded volume.nxs as 45K_volume, because this folder has another volume. ",
+  it("says under which name, and why the server gave it", () => {
+    expect(loadedText(linked("volume_2.nxs", "/scans/45K/volume.nxs", "taken"))).toContain(
+      "Loaded volume.nxs as volume_2, because this folder has a dataset of that name already. ",
     );
+    expect(loadedText(linked("crystal_2.nxs", "/scans/crystal.nxs", "outputs"))).toContain(
+      "as crystal_2, because this folder has outputs under that name already. ",
+    );
+    expect(loadedText(linked("crystal_2.nxs", "/scans/crystal.nxs", "listing"))).toContain(
+      "as crystal_2, because that name would change how this folder lists another dataset. ",
+    );
+  });
+
+  it("never names a file the folder does not have", () => {
+    // ###.nxs is linked as volume_###: no other ### is there.
+    const text = loadedText(linked("volume_###.nxs", "/scans/###.nxs", "no_id"));
+    expect(text).toContain("Loaded ###.nxs as volume_###, because its name has no letter or digit");
+    expect(text).not.toContain("another");
+    // A server that gives no reason: the new name alone.
+    expect(loadedText(linked("crystal_2.nxs", "/scans/crystal.nxs"))).toContain("Loaded crystal.nxs as crystal_2. The file");
   });
 
   it("does not call a file that is in raw/ itself a link", () => {

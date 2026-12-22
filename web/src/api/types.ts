@@ -49,7 +49,12 @@ export interface LoadedVolume {
   raw_name: string | null; // its file in raw/
   loaded_from: string | null; // the volume that file links to
   processed_dir: string | null; // where its outputs are written
+  // Why raw_name is not the volume's own name (server/loaded.py RenameReason).
+  renamed_because?: RenameReason | null;
 }
+
+/** Why a loaded volume's link in raw/ does not have the file's own name. */
+export type RenameReason = "taken" | "outputs" | "listing" | "no_id";
 
 export interface Lattice {
   a: number | null;

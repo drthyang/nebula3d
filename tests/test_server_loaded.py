@@ -87,7 +87,8 @@ def test_a_loaded_volume_is_a_dataset_and_its_file_is_left_alone(tmp_path, root,
     assert got.status_code == 200
     assert got.json() == {
         "dataset_id": "crystal-45K", "raw_name": "crystal_45K.nxs",
-        "loaded_from": str(source), "processed_dir": str(root / "processed")}
+        "loaded_from": str(source), "processed_dir": str(root / "processed"),
+        "renamed_because": None}
 
     (ds,) = client.get("/api/datasets").json()
     assert ds["id"] == "crystal-45K"
@@ -131,7 +132,8 @@ def test_the_same_file_again_is_the_same_dataset(tmp_path, root, client, pick):
     # One that is in raw/ already is found there, and gets no link.
     own = _file(root / "raw" / "own.nxs", seed=1)
     assert pick(own).json() == {"dataset_id": "own", "raw_name": "own.nxs",
-                                "loaded_from": None, "processed_dir": str(root / "processed")}
+                                "loaded_from": None, "processed_dir": str(root / "processed"),
+                                "renamed_because": None}
     assert sorted(p.name for p in (root / "raw").iterdir()) == ["crystal.nxs", "own.nxs"]
 
 
@@ -182,8 +184,10 @@ def test_two_files_of_one_name_keep_their_outputs_apart(tmp_path, root, client, 
     a = _file(tmp_path / "22K" / "volume.nxs", seed=1)
     b = _file(tmp_path / "45K" / "volume.nxs", seed=2)
     c = _file(tmp_path / "other" / "45K" / "volume.nxs", seed=3)
-    names = [pick(p).json()["raw_name"] for p in (a, b, c)]
+    got = [pick(p).json() for p in (a, b, c)]
+    names = [g["raw_name"] for g in got]
     assert names == ["volume.nxs", "volume_2.nxs", "volume_3.nxs"]
+    assert [g["renamed_because"] for g in got] == [None, "taken", "taken"]
 
     listed = {d["id"]: d["loaded_from"] for d in client.get("/api/datasets").json()}
     assert listed == {"volume": str(a), "volume-2": str(b), "volume-3": str(c)}
@@ -219,6 +223,9 @@ def test_a_loaded_volume_takes_over_nothing_the_folder_has(tmp_path, root, clien
     # An old short-named ΔPDF would be taken for crystal_a_2 too.
     assert got["raw_name"] == ("loaded_crystal_a.nxs" if have == "short_delta_pdf"
                                else "crystal_a_2.nxs")
+    # Why it is not crystal_a, as the page says it.
+    assert got["renamed_because"] == {"raw": "taken", "same_id": "taken",
+                                      "longer_delta_pdf": "listing"}.get(have, "outputs")
     after = {d["id"]: d for d in client.get("/api/datasets").json()}
     new = after.pop(got["dataset_id"])
     assert [s["name"] for s in new["stages"] if s["exists"]] == ["raw"]
@@ -252,9 +259,12 @@ def test_an_old_short_named_delta_pdf_takes_no_new_name(tmp_path, root, client, 
     assert list(after.values()) == before
 
 
-def test_a_name_with_nothing_for_an_id_still_loads(tmp_path, client, pick):
-    source = _file(tmp_path / "elsewhere" / "結晶.nxs")
-    assert pick(source).json()["dataset_id"] == "volume"
+@pytest.mark.parametrize("name", ["結晶", "###"])
+def test_a_name_with_nothing_for_an_id_still_loads(tmp_path, client, pick, name):
+    got = pick(_file(tmp_path / "elsewhere" / f"{name}.nxs")).json()
+    # The folder has no other file of that name: that is not why it is renamed.
+    assert got["raw_name"] == f"volume_{name}.nxs"
+    assert (got["dataset_id"], got["renamed_because"]) == ("volume", "no_id")
     assert client.get("/api/volumes/volume.raw/meta").status_code == 200
 
 
@@ -519,7 +529,8 @@ def test_the_demo_is_written_once_and_named_as_simulated(root, client, monkeypat
     monkeypatch.setattr(loaded, "DEMO_N", 17)
     got = client.post("/api/load/demo", headers=LOCAL)
     assert got.json() == {"dataset_id": "synthetic-rocksalt", "raw_name": "synthetic_rocksalt.nxs",
-                          "loaded_from": None, "processed_dir": str(root / "processed")}
+                          "loaded_from": None, "processed_dir": str(root / "processed"),
+                          "renamed_because": None}
     dest = root / "raw" / "synthetic_rocksalt.nxs"
     assert nebula3d.load(dest).data.shape == (17, 17, 17)
     before = _state(dest)

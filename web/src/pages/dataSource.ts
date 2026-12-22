@@ -2,7 +2,7 @@
 // load did, where its outputs go, and a data folder whose volumes are not where
 // the console looks (server/loaded.py). The in-browser build has its own.
 
-import type { DataRoot, LoadedVolume } from "../api/types";
+import type { DataRoot, LoadedVolume, RenameReason } from "../api/types";
 import { datasetCount } from "./configSections";
 
 const fileName = (path: string): string => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
@@ -14,13 +14,22 @@ export const LOAD_HINT =
 /** While the file window is open. The page cannot see it, and it can open behind the browser. */
 export const WINDOW_OPEN = "Choose a volume in the file window. If you do not see it, look behind this one.";
 
+/** Why a load took another name than the file's, as the server says it. */
+const RENAMED_BECAUSE: Record<RenameReason, string> = {
+  taken: "this folder has a dataset of that name already",
+  outputs: "this folder has outputs under that name already",
+  listing: "that name would change how this folder lists another dataset",
+  no_id: "its name has no letter or digit, which a dataset's name needs",
+};
+
 /** What Load volume… did. */
 export function loadedText(v: LoadedVolume): string {
   const outputs = `Its outputs are written to ${v.processed_dir}.`;
   if (!v.loaded_from) return `Loaded ${v.raw_name}. ${outputs}`;
   const stem = (name: string) => name.replace(/\.[^.]*$/, "");
   const renamed = v.raw_name && stem(v.raw_name) !== stem(fileName(v.loaded_from));
-  const as = renamed ? ` as ${stem(v.raw_name!)}, because this folder has another ${stem(fileName(v.loaded_from))}` : "";
+  const why = v.renamed_because ? `, because ${RENAMED_BECAUSE[v.renamed_because]}` : "";
+  const as = renamed ? ` as ${stem(v.raw_name!)}${why}` : "";
   return `Loaded ${fileName(v.loaded_from)}${as}. The file stays where it is. ${outputs}`;
 }
 

@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -53,6 +53,8 @@ class LoadedOut(BaseModel):
     raw_name: str | None = None  # its file in raw/
     loaded_from: str | None = None  # the volume that file links to
     processed_dir: str | None = None  # where its outputs are written
+    # Why raw_name is not the volume's own name (server.loaded.RenameReason).
+    renamed_because: Literal["taken", "outputs", "listing", "no_id"] | None = None
 
 
 class ProcessMemoryOut(BaseModel):
