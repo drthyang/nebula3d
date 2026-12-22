@@ -37,10 +37,31 @@ describe("what a load says", () => {
   it("never names a file the folder does not have", () => {
     // ###.nxs is linked as volume_###: no other ### is there.
     const text = loadedText(linked("volume_###.nxs", "/scans/###.nxs", "no_id"));
-    expect(text).toContain("Loaded ###.nxs as volume_###, because its name has no letter or digit");
+    expect(text).toContain(
+      "Loaded ###.nxs as volume_###, because a dataset's id takes only the letters A–Z and a–z and the digits 0–9, and its name has none. ",
+    );
     expect(text).not.toContain("another");
     // A server that gives no reason: the new name alone.
     expect(loadedText(linked("crystal_2.nxs", "/scans/crystal.nxs"))).toContain("Loaded crystal.nxs as crystal_2. The file");
+  });
+
+  it("says truly why a name in another script is given another", () => {
+    // 温度 has letters, but none the id keeps: the page must not say it has none.
+    const text = loadedText(linked("volume_温度.nxs", "/scans/温度.nxs", "no_id"));
+    expect(text).not.toContain("no letter or digit");
+    expect(text).toContain("Loaded 温度.nxs as volume_温度, because a dataset's id takes only the letters A–Z and a–z and the digits 0–9, and its name has none. ");
+    expect(text).not.toContain("not free");
+  });
+
+  it("says why a number goes after volume_ as well", () => {
+    // 時間.nxs after 温度.nxs: volume_時間 has the id volume, which volume_温度 has.
+    const text = loadedText(linked("volume_時間_2.nxs", "/scans/時間.nxs", "no_id"));
+    expect(text).toContain(
+      "Loaded 時間.nxs as volume_時間_2, because a dataset's id takes only the letters A–Z and a–z and the digits 0–9, and its name has none, and volume_時間 is not free in this folder. ",
+    );
+    expect(loadedText(linked("loaded_volume_時間.nxs", "/scans/時間.nxs", "no_id"))).toContain(
+      "and volume_時間 is not free in this folder. ",
+    );
   });
 
   it("does not call a file that is in raw/ itself a link", () => {

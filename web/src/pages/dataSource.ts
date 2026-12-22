@@ -19,7 +19,7 @@ const RENAMED_BECAUSE: Record<RenameReason, string> = {
   taken: "this folder has a dataset of that name already",
   outputs: "this folder has outputs under that name already",
   listing: "that name would change how this folder lists another dataset",
-  no_id: "its name has no letter or digit, which a dataset's name needs",
+  no_id: "a dataset's id takes only the letters A–Z and a–z and the digits 0–9, and its name has none",
 };
 
 /** What Load volume… did. */
@@ -28,7 +28,13 @@ export function loadedText(v: LoadedVolume): string {
   if (!v.loaded_from) return `Loaded ${v.raw_name}. ${outputs}`;
   const stem = (name: string) => name.replace(/\.[^.]*$/, "");
   const renamed = v.raw_name && stem(v.raw_name) !== stem(fileName(v.loaded_from));
-  const why = v.renamed_because ? `, because ${RENAMED_BECAUSE[v.renamed_because]}` : "";
+  let why = v.renamed_because ? `, because ${RENAMED_BECAUSE[v.renamed_because]}` : "";
+  // "no_id" is why volume_ goes before the name; a number after it means that
+  // name, the first one tried (server/loaded.py _names), was not free.
+  const first = `volume_${stem(fileName(v.loaded_from))}`;
+  if (v.renamed_because === "no_id" && v.raw_name && stem(v.raw_name) !== first) {
+    why += `, and ${first} is not free in this folder`;
+  }
   const as = renamed ? ` as ${stem(v.raw_name!)}${why}` : "";
   return `Loaded ${fileName(v.loaded_from)}${as}. The file stays where it is. ${outputs}`;
 }

@@ -268,6 +268,15 @@ def test_a_name_with_nothing_for_an_id_still_loads(tmp_path, client, pick, name)
     assert client.get("/api/volumes/volume.raw/meta").status_code == 200
 
 
+def test_a_numbered_name_after_volume_keeps_its_first_reason(tmp_path, client, pick):
+    """What the page says of such a name (web/src/pages/dataSource.ts): "no_id"
+    is why volume_ goes before it, and a number after it means volume_<name>,
+    the first one tried, was not free."""
+    pick(_file(tmp_path / "a" / "温度.nxs"))
+    got = pick(_file(tmp_path / "b" / "時間.nxs", seed=1)).json()
+    assert (got["raw_name"], got["renamed_because"]) == ("volume_時間_2.nxs", "no_id")
+
+
 def test_a_volume_moved_after_it_was_loaded(tmp_path, root, client, pick):
     source = _file(tmp_path / "elsewhere" / "crystal.nxs")
     pick(source)

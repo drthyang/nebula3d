@@ -54,8 +54,9 @@ class LoadRefused(ValueError):
 #: Why a loaded volume's link does not have the file's own name, for the page:
 #: the folder has a dataset of that name ("taken") or outputs under it
 #: ("outputs"), that name would change how the folder lists another dataset
-#: ("listing"), or it has no letter or digit, which a dataset's id needs
-#: ("no_id").
+#: ("listing"), or it has no ASCII letter or digit, of which a dataset's id
+#: is made ("no_id"; the name tried first is then ``volume_<name>``, and a
+#: name after it, numbered, means that one was not free).
 RenameReason = Literal["taken", "outputs", "listing", "no_id"]
 
 
@@ -173,7 +174,7 @@ def _names(cfg: ServerConfig, source: Path) -> Iterator[str]:
     (datasets._detect_temp), so a folder's name there (``scan4k``) would
     label it with another one.  No name is offered whose temperature is not
     the file's own."""
-    # A name with no letter or digit an id keeps would give an empty id.
+    # A name with no ASCII letter or digit, which an id keeps, would give an empty id.
     stem = source.stem if _ds._slug(source.stem) else f"volume_{source.stem}"
     numbered = [] if _claimed(cfg, stem) else [f"{stem}_{n}" for n in range(2, 16)]
     loaded = [f"loaded_{stem}", *(f"loaded_{stem}_{n}" for n in range(2, 6))]
