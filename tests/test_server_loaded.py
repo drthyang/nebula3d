@@ -461,6 +461,21 @@ def test_no_window_for_a_page_open_on_another_computer(root, monkeypatch, host, 
         assert "raw/" in got.json()["detail"]
 
 
+@pytest.mark.parametrize(("host", "writes"), [
+    ("127.0.0.1", True), ("::1", True), ("192.0.2.7", False), ("not-an-address", False)])
+def test_no_demo_for_a_page_open_on_another_computer(root, monkeypatch, host, writes):
+    """A server started for the network (--host 0.0.0.0) takes no 45 MB from it."""
+    root.mkdir()
+    monkeypatch.setattr(loaded, "DEMO_N", 9)
+    app = create_app(ServerConfig(data_root=root))
+    got = TestClient(app, client=(host, 1)).post("/api/load/demo", headers=LOCAL)
+    assert got.status_code == (200 if writes else 403)
+    assert (root / "raw" / "synthetic_rocksalt.nxs").is_file() == writes
+    if not writes:
+        assert "only a page open on that computer" in got.json()["detail"]
+        assert list(root.iterdir()) == []
+
+
 @pytest.mark.parametrize(("system", "env", "words"), [
     ("Linux", {}, "without a desktop"), ("Darwin", {"SSH_CONNECTION": "x"}, "over SSH")])
 def test_a_server_without_a_desktop_says_so(root, client, monkeypatch, system, env, words):

@@ -178,8 +178,13 @@ def browse_volume(request: Request) -> LoadedOut:
 @router.post("/load/demo", response_model=LoadedOut)
 def load_demo(request: Request, cfg: ServerConfig = Depends(get_config)) -> LoadedOut:
     """Use demo: the synthetic volume as a dataset of the data folder, written
-    to its raw/ the first time."""
+    to its raw/ the first time.  Only for a page open on the computer that
+    runs the server: it writes about 45 MB there."""
     _require_page(request)
+    if not _same_computer(request):
+        raise HTTPException(403, "Use demo writes the demo volume (about 45 MB) to the data "
+                                 "folder of the computer that runs the server, so only a page "
+                                 "open on that computer can ask for it.")
     try:
         return _loaded_out(cfg, loaded_mod.load_demo(cfg))
     except loaded_mod.LoadRefused as exc:
