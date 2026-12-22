@@ -195,9 +195,9 @@ hosted — the privacy-preserving path to a public, fully-functional app.
   file the browser hands out, the Consistency page's **Download ΔPDF**, is
   written with gzip, which Mantid and every HDF5 reader decode. The desktop
   gate counts the heap only, so it admits the same volumes as with gzip files;
-  the tab holds the files' extra size besides, of the order of 1 GB at most at
-  the gate's ceiling on the demo's sizes (measured data shrink less under
-  gzip, so the difference is smaller for them).
+  the tab holds the files' extra size besides, of the order of 1 GB at the
+  gate's ceiling on the demo's sizes. Noisier data may cost a few B/voxel
+  more per file than the demo (not measured on real data).
 
   **Phones and tablets get a smaller, tab-wide gate: ~5 M voxels** (≈ 171³;
   the 161³ demo is 4.2 M). There every worker shares one content process that
