@@ -834,7 +834,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
     }),
     obj({
       written: lit(false),
-      refusal: obj({ code: oneOf("target_exists", "symmetrised_without_source", "turn_below_noise", "cannot_symmetrise"), reason: str }),
+      refusal: obj({ code: oneOf("target_exists", "symmetrised_without_source", "turn_below_noise", "cannot_symmetrise", "regridded_without_source"), reason: str }),
       dataset_id: maybeStr,
       file: maybeStr,
       source_file: str,

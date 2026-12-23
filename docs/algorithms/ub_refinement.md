@@ -115,8 +115,17 @@ spreading them into rings.
 - **Mask:** a voxel counts as measured only when every voxel it is interpolated
   from is measured. The rest is left as the loader leaves unmeasured space:
   masked, with data and σ zero.
-- **σ:** interpolated like the data. This overstates it a little, because
-  interpolating averages the neighbours' noise.
+- **σ:** each voxel's propagated σ, √(Σ w²σ²) over the voxels and weights its
+  data are interpolated from. Interpolating averages the neighbours' noise,
+  so σ falls between nodes. Neighbouring new voxels share old ones, so their
+  errors are correlated, and a sum over a region varies more than their σ in
+  quadrature says; the punch's tests take each sum's variance from the
+  regrid's own weights, read from the file's two UBs. A regridded file says
+  so (`regrid_sigma = "propagated"`). One regridded by an earlier version
+  holds the interpolated Σ w·σ, too large for a voxel, and the punch allows
+  for that too. When no σ came with the data, the regridded file holds none
+  (`regrid_sigma = "estimated"`): the loader estimates √|I| from the regridded
+  data, about the σ before the regrid, and the punch allows for that as well.
 
 **Trim the coverage edge first.** Voxels on the edge of the measured coverage
 are barely covered by the detectors and can sit orders of magnitude above the

@@ -54,6 +54,7 @@ from nebula3d.analysis.footprint import (
     window_axes,
 )
 from nebula3d.analysis.misorientation import Misorientation, diagnose
+from nebula3d.analysis.regrid_noise import ESTIMATED, PROPAGATED, RegridNoise
 from nebula3d.analysis.tail_sweep import (
     SETTINGS as TAIL_SWEEP_SETTINGS,
 )
@@ -643,6 +644,15 @@ class BraggRemover:
         the search runs on its residual), and ``integer_h_guard_hkl`` and the
         search exclusions protect every plane equivalent to the H planes they
         name.
+    regrid_noise:
+        How the volume's neighbouring voxels share noise when it was
+        regridded (:class:`~nebula3d.analysis.regrid_noise.RegridNoise`, read
+        from the regridded file's two UBs), or ``None``.  A regrid
+        interpolates, so a sum over neighbouring voxels varies more than
+        their σ added in quadrature says: the significance test and the
+        width test take the variance of each aperture's and shell's sum from
+        the regrid's own weights (with ``symmetry_ops``, the mean over the
+        set's images).  Without it, as before.
     """
 
     mode: str = "integer"
@@ -746,6 +756,9 @@ class BraggRemover:
     # Laue operations the data were symmetrised with: punch decisions are
     # shared across each symmetry orbit (see the class docstring).
     symmetry_ops: tuple[NDArray[np.int64], ...] | None = None
+    # A regridded volume's noise model: the tests' sums count the noise
+    # neighbouring voxels share (see the class docstring).
+    regrid_noise: RegridNoise | None = None
     _symmetry_cache: dict[tuple[object, ...], GridSymmetry] = dataclasses.field(
         default_factory=dict, init=False, repr=False, compare=False)
     # The voxels the search leaves alone on a grid (``_search_protected``).
@@ -818,6 +831,30 @@ class BraggRemover:
         every image of H under the group (see :meth:`GridSymmetry.h_forms`)."""
         gs = self._grid_symmetry(vol)
         return (np.array([1, 0, 0]),) if gs is None else gs.h_forms()
+
+    def _shared_noise(self, vol: HKLVolume, sl: tuple[slice, ...],
+                      where: NDArray[np.bool_], *, measured_sigma: bool = True) -> float:
+        """The factor the variance of a sum over the voxels *where* (within the
+        box *sl*) takes from the noise they share after a regrid
+        (:meth:`RegridNoise.sum_factor`; with ``symmetry_ops``, over their
+        images); 1 without :attr:`regrid_noise`.  The form follows the σ in
+        hand: *measured_sigma* False, the per-voxel error is the data's own
+        scatter, not the file's σ, so the propagated form applies whatever σ
+        the file holds; a σ the loader estimated (√|I|,
+        :attr:`HKLVolume.sigma_estimated`) is about the old voxels' σ, so the
+        estimated form applies, whatever the file says."""
+        noise = self.regrid_noise
+        if noise is None:
+            return 1.0
+        kind = (PROPAGATED if not measured_sigma
+                else ESTIMATED if vol.sigma_estimated else noise.sigma)
+        if kind != noise.sigma:
+            noise = dataclasses.replace(noise, sigma=kind)
+        idx = np.argwhere(where) + np.array([s.start for s in sl])
+        gs = self._grid_symmetry(vol)
+        if gs is None:
+            return noise.sum_factor(idx)
+        return noise.sum_factor_over(idx, gs.index_ops, vol.shape)
 
     def _bind(self, vol: HKLVolume) -> Footprints:
         """The footprints of *vol*'s grid under these settings as they are
@@ -995,6 +1032,9 @@ class BraggRemover:
             var = float(s2.sum())
         else:
             var = noise2 * int(use.sum())
+        if self.regrid_noise is not None:  # the noise a regrid's neighbours share
+            var *= self._shared_noise(vol, sl, use,
+                                      measured_sigma=self.significance_noise == "sigma")
         if var <= 0:  # no error estimate anywhere (e.g. zeroed voxels): keep
             return float("inf")
         return excess / float(np.sqrt(var))
@@ -1659,7 +1699,10 @@ class BraggRemover:
         The significance test runs for all nodes at once
         (:func:`nebula3d.analysis.bragg_batch.node_test`: the same records and
         report, bit for bit); every other call, and the nodes that one hands
-        back, run :meth:`_detect_integer_per_node`, one node at a time.
+        back, run :meth:`_detect_integer_per_node`, one node at a time.  So
+        does a regridded volume (:attr:`regrid_noise`): only the
+        node-at-a-time functions take each sum's variance from the regrid's
+        weights (:meth:`_shared_noise`).
         """
         from nebula3d.analysis import bragg_batch
 
@@ -1950,9 +1993,12 @@ class BraggRemover:
             n = int(m.sum())
             if n < _SHELL_MIN_VOXELS:
                 return None
-            # Standard error of a median: √(π/2) σ/√n.
-            return (float(median_1d(win[m])),
-                    1.2533 * float(median_1d(sig[m])) / np.sqrt(n))
+            # Standard error of a median: √(π/2) σ/√n; after a regrid, times the
+            # root of the factor its voxels' shared noise gives a mean over them.
+            se = 1.2533 * float(median_1d(sig[m])) / np.sqrt(n)
+            if self.regrid_noise is not None:
+                se *= float(np.sqrt(self._shared_noise(vol, sl, m)))
+            return float(median_1d(win[m])), se
 
         near, far = shell(1.0, 2.0), shell(3.0, 4.0)
         n_core = int(core.sum())
@@ -1960,7 +2006,10 @@ class BraggRemover:
             return False
         # c = the core's mean, with standard error √(Σσ²) / n
         c = float(win[core].mean())
-        c_err = float(np.sqrt(np.sum(sig[core] ** 2))) / n_core
+        c_var = float(np.sum(sig[core] ** 2))
+        if self.regrid_noise is not None:  # the noise a regrid's neighbours share
+            c_var *= self._shared_noise(vol, sl, core)
+        c_err = float(np.sqrt(c_var)) / n_core
         excess = c - far[0]
         if not excess > 0:
             return False

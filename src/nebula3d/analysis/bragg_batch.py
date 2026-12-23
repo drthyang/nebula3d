@@ -99,8 +99,10 @@ lies along c\\* (its frame is built another way) or whose frame is not finite,
 and any punch frame but the spherical one, get their node ellipsoid and
 fitted footprint from the binding (``Footprints.size``) one at a time, stacked
 with the rest. A call this module does not cover (another test than the
-significance, another dtype or layout) goes to the node-at-a-time function
-whole.
+significance, another dtype or layout, or a regridded volume, whose punch
+takes each sum's variance from the regrid's own weights,
+``BraggRemover.regrid_noise``, which the sums here know nothing of) goes to
+the node-at-a-time function whole.
 
 Threads and memory: boxes of one size are stacked, at most :data:`CHUNK`
 voxels a unit (:data:`LEAN_CHUNK` in lean memory, the browser's path), and
@@ -692,8 +694,17 @@ def _flat_windows(grid: _Grid, lo: I64, dims: I64) -> tuple[NDArray[Any], list[I
 def covers(remover: bragg.BraggRemover, vol: HKLVolume) -> bool:
     """Whether :func:`node_test` takes this call: the significance test, on a
     volume of float64 or float32 data and σ and a boolean mask, C-ordered,
-    with float64 axes."""
+    with float64 axes, and no regrid to allow for.
+
+    A remover told of a regrid (``BraggRemover.regrid_noise``) takes the
+    variance of each aperture's and shell's sum from the regrid's own weights
+    (:meth:`~nebula3d.analysis.regrid_noise.RegridNoise.sum_factor`, one set
+    of voxels at a time); the sums here add σ² as if the voxels were
+    independent.  Such a call goes to the node-at-a-time functions whole,
+    where the factor is applied (tests/test_punch_after_regrid.py).
+    """
     return (remover.integer_detect == "significance"
+            and remover.regrid_noise is None
             and vol.data.ndim == 3
             and vol.data.shape == vol.sigma.shape == vol.mask.shape
             and vol.data.dtype in (np.float64, np.float32)

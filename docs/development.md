@@ -311,7 +311,11 @@ thread count:
   is 3.8 MiB, where the node-at-a-time function's is 4.2 MiB (its
   volume-sized map of measured voxels). Units of 2¹⁹ voxels were tried
   first: at 8 threads they took a measured volume's job peak close to the
-  native memory ceiling, so the unit was cut to 2¹⁷.
+  native memory ceiling, so the unit was cut to 2¹⁷. A regridded volume
+  is not stacked: its punch takes each sum's variance from the regrid's
+  own weights (`BraggRemover.regrid_noise`, [regrid](regrid.md)), which
+  the stacked sums know nothing of, so `bragg_batch.covers` sends its
+  whole node test one node at a time.
 - The gate: `tests/test_same_bits.py` runs the pipeline at each of
   `THREAD_COUNTS` (1, 2, 4, 8, 12) against the default, but a routine's
   threads are capped at the machine's cores (`threads_for`), so CI's

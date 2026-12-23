@@ -1,6 +1,6 @@
 # Tool definitions
 
-`toolSpecs(CHAT_TOOLS)`: each tool's name, description and parameters' JSON schema, as sent with every request (30 tools, 22559 characters as JSON).
+`toolSpecs(CHAT_TOOLS)`: each tool's name, description and parameters' JSON schema, as sent with every request (30 tools, 22561 characters as JSON).
 
 Update from web/: `npx vitest run src/llm/__tests__/modelVisible.test.ts -u`, then read the diff.
 
@@ -656,7 +656,7 @@ Parameters:
 ## 28. regrid_refined_ub
 
 ```text
-Regrid the raw volume onto its refined UB (ub_check's fit) as a new dataset, <stem>_regridded.nxs beside the raw file, never over one; no pipeline is run. Only when the user's latest message asks for a regrid. Refused, with code and reason, when the turn is under turn_threshold_deg, a symmetrised volume has no unsymmetrised source, or the file or dataset id exists. Returns the new dataset, the turn, the peaks' RMS before → after, and the measured voxels lost outside the old grid.
+Regrid the raw volume onto its refined UB (ub_check's fit) as a new dataset, <stem>_regridded.nxs beside the raw file, never over one; no pipeline is run. Only when the user's latest message asks for a regrid. Refused, with code and reason, when the turn is under turn_threshold_deg, a symmetrised or regridded volume lacks its source, or the file or dataset id exists. Returns the new dataset, the turn, the peaks' RMS before → after, and the measured voxels lost outside the old grid.
 ```
 
 Parameters:

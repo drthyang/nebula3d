@@ -25,6 +25,7 @@ from typing import Any
 import numpy as np
 
 from nebula3d.analysis.laue_compare import bragg_radius_from_punch, compare_laue_classes
+from nebula3d.analysis.regrid_noise import RegridNoise
 from nebula3d.core import HKLVolume
 from nebula3d.pipeline import PipelineParams, declared_group, input_symmetry, load_input
 from nebula3d.run_policy import current_policy
@@ -140,6 +141,18 @@ def side_by_side(params: PipelineParams, cached: tuple[HKLVolume, float] | None)
             and max(0, int(params.edge_trim)) == volumes.UB_EDGE_TRIM)
 
 
+#: The comparison's note on a regridded raw volume (THY-113 P1-A, the review):
+#: measured on synthetic crystals, the regrid's interpolation reads as broken
+#: symmetry in both readings, the diffuse one through strong peaks' tails.
+REGRIDDED_NOTE = (
+    "This volume is regridded. Interpolation reshapes each Bragg peak a little "
+    "differently at each of its equivalent positions, and that reads as broken symmetry: "
+    "in the reading over all voxels most, and in the diffuse reading too where strong "
+    "peaks' tails reach past the Bragg neighbourhood (on a synthetic hexagonal crystal it "
+    "kept the true class with peaks 1,000 times the noise and lost it at 5,000). Weigh "
+    "the diffuse reading first, and a class it rejects by a few per cent with care.")
+
+
 def laue_compare(path: Path, params: PipelineParams, *, extra: Sequence[str] = (),
                  progress: ProgressFn | None = None) -> dict[str, Any]:
     """Compare the candidate Laue classes of the raw volume *path* by R_int.
@@ -188,6 +201,8 @@ def laue_compare(path: Path, params: PipelineParams, *, extra: Sequence[str] = (
             cmp = compare_laue_classes(vol, cell=params.punch.supercell, punch=params.punch,
                                        extra=extra, progress=report)
             del vol
+        if RegridNoise.read(path) is not None:  # a regridded raw volume
+            cmp.notes.append(REGRIDDED_NOTE)
         out = {"volume": path.name, "edge_trim": int(params.edge_trim), **cmp.to_dict()}
         with _lock:
             _cache[key] = out

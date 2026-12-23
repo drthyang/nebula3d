@@ -78,6 +78,7 @@ from nebula3d.analysis.delta_pdf import (
     unequal_axes_window_note,
 )
 from nebula3d.analysis.footprint import RESOLUTION_RADII_Q, Footprints
+from nebula3d.analysis.regrid_noise import ESTIMATED, PROPAGATED, RegridNoise
 from nebula3d.analysis.tail_sweep import TailSweep
 from nebula3d.core import HKLVolume, sigma_note
 from nebula3d.io.delta_pdf_file import load_delta_pdf, save_delta_pdf
@@ -1173,6 +1174,12 @@ def stage_record(stage: str, p: PipelineParams, src: str | Path,
     }
     if src == paths.input:
         record["edge_trim"] = int(p.edge_trim)
+    if stage == "punch":
+        # A regridded dataset: the punch counts the noise the regrid shares
+        # between neighbouring voxels, by its σ's kind (only then recorded).
+        noise = RegridNoise.read(paths.input)
+        if noise is not None:
+            record["regrid"] = noise.sigma
     return _canonical(record)
 
 
@@ -1205,6 +1212,11 @@ def _record_difference(recorded: Mapping[str, Any], expected: Mapping[str, Any],
         return f"{src.name} changed since it was made"
     if recorded.get("symmetry") != expected.get("symmetry"):
         return "it was made with another symmetry setting"
+    if recorded.get("regrid") != expected.get("regrid"):
+        if expected.get("regrid") and not recorded.get("regrid"):
+            return ("its input is regridded, and the punch now counts the noise the regrid "
+                    "shares between neighbouring voxels")
+        return "it was made for another regrid of its input"
     if recorded.get("settings") != expected.get("settings"):
         was, now = recorded.get("settings") or {}, expected.get("settings") or {}
         changed = sorted(k for k in set(was) | set(now) if was.get(k) != now.get(k))
@@ -1405,7 +1417,10 @@ def stage_staleness(stage: str, p: PipelineParams, src: str | Path, out: str | P
         return NO_RECORD_REASON
     if src != paths.input and _older_than(out, src):
         return f"it is older than {src.name}"
-    return (_record_difference(recorded, stage_record(stage, p, src, paths), src)
+    expected = stage_record(stage, p, src, paths)
+    if not paths.input.exists() and "regrid" in recorded:
+        expected = {**expected, "regrid": recorded["regrid"]}  # no raw input to judge by
+    return (_record_difference(recorded, expected, src)
             or calculation_difference(stage, recorded_calculation(recorded), out)
             or precision_difference(out, p))
 
@@ -2622,10 +2637,26 @@ class PunchOutput:
     profile: dict[str, Any] | None
 
 
+def regrid_noise_words(noise: RegridNoise) -> str:
+    """The punch's log line for a regridded input (:class:`RegridNoise`)."""
+    if noise.sigma == PROPAGATED:
+        sigma = "its σ is each voxel's propagated σ"
+    elif noise.sigma == ESTIMATED:
+        sigma = ("no σ came with its data, so its σ is estimated from them (√|I|, about the "
+                 "σ before the regrid), which the tests allow for")
+    else:
+        sigma = ("its σ is the interpolated σ earlier versions wrote (too large for one "
+                 "voxel, about right for a sum over many), which the tests allow for")
+    return ("the input is regridded: its neighbouring voxels share noise, so the significance "
+            "and width tests take the variance of each sum from the regrid's own weights "
+            f"(read from its two UBs); {sigma}")
+
+
 def punch_bragg(vol: HKLVolume, params: PunchParams | None = None, *,
                 progress: ProgressFn | None = None,
                 symmetry: GridSymmetry | None = None,
-                modulation: Modulation | None = None) -> HKLVolume:
+                modulation: Modulation | None = None,
+                regrid_noise: RegridNoise | None = None) -> HKLVolume:
     """Detect and punch Bragg/satellite peaks; return the masked volume
     (:func:`punch_bragg_output`'s ``volume``).
 
@@ -2636,7 +2667,7 @@ def punch_bragg(vol: HKLVolume, params: PunchParams | None = None, *,
     :func:`run_pipeline` reads :class:`PunchOutput` instead.
     """
     out = punch_bragg_output(vol, params, progress=progress, symmetry=symmetry,
-                             modulation=modulation)
+                             modulation=modulation, regrid_noise=regrid_noise)
     setattr(out.volume, "_bragg_profile", out.profile)
     setattr(out.volume, "_punched", out.punched)
     setattr(out.volume, "_punched_round2", out.round2)
@@ -2646,7 +2677,8 @@ def punch_bragg(vol: HKLVolume, params: PunchParams | None = None, *,
 def punch_bragg_output(vol: HKLVolume, params: PunchParams | None = None, *,
                        progress: ProgressFn | None = None,
                        symmetry: GridSymmetry | None = None,
-                       modulation: Modulation | None = None) -> PunchOutput:
+                       modulation: Modulation | None = None,
+                       regrid_noise: RegridNoise | None = None) -> PunchOutput:
     """Detect and punch Bragg/satellite peaks: the masked volume and the
     punch's record (:class:`PunchOutput`).
 
@@ -2659,6 +2691,10 @@ def punch_bragg_output(vol: HKLVolume, params: PunchParams | None = None, *,
     whether its sharp peaks off the lattice bunch at one commensurate
     fraction, as a modulation it was not told of would make them
     (``profile["modulation"]``); a line in its log says so when they do.
+    With the *regrid_noise* of a regridded input (:class:`RegridNoise`, read
+    from its two UBs), the significance and width tests count the noise
+    neighbouring voxels share (``BraggRemover.regrid_noise``); the log says
+    so, and the record holds its σ's kind (``profile["regrid_noise"]``).
     The punch itself is :meth:`BraggRemover.punch`; its log lines are written
     as its steps end (:class:`_PunchLog`).
     """
@@ -2675,6 +2711,9 @@ def punch_bragg_output(vol: HKLVolume, params: PunchParams | None = None, *,
         remover = dataclasses.replace(remover, symmetry_ops=symmetry.ops)
     if modulation is not None:
         remover = dataclasses.replace(remover, search_protect=modulation)
+    if regrid_noise is not None:
+        remover = dataclasses.replace(remover, regrid_noise=regrid_noise)
+        _emit(progress, "punch", "progress", None, regrid_noise_words(regrid_noise))
     result = remover.punch(vol, _PunchLog(progress, p, symmetry))
     found, sweep = result.found, result.sweep
     peak_records = found.peaks
@@ -2689,6 +2728,8 @@ def punch_bragg_output(vol: HKLVolume, params: PunchParams | None = None, *,
             "stretched": found.stretched,
             "centred": found.centred}
     profile["tail_sweep"] = sweep.to_json(vol)
+    if regrid_noise is not None:  # recorded only for a regridded input
+        profile["regrid_noise"] = regrid_noise.sigma
     # Sharp peaks off the lattice bunched at one commensurate fraction: what a
     # modulation the sample did not declare would leave. Measured and
     # recorded; whether the sample has one is the user's to say.
@@ -4093,6 +4134,9 @@ def _punch_step(run: _Run) -> None:
     modulation = Modulation.parse(p.modulation)
     if modulation is not None:
         facts["modulation"] = modulation
+    noise = RegridNoise.read(paths.input)  # a regridded dataset: its two UBs
+    if noise is not None:
+        facts["regrid_noise"] = noise
     out = punch_bragg_output(vol, p.punch, progress=progress, **facts)
     nebula3d.save(out.volume, paths.braggpunched, compression=working_compression())
     _declare_symmetry(paths.braggpunched, symmetry)

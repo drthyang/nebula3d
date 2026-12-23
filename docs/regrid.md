@@ -54,6 +54,7 @@ Nothing is written, and the reason comes back as data (`code`, `reason`):
 | `turn_below_noise` | The fit turns the UB by less than 0.05° (`UB_TURN`). That is the rule the UB check's reading applies (the app's `UB_TURN`): within the fit's own noise, a regrid would only resample. On synthetic crystals with the UB right, the fit reads 0.0002° to 0.0007°. |
 | `symmetrised_without_source` | The volume is symmetrised under its operations, so only the symmetric fit applies, and it cannot turn the UB (see "Symmetrised volumes"). The unsymmetrised volume it was made from is not beside it, or is symmetrised too. |
 | `cannot_symmetrise` | Symmetrising was asked for without operations, or with operations that do not map the grid onto itself. |
+| `regridded_without_source` | The volume is itself regridded, and the volume it was regridded from (its `source_file`) is not beside it (see "σ after a regrid"). |
 | `target_exists` | The new file's name, or its dataset id, is in use. |
 
 Too few peaks to fit is an error (HTTP 422), as it is for the UB check.
@@ -91,6 +92,56 @@ takes a file that declares them for symmetrised (`symmetry: auto`). The
 operations that constrained the cell are in `regrid_operations`. σ is written
 only when it came with the data; otherwise the loader estimates it again (√|I|)
 and says so.
+
+### σ after a regrid
+
+Each new voxel's data are a trilinear sum of eight measured old voxels,
+Σ w·I, and its σ is that sum's: √(Σ w²σ²) over the same voxels and weights,
+assuming their errors are independent. It equals the old voxel's σ at a node
+and falls between nodes (to 1/√8 of eight equal σ at the centre of a cell),
+because interpolating averages the noise. The new file says so
+(`regrid_sigma = "propagated"`). A file regridded by an earlier version has
+no such attribute and holds Σ w·σ, which is too large for a voxel by up to
+√8. When no σ came with the data, the new file holds none either and says so
+(`regrid_sigma = "estimated"`): the loader estimates √|I| from the regridded
+data, which for counts is about the σ before the regrid, like Σ w·σ.
+
+It is a σ per voxel. Neighbouring new voxels share old ones, so their errors
+are correlated: the scatter of a sum or a mean over a region of them is larger
+than their σ added in quadrature, by about the old factor for a region many
+voxels across. The punch allows for it. Its significance and width tests
+take the variance of each aperture's and shell's sum from the regrid's own
+weights, which follow from the two UBs the file records (`regrid_ub_start`,
+`regrid_ub`), for any of the three σ, and over the images of each voxel the
+average used when the data are symmetrised; its log says so, and its record
+keeps which σ it read (`regrid`). The images the average used are known from
+the file where the volume regridded filled its box (the turn loses the box's
+corners, and those images are left out, by the regrid's own rule for a
+sample on the box's face); an image lost to a hole inside the coverage is
+counted all the same, since the file does not record the mask before the
+average. Where that happens, a measured σ's factor is off either way: 0.87
+to 1.36 of the exact variance on an 11³ volume with 5 % of its voxels
+unmeasured (a reviewer's measurement), 1.07 to 1.16 on larger synthetic
+volumes with 5 % holes or every fourth plane unmeasured. For a σ estimated
+from the averaged data (√|mean|, about one old σ per voxel however many
+images the mean took), the same miscount would put the variance under the
+exact one by the images' ratio and read Bragg peaks in pure noise, so that
+σ takes a cautious form after an average, the averaged σ's own denominator:
+its predicted variance is never under the exact one and several times it on
+the cases measured (the node significance spreads 0.3 to 0.5 on pure noise,
+so the punch is conservative there), until the mask before the average is
+recorded. The Laue comparison says what a regrid does to its readings (a
+note on a regridded volume).
+
+**A second regrid.** Regridding a regridded file would interpolate its data
+twice, and neither σ nor the punch could then follow the noise. Its UB is
+refined on it, as always, and the volume it was regridded from (its
+`source_file`, followed back to a volume that records no regrid) is
+regridded onto that UB, once. The new file records both
+(`source_file`, `regrid_refined_on`). When that volume is not beside it,
+the regrid is refused (`regridded_without_source`). A symmetrised file is
+regridded from its unsymmetrised source; when that source is itself
+regridded, the same rule applies to it.
 
 ### What a regrid costs
 
