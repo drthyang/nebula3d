@@ -127,10 +127,13 @@ from the averaged data (√|mean|, about one old σ per voxel however many
 images the mean took), the same miscount would put the variance under the
 exact one by the images' ratio and read Bragg peaks in pure noise, so that
 σ takes a cautious form after an average, the averaged σ's own denominator:
-its predicted variance is never under the exact one and several times it on
-the cases measured (the node significance spreads 0.3 to 0.5 on pure noise,
-so the punch is conservative there), until the mask before the average is
-recorded. The Laue comparison says what a regrid does to its readings (a
+its predicted variance is mostly several times the exact one (the node
+significance spreads 0.3 to 0.5 on pure noise, so the punch is conservative
+there), but not always above it: rarely under it where the coverage has gaps
+(down to 0.61 of the exact variance on an 11³ volume with 20 % holes, on a
+symmetry axis, and 0.91 with an octant's coverage, a reviewer's
+measurement; no false peak followed on the volumes tested), until the mask
+before the average is recorded. The Laue comparison says what a regrid does to its readings (a
 note on a regridded volume).
 
 **A second regrid.** Regridding a regridded file would interpolate its data
