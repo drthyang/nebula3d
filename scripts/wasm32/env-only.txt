@@ -9,6 +9,7 @@
 # does not ship (ModuleNotFoundError: _multiprocessing).
 tests/test_bragg_sense.py
 tests/test_consistency_run_settings.py
+tests/test_correlation_length_api.py
 tests/test_laue_compare_api.py
 tests/test_native_browser_parity.py
 tests/test_ring_survey.py

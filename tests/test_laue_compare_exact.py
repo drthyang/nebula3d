@@ -44,7 +44,7 @@ from nebula3d.core import HKLVolume
 from nebula3d.server import laue
 from nebula3d.symmetry import GridSymmetry, laue_group, symmetry_average
 from nebula3d.utils import ub_from_lattice
-from tests.test_bragg_sense import gauss, thin
+from tests.bragg_volumes import gauss, thin
 
 CELLS = {
     "ortho": ((4.5, 5.0, 5.6, 90.0, 90.0, 90.0), (2.0, 2.0, 2.0), (41, 41, 41)),
