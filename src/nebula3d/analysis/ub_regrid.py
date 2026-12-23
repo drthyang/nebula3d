@@ -213,11 +213,12 @@ def regrid_dataset(
       rule: within the fit's own noise, a regrid would only resample;
     - ``cannot_symmetrise``: *symmetrise* without operations, or with
       operations that do not map the grid onto itself;
-    - ``regridded_without_source``: *source* is a regridded file and the
-      volume it was regridded from (its ``source_file``) is not beside it.
-      When it is, the UB is refined on *source*, as always, and that volume
-      is regridded onto it: the data are interpolated once, so the new file's
-      σ and the punch's tests follow its noise exactly
+    - ``regridded_without_source``: the volume refined on (*source*, or the
+      unsymmetrised volume a symmetrised *source* was made from) is a
+      regridded file and the volume it was regridded from (its
+      ``source_file``) is not beside it.  When it is, the UB is refined as
+      always, and that volume is regridded onto it: the data are interpolated
+      once, so the new file's σ and the punch's tests follow its noise
       (:mod:`~nebula3d.analysis.regrid_noise`).
 
     The new file says what its σ is (``regrid_sigma``: ``"propagated"``, each
@@ -277,17 +278,19 @@ def regrid_dataset(
                           "symmetrised export naming it as its source. Nothing was written.",
                           fit=fit)
         sym_ops = ops
-    data_from: Path | None = None  # a regridded source: the volume it came from
-    if fit != "symmetric":
-        named_from, data_from = regridded_source(source)
-        if named_from is not None and data_from is None:
-            return refuse(REGRIDDED_WITHOUT_SOURCE,
-                          f"{source.name} is itself regridded, from {named_from}, which is not "
-                          f"beside it. Regridding it again would interpolate its data a second "
-                          "time, and neither its σ nor the punch's tests could then follow "
-                          "the noise its neighbouring voxels share. Put the volume it was "
-                          "regridded from beside it, or regrid that one. Nothing was written.",
-                          fit=fit)
+    # The volume refined on (*source*, or the unsymmetrised volume a
+    # symmetrised one was made from) may itself be regridded: then its data
+    # come from the volume it was regridded from, interpolated once, or the
+    # regrid is refused.
+    named_from, data_from = regridded_source(refined_on)
+    if named_from is not None and data_from is None:
+        return refuse(REGRIDDED_WITHOUT_SOURCE,
+                      f"{refined_on.name} is itself regridded, from {named_from}, which is not "
+                      f"beside it. Regridding it again would interpolate its data a second "
+                      "time, and neither its σ nor the punch's tests could then follow "
+                      "the noise its neighbouring voxels share. Put the volume it was "
+                      "regridded from beside it, or regrid that one. Nothing was written.",
+                      fit=fit, refined_on=refined_on)
     sym = None
     if sym_ops is not None:
         try:

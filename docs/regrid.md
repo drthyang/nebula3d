@@ -123,7 +123,9 @@ refined on it, as always, and the volume it was regridded from (its
 `source_file`, followed back to a volume that records no regrid) is
 regridded onto that UB, once. The new file records both
 (`source_file`, `regrid_refined_on`). When that volume is not beside it,
-the regrid is refused (`regridded_without_source`).
+the regrid is refused (`regridded_without_source`). A symmetrised file is
+regridded from its unsymmetrised source; when that source is itself
+regridded, the same rule applies to it.
 
 ### What a regrid costs
 

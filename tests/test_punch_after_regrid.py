@@ -39,6 +39,7 @@ from nebula3d.pipeline import (
     resume_plan,
     run_pipeline,
 )
+from nebula3d.symmetry import GridSymmetry, parse_symmetry_ops, symmetry_average
 
 
 def _turn(deg, axis=(1.0, 2.0, 3.0)):
@@ -348,6 +349,58 @@ def test_a_regridded_file_without_its_source_is_refused(tmp_path):
     r = regrid_dataset(first, data_root=root)
     assert not r.written and r.refusal.code == REGRIDDED_WITHOUT_SOURCE
     assert "x.nxs" in r.refusal.reason and "Nothing was written" in r.refusal.reason
+
+
+SIX_M = parse_symmetry_ops("h+k,-h,l; h,k,-l")  # 6/m on the hexagonal UB above
+
+
+def _symmetrised_file(root, source, vol, name):
+    """*vol* averaged over 6/m and written beside *source*, naming it as its
+    source and declaring the operations, as the NeXus Viewer's export does."""
+    symmetry_average(vol, GridSymmetry.for_volume(vol, SIX_M))
+    path = root / "raw" / name
+    with h5py.File(path, "w") as f:
+        entry = f.create_group("entry")
+        for key, values in (("data", vol.data), ("sigma", vol.sigma), ("mask", vol.mask),
+                            ("h_axis", vol.h_axis), ("k_axis", vol.k_axis),
+                            ("l_axis", vol.l_axis), ("ub_matrix", vol.ub_matrix)):
+            entry.create_dataset(key, data=values)
+        entry.attrs["source_file"] = source.name
+        entry.attrs["symmetry_ops"] = "h+k,-h,l; h,k,-l"
+    return path
+
+
+def test_a_symmetrised_regridded_file_is_regridded_from_the_volume_its_source_came_from(
+        tmp_path):
+    """Round 3, item 2 (Codex): a symmetrised file whose unsymmetrised source
+    is itself regridded.  Regridding it refined the UB on that source and
+    interpolated its data a second time.  Now the volume the source was
+    regridded from is regridded once onto the refined UB, as for a regridded
+    file itself; without it, the regrid is refused."""
+    root = _root(tmp_path)
+    raw = _raw(root, _crystal(_turn(0.6) @ UB))
+    first = _regridded_halfway(root, raw)  # the first regrid, 0.15° of the 0.6°
+    sym = _symmetrised_file(root, first, nebula3d.load(first, dtype=None), "x_first_sym.nxs")
+    r = regrid_dataset(sym, data_root=root, ops=SIX_M, ops_from=sym.name, edge_trim=0)
+    assert r.written, r.refusal
+    assert r.fit == "both" and r.source_symmetrised is True and r.symmetrised
+    assert r.refined_on == first and r.data_from == raw
+    with h5py.File(r.target, "r") as f:
+        attrs = f["entry"].attrs
+        assert attrs["source_file"] == raw.name and attrs["regrid_refined_on"] == first.name
+        assert np.allclose(attrs["regrid_ub_start"], nebula3d.load(raw, dtype=None).ub_matrix)
+    # interpolated once: the raw volume regridded onto the new UB, then averaged
+    new = nebula3d.load(r.target, dtype=None)
+    direct = regrid(nebula3d.load(raw, dtype=None), new.ub_matrix)
+    symmetry_average(direct, GridSymmetry.for_volume(direct, SIX_M))
+    assert np.array_equal(new.mask, direct.mask)
+    assert np.allclose(new.data[new.mask], direct.data[direct.mask], rtol=1e-5, atol=1e-3)
+    # and refused when that volume is gone
+    r.target.unlink()
+    raw.unlink()
+    r = regrid_dataset(sym, data_root=root, ops=SIX_M, ops_from=sym.name, edge_trim=0)
+    assert not r.written and r.refusal.code == REGRIDDED_WITHOUT_SOURCE
+    assert first.name in r.refusal.reason and raw.name in r.refusal.reason
 
 
 def test_the_pipeline_tells_the_punch_and_records_it(tmp_path):
