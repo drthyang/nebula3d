@@ -1,0 +1,99 @@
+{
+ "description": "Peaks from the punch stage's fitted Bragg profile: position (HKL and |Q|), intensity, local background, significance, measured width per axis (Å⁻¹), whether each axis is resolution-limited, and anisotropy (largest/smallest principal width). Sort by a property or by distance to an HKL point.",
+ "parameters": {
+  "type": "object",
+  "properties": {
+   "sort_by": {
+    "type": "string",
+    "enum": [
+     "significance",
+     "intensity",
+     "anisotropy",
+     "width",
+     "q"
+    ],
+    "description": "Default significance"
+   },
+   "near_hkl": {
+    "type": "array",
+    "items": {
+     "type": "number"
+    },
+    "minItems": 3,
+    "maxItems": 3,
+    "description": "Sort by distance to this (H, K, L) instead"
+   },
+   "limit": {
+    "type": "integer",
+    "minimum": 1,
+    "maximum": 25,
+    "description": "Default 10"
+   }
+  }
+ },
+ "{}": {
+  "text": "{\"n_peaks\":5,\"punch_frame\":\"spherical\",\"sorted_by\":\"significance\",\"peaks\":{\"cols\":[\"hkl\",\"q\",\"intensity\",\"local_background\",\"significance\",\"measured_width_q\",\"resolution_limited\",\"anisotropy\",\"fit\"],\"rows\":[[[2,0,0],2.992,115.2,0.31,262.3,null,null,1.4,\"own\"],[[-4,0.00015,-4],8.463,35.53,0.31,140.4,[0.0000142,0,0.206],[true,true,false],1.4,\"profile\"],[[-3.993,-0.0000918,3.993],8.448,34.92,0.31,139.2,[0.0978,0.115,0.175],[false,false,false],1.4,\"profile\"],[[1.9,0.1,-3.85],6.423,4.1,0.31,9.6,[0.31,0.98,0.45],[false,false,false],1.4,\"profile\"],[[0,2,2],4.231,61,0.31,null,null,null,1.4,\"tilted\"]]}}",
+  "summary": "5 fitted peaks; top 5 by significance",
+  "view": {
+   "view": "bragg",
+   "hkl": [
+    2,
+    0,
+    0
+   ],
+   "label": "the peak at (2, 0, 0)"
+  }
+ },
+ "{\"sort_by\":\"width\"}": {
+  "text": "{\"n_peaks\":5,\"punch_frame\":\"spherical\",\"sorted_by\":\"width\",\"peaks\":{\"cols\":[\"hkl\",\"q\",\"intensity\",\"local_background\",\"significance\",\"measured_width_q\",\"resolution_limited\",\"anisotropy\",\"fit\"],\"rows\":[[[1.9,0.1,-3.85],6.423,4.1,0.31,9.6,[0.31,0.98,0.45],[false,false,false],1.4,\"profile\"],[[-4,0.00015,-4],8.463,35.53,0.31,140.4,[0.0000142,0,0.206],[true,true,false],1.4,\"profile\"],[[-3.993,-0.0000918,3.993],8.448,34.92,0.31,139.2,[0.0978,0.115,0.175],[false,false,false],1.4,\"profile\"],[[2,0,0],2.992,115.2,0.31,262.3,null,null,1.4,\"own\"],[[0,2,2],4.231,61,0.31,null,null,null,1.4,\"tilted\"]]}}",
+  "summary": "5 fitted peaks; top 5 by width",
+  "view": {
+   "view": "bragg",
+   "hkl": [
+    1.9,
+    0.1,
+    -3.85
+   ],
+   "label": "the peak at (1.9, 0.1, -3.85)"
+  }
+ },
+ "{\"sort_by\":\"q\",\"limit\":2}": {
+  "text": "{\"n_peaks\":5,\"punch_frame\":\"spherical\",\"sorted_by\":\"q\",\"peaks\":{\"cols\":[\"hkl\",\"q\",\"intensity\",\"local_background\",\"significance\",\"measured_width_q\",\"resolution_limited\",\"anisotropy\",\"fit\"],\"rows\":[[[2,0,0],2.992,115.2,0.31,262.3,null,null,1.4,\"own\"],[[0,2,2],4.231,61,0.31,null,null,null,1.4,\"tilted\"]]}}",
+  "summary": "5 fitted peaks; top 2 by q",
+  "view": {
+   "view": "bragg",
+   "hkl": [
+    2,
+    0,
+    0
+   ],
+   "label": "the peak at (2, 0, 0)"
+  }
+ },
+ "{\"sort_by\":\"anisotropy\"}": {
+  "text": "{\"n_peaks\":5,\"punch_frame\":\"spherical\",\"sorted_by\":\"anisotropy\",\"peaks\":{\"cols\":[\"hkl\",\"q\",\"intensity\",\"local_background\",\"significance\",\"measured_width_q\",\"resolution_limited\",\"anisotropy\",\"fit\"],\"rows\":[[[-3.993,-0.0000918,3.993],8.448,34.92,0.31,139.2,[0.0978,0.115,0.175],[false,false,false],1.4,\"profile\"],[[-4,0.00015,-4],8.463,35.53,0.31,140.4,[0.0000142,0,0.206],[true,true,false],1.4,\"profile\"],[[2,0,0],2.992,115.2,0.31,262.3,null,null,1.4,\"own\"],[[1.9,0.1,-3.85],6.423,4.1,0.31,9.6,[0.31,0.98,0.45],[false,false,false],1.4,\"profile\"],[[0,2,2],4.231,61,0.31,null,null,null,1.4,\"tilted\"]]}}",
+  "summary": "5 fitted peaks; top 5 by anisotropy",
+  "view": {
+   "view": "bragg",
+   "hkl": [
+    -3.993,
+    -0.0000918,
+    3.993
+   ],
+   "label": "the peak at (-3.993, -0.0000918, 3.993)"
+  }
+ },
+ "{\"near_hkl\":[2,0,0],\"limit\":3}": {
+  "text": "{\"n_peaks\":5,\"punch_frame\":\"spherical\",\"sorted_by\":\"distance to 2, 0, 0\",\"peaks\":{\"cols\":[\"hkl\",\"q\",\"intensity\",\"local_background\",\"significance\",\"measured_width_q\",\"resolution_limited\",\"anisotropy\",\"fit\"],\"rows\":[[[2,0,0],2.992,115.2,0.31,262.3,null,null,1.4,\"own\"],[[0,2,2],4.231,61,0.31,null,null,null,1.4,\"tilted\"],[[1.9,0.1,-3.85],6.423,4.1,0.31,9.6,[0.31,0.98,0.45],[false,false,false],1.4,\"profile\"]]}}",
+  "summary": "5 fitted peaks; top 3 by distance to 2, 0, 0",
+  "view": {
+   "view": "bragg",
+   "hkl": [
+    2,
+    0,
+    0
+   ],
+   "label": "the peak at (2, 0, 0)"
+  }
+ }
+}
