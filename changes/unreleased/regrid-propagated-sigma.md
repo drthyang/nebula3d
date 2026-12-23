@@ -16,8 +16,13 @@
     and width tests now take each aperture's and shell's variance from the
     regrid's own weights, which follow from the two UBs the file records
     (`regrid_ub_start`, `regrid_ub`): exact for an even σ, for the
-    propagated σ and for the interpolated σ of files regridded before, and
-    over each voxel's images when the data are symmetrised. On pure noise,
+    propagated σ, for the interpolated σ of files regridded before and for a
+    σ estimated from the data, and over the images of each voxel the average
+    used when the data are symmetrised (exact where the volume regridded
+    filled its box; an image lost to a hole inside its coverage is counted
+    all the same, which overstates the variance by 6 to 10 % on synthetic
+    volumes with 5 % of their voxels, or every fourth plane, unmeasured).
+    On pure noise,
     over 17,856 node tests (cubic and hexagonal, voxels of 0.020 to
     0.039 Å⁻¹, turns of 0.2° to 1°), σ alone would have found 35 false
     peaks; with the punch's allowance, none, as on main. On crystals of
@@ -27,12 +32,16 @@
     (`regrid`): a punch made before on a regridded dataset is made again,
     with that reason. On a regridded volume the node test runs one node at
     a time, since the test for all nodes at once knows no regrid, and the
-    factor costs seconds at 301³ (8 s at 0.0115 Å⁻¹ voxels, where the
-    stacked test without a regrid takes 0.15 s); on any other volume the
-    time and every bit are as before.
+    factor's time grows with the number of nodes the test keeps: about
+    0.27 s per kept node at 301³ on one thread (24 s for 90 kept nodes;
+    8 s for a crystal of 124 nodes at 0.0115 Å⁻¹ voxels, where the stacked
+    test without a regrid takes 0.15 s); on any other volume the time and
+    every bit are as before.
   - A regridded file is regridded again from the volume it was regridded
     from: its UB refined on it, the data interpolated once. When that volume
     is not beside it, the regrid is refused (`regridded_without_source`).
+    A symmetrised file whose unsymmetrised source is itself regridded
+    follows the same rule through that source.
   - The Laue comparison's noise floor is right on a regridded volume (x_noise
     of −1 reads 1.00, not 0.60 to 0.82). Its readings show the regrid's own
     interpolation error at the Bragg peaks: over all voxels, and over the
@@ -41,6 +50,8 @@
     the true class with peaks 1,000 times the noise and lost it at 5,000, on
     main as here). On a regridded volume it now says so in a note.
   - σ that was only estimated (√|I|) is not written, as before, and the
-    loader estimates it again from the regridded data.
+    loader estimates it again from the regridded data; the file says so
+    (`regrid_sigma = "estimated"`), and the punch's tests allow for that σ,
+    which is about the σ before the regrid, not the propagated one.
   - The validation cases' misoriented volumes are regridded noise, so their
     σ changes too.

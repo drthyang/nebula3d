@@ -148,3 +148,88 @@ def test_symmetrised_after_the_regrid_the_factor_is_the_mean_over_the_images():
     measured = np.var(sums) / float((sigma[tuple(idx.T)] ** 2).sum())
     assert measured == pytest.approx(factor, rel=0.2), (measured, factor)
     assert factor > 1.5  # the images' noise is shared too
+
+
+# ---------------------------------------------------------------------------
+# orbits the regrid measured only in part (round 3, item 3)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("cell", ["cubic", "hexagonal"])
+def test_measurable_is_the_regrids_own_mask_on_a_full_box(cell):
+    """Where the old volume fills its box, the voxels the regrid measures are
+    exactly those whose old neighbours all lie in the old grid: the rule the
+    factor counts an orbit's images by.  (The edge trim leaves a full box
+    alone: the volume's faces are not a coverage edge.)"""
+    ub = CUBIC if cell == "cubic" else HEXAGONAL
+    n = 21
+    ax = np.linspace(-1.0, 1.0, n)
+    vol = HKLVolume(data=np.zeros((n, n, n)), sigma=np.ones((n, n, n)),
+                    mask=np.ones((n, n, n), bool), h_axis=ax, k_axis=ax.copy(),
+                    l_axis=ax.copy(), ub_matrix=ub)
+    new_ub = _turn(2.0) @ ub
+    rg = regrid(vol, new_ub)
+    matrix, offset = _index_map(vol, new_ub)
+    noise = RegridNoise(matrix=matrix, offset=offset)
+    points = np.indices((n, n, n)).reshape(3, -1).T.astype(np.float64)
+    got = noise.measurable(points, (n, n, n)).reshape(n, n, n)
+    assert not rg.mask.all() and rg.mask.any()  # the turn loses the box's corners
+    assert np.array_equal(got, rg.mask)
+
+
+def _exact_variance(noise, idx, sym, pre_mask):
+    """Σ_c coef_c² of the set's sum, from the regrid's weights over the images
+    the average used (those measured before it): the known answer, in old σ²."""
+    dims = np.asarray(pre_mask.shape)
+    coef = {}
+    for o in idx:
+        images = set()
+        for r, t in sym.index_ops:
+            v = tuple(int(x) for x in (r @ o + t))
+            if all(0 <= v[d] < dims[d] for d in range(3)) and pre_mask[v]:
+                images.add(v)
+        for v in images:
+            coef[v] = coef.get(v, 0.0) + 1.0 / len(images)
+    keys, w = noise._corners(np.array(list(coef), dtype=np.float64))
+    return noise._shared(keys, w * np.array(list(coef.values())))
+
+
+@pytest.mark.parametrize("group", ["m-3m", "4/m", "6/m"])
+def test_an_orbit_the_regrid_measured_only_in_part_counts_the_images_used(group):
+    """A regrid loses the box's corners, so near them an orbit's images are
+    partly unmeasured and the average is over fewer of them.  Counting every
+    image on the grid overstated the variance (1.03 to 1.08 here); counting
+    those the regrid could measure gives the exact variance, from the
+    regrid's own coefficients over the images the average used."""
+    from nebula3d.symmetry import GridSymmetry, parse_symmetry_ops, symmetry_average
+
+    ops_text, ub = {"m-3m": ("k,l,h; -h,k,l; k,h,l; h,k,-l", CUBIC),
+                    "4/m": ("-k,h,l; h,k,-l", CUBIC),
+                    "6/m": ("h+k,-h,l; h,k,-l", HEXAGONAL)}[group]
+    n = 11
+    ax = np.linspace(-1.0, 1.0, n)
+    vol = HKLVolume(data=np.zeros((n, n, n)), sigma=np.ones((n, n, n)),
+                    mask=np.ones((n, n, n), bool), h_axis=ax, k_axis=ax.copy(),
+                    l_axis=ax.copy(), ub_matrix=ub)
+    new_ub = _turn(3.0) @ ub
+    rg = regrid(vol, new_ub)
+    pre_mask = rg.mask.copy()
+    sym = GridSymmetry.for_volume(rg, parse_symmetry_ops(ops_text))
+    symmetry_average(rg, sym)
+    i = np.indices((n, n, n)).reshape(3, -1).T
+    r = np.sqrt(((i - np.array([8, 2, 7])) ** 2).sum(axis=1))  # a shell near a corner
+    idx = i[(r > 1.6) & (r <= 3.2) & rg.mask.ravel()]
+    matrix, offset = _index_map(vol, new_ub)
+    noise = RegridNoise(matrix=matrix, offset=offset)
+    exact = _exact_variance(noise, idx, sym, pre_mask)
+    sig2 = float((rg.sigma[tuple(idx.T)] ** 2).sum())
+    predicted = noise.sum_factor_over(idx, sym.index_ops, (n, n, n)) * sig2
+    assert predicted == pytest.approx(exact, rel=1e-9), predicted / exact
+    # the teeth: with every image on the grid counted (the rule before), it is not
+
+    class Every(RegridNoise):
+        def measurable(self, points, shape):
+            return np.ones(points.shape[0], dtype=bool)
+
+    every = Every(matrix=matrix, offset=offset)
+    assert every.sum_factor_over(idx, sym.index_ops, (n, n, n)) * sig2 > 1.03 * exact

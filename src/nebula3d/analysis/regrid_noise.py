@@ -104,6 +104,18 @@ class RegridNoise:
         return cls(matrix=matrix, offset=offset,
                    sigma=kind if kind in (PROPAGATED, ESTIMATED) else INTERPOLATED)
 
+    def measurable(self, points: NDArray[np.float64], shape: Sequence[int]
+                   ) -> NDArray[np.bool_]:
+        """Whether the regrid could measure a new voxel at each of *points*
+        ``(m, 3)``: all the old voxels it samples lie in the old grid, of
+        *shape* (the regrid keeps the axes).  Where the old volume filled its
+        box this is the regridded volume's mask, voxel for voxel (the turn
+        loses the box's corners); a hole inside the old coverage, or its
+        trimmed edge, is not seen."""
+        x = points @ self.matrix.T + self.offset
+        hi = np.asarray(shape, dtype=np.float64) - 1.0
+        return np.all((x >= -1e-9) & (x <= hi + 1e-9), axis=1)
+
     def _corners(self, points: NDArray[np.float64]
                  ) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
         """The old voxels each new voxel at *points* ``(m, 3)`` is interpolated
@@ -155,25 +167,37 @@ class RegridNoise:
         """:meth:`sum_factor` for data symmetrised after the regrid with the
         index maps *images* (``(R, t)``, ``i′ = R·i + t``) on a grid of
         *shape*, by the symmetry average: each voxel o the mean of its
-        distinct images D_o within the grid, its σ ``√(Σ σ′²) / |D_o|``.  A sum
-        over the set is then Σ_v c_v·I′_v with ``c_v = Σ 1/|D_o|`` over the o
-        whose images include v, so its variance is ``Σ_c (Σ_v c_v w_vc)²``
-        old σ², exact for one old σ, near a symmetry element too, where an
-        orbit's images fall in the set together.  A σ estimated from the
-        averaged data (√|mean|) is about one old σ for every voxel, whatever
-        its images' number."""
+        distinct measured images D_o, its σ ``√(Σ σ′²) / |D_o|``.  A sum over
+        the set is then Σ_v c_v·I′_v with ``c_v = Σ 1/|D_o|`` over the o whose
+        images include v, so its variance is ``Σ_c (Σ_v c_v w_vc)²`` old σ²,
+        exact for one old σ, near a symmetry element too, where an orbit's
+        images fall in the set together.  An image counts when it is on the
+        grid and the regrid could measure it (:meth:`measurable`: every old
+        voxel it samples in the old grid), which is the images the average
+        used wherever the old volume filled its box; an image lost to a hole
+        inside the old coverage, or to its trimmed edge, is counted all the
+        same, and the factor is then a little too large (6 to 10 % on
+        synthetic volumes with 5 % of their voxels, or every fourth plane,
+        unmeasured).  An orbit the rule leaves without an image counts all
+        its images on the grid.  A σ
+        estimated from the averaged data (√|mean|) is about one old σ for
+        every voxel, whatever its images' number."""
         idx = np.asarray(idx, dtype=np.int64).reshape(-1, 3)
         if idx.shape[0] == 0:
             return 1.0
         dims = np.asarray(shape, dtype=np.int64)
-        owner, flat = [], []
+        owner, flat, used = [], [], []
         for r, t in images:
             moved = idx @ np.asarray(r, dtype=np.int64).T + np.asarray(t, dtype=np.int64)
             inside = np.all((moved >= 0) & (moved < dims), axis=1)
             owner.append(np.flatnonzero(inside))
             flat.append(np.ravel_multi_index(moved[inside].T, tuple(int(d) for d in dims)))
-        pairs = np.unique(np.stack([np.concatenate(owner), np.concatenate(flat)], axis=1),
-                          axis=0)  # (o, v), each distinct image once
+            used.append(self.measurable(moved[inside].astype(np.float64), dims))
+        pairs, first = np.unique(np.stack([np.concatenate(owner), np.concatenate(flat)], axis=1),
+                                 axis=0, return_index=True)  # (o, v), each distinct image once
+        used_pair = np.concatenate(used)[first]
+        has = bincount(pairs[used_pair, 0], minlength=idx.shape[0]) > 0
+        pairs = pairs[used_pair | ~has[pairs[:, 0]]]
         size = bincount(pairs[:, 0], minlength=idx.shape[0]).astype(np.float64)
         voxels, which = np.unique(pairs[:, 1], return_inverse=True)
         coeff = bincount(which, weights=1.0 / size[pairs[:, 0]])  # c_v

@@ -112,10 +112,15 @@ than their σ added in quadrature, by about the old factor for a region many
 voxels across. The punch allows for it. Its significance and width tests
 take the variance of each aperture's and shell's sum from the regrid's own
 weights, which follow from the two UBs the file records (`regrid_ub_start`,
-`regrid_ub`), for either σ, and over each voxel's images when the data are
-symmetrised; its log says so, and its record keeps which σ it read
-(`regrid`). The Laue comparison says what a regrid does to its readings (a
-note on a regridded volume).
+`regrid_ub`), for any of the three σ, and over the images of each voxel the
+average used when the data are symmetrised; its log says so, and its record
+keeps which σ it read (`regrid`). The images the average used are known from
+the file where the volume regridded filled its box (the turn loses the box's
+corners, and those images are left out); an image lost to a hole inside the
+coverage is counted all the same, which overstates a sum's variance by 6 to
+10 % on synthetic volumes with 5 % of their voxels, or every fourth plane,
+unmeasured, so the punch is a little conservative there. The Laue comparison
+says what a regrid does to its readings (a note on a regridded volume).
 
 **A second regrid.** Regridding a regridded file would interpolate its data
 twice, and neither σ nor the punch could then follow the noise. Its UB is
