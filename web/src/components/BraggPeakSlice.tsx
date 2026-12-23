@@ -24,7 +24,7 @@ import { hitFloor, hitTest, HIT_FLOOR_PX, nearestInView, type PlanePeak } from "
 import { ellipseInView, nearestIndex, RLU_GEOM, type Ellipse } from "./braggView";
 import { makeScaler, type Levels, type ScaleKind } from "./colorScale";
 import { HklGrid } from "./UnitCellGrid";
-import { ViewFrame } from "./ViewFrame";
+import { SMALL_VIEW, ViewFrame } from "./ViewFrame";
 import { useViewSize } from "./viewSize";
 import { displayToPixel, pixelToDisplay, type Bounds, type Viewport } from "./viewport";
 
@@ -145,7 +145,9 @@ function TileOverlay({
   swept,
   sweptStep,
   qColor,
-}: Pick<Props, "centre" | "viewport" | "fitted" | "measured" | "floor" | "swept" | "sweptStep" | "qColor">) {
+  xLabel,
+  yLabel,
+}: Pick<Props, "centre" | "viewport" | "fitted" | "measured" | "floor" | "swept" | "sweptStep" | "qColor" | "xLabel" | "yLabel">) {
   const { w, h } = useViewSize();
   const [X, Y] = displayToPixel(viewport, centre[0], centre[1], w, h);
   // Q on the view's axes is (centre x, centre y); the view's y points up and
@@ -195,6 +197,17 @@ function TileOverlay({
       {measured && ell(measured, "bragg-ell-meas")}
       {ell(fitted, "bragg-ell-fit")}
       {qArrow}
+      {/* The axes' names and unit.  The frame writes them on a large view and
+          leaves them off a small one (SMALL_VIEW), where the three slices of
+          the grid layout would show numbers with no name: here they are, the
+          vertical axis's at the top left, the horizontal one's at the bottom
+          right, above the ticks. */}
+      {w > 0 && Math.min(w, h) < SMALL_VIEW && (
+        <g className="bragg-axis-name">
+          <text x={7} y={13}>{yLabel}</text>
+          <text x={w - 6} y={h - 23} textAnchor="end">{xLabel} (r.l.u.)</text>
+        </g>
+      )}
     </svg>
   );
 }
@@ -271,7 +284,7 @@ export function BraggPeakSlice({ slice, failed = false, ...p }: Props) {
     >
       <TileRaster slice={slice} viewport={p.viewport} lut={p.lut} levels={p.levels} scale={p.scale} soft={p.soft} />
       {p.gridlines && <HklGrid viewport={p.viewport} geom={RLU_GEOM} lut={p.lut} />}
-      <TileOverlay centre={p.centre} viewport={p.viewport} fitted={p.fitted} measured={p.measured} floor={p.floor} swept={p.swept} sweptStep={p.sweptStep} qColor={p.qColor} />
+      <TileOverlay centre={p.centre} viewport={p.viewport} fitted={p.fitted} measured={p.measured} floor={p.floor} swept={p.swept} sweptStep={p.sweptStep} qColor={p.qColor} xLabel={p.xLabel} yLabel={p.yLabel} />
       {overPeak && <HitRing peak={overPeak} viewport={p.viewport} />}
       {p.children}
     </ViewFrame>

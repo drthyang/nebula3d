@@ -1,4 +1,4 @@
-// Geometry of the Bragg-profile page's resolution plot (BraggResolution.tsx):
+// Geometry of the Bragg-profile page's plot of widths against |Q| (BraggResolution.tsx):
 // one panel per width axis, stacked on a shared |Q| axis, each with the
 // widths' histogram in its right margin.  Pure, so the canvas, the pointer
 // and the DOM marks over the canvas (selection, Pilot's rings) agree on where
@@ -146,3 +146,66 @@ export function nearestPoint(xs: ArrayLike<number>, ys: ArrayLike<number>, x: nu
   }
   return best;
 }
+
+/**
+ * The plot's legend: an entry for each mark drawn in at least one panel, and
+ * no other.  The class marks (dot, ring, red dot) are the summary row's
+ * chips; these are the plot's own lines and margins.
+ */
+export interface PlotDrawn {
+  trend: boolean; // a trend line of some length (and the "broader" line, a multiple of it): trendDrawn
+  floor: boolean; // the half-voxel floor's line, inside a panel's range
+  rug: boolean; // a tick on the |Q| axis: a peak with no width on that panel's axis
+  histogram: boolean; // a bar in some panel's right margin (histogramDrawn)
+}
+export type PlotLegendKey = "trend" | "over" | "floor" | "rug" | "histogram";
+export function plotLegend(drawn: PlotDrawn): PlotLegendKey[] {
+  const keys: PlotLegendKey[] = [];
+  if (drawn.trend) keys.push("trend", "over");
+  if (drawn.floor) keys.push("floor");
+  if (drawn.rug) keys.push("rug");
+  if (drawn.histogram) keys.push("histogram");
+  return keys;
+}
+
+/** Is the floor's line drawn in panel `a` (BraggResolution's canvas draws it by this)? */
+export const floorDrawn = (g: PlotGeom, a: number, floor: number | null | undefined): boolean =>
+  floor != null && floor > 0 && floor >= g.panels[a].lo && !isClipped(g, a, floor);
+
+// What an axis measures, where its name says (the spherical punch frame,
+// nebula3d.analysis.footprint.spherical_frame): ρ̂ along Q; φ̂ = ĉ* × ρ̂, the
+// tangent of the circle about c* (perpendicular to both c* and Q); θ̂ = φ̂ × ρ̂,
+// in the plane of Q and c*.  For a peak on c* itself the two are any pair
+// across Q.
+// h, k, l: a record on the reciprocal axes, shown as extents (braggFloor recordWidths).
+export const AXIS_NOTE: Record<string, string> = {
+  ρ: "along Q",
+  θ: "across Q, toward c*",
+  φ: "across Q, around c*",
+  h: "extent along a*",
+  k: "extent along b*",
+  l: "extent along c*",
+};
+
+/**
+ * The three width axes' colours, the axes' alone on the Bragg page: pale
+ * green, yellow, olive.  Chosen by search over sRGB so that each is at least
+ * 10 ΔE00 (CIEDE2000) from the other two and from every other mark on the
+ * page, under normal vision and under simulated protanopia, deuteranopia and
+ * tritanopia (Machado, Oliveira and Fernandes 2009, severity 1): the least
+ * distance is 11.8.  __tests__/braggColours.test.ts holds the method, the
+ * other marks and the check.  Every axis is also named by its letter
+ * wherever its colour is used.
+ */
+export const BRAGG_AXIS_COLORS = ["#c3ffb4", "#fff000", "#5a9600"] as const;
+
+/**
+ * Is a trend's line drawn?  It runs from the first peak's |Q| to the last's
+ * (BraggResolution's canvas), so with one peak, or every peak at one |Q|, it
+ * has no length and nothing shows.
+ */
+export const trendDrawn = (trend: unknown, qRange: readonly [number, number]): boolean => trend != null && qRange[1] > qRange[0];
+
+/** Is a bar drawn in panel `a`'s right margin: does a width fall inside the panel's range? */
+export const histogramDrawn = (g: PlotGeom, a: number, values: readonly number[], bins: number): boolean =>
+  panelHistogram(g, a, values, bins).some((n) => n > 0);

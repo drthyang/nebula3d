@@ -457,6 +457,9 @@ function fmtHalf(h: number): string {
   return h >= 100 ? h.toFixed(0) : h >= 1 ? h.toFixed(1) : h.toPrecision(2);
 }
 
+/** A view under this many px on its shorter side is small: fewer ticks, and no axis names from the frame. */
+export const SMALL_VIEW = 220;
+
 // The overlay's labels sit on small dark plates, like the field-of-view chip,
 // so they read the same over a light colormap (RdBu_r's white) as over a dark
 // one; an outline round the glyphs instead turned "−20" into "=20" on white.
@@ -505,7 +508,7 @@ function Overlay({
   cursor: [number, number] | null;
   box: [number, number, number, number] | null;
 }) {
-  const small = Math.min(w, h) < 220;
+  const small = Math.min(w, h) < SMALL_VIEW;
   const geom = { sx: axes.sx, sy: axes.sy, angle: axes.angle ?? 90 };
   const ticks: ReactNode[] = [];
   for (const axis of ["x", "y"] as const) {

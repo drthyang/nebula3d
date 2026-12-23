@@ -29,16 +29,19 @@ export interface CardPeak {
   at: number; // the page's handle for this peak (onShow gets it back)
   peak: BraggPeakWidth;
   standing: PeakStanding;
+  floors?: readonly (number | null)[] | null; // the half-voxel floors of this peak's widths (braggFloor.ts)
+  floorsExact?: boolean; // from the volume's grid (the default); false: an estimate
+  extents?: boolean; // a record on the reciprocal axes: the figures are extents along h, k, l
 }
 
 /** The card's body for one peak (no frame): exported for the tests. */
 export function PeakCardBody({ item, axes, factor }: { item: CardPeak; axes: readonly PeakAxis[]; factor: number }) {
   const { peak, standing } = item;
   const facts = peakFacts(peak);
-  const rows = widthRows(peak, standing, axes);
+  const rows = widthRows(peak, standing, axes, item.floors);
   return (
     <>
-      <p className={`bragg-reading${standing.cls === "broad" ? " bragg-reading--broad" : ""}`}>{peakReading(peak, standing, axes, factor)}</p>
+      <p className={`bragg-reading${standing.cls === "broad" ? " bragg-reading--broad" : ""}`}>{peakReading(peak, standing, axes, factor, item.floors, item.floorsExact ?? true)}</p>
       <FactCells
         facts={[
           { key: "Centre (H K L)", value: centreText(peak.center_hkl) },
@@ -46,7 +49,7 @@ export function PeakCardBody({ item, axes, factor }: { item: CardPeak; axes: rea
           ...facts.more,
         ]}
       />
-      <WidthTable rows={[...rows.shown, rows.more[0]]} axes={axes} label="Widths of this peak, Å⁻¹" />
+      <WidthTable rows={[...rows.shown, rows.more[0]]} axes={axes} label="Widths of this peak, Å⁻¹" extents={item.extents} />
     </>
   );
 }

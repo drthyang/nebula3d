@@ -8,7 +8,9 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type 
 
 import type { BraggPeakWidth } from "../api/types";
 import { useGlow } from "../llm/highlight";
-import { CLASS_LABEL, firstDir, hklStr, measuredQ, resLimited, type PeakStanding, type Sort, type SortKey } from "./braggPopulation";
+import { widthText } from "./braggFloor";
+import { MEASURED_NOTE } from "./braggPeakFacts";
+import { CLASS_LABEL, firstDir, hklStr, measuredQ, resLimited, shownWorst, type PeakStanding, type Sort, type SortKey } from "./braggPopulation";
 import type { WidthAxis } from "./BraggResolution";
 
 const OVERSCAN = 6; // rows kept above and below the ones in view
@@ -25,6 +27,7 @@ interface Props {
   peaks: BraggPeakWidth[];
   axes: WidthAxis[];
   standings: PeakStanding[];
+  floors?: (number | null)[][]; // per peak, per axis: the half-voxel floor (braggFloor.ts)
   order: number[]; // the listed peaks (indices into peaks), in the table's order
   selected: number; // index into peaks, −1 for none
   onSelect: (i: number) => void;
@@ -37,7 +40,7 @@ interface Props {
 const signif = (v: number | null | undefined): string =>
   v == null || !Number.isFinite(v) ? "—" : `${v.toFixed(Math.abs(v) < 10 ? 1 : 0)}σ`;
 
-export function BraggPeakTable({ peaks, axes, standings, order, selected, onSelect, sort, onSort, query, onQuery }: Props) {
+export function BraggPeakTable({ peaks, axes, standings, floors, order, selected, onSelect, sort, onSort, query, onQuery }: Props) {
   const body = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewH, setViewH] = useState(320);
@@ -52,8 +55,8 @@ export function BraggPeakTable({ peaks, axes, standings, order, selected, onSele
     { key: "q", cls: "c-q", label: "|Q|", title: "|Q| (Å⁻¹)" },
     { key: "intensity", cls: "c-i", label: "I", title: "Peak intensity" },
     ...(hasSig ? [{ key: "significance" as const, cls: "c-sig", label: "signif.", title: "Integrated excess over the background, in standard errors" }] : []),
-    ...axes.map((ax): Column => ({ key: `w${ax.i}`, cls: "c-w", label: ax.label, title: `Measured width along ${ax.label} (Å⁻¹)`, color: ax.color })),
-    { key: "ratio", cls: "c-r", label: "÷ trend", title: "The peak's largest measured width ÷ the trend at its |Q|" },
+    ...axes.map((ax): Column => ({ key: `w${ax.i}`, cls: "c-w", label: ax.label, title: `Measured width along ${ax.label} (${MEASURED_NOTE}, Å⁻¹); "<" a figure: under the half-voxel floor`, color: ax.color })),
+    { key: "ratio", cls: "c-r", label: "÷ trend", title: "The peak's largest measured width ÷ the trend at its |Q|, over the widths above the half-voxel floor" },
     ...(hasFound ? [{ key: "found" as const, cls: "c-f", label: "found by", title: "The punch pass that found the peak" }] : []),
   ];
 
@@ -163,6 +166,7 @@ export function BraggPeakTable({ peaks, axes, standings, order, selected, onSele
               {order.slice(first, last).map((pi) => {
                 const p = peaks[pi];
                 const s = standings[pi];
+                const worst = shownWorst(p, s);
                 return (
                   <button
                     key={pi}
@@ -180,13 +184,18 @@ export function BraggPeakTable({ peaks, axes, standings, order, selected, onSele
                     {hasSig && <span className="c-sig">{signif(p.significance)}</span>}
                     {axes.map((ax) => {
                       const w = measuredQ(p, ax.i);
+                      const atFloor = w != null && resLimited(p, ax.i);
                       return (
-                        <span key={ax.i} className={`c-w${w == null ? " is-none" : resLimited(p, ax.i) ? " is-res" : s.broad[ax.i] ? " is-broad" : ""}`}>
-                          {w != null ? w.toFixed(3) : "—"}
+                        <span
+                          key={ax.i}
+                          className={`c-w${w == null ? " is-none" : atFloor ? " is-res" : s.broad[ax.i] ? " is-broad" : ""}`}
+                          title={atFloor ? `${widthText(w, true, floors?.[pi]?.[ax.i])}: the half-voxel floor, which the grid sets` : undefined}
+                        >
+                          {widthText(w, resLimited(p, ax.i), floors?.[pi]?.[ax.i], true)}
                         </span>
                       );
                     })}
-                    <span className={`c-r${s.cls === "broad" ? " is-broad" : ""}`}>{s.worst != null ? `${s.worst.toFixed(1)}×` : "—"}</span>
+                    <span className={`c-r${s.cls === "broad" ? " is-broad" : ""}`}>{worst != null ? `${worst.toFixed(1)}×` : "—"}</span>
                     {hasFound && <span className="c-f">{p.found_by ?? "—"}</span>}
                   </button>
                 );

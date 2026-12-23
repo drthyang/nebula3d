@@ -1,11 +1,15 @@
-// The Bragg-profile page's resolution function: each peak's measured width
-// against |Q|, one panel per width axis on a shared |Q| axis.  Each panel
-// carries the widths' trend (a line through the narrower widths,
-// braggPopulation.ts), the multiple of it above which a width counts as
-// broader, the half-voxel floor, and the widths' histogram in its right
-// margin.  A dot's colour and shape are the peak's standing on that axis: as
-// the trend (the axis colour), at the floor (a ring), over that multiple of
-// the trend (red); a peak with no width on the axis is a tick on the |Q| axis.
+// The Bragg-profile page's plot of peak width against |Q|: each peak's
+// measured width, one panel per width axis on a shared |Q| axis.  It is a
+// scatter of what was measured, sample broadening included, not an
+// instrument's resolution function.  Each panel carries the widths' trend (a
+// line through the narrower widths, braggPopulation.ts), the multiple of it
+// above which a width counts as broader, the half-voxel floor, and the
+// widths' histogram in its right margin.  A dot's colour and shape are the
+// peak's standing on that axis: as the trend (the axis colour), under the
+// floor (a grey ring, at the panel's foot when the width is zero), over that
+// multiple of the trend (red); a peak with no width on the axis is a tick on
+// the |Q| axis.  The axis colours mean the axes and nothing else.  The
+// legend lists what is drawn and no more (braggResolutionPlot.plotLegend).
 //
 // The dots are drawn on a canvas (a profile holds thousands of peaks); what
 // changes with the pointer or the selection is DOM over it, placed with the
@@ -16,7 +20,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { BraggPeakWidth } from "../api/types";
 import { useGlow } from "../llm/highlight";
 import type { ClassId } from "../llm/examine/overlays";
-import { FLOOR_ESTIMATE_TITLE } from "./braggPeakFacts";
+import { floorVaries, widthText } from "./braggFloor";
+import { FLOOR_ESTIMATE_TITLE, FLOOR_TITLE, MEASURED_NOTE } from "./braggPeakFacts";
 import {
   BROAD_FACTORS,
   CLASS_LABEL,
@@ -24,11 +29,15 @@ import {
   measuredQ,
   resLimited,
   sameHkl,
+  shownWorst,
   trendAt,
   type PeakStanding,
   type Trend,
 } from "./braggPopulation";
 import {
+  AXIS_NOTE,
+  floorDrawn,
+  histogramDrawn,
   isClipped,
   linTicks,
   logTicks,
@@ -36,6 +45,8 @@ import {
   panelHistogram,
   PLOT,
   plotGeometry,
+  plotLegend,
+  trendDrawn,
   tickText,
   widthDomain,
   xOf,
@@ -60,9 +71,6 @@ export interface ScatterMark {
   label?: string;
 }
 
-// What an axis measures, where its name says (the spherical punch frame).
-const AXIS_NOTE: Record<string, string> = { ρ: "along Q", θ: "across Q", φ: "across Q" };
-
 const INK = {
   well: "#0d1014",
   grid: "#1a212b",
@@ -71,7 +79,7 @@ const INK = {
   title: "#8b94a3",
   trend: "#e8ebf0",
   floor: "#6c7686",
-  res: "#e8b454",
+  res: "#cdd4df", // neutral: no class takes an axis's colour
   broad: "#ef6a6a",
   rug: "#8b94a3",
 } as const;
@@ -99,14 +107,16 @@ interface Props {
   standings: PeakStanding[];
   factor: number; // a width over this multiple of the trend is "broader than trend"
   onFactor: (f: number) => void;
-  floors: (number | null)[]; // the half-voxel floor per axis (Å⁻¹), null when not known
+  floors: ([number, number] | null)[]; // the half-voxel floor per axis (Å⁻¹): its lowest and highest over the peaks; null when not known
+  floorsExact?: boolean; // from the volume's grid (braggFloor.ts); else an estimate from the record's flags
+  peakFloors?: (number | null)[][]; // per peak, per axis: the floor its width was tested against
   shown: ReadonlySet<number> | null; // the peaks the table lists (null: all); the rest are dimmed
   selected: number; // index into peaks, −1 for none
   onSelect: (i: number) => void;
   marks?: ScatterMark[];
 }
 
-export function BraggResolution({ peaks, axes, trends, standings, factor, onFactor, floors, shown, selected, onSelect, marks = [] }: Props) {
+export function BraggResolution({ peaks, axes, trends, standings, factor, onFactor, floors, floorsExact = false, peakFloors, shown, selected, onSelect, marks = [] }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [w, setW] = useState(0);
@@ -138,7 +148,8 @@ export function BraggResolution({ peaks, axes, trends, standings, factor, onFact
     if (!(w > PLOT.left + PLOT.right + 40)) return null;
     // the "broader" line at its highest stays in view
     const top = (a: number) => factor * Math.max(trendAt(trends[a], qRange[0]) ?? 0, trendAt(trends[a], qRange[1]) ?? 0);
-    return plotGeometry(w, qRange[1] * 1.04, axes.map((_, a) => widthDomain(values[a], top(a), floors[a] ?? null, log)), log);
+    // (the floor's lowest sets a log panel's foot, its highest stays in view)
+    return plotGeometry(w, qRange[1] * 1.04, axes.map((_, a) => widthDomain(values[a], Math.max(top(a), floors[a]?.[1] ?? 0), floors[a]?.[0] ?? null, log)), log);
   }, [w, qRange, axes, values, trends, factor, floors, log]);
 
   const points = useMemo<Points | null>(() => {
@@ -154,14 +165,17 @@ export function BraggResolution({ peaks, axes, trends, standings, factor, onFact
         pt.x[k] = x;
         pt.peak[k] = i;
         pt.axis[k] = a;
-        if (width == null || !(width > 0)) {
+        const foot = geom.panels[a].y0 + geom.panels[a].h - 4;
+        // no width on this axis: a tick on the |Q| axis
+        if (width == null || (!(width > 0) && !resLimited(p, ax.i))) {
           pt.kind[k] = RUG;
-          pt.y[k] = geom.panels[a].y0 + geom.panels[a].h - 4;
+          pt.y[k] = foot;
           return;
         }
         pt.kind[k] = resLimited(p, ax.i) ? RES : standings[i]?.broad[ax.i] ? BROAD : CLEAN;
         pt.high[k] = isClipped(geom, a, width) ? 1 : 0;
-        pt.y[k] = pt.high[k] ? geom.panels[a].y0 + 6 : yOf(geom, a, width);
+        // a width under the floor, zero included: a ring, kept whole inside the panel
+        pt.y[k] = pt.high[k] ? geom.panels[a].y0 + 6 : Math.min(foot, yOf(geom, a, width));
       });
     });
     return pt;
@@ -191,13 +205,34 @@ export function BraggResolution({ peaks, axes, trends, standings, factor, onFact
     return k < 0 ? null : { peak: points.peak[k], x: points.x[k], y: points.y[k] };
   };
 
+  // What the canvas draws, for the legend: it lists that and no more.
+  const legendKeys = useMemo(() => {
+    if (!geom || !points) return [];
+    let rug = false;
+    for (let k = 0; k < points.n && !rug; k++) rug = points.kind[k] === RUG;
+    return plotLegend({
+      trend: trends.some((t) => trendDrawn(t, qRange)),
+      floor: axes.some((_, a) => floorDrawn(geom, a, floors[a]?.[0]) || floorDrawn(geom, a, floors[a]?.[1])),
+      rug,
+      histogram: values.some((v, a) => histogramDrawn(geom, a, v, HIST_BINS)),
+    });
+  }, [geom, points, trends, axes, floors, values, qRange]);
+  const floorsVary = floors.some(floorVaries);
+  const legendEntry = {
+    trend: <span key="trend" className="bragg-leg" title="A straight line through the 25th percentile of the widths in each bin of |Q|: a quarter of a bin's widths are narrower, so it follows the narrower peaks"><i className="bragg-leg-trend" />trend</span>,
+    over: <span key="over" className="bragg-leg" title="A width above this line counts as broader than trend"><i className="bragg-leg-over" />{factor}× the trend</span>,
+    floor: <span key="floor" className="bragg-leg" title={floorsExact ? FLOOR_TITLE : FLOOR_ESTIMATE_TITLE}><i className="bragg-leg-floor" />{!floorsExact ? "half-voxel floor (estimate)" : floorsVary ? "half-voxel floor: lowest and highest over the peaks" : "half-voxel floor"}</span>,
+    rug: <span key="rug" className="bragg-leg" title="A tick on the |Q| axis: a peak at that |Q| with no width on this panel's axis"><i className="bragg-leg-rug" />tick: no width</span>,
+    histogram: <span key="histogram" className="bragg-leg" title="The bars at the right of each panel: how many peaks have each width, on the panel's own width axis. The longest bar is the most common width."><i className="bragg-leg-hist" />bars: peaks at each width</span>,
+  };
+
   const sel = selected >= 0 ? peaks[selected] : undefined;
   const tip = hover && peaks[hover.peak] ? { p: peaks[hover.peak], s: standings[hover.peak] } : null;
 
   return (
     <div className={`bragg-panel bragg-scatter${glow ? " ai-glow" : ""}`}>
       <div className="bragg-panel-head">
-        <span className="bragg-eyebrow">Resolution function</span>
+        <span className="bragg-eyebrow">Peak width against |Q|</span>
         <span className="bragg-res-tools">
           <span className="bragg-res-tool">
             broader: over
@@ -212,10 +247,8 @@ export function BraggResolution({ peaks, axes, trends, standings, factor, onFact
         </span>
       </div>
       <div className="bragg-legend">
-        {/* the four class marks are the summary row's chips, with the same symbols */}
-        <span className="bragg-leg" title="A straight line through the lower quartile of the widths in bins of |Q|: it follows the narrower peaks"><i className="bragg-leg-trend" />trend</span>
-        <span className="bragg-leg"><i className="bragg-leg-over" />{factor}× the trend</span>
-        <span className="bragg-leg" title={FLOOR_ESTIMATE_TITLE}><i className="bragg-leg-floor" />half-voxel floor (estimate)</span>
+        {/* the class marks (dot, ring, red dot) are the summary row's chips, with the same symbols */}
+        {legendKeys.map((k) => legendEntry[k])}
       </div>
       <div
         ref={wrap}
@@ -232,15 +265,15 @@ export function BraggResolution({ peaks, axes, trends, standings, factor, onFact
           ref={canvas}
           className="bragg-res-canvas"
           role="img"
-          aria-label={`Measured width of ${peaks.length} Bragg peaks against |Q|, one panel for each of ${axes.map((a) => a.label).join(", ")}. The peak table below lists the same peaks.`}
+          aria-label={`Measured width (${MEASURED_NOTE}) of ${peaks.length} Bragg peaks against |Q|, one panel for each of ${axes.map((a) => a.label).join(", ")}. The peak table below lists the same peaks.`}
         />
         {geom && sel && Number.isFinite(sel.q_abs) && (
           <>
             <i className="bragg-res-guide" style={{ left: xOf(geom, sel.q_abs), top: PLOT.top, height: geom.h - PLOT.top - PLOT.bottom }} />
             {axes.map((ax, a) => {
               const width = measuredQ(sel, ax.i);
-              if (width == null || !(width > 0)) return null;
-              const y = isClipped(geom, a, width) ? geom.panels[a].y0 + 6 : yOf(geom, a, width);
+              if (width == null || (!(width > 0) && !resLimited(sel, ax.i))) return null;
+              const y = isClipped(geom, a, width) ? geom.panels[a].y0 + 6 : Math.min(geom.panels[a].y0 + geom.panels[a].h - 4, yOf(geom, a, width));
               return <i key={ax.i} className="bragg-res-sel" style={{ left: xOf(geom, sel.q_abs), top: y }} />;
             })}
           </>
@@ -279,12 +312,12 @@ export function BraggResolution({ peaks, axes, trends, standings, factor, onFact
               const width = measuredQ(tip.p, ax.i);
               return (
                 <span key={ax.i} className="bragg-res-tip-w">
-                  <span style={{ color: ax.color }}>{ax.label}</span> {width != null ? width.toFixed(3) : "—"}
+                  <span style={{ color: ax.color }}>{ax.label}</span> {widthText(width, resLimited(tip.p, ax.i), peakFloors?.[hover.peak]?.[ax.i])}
                 </span>
               );
             })}
             <br />
-            {tip.s?.worst != null && `${tip.s.worst.toFixed(1)}× trend · `}
+            {tip.s && shownWorst(tip.p, tip.s) != null && `${shownWorst(tip.p, tip.s)!.toFixed(1)}× trend · `}
             {tip.s ? CLASS_LABEL[tip.s.cls] : ""}
           </div>
         )}
@@ -339,18 +372,28 @@ function draw(
     // the trend from the first peak to the last: a line between its first and
     // last bins, level beyond them (as trendAt reads it)
     const tr = d.trends[a];
-    const along = tr ? [d.qRange[0], tr.qLo, tr.qHi, d.qRange[1]].filter((q, k, all) => q >= d.qRange[0] && q <= d.qRange[1] && all.indexOf(q) === k).sort((x, y) => x - y) : [];
+    const along = trendDrawn(tr, d.qRange) && tr ? [d.qRange[0], tr.qLo, tr.qHi, d.qRange[1]].filter((q, k, all) => q >= d.qRange[0] && q <= d.qRange[1] && all.indexOf(q) === k).sort((x, y) => x - y) : [];
     const trace = (times: number) => {
       ctx.beginPath();
       along.forEach((q, k) => ctx[k ? "lineTo" : "moveTo"](xOf(g, q), yOf(g, a, times * (trendAt(tr, q) ?? 0))));
     };
+    // the half-voxel floor: one line, or its lowest and highest over the
+    // peaks (with the span between them shaded) where it differs by direction
     const floor = d.floors[a];
-    if (floor != null && floor > 0 && floor >= p.lo) {
-      const y = Math.round(yOf(g, a, floor)) + 0.5;
+    if (floor) {
+      const [lo, hi] = floor;
+      if (floorVaries(floor) && floorDrawn(g, a, hi)) {
+        ctx.fillStyle = "rgba(108, 118, 134, 0.14)";
+        ctx.fillRect(g.left, yOf(g, a, hi), g.right - g.left, yOf(g, a, Math.max(lo, p.lo)) - yOf(g, a, hi));
+      }
       ctx.setLineDash([4, 4]);
       ctx.strokeStyle = INK.floor;
       ctx.lineWidth = 1.2;
-      line(ctx, g.left, y, g.right, y);
+      for (const f of floorVaries(floor) ? [lo, hi] : [hi]) {
+        if (!floorDrawn(g, a, f)) continue;
+        const y = Math.round(yOf(g, a, f)) + 0.5;
+        line(ctx, g.left, y, g.right, y);
+      }
       ctx.setLineDash([]);
     }
 
@@ -463,7 +506,7 @@ function draw(
   ctx.textBaseline = "top";
   for (const q of qStep) if (xOf(g, q) <= g.right) ctx.fillText(String(q), xOf(g, q), base + 6);
   ctx.textAlign = "left";
-  ctx.fillText("count", g.right + PLOT.histGap, base + 6);
+  ctx.fillText("peaks", g.right + PLOT.histGap, base + 6);
   ctx.font = "500 11px system-ui, sans-serif";
   ctx.fillStyle = INK.title;
   ctx.textAlign = "center";
@@ -472,7 +515,7 @@ function draw(
   ctx.translate(9, PLOT.top + (base - PLOT.top) / 2);
   ctx.rotate(-Math.PI / 2);
   ctx.textBaseline = "middle";
-  ctx.fillText("measured width  (Å⁻¹)", 0, 0);
+  ctx.fillText(`measured width: ${MEASURED_NOTE}  (Å⁻¹)`, 0, 0);
   ctx.restore();
 }
 

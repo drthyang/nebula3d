@@ -17,7 +17,11 @@ import {
   median,
   orderPeaks,
   peakStanding,
+  atNode,
   quantile,
+  shownWorst,
+  threeRealWidths,
+  wholeInside,
   trendAt,
   TREND_BINS,
   TREND_MIN_PER_BIN,
@@ -303,6 +307,123 @@ describe("the peak table", () => {
     const top = peak({ index: 9, q_abs: 1, significance: 999, measured_width_q: null, resolution_limited: null });
     expect(defaultPeak([top, ...peaks])).toBe(2); // peaks[1], one place on
     expect(defaultPeak([top])).toBe(0); // none measured: the most significant of all
+  });
+
+  // The page's rule for the peak it opens on (braggPopulation.defaultPeak).
+  describe("the peak the page opens on", () => {
+    const RANGES = [[-4, 4], [-4, 4], [-4, 4]] as const;
+    const real: W3 = [0.09, 0.12, 0.17];
+    // the most significant: two widths at the half-voxel floor, on the volume's face (the demo's −4 0 −4)
+    const sharpOnFace = peak({ index: 0, q_abs: 8.46, center_hkl: [-4, 0, -4], significance: 140, width_hkl: [0.3, 0.35, 0.3], measured_width_q: [0, 0, 0.21], resolution_limited: [true, true, false] });
+    // three real widths, but cut by the volume's face
+    const realOnFace = peak({ index: 1, q_abs: 8.45, center_hkl: [0, 3.99, 4], significance: 139, width_hkl: [0.35, 0.3, 0.3], measured_width_q: real });
+    // inside, one width at the floor
+    const floorInside = peak({ index: 2, q_abs: 7.77, center_hkl: [-3, 3, -3], significance: 95, width_hkl: [0.14, 0.14, 0.14], measured_width_q: [0.11, 0.16, 0], resolution_limited: [false, false, true] });
+    // inside, three real widths, less significant than all of the above
+    const clean = peak({ index: 3, q_abs: 5.2, center_hkl: [2, 2, -2], significance: 60, width_hkl: [0.2, 0.2, 0.2], measured_width_q: real });
+    // inside and the most significant of all, with no width
+    const none = peak({ index: 4, q_abs: 2.99, center_hkl: [2, 0, 0], significance: 262, measured_width_q: null, measured_width_hkl: null, resolution_limited: null });
+
+    it("is the most significant with three real widths, whole inside the volume", () => {
+      expect(defaultPeak([none, sharpOnFace, realOnFace, floorInside, clean], RANGES)).toBe(4);
+    });
+
+    it("else the most significant with some width, whole inside the volume", () => {
+      expect(defaultPeak([none, sharpOnFace, realOnFace, floorInside], RANGES)).toBe(3);
+    });
+
+    it("else the most significant with three real widths, though a face cuts it", () => {
+      expect(defaultPeak([none, sharpOnFace, realOnFace], RANGES)).toBe(2);
+    });
+
+    it("else the most significant with some width, then the most significant of all", () => {
+      expect(defaultPeak([none, sharpOnFace], RANGES)).toBe(1);
+      expect(defaultPeak([none], RANGES)).toBe(0);
+    });
+
+    it("counts a peak as inside when its punch ellipsoid clears both faces on H, K and L", () => {
+      expect(wholeInside(clean, RANGES)).toBe(true);
+      expect(wholeInside(peak({ q_abs: 1, center_hkl: [3.7, 0, 0], width_hkl: [0.3, 0.3, 0.3] }), RANGES)).toBe(true);
+      expect(wholeInside(peak({ q_abs: 1, center_hkl: [3.71, 0, 0], width_hkl: [0.3, 0.3, 0.3] }), RANGES)).toBe(false);
+      expect(wholeInside(peak({ q_abs: 1, center_hkl: [0, 0, -3.9], width_hkl: [0.3, 0.3, 0.3] }), RANGES)).toBe(false);
+      expect(wholeInside(peak({ q_abs: 1, center_hkl: [0, 0, 3.9], width_hkl: [0.3, 0.3, 0.3] }), [[-4, 4], [-4, 4], [4, -4]])).toBe(false); // a range given high to low
+    });
+
+    it("treats no peak as cut by a face while the volume's ranges are not known", () => {
+      expect(wholeInside(realOnFace, null)).toBe(true);
+      expect(defaultPeak([none, sharpOnFace, realOnFace, floorInside])).toBe(2);
+    });
+
+    it("ranks peak by peak: one with no significance is still eligible, by its intensity", () => {
+      // the face peak has a significance; the inside peak only an intensity
+      const face = peak({ index: 0, q_abs: 6, center_hkl: [4, 0, 0], significance: 10, width_hkl: [0.3, 0.3, 0.3], measured_width_q: real });
+      const inside = peak({ index: 1, q_abs: 1.5, center_hkl: [1, 0, 0], significance: null, intensity: 100, width_hkl: [0.3, 0.3, 0.3], measured_width_q: real });
+      expect(defaultPeak([face, inside], RANGES)).toBe(1);
+      // among peaks of one group: a significance first, then the most intense of those without
+      const a = peak({ index: 2, q_abs: 1, center_hkl: [1, 1, 0], significance: null, intensity: 500, measured_width_q: real });
+      const b = peak({ index: 3, q_abs: 1, center_hkl: [1, 1, 1], significance: 3, intensity: 1, measured_width_q: real });
+      const c = peak({ index: 4, q_abs: 1, center_hkl: [0, 1, 1], significance: null, intensity: 900, measured_width_q: real });
+      expect(defaultPeak([a, b, c], RANGES)).toBe(1);
+      expect(defaultPeak([a, c], RANGES)).toBe(1);
+    });
+
+    it("keeps the inside-first rule when no peak has a significance or an intensity", () => {
+      const bare = (over: Partial<BraggPeakWidth>) => peak({ q_abs: 1, significance: null, intensity: null, width_hkl: [0.3, 0.3, 0.3], measured_width_q: real, ...over });
+      // the first peak is on the face: it is not the opening peak though it is first
+      expect(defaultPeak([bare({ center_hkl: [4, 0, 0] }), bare({ center_hkl: [1, 0, 0] }), bare({ center_hkl: [2, 0, 0] })], RANGES)).toBe(1);
+      expect(defaultPeak([bare({ center_hkl: [4, 0, 0] })], RANGES)).toBe(0);
+    });
+
+    it("takes a peak at a lattice node before any search entry elsewhere, whatever their widths", () => {
+      // Review round 2: two node peaks, each with one width under the floor, and a weak off-lattice
+      // search entry with three real widths, all inside the volume.  The page opens on a Bragg peak.
+      const n260 = peak({ index: 0, q_abs: 3, center_hkl: [2, 0, 0], significance: 260, found_by: "integer", source_node_hkl: [2, 0, 0], width_hkl: [0.2, 0.2, 0.2], measured_width_q: [0.02, 0.12, 0.17], resolution_limited: [true, false, false] });
+      const n180 = peak({ index: 1, q_abs: 4, center_hkl: [2, 2, 0], significance: 180, found_by: "integer", source_node_hkl: [2, 2, 0], width_hkl: [0.2, 0.2, 0.2], measured_width_q: [0.02, 0.12, 0.17], resolution_limited: [true, false, false] });
+      const entry = peak({ index: 2, q_abs: 3.1, center_hkl: [1.9, 0.1, -0.85], significance: 6, found_by: "search", source_node_hkl: null, width_hkl: [0.2, 0.2, 0.2], measured_width_q: real });
+      expect(defaultPeak([entry, n180, n260], RANGES)).toBe(2);
+      // among the node peaks the groups hold: three real widths inside before the more significant one at the floor
+      const nClean = peak({ index: 3, q_abs: 5, center_hkl: [2, 2, 2], significance: 40, found_by: "integer", source_node_hkl: [2, 2, 2], width_hkl: [0.2, 0.2, 0.2], measured_width_q: real });
+      expect(defaultPeak([entry, n180, n260, nClean], RANGES)).toBe(3);
+      // a node peak with no width still comes before the search entry
+      const nNone = peak({ index: 4, q_abs: 3, center_hkl: [0, 2, 0], significance: 50, found_by: "integer", source_node_hkl: [0, 2, 0], measured_width_q: null, measured_width_hkl: null, resolution_limited: null });
+      expect(defaultPeak([entry, nNone], RANGES)).toBe(1);
+      // no peak at a node: the search entries, by the groups
+      expect(defaultPeak([entry], RANGES)).toBe(0);
+    });
+
+    it("tells a node peak from a search entry by the record's own fields", () => {
+      // a record without ring removal: a 14 σ search entry with three widths, inside, and 140 σ Bragg peaks
+      const search = peak({ index: 0, q_abs: 3, center_hkl: [1.9, 0.1, -0.85], significance: 14, found_by: "search", source_node_hkl: null, width_hkl: [0.2, 0.2, 0.2], measured_width_q: real });
+      const node = peak({ index: 1, q_abs: 5, center_hkl: [2, 2, -2], significance: 9, found_by: "integer", source_node_hkl: [2, 2, -2], width_hkl: [0.2, 0.2, 0.2], measured_width_q: real });
+      const claimed = peak({ index: 2, q_abs: 5, center_hkl: [2, -2, 2], significance: 12, found_by: "search", source_node_hkl: [2, -2, 2], width_hkl: [0.2, 0.2, 0.2], measured_width_q: real });
+      expect(atNode(search)).toBe(false);
+      expect(atNode(node)).toBe(true);
+      expect(atNode(claimed)).toBe(true); // the Bragg peak of a node the search claimed
+      expect(defaultPeak([search, node], RANGES)).toBe(1);
+      expect(defaultPeak([search, node, claimed], RANGES)).toBe(2);
+      // a record that names no node (an older one): by significance alone
+      const old = (sig: number) => peak({ q_abs: 1, center_hkl: [1, 1, 1], significance: sig, found_by: undefined, source_node_hkl: null, measured_width_q: real });
+      expect(defaultPeak([old(5), old(8)], RANGES)).toBe(1);
+    });
+
+    it("needs every width measured, above zero and off the floor to call them three real widths", () => {
+      expect(threeRealWidths(clean)).toBe(true);
+      expect(threeRealWidths(floorInside)).toBe(false);
+      expect(threeRealWidths(none)).toBe(false);
+      expect(threeRealWidths(peak({ q_abs: 1, measured_width_q: [0.1, 0, 0.1] }))).toBe(false);
+    });
+  });
+
+  it("shows and sorts by the largest ratio among the widths that are measurements", () => {
+    const p = peak({ q_abs: 1, measured_width_q: [0.001, 0.3, 0.1], resolution_limited: [true, false, false] });
+    const s = { cls: "broad", trend: [0.1, 0.1, 0.1], ratio: [0.01, 3, 1], broad: [false, true, false], worst: 3, worstAxis: 1 } as PeakStanding;
+    expect(shownWorst(p, s)).toBe(3);
+    // every width at the floor: no ratio to show, and the row sorts last
+    const floor = peak({ q_abs: 2, measured_width_q: [0, 0, 0], resolution_limited: [true, true, true] });
+    const sFloor = { cls: "res", trend: [0.1, 0.1, 0.1], ratio: [0, 0, 0], broad: [false, false, false], worst: 0, worstAxis: 0 } as PeakStanding;
+    expect(shownWorst(floor, sFloor)).toBeNull();
+    expect(orderPeaks([floor, p], [sFloor, s], [0, 1], { key: "ratio", dir: 1 })).toEqual([1, 0]);
+    expect(orderPeaks([floor, p], [sFloor, s], [0, 1], { key: "ratio", dir: -1 })).toEqual([1, 0]);
   });
 
   it("opens on the most intense where no significance is recorded, else the first", () => {

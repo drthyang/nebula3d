@@ -3,6 +3,9 @@
 
 import { describe, expect, it } from "vitest";
 
+import type { BraggPeakWidth } from "../../api/types";
+import { widthTrend } from "../braggPopulation";
+
 import {
   isClipped,
   linTicks,
@@ -18,6 +21,10 @@ import {
   widthDomain,
   xOf,
   yOf,
+  floorDrawn,
+  histogramDrawn,
+  plotLegend,
+  trendDrawn,
 } from "../braggResolutionPlot";
 
 describe("plotGeometry", () => {
@@ -148,5 +155,53 @@ describe("nearestPoint", () => {
   it("finds none beyond reach", () => {
     expect(nearestPoint(xs, ys, 60, 60, 9)).toBe(-1);
     expect(nearestPoint([], [], 0, 0, 9)).toBe(-1);
+  });
+});
+
+describe("the plot's legend", () => {
+  it("lists what is drawn and nothing else", () => {
+    expect(plotLegend({ trend: true, floor: true, rug: true, histogram: true })).toEqual(["trend", "over", "floor", "rug", "histogram"]);
+    // no trend: neither it nor its multiple is drawn
+    expect(plotLegend({ trend: false, floor: true, rug: false, histogram: true })).toEqual(["floor", "histogram"]);
+    // every peak has a width on every axis: no ticks on the |Q| axis
+    expect(plotLegend({ trend: true, floor: false, rug: false, histogram: true })).toEqual(["trend", "over", "histogram"]);
+    expect(plotLegend({ trend: false, floor: false, rug: true, histogram: false })).toEqual(["rug"]);
+  });
+
+  it("counts the floor's line as drawn only inside the panel's range", () => {
+    const lin = plotGeometry(600, 10, [[0, 0.3]], false);
+    expect(floorDrawn(lin, 0, 0.037)).toBe(true);
+    expect(floorDrawn(lin, 0, 0.5)).toBe(false); // above the panel
+    expect(floorDrawn(lin, 0, null)).toBe(false);
+    expect(floorDrawn(lin, 0, 0)).toBe(false);
+    const log = plotGeometry(600, 10, [[0.05, 1]], true);
+    expect(floorDrawn(log, 0, 0.037)).toBe(false); // under a log panel's foot
+  });
+});
+
+describe("a trend's line", () => {
+  // Review round 1: with one peak the canvas draws no line (it runs from the first |Q| to the last), so the legend lists none.
+  it("is drawn only where the peaks span some |Q|", () => {
+    const one = widthTrend([{ q_abs: 3, measured_width_q: [0.1, 0.1, 0.1], resolution_limited: [false, false, false] } as unknown as BraggPeakWidth], 0);
+    expect(one).not.toBeNull(); // a trend exists
+    expect(trendDrawn(one, [3, 3])).toBe(false); // and has no length
+    expect(plotLegend({ trend: trendDrawn(one, [3, 3]), floor: false, rug: false, histogram: true })).toEqual(["histogram"]);
+    expect(trendDrawn(one, [1, 3])).toBe(true);
+    expect(trendDrawn(null, [1, 3])).toBe(false);
+  });
+});
+
+describe("the histogram's legend entry", () => {
+  // Review round 2: one peak, every width 1e-9 Å⁻¹ and flagged, floors 0.04, log scale: the widths
+  // lie under the panel's foot, no bar is drawn, and the legend lists none.
+  it("is listed only where a bar is drawn", () => {
+    const values = [1e-9];
+    const log = plotGeometry(600, 10, [widthDomain(values, 0, 0.04, true)], true);
+    expect(values.length).toBeGreaterThan(0); // the old test of "drawn"
+    expect(panelHistogram(log, 0, values, 24).every((n) => n === 0)).toBe(true);
+    expect(histogramDrawn(log, 0, values, 24)).toBe(false);
+    expect(plotLegend({ trend: false, floor: true, rug: false, histogram: histogramDrawn(log, 0, values, 24) })).toEqual(["floor"]);
+    const lin = plotGeometry(600, 10, [widthDomain([0.1, 0.12], 0, 0.04, false)], false);
+    expect(histogramDrawn(lin, 0, [0.1, 0.12], 24)).toBe(true);
   });
 });
