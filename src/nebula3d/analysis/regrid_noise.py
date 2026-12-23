@@ -192,7 +192,7 @@ class RegridNoise:
             inside = np.all((moved >= 0) & (moved < dims), axis=1)
             owner.append(np.flatnonzero(inside))
             flat.append(np.ravel_multi_index(moved[inside].T, tuple(int(d) for d in dims)))
-            used.append(self.measurable(moved[inside].astype(np.float64), dims))
+            used.append(self.measurable(moved[inside].astype(np.float64), shape))
         pairs, first = np.unique(np.stack([np.concatenate(owner), np.concatenate(flat)], axis=1),
                                  axis=0, return_index=True)  # (o, v), each distinct image once
         used_pair = np.concatenate(used)[first]
