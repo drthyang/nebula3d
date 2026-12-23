@@ -25,8 +25,11 @@
     330), more than main in 17 of 18 cases, and none at a forbidden node.
     The punch's log says it, and its stage record keeps which σ it read
     (`regrid`): a punch made before on a regridded dataset is made again,
-    with that reason. On a regridded volume the punch takes about 4 s more
-    at 301³; on any other, the time and every bit are as before.
+    with that reason. On a regridded volume the node test runs one node at
+    a time, since the test for all nodes at once knows no regrid, and the
+    factor costs seconds at 301³ (8 s at 0.0115 Å⁻¹ voxels, where the
+    stacked test without a regrid takes 0.15 s); on any other volume the
+    time and every bit are as before.
   - A regridded file is regridded again from the volume it was regridded
     from: its UB refined on it, the data interpolated once. When that volume
     is not beside it, the regrid is refused (`regridded_without_source`).
