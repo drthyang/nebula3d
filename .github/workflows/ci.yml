@@ -90,10 +90,16 @@ jobs:
   # that cannot run there for reasons of the environment (the native server's
   # multiprocessing, subprocesses, threads, whole-second file times, the
   # browser's gzip working files) are left out: scripts/wasm32/env-only.txt.
-  # Not yet required (the owner, 2026-11-25): the test step may fail without
-  # failing the job, so a red result shows on the step and blocks no merge.
-  # After a week of green runs (from 2026-12-02) it is made required by
-  # removing `continue-on-error`.
+  # Required since 2026-12-23: a failing test or a module that does not
+  # collect fails the job. The owner's rule (2026-11-25) was to remove the
+  # step's `continue-on-error` after a week of green runs from 2026-12-02. The
+  # step itself was not green in that time: all 50 runs on main from
+  # 2026-12-02 to 2026-12-23 ended with one or two collection errors, the
+  # native server's multiprocessing import in tests/test_laue_compare_exact.py
+  # and tests/test_correlation_length_api.py, and one of them (2026-12-21)
+  # with two failed tests of whole-second file times, fixed in the next merge
+  # (#245). No run showed a 32-bit failure. The two modules were dealt with in
+  # the change that made the job required.
   test-wasm32:
     name: test (wasm32, Pyodide 0.27.7)
     runs-on: ubuntu-latest
@@ -115,7 +121,6 @@ jobs:
         run: npm ci
 
       - name: Run tests on wasm32
-        continue-on-error: true
         run: node --experimental-wasm-jspi run_pytest.mjs ../.. --skip-env-only -q -rfE --tb=short
 
   # The same-bits gate (docs/development.md, "Same-bits gate"): the pipeline
