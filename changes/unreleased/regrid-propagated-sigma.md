@@ -19,9 +19,12 @@
     propagated σ, for the interpolated σ of files regridded before and for a
     σ estimated from the data, and over the images of each voxel the average
     used when the data are symmetrised (exact where the volume regridded
-    filled its box; an image lost to a hole inside its coverage is counted
-    all the same, which overstates the variance by 6 to 10 % on synthetic
-    volumes with 5 % of their voxels, or every fourth plane, unmeasured).
+    filled its box, the images counted by the regrid's own rule; an image
+    lost to a hole inside its coverage is counted all the same, since the
+    file does not record the mask before the average, and a measured σ's
+    factor is then off either way: 0.87 to 1.36 of the exact variance on an
+    11³ volume with 5 % of its voxels unmeasured, 1.07 to 1.16 on larger
+    synthetic volumes with 5 % holes or every fourth plane unmeasured).
     On pure noise,
     over 17,856 node tests (cubic and hexagonal, voxels of 0.020 to
     0.039 Å⁻¹, turns of 0.2° to 1°), σ alone would have found 35 false
@@ -52,6 +55,16 @@
   - σ that was only estimated (√|I|) is not written, as before, and the
     loader estimates it again from the regridded data; the file says so
     (`regrid_sigma = "estimated"`), and the punch's tests allow for that σ,
-    which is about the σ before the regrid, not the propagated one.
+    which is about the σ before the regrid, not the propagated one. After a
+    symmetry average that σ (√|mean|) is one old σ per voxel however many
+    images the mean took, so where the coverage had gaps and the average
+    used fewer images than the file can tell, the exact form read Bragg
+    peaks in pure noise (198 in 12 noise volumes of 81³ averaged over m-3m
+    from a quarter of the box); the punch takes a cautious form there (the
+    averaged σ's own denominator), which found none and spreads the node
+    significance to 0.4 on pure noise, until the mask before the average is
+    recorded. A volume regridded in memory (`regrid()`) carries the
+    propagated σ of the estimate and is no longer flagged as estimated, so
+    the punch's factor takes the propagated form for it.
   - The validation cases' misoriented volumes are regridded noise, so their
     σ changes too.

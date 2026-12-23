@@ -116,11 +116,22 @@ weights, which follow from the two UBs the file records (`regrid_ub_start`,
 average used when the data are symmetrised; its log says so, and its record
 keeps which σ it read (`regrid`). The images the average used are known from
 the file where the volume regridded filled its box (the turn loses the box's
-corners, and those images are left out); an image lost to a hole inside the
-coverage is counted all the same, which overstates a sum's variance by 6 to
-10 % on synthetic volumes with 5 % of their voxels, or every fourth plane,
-unmeasured, so the punch is a little conservative there. The Laue comparison
-says what a regrid does to its readings (a note on a regridded volume).
+corners, and those images are left out, by the regrid's own rule for a
+sample on the box's face); an image lost to a hole inside the coverage is
+counted all the same, since the file does not record the mask before the
+average. Where that happens, a measured σ's factor is off either way: 0.87
+to 1.36 of the exact variance on an 11³ volume with 5 % of its voxels
+unmeasured (a reviewer's measurement), 1.07 to 1.16 on larger synthetic
+volumes with 5 % holes or every fourth plane unmeasured. For a σ estimated
+from the averaged data (√|mean|, about one old σ per voxel however many
+images the mean took), the same miscount would put the variance under the
+exact one by the images' ratio and read Bragg peaks in pure noise, so that
+σ takes a cautious form after an average, the averaged σ's own denominator:
+its predicted variance is never under the exact one and several times it on
+the cases measured (the node significance spreads 0.3 to 0.5 on pure noise,
+so the punch is conservative there), until the mask before the average is
+recorded. The Laue comparison says what a regrid does to its readings (a
+note on a regridded volume).
 
 **A second regrid.** Regridding a regridded file would interpolate its data
 twice, and neither σ nor the punch could then follow the noise. Its UB is
