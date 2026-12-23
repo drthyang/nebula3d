@@ -299,19 +299,22 @@ def test_the_estimated_kind_after_an_average_is_cautious_where_images_were_lost(
 
 def test_measurable_is_the_regrids_own_acceptance_on_the_boxs_face():
     """A turn about the cube's diagonal leaves its two corners on the box's
-    face, where rounding decides whether the regrid takes the sample: it
-    took one and not the other (Codex's input, 11³, 0.3° about (1,1,1)).
-    The factor counts the images the regrid measured, by the regrid's own
-    arithmetic, so the one corner's variance is exact (0.5 of it with both
-    counted)."""
+    face, where rounding decides whether the regrid takes the sample: on
+    one machine it took one and not the other (Codex's input, 11³, 0.3°
+    about (1,1,1)), on others neither.  The factor counts the images the
+    regrid measured, by the regrid's own arithmetic, whichever way rounding
+    went, so a corner's variance is exact (0.5 of it with both counted and
+    one taken)."""
     n = 11
     vol = _box(n)
     new_ub = _about(0.3, (1, 1, 1))
     rg = regrid(vol, new_ub)
     pre_mask = rg.mask.copy()
     corners = np.array([[0, 0, 0], [n - 1, n - 1, n - 1]])
-    assert int(pre_mask[tuple(corners.T)].sum()) == 1, "the case needs one corner taken"
     matrix, offset = _index_map(vol, new_ub)
+    # the degenerate case: both corners' samples sit on the box's face to rounding
+    faces = corners.astype(np.float64) @ matrix.T + offset
+    assert np.abs(faces - corners).max() < 1e-12, faces
     noise = RegridNoise(matrix=matrix, offset=offset, sigma=ESTIMATED)
     points = np.indices((n, n, n)).reshape(3, -1).T.astype(np.float64)
     assert np.array_equal(noise.measurable(points, (n, n, n)).reshape(n, n, n), pre_mask)
@@ -319,7 +322,7 @@ def test_measurable_is_the_regrids_own_acceptance_on_the_boxs_face():
 
     sym = GridSymmetry.for_volume(rg, parse_symmetry_ops("-h,-k,-l"))
     symmetry_average(rg, sym)
-    for c in corners:
+    for c in corners[rg.mask[tuple(corners.T)]]:  # the orbit measured at all
         idx = c[None, :]
         exact = _exact_variance(noise, idx, sym, pre_mask)
         predicted = noise.sum_factor_over(idx, sym.index_ops, (n, n, n)) * 1.0
