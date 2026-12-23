@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -75,6 +75,11 @@ class RegridNoise:
     matrix: NDArray[np.float64]
     offset: NDArray[np.float64]
     sigma: str = PROPAGATED
+    #: The voxels the regrid measures of a volume that fills its box, by the
+    #: grid's shape (:meth:`measurable`), made once and shared by the copies
+    #: :func:`dataclasses.replace` makes for another σ kind.
+    boxes: dict[tuple[int, ...], NDArray[np.bool_]] = field(
+        default_factory=dict, repr=False, compare=False)
 
     @classmethod
     def read(cls, path: str | Path) -> RegridNoise | None:
@@ -106,15 +111,27 @@ class RegridNoise:
 
     def measurable(self, points: NDArray[np.float64], shape: Sequence[int]
                    ) -> NDArray[np.bool_]:
-        """Whether the regrid could measure a new voxel at each of *points*
-        ``(m, 3)``: all the old voxels it samples lie in the old grid, of
-        *shape* (the regrid keeps the axes).  Where the old volume filled its
-        box this is the regridded volume's mask, voxel for voxel (the turn
-        loses the box's corners); a hole inside the old coverage, or its
-        trimmed edge, is not seen."""
-        x = points @ self.matrix.T + self.offset
-        hi = np.asarray(shape, dtype=np.float64) - 1.0
-        return np.all((x >= -1e-9) & (x <= hi + 1e-9), axis=1)
+        """Whether the regrid measured a new voxel at each of *points*
+        ``(m, 3)``, integer indices of a grid of *shape* (the regrid keeps
+        the axes), where the old volume filled its box: the regrid's own
+        acceptance of the voxel's samples, all its old voxels in the old grid
+        (:func:`~nebula3d.analysis.ub_refine.measurable_box`, the regrid's
+        chunks, offsets and interpolation, so a sample on the box's face is
+        taken or left as the regrid took or left it).  There it is the
+        regridded volume's mask, voxel for voxel (the turn loses the box's
+        corners); a hole inside the old coverage, or its trimmed edge, is
+        not seen.  The box is made once per shape (:attr:`boxes`)."""
+        key = tuple(int(d) for d in shape)
+        box = self.boxes.get(key)
+        if box is None:
+            from nebula3d.analysis.ub_refine import measurable_box
+
+            box = self.boxes[key] = measurable_box(key, self.matrix, self.offset)
+        i = np.rint(np.asarray(points, dtype=np.float64)).astype(np.intp).reshape(-1, 3)
+        inside = np.all((i >= 0) & (i < np.asarray(key)), axis=1)
+        out = np.zeros(i.shape[0], dtype=bool)
+        out[inside] = box[i[inside, 0], i[inside, 1], i[inside, 2]]
+        return out
 
     def _corners(self, points: NDArray[np.float64]
                  ) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
@@ -172,16 +189,30 @@ class RegridNoise:
         images include v, so its variance is ``Σ_c (Σ_v c_v w_vc)²`` old σ²,
         exact for one old σ, near a symmetry element too, where an orbit's
         images fall in the set together.  An image counts when it is on the
-        grid and the regrid could measure it (:meth:`measurable`: every old
-        voxel it samples in the old grid), which is the images the average
-        used wherever the old volume filled its box; an image lost to a hole
-        inside the old coverage, or to its trimmed edge, is counted all the
-        same, and the factor is then a little too large (6 to 10 % on
-        synthetic volumes with 5 % of their voxels, or every fourth plane,
-        unmeasured).  An orbit the rule leaves without an image counts all
-        its images on the grid.  A σ
-        estimated from the averaged data (√|mean|) is about one old σ for
-        every voxel, whatever its images' number."""
+        grid and the regrid measured it where the old volume filled its box
+        (:meth:`measurable`, the regrid's own rule), which is the images the
+        average used wherever it did; an image lost to a hole inside the old
+        coverage, or to its trimmed edge, is counted all the same, since the
+        file does not record the mask before the average.  An orbit the rule
+        leaves without an image counts all its images on the grid.  Where an
+        image counted was not used, the factor is off either way for a
+        measured σ (0.87 to 1.36 of the exact variance on an 11³ volume with
+        5 % of its voxels unmeasured, a reviewer's measurement; 1.07 to 1.16
+        on larger ones).
+
+        A σ estimated from the averaged data (√|mean|, :data:`ESTIMATED`) is
+        about one old σ for every voxel, whatever its images' number, so its
+        own denominator would be one old σ² per voxel of the set: right only
+        when the images counted are the images used, and under it by their
+        ratio where they are not (false Bragg peaks on noise, a regridded
+        volume without σ averaged over a group with gaps in the coverage).
+        Until the mask before the average is recorded, the estimated kind
+        takes the cautious form: the averaged σ's own denominator, the
+        propagated form's, which is never above one old σ² per voxel, so the
+        predicted variance is at least the exact one over the images counted
+        and several times it on the cases measured (the node significance
+        spreads 0.3 to 0.5 on pure noise, so the punch is conservative
+        there)."""
         idx = np.asarray(idx, dtype=np.int64).reshape(-1, 3)
         if idx.shape[0] == 0:
             return 1.0
@@ -205,8 +236,11 @@ class RegridNoise:
                           axis=1).astype(np.float64)
         keys, weights = self._corners(points)
         if self.sigma == ESTIMATED:
-            own = float(idx.shape[0])  # √|mean| ≈ old σ for each voxel of the set
+            # The cautious form (the docstring): the averaged σ's own
+            # denominator, Σ_c w² per image, not the one old σ² per voxel
+            # that √|mean| is, until the mask before the average is known.
+            own_v = np.asarray((weights * weights).sum(axis=0))
         else:
             own_v = self._own(weights)  # σ′² of each image, in old σ²
-            own = float((own_v[which] / size[pairs[:, 0]] ** 2).sum())  # Σ_o σ_o²
+        own = float((own_v[which] / size[pairs[:, 0]] ** 2).sum())  # Σ_o σ_o²
         return self._shared(keys, weights * coeff) / own if own > 0 else 1.0

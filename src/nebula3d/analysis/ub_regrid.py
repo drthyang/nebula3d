@@ -321,6 +321,10 @@ def regrid_dataset(
         vol = nebula3d.load(data_from, dtype=dtype)
         trim_coverage_edge(vol, edge_trim)
     measured_before = int(np.count_nonzero(vol.mask))
+    # No σ came with the data: the new file holds none (the loader estimates
+    # √|I′| again) and says so.  The regridded volume in hand carries the
+    # propagated σ of the estimate, and is not flagged.
+    sigma_estimated = bool(vol.sigma_estimated)
     new = regrid(vol, f.ub)
     lost = outside_grid(vol, f.ub)
     lost &= vol.mask
@@ -337,8 +341,8 @@ def regrid_dataset(
     attrs = _provenance(source, refined_on, check, cell=cell, q_max=q_max,
                         edge_trim=edge_trim, ops=ops, ops_from=ops_from, ops_text=ops_text,
                         label=label, instrument=instrument, data_from=data_from,
-                        ub_start=ub_start, sigma_estimated=new.sigma_estimated)
-    if not _write_new(target, new, attrs):
+                        ub_start=ub_start, sigma_estimated=sigma_estimated)
+    if not _write_new(target, new, attrs, sigma_estimated=sigma_estimated):
         return refuse(TARGET_EXISTS,
                       f"{target.name} appeared beside {source.name} while the regrid ran: "
                       "regridding never overwrites a file, and nothing was written.",
@@ -488,14 +492,18 @@ def _provenance(source: Path, refined_on: Path, check: UBCheck, *,
     return attrs
 
 
-def _write_new(target: Path, vol: HKLVolume, attrs: dict[str, object]) -> bool:
+def _write_new(target: Path, vol: HKLVolume, attrs: dict[str, object], *,
+               sigma_estimated: bool | None = None) -> bool:
     """Write *vol* to *target* in the NeXus Viewer's layout, creating the file
     exclusively (``O_CREAT | O_EXCL``: never an existing file, nor one behind a
     link): ``False``, writing nothing, when *target* exists by then.  σ is
-    left out when it was estimated, so the loader estimates it again (√|I|)
-    and says so.  The partial file is removed when writing fails."""
+    left out when it was estimated (*sigma_estimated*; *vol*'s own flag when
+    None), so the loader estimates it again (√|I|) and says so.  The partial
+    file is removed when writing fails."""
     import h5py
 
+    if sigma_estimated is None:
+        sigma_estimated = bool(vol.sigma_estimated)
     try:
         f = h5py.File(target, "x")
     except FileExistsError:
@@ -508,7 +516,7 @@ def _write_new(target: Path, vol: HKLVolume, attrs: dict[str, object]) -> bool:
         with f:
             entry = f.create_group("entry")
             entry.create_dataset("data", data=vol.data)
-            if not vol.sigma_estimated:
+            if not sigma_estimated:
                 entry.create_dataset("sigma", data=vol.sigma)
             for name, values in (("mask", vol.mask), ("h_axis", vol.h_axis),
                                  ("k_axis", vol.k_axis), ("l_axis", vol.l_axis),

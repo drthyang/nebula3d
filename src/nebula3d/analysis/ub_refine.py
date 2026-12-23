@@ -46,7 +46,7 @@ import itertools
 import math
 import sys
 import warnings
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -890,6 +890,73 @@ def _propagated_variance(variance: NDArray[np.float64], matrix: NDArray[np.float
     return out
 
 
+def _chunks(shape: NDArray[np.integer], matrix: NDArray[np.float64],
+            offset: NDArray[np.float64], chunk: int
+            ) -> Iterator[tuple[int, int, tuple[slice, ...], NDArray[np.float64],
+                                tuple[int, int, int]]]:
+    """:func:`regrid`'s output chunks of *chunk* H planes over a grid of
+    *shape* resampled by the affine map *matrix*, *offset*
+    (:func:`_index_map`'s): for each, its first plane and the one past its
+    last, the input sub-box it samples, the map's offset from the chunk's own
+    index into that sub-box, and its output shape.  A chunk whose sub-box is
+    empty is left out: the regrid leaves it unmeasured."""
+    for j0 in range(0, int(shape[0]), max(1, chunk)):
+        j1 = min(int(shape[0]), j0 + max(1, chunk))
+        corners = np.array([[j, k, m] for j in (j0, j1 - 1) for k in (0, shape[1] - 1)
+                            for m in (0, shape[2] - 1)], dtype=np.float64)
+        src = corners @ matrix.T + offset
+        lo = np.clip(np.floor(src.min(axis=0)).astype(int) - 1, 0, shape)
+        hi = np.clip(np.ceil(src.max(axis=0)).astype(int) + 2, 0, shape)
+        if np.any(hi <= lo):
+            continue
+        box = tuple(slice(int(a), int(b)) for a, b in zip(lo, hi))
+        # The chunk's output index starts at (j0, 0, 0) and the input sub-box at lo:
+        # i_sub = matrix·i_chunk + [matrix·(j0, 0, 0) + offset − lo].
+        local_offset = matrix @ np.array([j0, 0.0, 0.0]) + offset - lo
+        out_shape = (j1 - j0, int(shape[1]), int(shape[2]))
+        yield j0, j1, box, local_offset, out_shape
+
+
+def _resample(values: NDArray[np.float64], matrix: NDArray[np.float64],
+              local_offset: NDArray[np.float64], out_shape: tuple[int, int, int]
+              ) -> NDArray[np.float64]:
+    """*values* (an input sub-box) resampled trilinearly onto the chunk of
+    *out_shape* whose index i samples it at matrix·i + *local_offset*; a
+    sample beyond the sub-box reads zero."""
+    from scipy import ndimage
+
+    return np.asarray(ndimage.affine_transform(
+        values, matrix, offset=local_offset, output_shape=out_shape,
+        order=1, mode="constant", cval=0.0, prefilter=False))
+
+
+def _measured(valid: NDArray[np.bool_], matrix: NDArray[np.float64],
+              local_offset: NDArray[np.float64], out_shape: tuple[int, int, int]
+              ) -> NDArray[np.bool_]:
+    """The regrid's rule for a measured new voxel: the trilinear weight of
+    the measured old voxels (*valid*, over the input sub-box) it samples is
+    1, so every one of them is measured and lies in the sub-box."""
+    weight = _resample(valid.astype(np.float64), matrix, local_offset, out_shape)
+    return np.asarray(weight >= 1.0 - 1e-6)
+
+
+def measurable_box(shape: Sequence[int], matrix: NDArray[np.float64],
+                   offset: NDArray[np.float64], *, chunk: int = 8) -> NDArray[np.bool_]:
+    """The voxels :func:`regrid` measures of a volume of *shape* that fills its
+    box (every voxel measured and finite), resampled by the affine map
+    *matrix*, *offset* (:func:`_index_map`'s): the regrid's own acceptance of
+    each voxel's samples, by the same chunks, offsets and interpolation, so
+    a sample on the box's face is taken or left exactly as the regrid takes
+    or leaves it.  The punch's model of the noise a regrid shares reads it
+    (:meth:`~nebula3d.analysis.regrid_noise.RegridNoise.measurable`)."""
+    dims = np.array(shape)
+    out = np.zeros(tuple(int(d) for d in dims), dtype=bool)
+    for j0, j1, box, local_offset, out_shape in _chunks(dims, matrix, offset, chunk):
+        valid = np.ones(tuple(b.stop - b.start for b in box), dtype=bool)
+        out[j0:j1] = _measured(valid, matrix, local_offset, out_shape)
+    return out
+
+
 def regrid(vol: HKLVolume, ub: NDArray[np.floating], *, chunk: int = 8) -> HKLVolume:
     """*vol* resampled onto the HKL grid of *ub*.
 
@@ -908,17 +975,22 @@ def regrid(vol: HKLVolume, ub: NDArray[np.floating], *, chunk: int = 8) -> HKLVo
     only: neighbouring new voxels share old ones, so their errors are
     correlated, and a sum or a mean over a region of them varies more than
     their σ added in quadrature says (for a region many voxels across, as if
-    each voxel had about the old σ, Σ w·σ).  Same axes and dtype; the UB
-    becomes *ub*.  Worked through *chunk* H planes at a time, each from the
-    input sub-box it needs.
+    each voxel had about the old σ, Σ w·σ).  The new volume's σ is that
+    propagated σ whatever *vol*'s was, so it is not flagged as estimated from
+    its own data (``sigma_estimated`` False) even when *vol*'s was: the
+    punch's model of the shared noise reads the flag to choose its form.
+    (:func:`~nebula3d.analysis.ub_regrid.regrid_dataset` writes no σ for a
+    volume whose σ was only estimated, and the loader estimates it again.)
+    Same axes and dtype; the UB becomes *ub*.  Worked through *chunk* H
+    planes at a time, each from the input sub-box it needs
+    (:func:`_chunks`, :func:`_resample`, :func:`_measured`; the voxels it
+    measures of a volume that fills its box, :func:`measurable_box`).
 
     Trim the coverage edge first (:func:`nebula3d.preprocessing.sampling.
     trim_coverage_edge`): its voxels, barely covered by the detectors, can sit
     orders of magnitude above the interior, and interpolation and symmetrising
     carry them inward, where no later trim reaches them.
     """
-    from scipy import ndimage
-
     ub_new = np.asarray(ub, dtype=np.float64)
     axes = [np.asarray(a, dtype=np.float64) for a in (vol.h_axis, vol.k_axis, vol.l_axis)]
     shape = np.array(vol.shape)
@@ -928,34 +1000,14 @@ def regrid(vol: HKLVolume, ub: NDArray[np.floating], *, chunk: int = 8) -> HKLVo
     data = np.zeros(vol.shape, dtype=dtype)
     sigma = np.zeros(vol.shape, dtype=vol.sigma.dtype)
     mask = np.zeros(vol.shape, dtype=bool)
-    for j0 in range(0, int(shape[0]), max(1, chunk)):
-        j1 = min(int(shape[0]), j0 + max(1, chunk))
-        corners = np.array([[j, k, m] for j in (j0, j1 - 1) for k in (0, shape[1] - 1)
-                            for m in (0, shape[2] - 1)], dtype=np.float64)
-        src = corners @ matrix.T + offset
-        lo = np.clip(np.floor(src.min(axis=0)).astype(int) - 1, 0, shape)
-        hi = np.clip(np.ceil(src.max(axis=0)).astype(int) + 2, 0, shape)
-        if np.any(hi <= lo):
-            continue
-        box = tuple(slice(int(a), int(b)) for a, b in zip(lo, hi))
+    for j0, j1, box, local_offset, out_shape in _chunks(shape, matrix, offset, chunk):
         sub = np.asarray(vol.data[box], dtype=np.float64)
         valid = np.asarray(vol.mask[box], dtype=bool) & np.isfinite(sub)
         sub_sigma = np.asarray(vol.sigma[box], dtype=np.float64)
         valid &= np.isfinite(sub_sigma)
-        # The chunk's output index starts at (j0, 0, 0) and the input sub-box at lo:
-        # i_sub = matrix·i_chunk + [matrix·(j0, 0, 0) + offset − lo].
-        local_offset = matrix @ np.array([j0, 0.0, 0.0]) + offset - lo
-        out_shape = (j1 - j0, int(shape[1]), int(shape[2]))
-
-        def resample(values: NDArray[np.float64]) -> NDArray[np.float64]:
-            return ndimage.affine_transform(
-                values, matrix, offset=local_offset, output_shape=out_shape,
-                order=1, mode="constant", cval=0.0, prefilter=False)
-
         # Trilinear weight of the measured neighbours; 1 only when all eight are measured.
-        weight = resample(valid.astype(np.float64))
-        ok = weight >= 1.0 - 1e-6
-        value = resample(np.where(valid, sub, 0.0))
+        ok = _measured(valid, matrix, local_offset, out_shape)
+        value = _resample(np.where(valid, sub, 0.0), matrix, local_offset, out_shape)
         var = _propagated_variance(np.where(valid, sub_sigma * sub_sigma, 0.0),
                                    matrix, local_offset, out_shape)
         data[j0:j1] = np.where(ok, value, 0.0).astype(dtype)
@@ -963,7 +1015,7 @@ def regrid(vol: HKLVolume, ub: NDArray[np.floating], *, chunk: int = 8) -> HKLVo
         mask[j0:j1] = ok
     return HKLVolume(data=data, sigma=sigma, mask=mask, h_axis=axes[0].copy(),
                      k_axis=axes[1].copy(), l_axis=axes[2].copy(), ub_matrix=ub_new,
-                     instrument=vol.instrument, sigma_estimated=vol.sigma_estimated)
+                     instrument=vol.instrument, sigma_estimated=False)
 
 
 def _group(ops: Ops | None) -> Ops:

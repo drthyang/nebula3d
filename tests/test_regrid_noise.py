@@ -233,3 +233,99 @@ def test_an_orbit_the_regrid_measured_only_in_part_counts_the_images_used(group)
 
     every = Every(matrix=matrix, offset=offset)
     assert every.sum_factor_over(idx, sym.index_ops, (n, n, n)) * sig2 > 1.03 * exact
+
+
+# ---------------------------------------------------------------------------
+# round 4: the estimated kind after an average, and the box's face
+# ---------------------------------------------------------------------------
+
+
+def _box(n, ub=np.eye(3)):
+    ax = np.linspace(-1.0, 1.0, n)
+    return HKLVolume(data=np.zeros((n, n, n)), sigma=np.ones((n, n, n)),
+                     mask=np.ones((n, n, n), bool), h_axis=ax, k_axis=ax.copy(),
+                     l_axis=ax.copy(), ub_matrix=ub)
+
+
+def _about(deg, axis):
+    a = np.array(axis, dtype=np.float64) / np.linalg.norm(axis)
+    return Rotation.from_rotvec(np.radians(deg) * a).as_matrix()
+
+
+@pytest.mark.parametrize("case", ["one hole, inversion", "5 % holes, m-3m"])
+def test_the_estimated_kind_after_an_average_is_cautious_where_images_were_lost(case):
+    """No σ came with the data, so after the average σ is √|mean|, about one
+    old σ per voxel however many images the mean took.  Where an image the
+    rule counts was lost to a hole inside the coverage, the average used
+    fewer, and a denominator of one old σ² per voxel put the variance under
+    the exact one by the images' ratio (0.50 on Codex's input: 11³, 0.5°
+    about (1,2,3), old voxel (2,2,2) alone unmeasured, inversion; false
+    Bragg peaks on noise at 81³).  The cautious form (round 4, D-105) never
+    goes under it."""
+    n = 11
+    vol = _box(n)
+    if case == "one hole, inversion":
+        vol.mask[2, 2, 2] = False
+        ops, deg, axis = "-h,-k,-l", 0.5, (1, 2, 3)
+    else:
+        vol.mask &= np.random.default_rng(4).random((n, n, n)) >= 0.05
+        ops, deg, axis = "k,l,h; -h,k,l; k,h,l; h,k,-l", 3.0, (1, 2, 3)
+    new_ub = _about(deg, axis)
+    rg = regrid(vol, new_ub)
+    pre_mask = rg.mask.copy()
+    from nebula3d.symmetry import GridSymmetry, parse_symmetry_ops, symmetry_average
+
+    sym = GridSymmetry.for_volume(rg, parse_symmetry_ops(ops))
+    symmetry_average(rg, sym)
+    i = np.indices((n, n, n)).reshape(3, -1).T
+    if case == "one hole, inversion":
+        # the images of the voxels the hole unmeasured: measured once, not twice
+        lost = i[~pre_mask.ravel() & rg.mask.ravel()]
+        sets = [lost @ -np.eye(3, dtype=np.int64) + (n - 1)]
+        sets.append(i[np.all(np.abs(i - sets[0][0]) <= 1, axis=1)])
+    else:
+        c = np.array([8, 2, 7])
+        r = np.sqrt(((i - c) ** 2).sum(axis=1))
+        sets = [i[r <= 1.6], i[(r > 1.6) & (r <= 3.2)]]
+    matrix, offset = _index_map(vol, new_ub)
+    noise = RegridNoise(matrix=matrix, offset=offset, sigma=ESTIMATED)
+    for idx in sets:
+        idx = idx[rg.mask[tuple(idx.T)]]
+        exact = _exact_variance(noise, idx, sym, pre_mask)
+        # √|mean| on counts: one old σ² per voxel of the set
+        predicted = noise.sum_factor_over(idx, sym.index_ops, (n, n, n)) * float(idx.shape[0])
+        assert predicted >= exact * (1.0 - 1e-9), (case, idx.shape[0], predicted / exact)
+
+
+def test_measurable_is_the_regrids_own_acceptance_on_the_boxs_face():
+    """A turn about the cube's diagonal leaves its two corners on the box's
+    face, where rounding decides whether the regrid takes the sample: it
+    took one and not the other (Codex's input, 11³, 0.3° about (1,1,1)).
+    The factor counts the images the regrid measured, by the regrid's own
+    arithmetic, so the one corner's variance is exact (0.5 of it with both
+    counted)."""
+    n = 11
+    vol = _box(n)
+    new_ub = _about(0.3, (1, 1, 1))
+    rg = regrid(vol, new_ub)
+    pre_mask = rg.mask.copy()
+    corners = np.array([[0, 0, 0], [n - 1, n - 1, n - 1]])
+    assert int(pre_mask[tuple(corners.T)].sum()) == 1, "the case needs one corner taken"
+    matrix, offset = _index_map(vol, new_ub)
+    noise = RegridNoise(matrix=matrix, offset=offset, sigma=ESTIMATED)
+    points = np.indices((n, n, n)).reshape(3, -1).T.astype(np.float64)
+    assert np.array_equal(noise.measurable(points, (n, n, n)).reshape(n, n, n), pre_mask)
+    from nebula3d.symmetry import GridSymmetry, parse_symmetry_ops, symmetry_average
+
+    sym = GridSymmetry.for_volume(rg, parse_symmetry_ops("-h,-k,-l"))
+    symmetry_average(rg, sym)
+    for c in corners:
+        idx = c[None, :]
+        exact = _exact_variance(noise, idx, sym, pre_mask)
+        predicted = noise.sum_factor_over(idx, sym.index_ops, (n, n, n)) * 1.0
+        assert predicted == pytest.approx(exact, rel=1e-9), (c, predicted, exact)
+    # the box is made once per shape and shared by the copies replace() makes
+    import dataclasses
+
+    other = dataclasses.replace(noise, sigma=PROPAGATED)
+    assert other.boxes is noise.boxes and (n, n, n) in noise.boxes

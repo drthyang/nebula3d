@@ -120,8 +120,8 @@ def test_on_counts_without_sigma_the_punch_takes_the_estimated_form(deg):
         new_ub = _turn(deg) @ vol.ub_matrix
         matrix, offset = _index_map(vol, new_ub)
         rg = regrid(vol, new_ub)
-        assert rg.sigma_estimated
-        rg.sigma = np.sqrt(np.abs(rg.data))  # as the loader rebuilds it
+        assert not rg.sigma_estimated  # in hand, the propagated σ of the estimate
+        _as_loaded(rg)  # the file holds no σ: the loader estimates √|I′| again
         idxs = []
         for h in range(-1, 2):
             for k in range(-1, 2):
@@ -140,6 +140,93 @@ def test_on_counts_without_sigma_the_punch_takes_the_estimated_form(deg):
     got = float(np.std(spreads["estimated"]))
     assert 0.72 < got < 1.28, got
     assert float(np.std(spreads["propagated"])) < 0.85, np.std(spreads["propagated"])
+
+
+def _as_loaded(vol):
+    """*vol* as a file written without σ loads: σ = √|I|, flagged estimated."""
+    vol.sigma = np.sqrt(np.abs(vol.data)).astype(vol.data.dtype)
+    vol.sigma_estimated = True
+    return vol
+
+
+def test_a_volume_regridded_in_memory_carries_the_propagated_sigma_not_an_estimate():
+    """``regrid()`` propagates whatever σ it is given, an estimate too, so the
+    volume it returns is not flagged as estimated: handed straight to a
+    remover, the shared-noise factor takes the propagated form (1 for one
+    voxel; 0.44 with the flag kept, Codex's input: 21³, I = σ = 1, 3° about
+    (1,2,3), the voxel (15,11,9)).  The file a σ-less volume is regridded to
+    still holds no σ and says "estimated" (the test above this one's)."""
+    n = 21
+    ax = np.linspace(-1.0, 1.0, n)
+    vol = HKLVolume(data=np.ones((n, n, n)), sigma=np.ones((n, n, n)),
+                    mask=np.ones((n, n, n), bool), h_axis=ax, k_axis=ax.copy(),
+                    l_axis=ax.copy(), ub_matrix=np.eye(3), sigma_estimated=True)
+    new_ub = _turn(3.0)
+    matrix, offset = _index_map(vol, new_ub)
+    rg = regrid(vol, new_ub)
+    assert not rg.sigma_estimated
+    noise = RegridNoise(matrix=matrix, offset=offset)
+    w = noise._corners(np.array([[15.0, 11.0, 9.0]]))[1]
+    assert rg.sigma[15, 11, 9] == pytest.approx(np.sqrt((w * w).sum()))  # propagated
+    remover = BraggRemover(regrid_noise=noise)
+    where = np.ones((1, 1, 1), dtype=bool)
+    sl = (slice(15, 16), slice(11, 12), slice(9, 10))
+    assert remover._shared_noise(rg, sl, where) == pytest.approx(1.0, rel=1e-12)
+    # the loader's estimate, flagged: the estimated form, under 1 for one voxel
+    assert remover._shared_noise(_as_loaded(rg), sl, where) < 0.5
+
+
+def _counts_with_gaps(n=81, a=9.6, extent=2.5, mean=30.0, seed=1):
+    """Poisson counts of *mean*, no σ, measured only where h, k, l > −0.6
+    (24 % of the box), the coverage edge trimmed by one voxel: Claude's
+    input for round 4 (81³, a = 9.6 Å)."""
+    ub = 2 * np.pi / a * np.eye(3)
+    ax = np.linspace(-extent, extent, n)
+    h, k, l_ = np.meshgrid(ax, ax, ax, indexing="ij")
+    mask = (h > -0.6) & (k > -0.6) & (l_ > -0.6)
+    d = np.where(mask, np.random.default_rng(seed).poisson(mean, (n, n, n)), 0).astype(np.float32)
+    vol = HKLVolume(data=d, sigma=np.sqrt(d), mask=mask, h_axis=ax, k_axis=ax.copy(),
+                    l_axis=ax.copy(), ub_matrix=ub, sigma_estimated=True)
+    from nebula3d.preprocessing.sampling import trim_coverage_edge
+
+    trim_coverage_edge(vol, 1)
+    return vol
+
+
+def test_on_counts_without_sigma_averaged_over_a_group_with_gaps_the_punch_finds_no_false_peak():
+    """Pure noise without σ, regridded by 0.5°, then averaged over m-3m from a
+    coverage of a quarter of the box: the average took one image where the
+    rule counts up to 48, and σ (√|mean|) is one old σ either way, so the
+    estimated form read Bragg peaks in the noise (16 to 32 per volume on
+    these seeds, 198 in 12 at the round-3 head).  The cautious form finds
+    none, with the node significance spread under 1 (0.40 measured), until
+    the mask before the average is recorded."""
+    mean, false, zs = 30.0, 0, []
+    for seed in (1, 3, 7):
+        vol = _counts_with_gaps(seed=seed)
+        new_ub = _turn(0.5) @ vol.ub_matrix
+        matrix, offset = _index_map(vol, new_ub)
+        rg = regrid(vol, new_ub)
+        sym = GridSymmetry.for_volume(rg, parse_symmetry_ops("k,l,h; -h,k,l; k,h,l; h,k,-l"))
+        symmetry_average(rg, sym)
+        _as_loaded(rg)
+        remover = dataclasses.replace(
+            bragg_remover(PunchParams()), symmetry_ops=sym.ops,
+            regrid_noise=RegridNoise(matrix=matrix, offset=offset, sigma=ESTIMATED))
+        false += len(remover.detect(rg).peaks)
+        fp = remover._bind(rg)
+        for h in range(-2, 3):
+            for k in range(-2, 3):
+                for l_ in range(-2, 3):
+                    if (h, k, l_) == (0, 0, 0):
+                        continue
+                    idx = tuple(int(np.argmin(np.abs(ax - v))) for ax, v in
+                                zip((rg.h_axis, rg.k_axis, rg.l_axis), (h, k, l_)))
+                    zs.append(remover._peak_significance(rg, idx, mean, np.sqrt(mean), fp))
+    z = np.array(zs, dtype=np.float64)
+    z = z[np.isfinite(z)]
+    assert false == 0, false
+    assert len(z) >= 300 and 0.2 < float(np.std(z)) < 1.0, (len(z), np.std(z))
 
 
 # ---------------------------------------------------------------------------
