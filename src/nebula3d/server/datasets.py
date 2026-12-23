@@ -167,12 +167,16 @@ def _find_delta_pdf(proc_dir: Path, stem: str, expected: Path) -> Path:
     return best if best is not None else expected
 
 
-def discover_datasets(cfg: ServerConfig) -> list[Dataset]:
-    """Enumerate datasets and the on-disk status of each pipeline stage."""
+def discover_datasets(cfg: ServerConfig, *, also: Path | None = None) -> list[Dataset]:
+    """Enumerate datasets and the on-disk status of each pipeline stage.
+    *also*: a file of ``raw/`` that is not there, listed as if it were (what
+    a volume loaded under that name would give, :mod:`nebula3d.server.loaded`)."""
     stems: dict[str, Path] = {}
     if cfg.raw_dir.is_dir():
         for p in sorted(cfg.raw_dir.glob("*.nxs")):
             stems.setdefault(p.stem, p)
+    if also is not None:
+        stems.setdefault(also.stem, also)
     if cfg.processed_dir.is_dir():
         for p in sorted(cfg.processed_dir.glob("*_ringremoved*.h5")):
             base = p.name.split("_ringremoved")[0]

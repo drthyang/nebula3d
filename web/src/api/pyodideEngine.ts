@@ -28,6 +28,7 @@ import {
   parseGateReport,
   type GateReport,
 } from "./browserLimit";
+import { thrownText } from "../workers/bootDownloads";
 import { RUN_STAGES } from "../workers/pyodideShared";
 import { isMobileDevice } from "./device";
 import { clearMainHeap, setMainHeap } from "./engineMemory";
@@ -81,11 +82,28 @@ export const LAUE_COMPARE_STAGE = "laue_compare";
 // ---------------------------------------------------------------------------
 // Boot status (observable — drives the boot progress panel in the Configure UI)
 // ---------------------------------------------------------------------------
+const BOOT_STEPS = ["runtime", "packages", "wheel"] as const;
+export type BootStep = (typeof BOOT_STEPS)[number];
+
 export interface BootStatus {
-  phase: "idle" | "runtime" | "packages" | "wheel" | "ready" | "error";
+  phase: "idle" | BootStep | "ready" | "error";
   message: string;
   ready: boolean;
   error?: string;
+  // Phase "error" of a boot that failed (not of a worker that died after its
+  // boot): the step it stopped at (null: before the first one), and whether
+  // the reason is a file that did not arrive.
+  failed?: { step: BootStep | null; download: boolean };
+}
+
+export const FILTER_HINT = "A network or security filter may be blocking the file.";
+
+/** The in-browser engine did not start: what every call that needs it rejects with, until the user tries again. */
+export class BootError extends Error {
+  constructor(reason: string, download: boolean) {
+    super(`The in-browser engine did not start: ${reason}${download ? `. ${FILTER_HINT}` : ""}`);
+    this.name = "BootError";
+  }
 }
 
 let bootStatus: BootStatus = { phase: "idle", message: "not started", ready: false };
@@ -100,13 +118,29 @@ export function subscribeBoot(fn: (s: BootStatus) => void): () => void {
 }
 /** Boot progress in percent: the share of the steps (runtime, packages, wheel) reached; 100 in other phases. */
 export function bootPercent(status: BootStatus): number {
-  const steps = ["runtime", "packages", "wheel"];
-  const idx = steps.indexOf(status.phase);
-  return idx >= 0 ? Math.round(((idx + 1) / steps.length) * 100) : 100;
+  const idx = BOOT_STEPS.indexOf(status.phase as BootStep);
+  return idx >= 0 ? Math.round(((idx + 1) / BOOT_STEPS.length) * 100) : 100;
+}
+/** Whether a boot is under way (not started, done and failed are not). */
+export function bootInProgress(status: BootStatus): boolean {
+  return BOOT_STEPS.includes(status.phase as BootStep);
+}
+/** The engine's state in a few words, for a page that waits for something else (the import banner). */
+export function bootNote(status: BootStatus): string {
+  if (status.ready) return "the in-browser engine is ready";
+  if (status.phase === "error") {
+    return status.failed
+      ? "the in-browser engine did not start; it is tried again when the volume arrives"
+      : "the in-browser engine stopped; it is started again when the volume arrives";
+  }
+  return "starting the in-browser engine meanwhile";
 }
 function setBoot(s: BootStatus): void {
   bootStatus = s;
-  for (const fn of bootListeners) fn(s);
+  for (const fn of bootListeners) {
+    fn(s);
+    if (bootStatus !== s) return; // it cancelled or started a boot: all have heard of that since
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -151,6 +185,12 @@ function subscribeProgress(fn: (ev: PipelineProgressEvent) => void): () => void 
 // ---------------------------------------------------------------------------
 let workerInstance: Worker | null = null;
 let bootPromise: Promise<void> | null = null;
+// The last boot's failure. It stands until the user asks again (ensureBooted's
+// `again`) or the engine is reset: the pages' queries call ensureBooted too,
+// and each of their retries would otherwise download and boot once more.
+let bootFailure: BootError | null = null;
+// The step of the boot under way, as its worker last posted it; null before.
+let bootStep: BootStep | null = null;
 let idCounter = 0;
 const pending = new Map<number, {
   type: string; // the request's, so a worker that dies can tell a run was in flight
@@ -160,31 +200,86 @@ const pending = new Map<number, {
 
 function getOrCreateWorker(): Worker {
   if (!workerInstance) {
-    workerInstance = new Worker(
+    const worker = new Worker(
       new URL("../workers/pyodideWorker.ts", import.meta.url),
       // Module worker: shares ESM code (pyodideShared/ringPoolClient) and loads
       // Pyodide via pyodide.mjs — works identically under vite dev and build.
       { type: "module" },
     );
-    workerInstance.addEventListener("message", handleWorkerMessage);
-    workerInstance.addEventListener("error", (ev: ErrorEvent) => {
-      const msg = `Worker error: ${ev.message}`;
-      setBoot({ phase: "error", message: msg, ready: false, error: msg });
+    workerInstance = worker;
+    // A worker let go can still be heard: the browser may deliver an error it
+    // had raised after terminate(). It says nothing about the current one.
+    worker.addEventListener("message", (ev: MessageEvent) => {
+      if (worker === workerInstance) handleWorkerMessage(ev);
+    });
+    worker.addEventListener("error", (ev: ErrorEvent) => {
+      if (worker !== workerInstance) return;
+      // A worker whose script did not load gives an event with no message.
+      const msg = ev.message ? `Worker error: ${ev.message}` : "the engine's worker script did not load";
+      if ([...pending.values()].some((p) => p.type === "boot")) {
+        failBoot(msg, !ev.message, ev.message ? bootStep : null);
+        return;
+      }
       // A run in flight died with the worker: the run-it-locally card reads
       // that mark (browserLimit.ts); the words stay these.
       rejectAllPending(msg, (type) => type === "run_pipeline");
-      // An 'error' event does NOT kill the worker — terminate it explicitly,
-      // and tear down the ring pool wired to it (otherwise up to ~1 GB of idle
-      // Pyodide heaps stay resident until the next boot).
-      workerInstance?.terminate();
-      workerInstance = null;
-      bootPromise = null;
-      disposeRingPool();
-      clearMainHeap(); // its heap went with it
-      forgetSlices(); // and its files (api/sliceStore.ts)
+      dropWorker(); // an 'error' event does NOT kill the worker
+      setBoot({ phase: "error", message: msg, ready: false, error: msg });
     });
   }
   return workerInstance;
+}
+
+// Terminate the worker explicitly, and tear down the ring pool wired to it
+// (otherwise up to ~1 GB of idle Pyodide heaps stay resident until the next
+// boot).
+function dropWorker(): void {
+  workerInstance?.terminate();
+  workerInstance = null;
+  bootPromise = null;
+  disposeRingPool();
+  clearMainHeap(); // its heap went with it
+  forgetSlices(); // and its files (api/sliceStore.ts)
+}
+
+// A boot's failure in one line. Of a Python traceback the line its exception
+// begins with, the first after the frames, which are indented; the message can
+// run on below it. Exceptions raised one from another give the last, and the
+// first beside it: numpy's last one is advice, and hides what was missing. Of
+// anything else its words.
+function bootReason(raw: string): string {
+  const exceptions = raw
+    .split(/^.*Traceback \(most recent call last\):.*$/m)
+    .slice(1)
+    .map((trace) => {
+      const lines = trace.split("\n");
+      const at = lines.findIndex((line) => /^\S/.test(line));
+      const own = lines[at]?.trim() ?? "";
+      if (!/^[\w.]+:$/.test(own)) return own;
+      // Its message starts further down (Python's words between two exceptions are none of it).
+      const words = lines.slice(at + 1).find((line) => line.trim()) ?? "";
+      return /^(During handling of|The above exception was) /.test(words) ? own : `${own} ${words.trim()}`.trim();
+    })
+    .filter(Boolean);
+  const own = exceptions.pop();
+  if (own) return exceptions.length ? `${own} (first error: ${exceptions[0]})` : own;
+  return raw.trim() || "no reason given";
+}
+
+// The boot under way failed: say at which step and why, and let its worker go.
+// A retry needs a new one: this one holds a half-booted Pyodide, and a second
+// boot in it would add another. What waited in it behind the boot (a load whose
+// file was read while the engine started again) gets the boot's failure, before
+// the page hears of it and may start the next one.
+function failBoot(raw: string, download: boolean, step = bootStep): void {
+  const reason = bootReason(raw);
+  const failure = new BootError(reason, download);
+  console.error(`In-browser engine: the boot failed (${step ?? "start"}).`, raw);
+  bootFailure = failure;
+  dropWorker();
+  for (const p of pending.values()) p.reject(failure);
+  pending.clear();
+  setBoot({ phase: "error", message: failure.message, ready: false, error: reason, failed: { step, download } });
 }
 
 function rejectAllPending(msg: string, stoppedMidRun?: (type: string) => boolean): void {
@@ -203,11 +298,11 @@ function handleWorkerMessage(ev: MessageEvent): void {
   // Fire-and-forget events (id is null).
   if (msg.id === null) {
     if (msg.type === "boot_status") {
+      bootStep = BOOT_STEPS.find((s) => s === msg.phase) ?? null;
       setBoot({
         phase: msg.phase as BootStatus["phase"],
         message: msg.message as string,
         ready: msg.ready as boolean,
-        error: msg.error as string | undefined,
       });
     } else if (msg.type === "progress") {
       const ev: PipelineProgressEvent = {
@@ -240,6 +335,8 @@ function handleWorkerMessage(ev: MessageEvent): void {
     const err = new Error(msg.message as string);
     // The size gate's refusal carries its report (pyodideWorker.ts, load_file).
     const report = msg.code === "size_gate" ? parseGateReport(msg.report) : null;
+    // A boot's file that did not arrive (pyodideWorker.ts, boot).
+    if (msg.code === "download") Object.assign(err, { download: true });
     p.reject(report ? markGateRefusal(err, report) : err);
   } else if (msg.type === "result_binary") {
     // Received transferred ArrayBuffer — wrap in Uint8Array for decoding.
@@ -263,10 +360,15 @@ function rpc(
 }
 
 // Trigger Pyodide boot (one-time ~15–25 MB WASM download + package install).
-// Idempotent: returns the same promise on concurrent calls; retries on error.
-export function ensureBooted(): Promise<void> {
+// Idempotent: returns the same promise on concurrent calls. After a boot that
+// failed it rejects with that failure and boots nothing, unless the call is
+// the user's asking (`again`: Try again, a load, a run).
+export function ensureBooted({ again = false }: { again?: boolean } = {}): Promise<void> {
+  if (again) bootFailure = null;
+  if (bootFailure) return Promise.reject(bootFailure);
   if (!bootPromise) {
-    bootPromise = (async () => {
+    bootStep = null;
+    const attempt: Promise<void> = (async () => {
       getOrCreateWorker();
       const base = new URL(
         import.meta.env.BASE_URL ?? "/",
@@ -286,9 +388,21 @@ export function ensureBooted(): Promise<void> {
       // at ring-stage start, serial if none.
       ensureRingPool(getOrCreateWorker(), wheelUrl);
     })().catch((e: unknown) => {
-      bootPromise = null;
-      throw e;
+      // Not this boot's to tell once it is no longer the current one: it was
+      // cancelled, or its worker died and the error listener has told.
+      if (bootPromise === attempt) {
+        failBoot(thrownText(e), (e as { download?: boolean } | null | undefined)?.download === true);
+      }
+      throw bootFailure ?? e;
     });
+    bootPromise = attempt;
+    // The page shows the new boot at once, not the last failure until the
+    // worker's first message. Only now: what hears it may ask for the engine,
+    // which is this boot, or cancel it.
+    if (bootStatus.phase === "error") {
+      setBoot({ phase: "runtime", message: "Downloading Python runtime (~10 MB)…", ready: false });
+    }
+    return attempt;
   }
   return bootPromise;
 }
@@ -296,14 +410,8 @@ export function ensureBooted(): Promise<void> {
 // Terminate the Worker (stops an in-progress pipeline run) and reset state.
 // A new Worker will be created on the next ensureBooted() call.
 export function cancelPipeline(why = "Pipeline cancelled"): void {
-  if (workerInstance) {
-    workerInstance.terminate();
-    workerInstance = null;
-  }
-  disposeRingPool();
-  clearMainHeap();
-  forgetSlices(); // the worker's files went with it (api/sliceStore.ts)
-  bootPromise = null;
+  dropWorker();
+  bootFailure = null;
   rejectAllPending(why);
   setBoot({ phase: "idle", message: "not started", ready: false });
 }
@@ -425,7 +533,7 @@ async function sendInput(src: InputSource): Promise<string> {
 }
 
 async function loadInput(src: InputSource): Promise<string> {
-  await ensureBooted();
+  await ensureBooted({ again: true });
   const id = await sendInput(src);
   inputSources.set(id, src);
   return id;
@@ -466,7 +574,7 @@ interface RunOptions {
 }
 
 async function runInWorker(opts: RunOptions): Promise<Dataset[]> {
-  await ensureBooted();
+  await ensureBooted({ again: true });
   const { datasetId, paramsJson, flattenEnabled, force, forceFrom, stages, tuning, onProgress } = opts;
   if (datasetId) await selectInput(datasetId, onProgress);
   const unsub = onProgress ? subscribeProgress(onProgress) : (): void => {};

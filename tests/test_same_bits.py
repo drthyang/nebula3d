@@ -1022,7 +1022,7 @@ def _small_slabs(patch: pytest.MonkeyPatch, units: set[str], group: list[bool]) 
     ``_slab_threads`` gives is not where the slabs run: the average takes
     the serial loop after it when the maps are no group."""
     average, terms, check = (symmetry.symmetry_average, symmetry.orbit_terms,
-                             symmetry.index_maps_are_a_group)
+                             symmetry.index_maps_not_a_group)
 
     def in_small_slabs(*args, **kwargs):
         return average(*args, slab_voxels=SLAB_VOXELS, **kwargs)
@@ -1031,13 +1031,14 @@ def _small_slabs(patch: pytest.MonkeyPatch, units: set[str], group: list[bool]) 
         units.add(threading.current_thread().name)
         return terms(*args, **kwargs)
 
-    def noted_check(sym):
-        group.append(check(sym))
-        return group[-1]
+    def noted_check(sym):                  # why the maps are no group, None when they are
+        why = check(sym)
+        group.append(why is None)
+        return why
 
     patch.setattr(pipeline, "symmetry_average", in_small_slabs)
     patch.setattr(symmetry, "orbit_terms", noted_terms)
-    patch.setattr(symmetry, "index_maps_are_a_group", noted_check)
+    patch.setattr(symmetry, "index_maps_not_a_group", noted_check)
 
 
 @pytest.fixture(scope="module")

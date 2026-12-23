@@ -71,6 +71,8 @@ COVERED = (
     "memory budget (laue_compare._slab_threads)",
     "the UB check's worker processes, on a volume past its size gate, at most "
     "ub_refine.node_workers_max (ub_refine.node_workers)",
+    "the Bragg punch's node test and the record's peak cores, their units of boxes "
+    "(bragg_batch._in_order)",
 )
 
 
@@ -78,11 +80,14 @@ def _cores() -> int:
     return os.cpu_count() or 1
 
 
-def _working_compression_here() -> Literal["gzip"] | None:
-    """gzip where a run's working files live in memory (Pyodide's in-memory
-    filesystem, inside the tab's memory limit); none on a disk, where the run
-    is the one waiting for the write (:func:`nebula3d.io.mantid_nxs.working_compression`)."""
-    return "gzip" if sys.platform == "emscripten" else None
+def _working_compression_here() -> Literal["lzf"] | None:
+    """LZF + shuffle where a run's working files live in memory (Pyodide's
+    in-memory filesystem, inside the tab's memory limit): written several
+    times faster than gzip for a little more memory, and read only by the
+    package's own h5py, since they never leave the tab; none on a disk, where
+    the run is the one waiting for the write
+    (:func:`nebula3d.io.mantid_nxs.working_compression`)."""
+    return "lzf" if sys.platform == "emscripten" else None
 
 
 #: The old names' values already warned about: each is said once a process.
@@ -158,8 +163,10 @@ class RunPolicy:
     precision: Literal["float64", "float32"] | None = None
     #: Whether a run draws its figures (the check's PNG).
     figures: bool = True
-    #: The compression of a run's working files (its stage outputs and ΔPDF).
-    compression: Literal["gzip"] | None = None
+    #: The compression of a run's working files (its stage outputs and ΔPDF;
+    #: :data:`nebula3d.io.mantid_nxs.Compression`).  A file handed to the user
+    #: is not one: it keeps the writers' default, gzip.
+    compression: Literal["gzip", "lzf"] | None = None
     #: The most threads a covered routine runs at once, and a cap on the
     #: ring stage's worker processes (``NEBULA3D_THREADS``, :data:`COVERED`;
     #: not the FFTs or BLAS); None: each routine's own count, at most
@@ -196,7 +203,7 @@ class RunPolicy:
         Its 4 GB WebAssembly heap, not the CPU, bounds the volume, and Pyodide
         has no threads or processes: lean memory, the thinner sample, float32
         storage, no figure (no matplotlib), one thread, no processes, and the
-        working files gzipped where they live in memory."""
+        working files stored with LZF + shuffle where they live in memory."""
         return cls(lean_memory=True, thin_sample=True, precision="float32", figures=False,
                    compression=_working_compression_here(), threads=1, processes=False)
 

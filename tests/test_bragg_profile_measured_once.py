@@ -12,10 +12,18 @@ Held here: one measurement per peak, and every row's measured widths, Q widths
 and resolution flags bit for bit what the two calls give (the widths by
 ``measure_peak_sigmas``' body as main wrote it, copied into the test), in the
 spherical and the Q frame, on the demo and on the dev case with a turned UB.
+
+The record now measures every peak's core at once
+(``BraggRemover.measure_peak_covariances``, ``analysis.bragg_batch``), each
+once, with ``measure_peak_covariance``'s bits (``tests/test_punch_batched.py``).
+The spy below counts the node-at-a-time measurement, so it runs with the
+record measuring one peak at a time, as it did; the last test holds the record
+made at once to the same rows.
 """
 
 from __future__ import annotations
 
+import json
 import struct
 from typing import Any
 
@@ -23,7 +31,7 @@ import numpy as np
 import pytest
 
 from nebula3d import pipeline
-from nebula3d.analysis import bragg
+from nebula3d.analysis import bragg, bragg_batch
 from nebula3d.analysis.bragg import BraggRemover
 from nebula3d.analysis.footprint import grid_steps, spherical_frame
 from nebula3d.core import HKLVolume
@@ -111,6 +119,8 @@ def test_each_peak_is_measured_once_and_the_record_is_the_two_calls(
         return real(self, v, center, *more)
 
     monkeypatch.setattr(BraggRemover, "_measure_core", spy)
+    # one peak at a time, as the record measured before bragg_batch
+    monkeypatch.setattr(bragg_batch, "covers_records", lambda v: False)
     record = pipeline.bragg_profile_from_records(vol, remover, peaks, found.footprint)
     assert measured == [tuple(p.center_hkl) for p in peaks]   # once a peak, in order
     monkeypatch.setattr(BraggRemover, "_measure_core", real)
@@ -140,3 +150,32 @@ def test_axis_sigmas_are_mains_measure_peak_sigmas() -> None:
     # as measure_peak_sigmas always did: max(-0.0, 0.0) is -0.0, and √-0.0 is -0.0
     neg = np.diag([-0.0, -1e-30, 4.0])
     assert _bits(bragg.axis_sigmas(neg)) == _bits((-0.0, 0.0, 2.0))
+
+
+@pytest.mark.parametrize("case", ["demo", "dev-ub"])
+@pytest.mark.parametrize("frame", ["spherical", "q"])
+def test_the_record_measures_every_peak_once_at_once_with_the_same_rows(
+        case: str, frame: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The record as it is made now: every peak's centre handed to the
+    measurement once, in the peaks' order, and the record the one made a
+    peak at a time, row for row and bit for bit."""
+    vol = _volume(case)
+    params = PunchParams(punch_frame=frame,
+                         **({"punch_q_radius": 0.1} if frame == "q" else {}))
+    remover = bragg_remover(params)
+    found = remover.detect(vol)
+    asked: list[list[tuple[float, ...]]] = []
+    real = bragg_batch.peak_covariances
+
+    def spy(rem: BraggRemover, v: HKLVolume, centres: Any, fp: Any) -> Any:
+        asked.append([tuple(c) for c in centres])
+        return real(rem, v, centres, fp)
+
+    monkeypatch.setattr(bragg_batch, "peak_covariances", spy)
+    got = pipeline.bragg_profile_from_records(vol, remover, found.peaks, found.footprint)
+    assert asked == [[tuple(p.center_hkl) for p in found.peaks]]
+    monkeypatch.setattr(bragg_batch, "covers_records", lambda v: False)
+    want = pipeline.bragg_profile_from_records(vol, remover, found.peaks, found.footprint)
+    assert json.dumps(got, sort_keys=True) == json.dumps(want, sort_keys=True)
+    assert [_bits(r[k]) for r in got["peaks"] for k in sorted(r)] == [
+        _bits(r[k]) for r in want["peaks"] for k in sorted(r)]

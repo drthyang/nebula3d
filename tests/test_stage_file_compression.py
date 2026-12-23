@@ -77,7 +77,7 @@ def _datasets(path) -> dict[str, np.ndarray]:
 def test_the_working_files_are_uncompressed_off_the_browser(monkeypatch):
     assert working_compression() is None
     monkeypatch.setattr(sys, "platform", "emscripten")
-    assert working_compression() == "gzip"  # in-memory files: the smaller ones
+    assert working_compression() == "lzf"  # in-memory files: LZF + shuffle
 
 
 @pytest.mark.parametrize("dtype", [np.float64, np.float32])
@@ -140,7 +140,7 @@ def test_an_uncompressed_volume_without_sigma_or_mask_writes_no_bytes_for_them(t
 
 def test_an_unknown_compression_is_refused(tmp_path):
     with pytest.raises(ValueError, match="compression"):
-        nebula3d.save(_vol(), tmp_path / "v.h5", compression="lzf")
+        nebula3d.save(_vol(), tmp_path / "v.h5", compression="zstd")
     with pytest.raises(TypeError, match="Unexpected keyword"):
         nebula3d.save(_vol(), tmp_path / "v.h5", compresion=None)
     with pytest.raises(TypeError, match="Unexpected keyword"):

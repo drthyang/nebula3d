@@ -12,6 +12,11 @@ punch record, profile record) is the same with ``np.median`` patched back in,
 on the demo with its mmm symmetry in float64 and float32 storage and on the
 dev case with a turned UB; and float32 windows reach ``median_1d`` as float32,
 as they reached ``np.median``.
+
+The node test and the record now take most of their medians for many windows
+at once (``analysis.bragg_batch.group_medians``, held to ``np.median`` in
+``tests/test_punch_batched.py``); this test holds the punch as it runs one
+node and one peak at a time, the functions those are held to and fall back on.
 """
 
 from __future__ import annotations
@@ -23,7 +28,7 @@ import numpy as np
 import pytest
 
 from nebula3d import pipeline
-from nebula3d.analysis import bragg
+from nebula3d.analysis import bragg, bragg_batch
 from nebula3d.core import HKLVolume
 from nebula3d.demo import demo_volume
 from nebula3d.pipeline import PunchParams
@@ -63,6 +68,9 @@ def test_the_punch_is_the_same_with_np_median(case: str, monkeypatch: pytest.Mon
         dtypes.append(np.asarray(values).dtype)
         return real(values)
 
+    # one node and one peak at a time, as the punch ran before bragg_batch
+    monkeypatch.setattr(bragg_batch, "covers", lambda remover, v: False)
+    monkeypatch.setattr(bragg_batch, "covers_records", lambda v: False)
     monkeypatch.setattr(bragg, "median_1d", spy)
     got = _punch(case)
     assert len(dtypes) > 1000

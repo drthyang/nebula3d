@@ -114,7 +114,8 @@ def save_delta_pdf(
     The array keeps its stored order, so D2 = x (along a), D1 = y (along b),
     D0 = z (along c), in Å.  *ub_matrix* is the source volume's (it carries
     the cell); *logs* are the provenance values (see :data:`LOG_UNITS`).
-    *compression*: ``None`` stores the ΔPDF without the gzip filter (see
+    *compression*: ``None`` stores the ΔPDF without the gzip filter, ``"lzf"``
+    with h5py's LZF filter, for a file only h5py reads (see
     :data:`nebula3d.io.mantid_nxs.Compression`).
     """
     dims = (

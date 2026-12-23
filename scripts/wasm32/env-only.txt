@@ -16,6 +16,7 @@ tests/test_server.py
 tests/test_stage_calculation.py::test_a_check_that_is_not_this_versions_is_made_again_and_not_served[other number]
 tests/test_stage_calculation.py::test_a_check_that_is_not_this_versions_is_made_again_and_not_served[unreadable]
 tests/test_stage_calculation.py::test_a_check_that_is_not_this_versions_is_made_again_and_not_served[older than its \u0394PDF]
+tests/test_server_loaded.py
 tests/test_server_memory.py
 tests/test_server_single_flight.py
 tests/test_set_aside.py
@@ -59,6 +60,10 @@ tests/test_server_cache_versions.py::test_two_versions_loading_at_once_end_with_
 tests/test_ring_isotropy_sorted_by_key.py::test_threads_join_the_same_order[2]
 tests/test_ring_isotropy_sorted_by_key.py::test_threads_join_the_same_order[3]
 tests/test_ring_isotropy_sorted_by_key.py::test_threads_join_the_same_order[8]
+tests/test_punch_batched.py::test_node_test_same_bits_on_any_number_of_threads[2]
+tests/test_punch_batched.py::test_node_test_same_bits_on_any_number_of_threads[4]
+tests/test_punch_batched.py::test_node_test_same_bits_on_any_number_of_threads[8]
+tests/test_punch_batched.py::test_node_test_same_bits_on_any_number_of_threads[12]
 tests/test_run_policy.py::test_a_thread_does_not_inherit_the_policy
 tests/test_run_policy.py::test_the_results_come_in_the_items_order[2]
 tests/test_run_policy.py::test_the_results_come_in_the_items_order[4]
@@ -88,7 +93,7 @@ tests/test_webbridge_read_once.py::test_a_version_never_names_two_contents
 tests/test_webbridge_read_once.py::test_no_stale_slice_after_a_set_aside_and_a_restore
 
 # Off-browser behaviour: under Emscripten the package writes its working files
-# gzip-compressed, as the browser build does (io.mantid_nxs.working_compression).
+# with LZF + shuffle, as the browser build does (io.mantid_nxs.working_compression).
 tests/test_stage_file_compression.py::test_a_run_writes_its_stage_files_and_dpdf_uncompressed
 tests/test_stage_file_compression.py::test_a_stage_record_does_not_depend_on_how_its_input_is_stored
 tests/test_stage_file_compression.py::test_outputs_written_with_gzip_are_reused_and_read

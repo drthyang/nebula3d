@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useBootStatus } from "../api/hooks";
 import { errorDetail } from "../api/browserLimit";
 import { clearImportParams, parseImport, receiveImport, reportImport, type ImportProgress } from "../api/importHandoff";
-import { PYODIDE_MODE, bootPercent, engine, ensureBooted } from "../api/pyodideEngine";
+import { PYODIDE_MODE, bootNote, bootPercent, engine, ensureBooted } from "../api/pyodideEngine";
 import { useDatasetStore } from "../state/datasetStore";
 
 type ImportState =
@@ -58,7 +58,9 @@ export function ViewerImportBanner({ onLoaded }: { onLoaded: () => void }) {
     }
     const controller = new AbortController();
     setState({ phase: "waiting" });
-    // Start the engine while the viewer is still building the file.
+    // Start the engine while the viewer is still building the file. A boot
+    // that fails shows on the Configure page and in the note below; loadFile
+    // tries it again.
     void ensureBooted().catch(() => undefined);
     // The viewer reports how far it has built the volume while this page waits.
     const onProgress = (progress: ImportProgress) => setState({ phase: "waiting", progress });
@@ -85,7 +87,7 @@ export function ViewerImportBanner({ onLoaded }: { onLoaded: () => void }) {
 
   if (!state) return null;
   const busy = state.phase === "waiting" || state.phase === "loading";
-  const engineNote = boot.ready ? "the in-browser engine is ready" : "starting the in-browser engine meanwhile";
+  const engineNote = bootNote(boot);
   return (
     <div className={`import-banner import-banner--${state.phase}`} role="status">
       {busy && <span className="spin" />}

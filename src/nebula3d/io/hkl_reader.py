@@ -67,7 +67,10 @@ def save(vol: HKLVolume, path: _PathLike, **kwargs: object) -> None:
     :func:`load` reads it back losslessly.  For these, ``compression=None``
     stores the intensities and their errors without the gzip filter: written
     many times faster, a larger file, the same values in the same
-    layout (the default, ``"gzip"``, is the smaller file).
+    layout (the default, ``"gzip"``, is the smaller file).  ``"lzf"`` stores
+    them with h5py's LZF filter: faster than gzip and a little larger, but
+    readable only where h5py's LZF filter is (not Mantid), so for files that
+    stay with the package (the browser build's working files).
     """
     path = Path(path)
     ext = path.suffix.lower()

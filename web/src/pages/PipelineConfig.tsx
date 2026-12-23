@@ -7,18 +7,16 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useShallow } from "zustand/react/shallow";
 
-import { browseDataRoot, checkModulation, fetchDatasets, fetchMeta, fetchStaleOutputs, fetchVolumeCoverage, setDataRoot } from "../api/client";
-import { datasetCount, folderCount } from "./configSections";
-import {
-  bootPercent,
-  engine,
-  PYODIDE_MODE,
-  type BootStatus,
-} from "../api/pyodideEngine";
+import { browseDataRoot, browseVolume, checkModulation, fetchDatasets, fetchMeta, fetchStaleOutputs, fetchVolumeCoverage, loadDemoVolume, setDataRoot } from "../api/client";
+import { folderCount } from "./configSections";
+import { demoText, folderText, loadedText, rootText, runLoad, WINDOW_OPEN } from "./dataSource";
+import { BootError, bootInProgress, engine, ensureBooted, PYODIDE_MODE } from "../api/pyodideEngine";
 import { useBootStatus, useBraggProfile, useDataRoot, useDatasets } from "../api/hooks";
-import type { Lattice, StageParamsIn, VolumeMeta } from "../api/types";
+import type { Lattice, LoadedVolume, StageParamsIn, VolumeMeta } from "../api/types";
+import { BootProgressPanel } from "../components/BootProgressPanel";
 import { LaueCompare } from "../components/LaueCompare";
 import { LocalHandoffNotice } from "../components/LocalHandoff";
+import { DatasetPlaces, NativeLoad } from "../components/NativeLoad";
 import { PunchPreview } from "../components/PunchPreview";
 import { RingModelHelp } from "../components/RingModelHelp";
 import type { HklAxis, PunchGeom } from "../components/punchGeometry";
@@ -206,57 +204,6 @@ function qSpanFromMeta(meta: {
   return G ? boxQMax(G, [h, k, l]) : 0;
 }
 
-// ---------------------------------------------------------------------------
-// In-browser boot progress panel (shown during the one-time WASM download)
-// ---------------------------------------------------------------------------
-
-const BOOT_PHASE_LABELS: Record<string, string> = {
-  runtime: "Downloading Python runtime (~10 MB)…",
-  packages: "Loading numpy, scipy, h5py…",
-  wheel: "Installing nebula3d package…",
-  ready: "Compute engine ready",
-  error: "Boot failed",
-};
-
-function BootProgressPanel({ status }: { status: BootStatus }) {
-  const pct = bootPercent(status);
-  const isError = status.phase === "error";
-  const isReady = status.phase === "ready";
-
-  return (
-    <div className={`boot-panel${isError ? " boot-panel--error" : isReady ? " boot-panel--ready" : ""}`}>
-      <div className="boot-panel-icon">
-        {isError ? (
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-            <circle cx="7" cy="7" r="6" stroke="currentColor" strokeWidth="1.5" />
-            <path d="M5 5l4 4M9 5l-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-          </svg>
-        ) : isReady ? (
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-            <circle cx="7" cy="7" r="6" stroke="currentColor" strokeWidth="1.5" />
-            <path d="M4.5 7l2 2 3-3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        ) : (
-          <span className="spin" />
-        )}
-      </div>
-      <div className="boot-panel-body">
-        <span className="boot-panel-label">
-          {BOOT_PHASE_LABELS[status.phase] ?? status.message}
-        </span>
-        {!isReady && !isError && (
-          <div className="boot-panel-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-            <div className="boot-panel-fill" style={{ width: `${pct}%` }} />
-          </div>
-        )}
-        {isError && <span className="boot-panel-error">{status.error}</span>}
-      </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-
 // Hand a text file to the browser's downloads.
 function downloadText(name: string, type: string, text: string) {
   const url = URL.createObjectURL(new Blob([text], { type }));
@@ -293,7 +240,8 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
   // In-browser (Pyodide) mode: the user supplies a volume file that is loaded
   // into the local runtime instead of pointing the server at a data folder.
   const bootStatus = useBootStatus();
-  const bootBusy = PYODIDE_MODE && !bootStatus.ready && bootStatus.phase !== "idle";
+  const bootBusy = PYODIDE_MODE && bootInProgress(bootStatus);
+  const bootFailed = PYODIDE_MODE && bootStatus.phase === "error"; // a load is allowed: it boots again
   const volumeInputRef = useRef<HTMLInputElement>(null);
   const [loadBusy, setLoadBusy] = useState(false);
   const [loadNote, setLoadNote] = useState<string | null>(null);
@@ -310,11 +258,25 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
       setLoadNote(`Loaded ${label}`);
     } catch (e) {
       setLoadNote(null);
-      setLoadError((e as Error).message);
+      // A boot that failed is the boot panel's to tell, and gone once a retry works.
+      if (!(e instanceof BootError)) setLoadError((e as Error).message);
     } finally {
       setLoadBusy(false);
     }
   };
+
+  // The native console's: the server opens the file window and links the file
+  // into the data folder.
+  const loadNative = (ask: () => Promise<LoadedVolume>, waiting: string, done: (v: LoadedVolume) => string) =>
+    runLoad(ask, { waiting, done }, loadNote, (now) => {
+      setLoadBusy(now.busy);
+      setLoadNote(now.note);
+      setLoadError(now.error);
+    }, async (id) => {
+      setRootNote(null); // what it said of the folder may be so no more
+      await Promise.all(["datasets", "dataRoot"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
+      setDataset(id);
+    });
 
   useEffect(() => {
     if (dataRootQ.data?.data_root) setRootDraft(dataRootQ.data.data_root);
@@ -690,9 +652,11 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
     try {
       const next = await setDataRoot(nextRoot);
       setRootDraft(next.data_root);
+      setLoadNote(null); // of a load into the folder left
+      setLoadError(null);
       resetDataset();
       await queryClient.invalidateQueries();
-      setRootNote(datasetCount(next.n_datasets));
+      setRootNote(folderText(next));
     } catch (e) {
       setRootError((e as Error).message);
     }
@@ -704,9 +668,11 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
     try {
       const next = await browseDataRoot();
       setRootDraft(next.data_root);
+      setLoadNote(null); // of a load into the folder left
+      setLoadError(null);
       resetDataset();
       await queryClient.invalidateQueries();
-      setRootNote(datasetCount(next.n_datasets));
+      setRootNote(folderText(next));
     } catch (e) {
       const message = (e as Error).message;
       if (message.startsWith("409 ")) {
@@ -754,9 +720,7 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
   const rootStatus = rootError
     ? rootError
     : rootNote ??
-      (dataRootQ.data
-        ? `${dataRootQ.data.raw_exists ? "raw" : "no raw"} · ${dataRootQ.data.processed_exists ? "processed" : "no processed"} · ${datasetCount(dataRootQ.data.n_datasets)}`
-        : " ");
+      (dataRootQ.data ? rootText(dataRootQ.data) : " ");
 
   return (
     <div className="config-page">
@@ -926,8 +890,11 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
                     Use demo
                   </button>
                 </div>
-                {bootBusy ? (
-                  <BootProgressPanel status={bootStatus} />
+                {bootBusy || bootFailed ? (
+                  <BootProgressPanel
+                    status={bootStatus}
+                    onRetry={() => void ensureBooted({ again: true }).catch(() => undefined)}
+                  />
                 ) : (
                   <span className={`data-root-status${loadError ? " error" : ""}`}>
                     {loadError ??
@@ -939,6 +906,13 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
             </div>
           ) : (
             <div className="data-source-panel">
+              <NativeLoad
+                busy={loadBusy}
+                note={loadNote}
+                error={loadError}
+                onLoad={() => void loadNative(browseVolume, WINDOW_OPEN, loadedText)}
+                onDemo={() => void loadNative(loadDemoVolume, "Making the synthetic demo volume…", demoText)}
+              />
               <Field label="Data folder" grow>
                 <div className="data-root-row">
                   <input
@@ -996,6 +970,7 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
             <div className="dataset-meta">
               <span>{selectedDataset?.raw_name ?? "No raw file selected"}</span>
               <span>{folderCount(datasets)} · switch in the sidebar</span>
+              <DatasetPlaces dataset={selectedDataset} root={dataRootQ.data} />
             </div>
           </div>
         </div>

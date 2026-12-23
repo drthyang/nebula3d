@@ -14,7 +14,7 @@
 // About 8 minutes for the whole suite. Failures that are the environment, not
 // 32-bit numpy, are expected: no processes (subprocess, the native server's
 // multiprocessing), no threads, file times in whole seconds, and the
-// browser-only choices the package makes under Emscripten (gzip working files).
+// browser-only choices the package makes under Emscripten (LZF working files).
 // Look for TypeError "Cannot cast ... int64 to int32", ValueError "iterator is
 // too large" or "broadcast dimensions too large", and MemoryError.
 import { readFileSync } from "fs";
