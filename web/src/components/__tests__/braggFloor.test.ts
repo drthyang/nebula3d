@@ -9,11 +9,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import type { BraggPeakWidth } from "../../api/types";
-import { floorNumber, gridOf, halfVoxelAlong, sphericalFrame, widthFloors, widthText, type Grid } from "../braggFloor";
+import { floorNumber, floorVaries, gridOf, halfVoxelAlong, recordWidths, sphericalFrame, widthFloors, widthText, type Grid } from "../braggFloor";
 import { PeakCardBody } from "../BraggPeakCard";
 import { PeakWidths } from "../BraggPeakDetails";
-import { MEASURED_NOTE, MEASURED_TITLE, peakReading, sliceLegend, widthRows } from "../braggPeakFacts";
-import { CLASS_LABEL, MEASURED_N_SIGMA_DEFAULT, peakStanding, type Trend } from "../braggPopulation";
+import { floorText, MEASURED_NOTE, MEASURED_TITLE, peakReading, sliceLegend, widthRows } from "../braggPeakFacts";
+import { CLASS_LABEL, floorEstimate, MEASURED_N_SIGMA_DEFAULT, peakStanding, type Trend } from "../braggPopulation";
 import { AXIS_NOTE } from "../braggResolutionPlot";
 
 const AXES = [
@@ -87,7 +87,7 @@ describe("the half-voxel floor from the volume's grid", () => {
     const f = widthFloors(peaks, true, CUBIC);
     expect(f.exact).toBe(true);
     expect(f.perPeak[0].map((v) => +v!.toFixed(4))).toEqual([0.0374, 0.0374, 0.0374]);
-    expect(f.axis.map((v) => +v!.toFixed(4))).toEqual([0.0374, 0.0374, 0.0374]);
+    expect(f.range.map((r) => r!.map((v) => +v.toFixed(4)))).toEqual([[0.0374, 0.0374], [0.0374, 0.0374], [0.0374, 0.0374]]);
   });
 
   it("falls back to the estimate when a flag disagrees with the grid, when there is no grid, and off the spherical frame", () => {
@@ -95,10 +95,9 @@ describe("the half-voxel floor from the volume's grid", () => {
     const odd = [peak({ measured_width_q: [0.05, 0, 0.2063] }), peak({ index: 1, measured_width_q: [0.098, 0.115, 0.175], resolution_limited: [false, false, false] })];
     const f = widthFloors(odd, true, CUBIC);
     expect(f.exact).toBe(false);
-    expect(f.axis[0]).toBeCloseTo((0.05 + 0.098) / 2, 9); // midway between the widest flagged and the narrowest not
-    expect(f.perPeak[1]).toEqual(f.axis);
+    expect(f.range[0]![0]).toBeCloseTo((0.05 + 0.098) / 2, 9); // midway between the widest flagged and the narrowest not
+    expect(f.perPeak[1].map((v, a) => v === (f.range[a]?.[0] ?? null))).toEqual([true, true, true]);
     expect(widthFloors([peak()], true, null).exact).toBe(false);
-    expect(widthFloors([peak()], false, CUBIC).exact).toBe(false);
   });
 });
 
@@ -114,6 +113,20 @@ describe("a width as the page prints it", () => {
     expect(widthText(0.0373, true, 0.0374)).toBe("under 0.038"); // "under 0.037" would be false of it
     expect(widthText(0.01, true, 0.04)).toBe("under 0.040");
     expect(floorNumber(0.037)).toBe("0.037");
+  });
+
+  it("never prints a bound under the floor itself, nor 0.000", () => {
+    // a width under a floor a hair over 0.037 is not under 0.037
+    expect(0.03700000025 < 0.0370000005).toBe(true);
+    expect(widthText(0.03700000025, true, 0.0370000005)).toBe("under 0.038");
+    expect(floorNumber(0.0370000005)).toBe("0.038");
+    expect(floorNumber(1e-10)).toBe("0.001");
+    expect(widthText(0, true, 1e-10)).toBe("under 0.001");
+    // every printed bound is at or above its floor, and within a thousandth of it
+    for (const f of [1e-10, 0.0009, 0.001, 0.0010001, 0.0291, 0.037, 0.0374, 0.0399999, 0.04, 0.05, 0.1, 0.123456, 1.2345]) {
+      expect(Number(floorNumber(f))).toBeGreaterThanOrEqual(f);
+      expect(Number(floorNumber(f)) - f).toBeLessThan(0.001 + 1e-12);
+    }
     for (const w of [0, 0.0000142, 0.0373]) expect(widthText(w, true, 0.0374)).not.toMatch(/^[\d.]+$/);
   });
 
@@ -163,7 +176,7 @@ describe("the selected peak's widths", () => {
 
   it("says in one sentence what the floor is, with its figure", () => {
     expect(peakReading(p, standingOf(p), AXES, 2, floors)).toBe("Under half a voxel (0.038 Å⁻¹) along ρ and θ: the grid sets those widths, not the peak.");
-    expect(peakReading(p, standingOf(p), AXES, 2)).toBe("Under half a voxel along ρ and θ: the grid sets those widths, not the peak.");
+    expect(peakReading(p, standingOf(p), AXES, 2)).toBe("At the half-voxel floor along ρ and θ: the grid sets those widths, not the peak.");
     expect(peakReading(p, standingOf(p), AXES, 2, [0.0291, 0.0517, 0.0434])).toBe("Under half a voxel (0.030, 0.052 Å⁻¹) along ρ and θ: the grid sets those widths, not the peak.");
   });
 });
@@ -171,24 +184,22 @@ describe("the selected peak's widths", () => {
 describe("a peak with no width", () => {
   const p = peak({ measured_width_q: null, measured_width_hkl: null, resolution_limited: null });
 
-  it("reads too sharp or too weak to measure, on the page only", () => {
-    expect(CLASS_LABEL.none).toBe("too sharp or too weak to measure");
-    expect(peakReading(p, standingOf(p), AXES, 2)).toBe(
-      "Too sharp or too weak to measure: the peak's core is under 3 voxels, or it does not rise above the background. It has no width, so no place against the trend.",
-    );
-    expect(widthRows(p, standingOf(p), AXES).shown.map((r) => r.missing)).toEqual(["too sharp or too weak to measure", "too sharp or too weak to measure"]);
+  it("reads no width recorded, on the page only, and states no cause", () => {
+    expect(CLASS_LABEL.none).toBe("no width recorded");
+    expect(peakReading(p, standingOf(p), AXES, 2)).toBe("No width is recorded for this peak, so it has no place against the trend.");
+    expect(widthRows(p, standingOf(p), AXES).shown.map((r) => r.missing)).toEqual(["no width recorded", "no width recorded"]);
   });
 });
 
 describe("what Measured is", () => {
-  it("is labelled a half-width at 2.5 σ, the punch's default multiple", () => {
+  it("is labelled a half-width at 2.5 σ, as the punch's default: the record does not hold the run's multiple", () => {
     expect(MEASURED_N_SIGMA_DEFAULT).toBe(2.5); // PunchParams.integer_fit_radius_n_sigma
-    expect(MEASURED_NOTE).toBe("half-width, 2.5 σ");
+    expect(MEASURED_NOTE).toBe("half-width, 2.5 σ (default)");
     const row = widthRows(peak(), standingOf(peak()), AXES).shown[0];
     expect(row.key).toBe("Measured");
-    expect(row.note).toBe("half-width, 2.5 σ");
+    expect(row.note).toBe("half-width, 2.5 σ (default)");
     expect(row.title).toBe(MEASURED_TITLE);
-    expect(MEASURED_TITLE).toContain("the record does not hold the run's own");
+    expect(MEASURED_TITLE).toContain("a run can set another, and the record does not hold the run's own");
     // 2.5 σ ÷ (2·√(2 ln 2) σ) = 1.06
     expect(2.5 / (2 * Math.sqrt(2 * Math.log(2)))).toBeCloseTo(1.06, 2);
     expect(MEASURED_TITLE).toContain("1.06 × its FWHM");
@@ -212,5 +223,114 @@ describe("the slices' legend", () => {
     expect(sliceLegend({ measured: false, floor: false, q: false, swept: false })).toEqual(["punch"]);
     expect(sliceLegend({ measured: true, floor: false, q: true, swept: false })).toEqual(["punch", "measured", "q"]);
     expect(sliceLegend({ measured: true, floor: true, q: true, swept: true })).toEqual(["punch", "measured", "floor", "q", "swept"]);
+  });
+
+  it("lists nothing while no slice is drawn: loading, or failed", () => {
+    expect(sliceLegend(null)).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Review round 1
+// ---------------------------------------------------------------------------
+
+describe("a record on the reciprocal axes (a*, b*, c*)", () => {
+  // As the record gives it for the demo cut on the q frame: a peak with one zero r.l.u. width
+  // loses its finite Å⁻¹ widths too (they read 0), so the page takes them from the r.l.u. widths.
+  const lost = peak({ center_hkl: [2, 0, 0], measured_width_hkl: [0, 0.0975, 0.06], measured_width_q: [0, 0, 0], resolution_limited: [true, false, false] });
+  const whole = peak({ index: 1, center_hkl: [2, 2, 0], measured_width_hkl: [0.07, 0.08, 0.11], measured_width_q: [0.1047, 0.1197, 0.1646], resolution_limited: [false, false, false] });
+
+  it("has its Å⁻¹ widths from the r.l.u. widths × the axis's reciprocal length, not from the record's lost ones", () => {
+    const [p, q] = recordWidths([lost, whole], false, CUBIC);
+    // 0.0975 r.l.u. × 1.49600 Å⁻¹ = 0.14586; 0.06 × 1.49600 = 0.08976
+    expect(p.measured_width_q!.map((v) => +v.toFixed(5))).toEqual([0, 0.14586, 0.08976]);
+    expect(q.measured_width_q!.map((v) => +v.toFixed(4))).toEqual([0.1047, 0.1197, 0.1646]);
+    // an oblique cell: along a* the length is |UB's first column|, 1.61227 Å⁻¹
+    expect(recordWidths([whole], false, HEX)[0].measured_width_q![0]).toBeCloseTo(0.07 * 1.6122661015415272, 12);
+    // a spherical record is taken as it is
+    expect(recordWidths([lost], true, CUBIC)[0]).toBe(lost);
+  });
+
+  it("has the half-step floor from the grid: 0.0374 Å⁻¹ on the demo, 0.050 for steps of 0.1 on an identity UB", () => {
+    const shown = recordWidths([lost, whole], false, CUBIC);
+    const f = widthFloors(shown, false, CUBIC);
+    expect(f.exact).toBe(true);
+    expect(f.perPeak[0].map((v) => +v!.toFixed(4))).toEqual([0.0374, 0.0374, 0.0374]);
+    const unit: Grid = { ub: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], steps: [0.1, 0.1, 0.1] };
+    const one = recordWidths([peak({ measured_width_hkl: [0, 0.2, 0.3], measured_width_q: [0, 0, 0], resolution_limited: [true, false, false] })], false, unit);
+    const g = widthFloors(one, false, unit);
+    expect(g.exact).toBe(true);
+    expect(widthRows(one[0], standingOf(one[0]), AXES, g.perPeak[0]).shown[0].cells!.map((c) => c.text)).toEqual(["under 0.050", "0.200", "0.300"]);
+  });
+
+  it("never prints 0.000, as a width or as the floor, on the page's rows, its sentence or the run's floor line", () => {
+    const shown = recordWidths([lost, whole], false, CUBIC);
+    const f = widthFloors(shown, false, CUBIC);
+    const rows = widthRows(shown[0], standingOf(shown[0]), AXES, f.perPeak[0]).shown;
+    expect(rows[0].cells!.map((c) => c.text)).toEqual(["under 0.038", "0.146", "0.090"]);
+    expect(peakReading(shown[0], standingOf(shown[0]), AXES, 2, f.perPeak[0], f.exact)).toBe("Under half a voxel (0.038 Å⁻¹) along ρ: the grid sets that width, not the peak.");
+    expect(floorText(AXES, f.range)).toBe("ρ 0.038, θ 0.038, φ 0.038 Å⁻¹");
+  });
+
+  it("without the grid: no measured width is given as the floor, and a lost width is no figure", () => {
+    const shown = recordWidths([lost, whole], false, null);
+    // the record's 0 beside an r.l.u. width of 0.0975: lost, so "—"; the flagged 0 stays a width at the floor
+    expect(shown[0].measured_width_q!.map((v) => (Number.isNaN(v) ? "lost" : v))).toEqual([0, "lost", "lost"]);
+    const f = widthFloors(shown, false, null);
+    expect(f.exact).toBe(false);
+    const cells = widthRows(shown[0], standingOf(shown[0]), AXES, f.perPeak[0]).shown[0].cells!.map((c) => c.text);
+    expect(cells[1]).toBe("—");
+    expect(cells.join(" ")).not.toMatch(/0\.000/);
+    // every peak flagged, none unflagged: no floor can be read off the flags, and the widest flagged width is not it
+    const all = [peak({ measured_width_q: [0, 0, 0], resolution_limited: [true, true, true] })];
+    expect(floorEstimate(all, 0, "q", true)).toBeNull();
+    expect(floorText(AXES, widthFloors(all, true, null).range)).toBe("—");
+    expect(peakReading(all[0], standingOf(all[0]), AXES, 2, widthFloors(all, true, null).perPeak[0], false)).toBe(
+      "At the half-voxel floor along ρ, θ and φ: the grid sets those widths, not the peak.",
+    );
+  });
+});
+
+describe("the sentence and the row say the same of a width at the floor", () => {
+  it("names no figure the width is not under, and calls an estimate an estimate", () => {
+    // a spherical record with no UB in the meta: estimates of 0.079 (ρ) and 0.075 (φ); this peak's ρ width is 0.0922, flagged
+    const p = peak({ center_hkl: [-2, -3, 2], measured_width_q: [0.0922, 0.2, 0.03], resolution_limited: [true, false, true] });
+    const floors = [0.079, 0.06, 0.075];
+    expect(widthRows(p, standingOf(p), AXES, floors).shown[0].cells!.map((c) => c.text)).toEqual(["at the floor", "0.200", "under 0.075"]);
+    expect(peakReading(p, standingOf(p), AXES, 2, floors, false)).toBe("At the half-voxel floor along ρ and φ: the grid sets those widths, not the peak.");
+    // every flagged width under its estimate: the figures, as estimates
+    const q = peak({ measured_width_q: [0.05, 0.2, 0.03], resolution_limited: [true, false, true] });
+    expect(peakReading(q, standingOf(q), AXES, 2, floors, false)).toBe("Under half a voxel (about 0.079, 0.075 Å⁻¹, an estimate) along ρ and φ: the grid sets those widths, not the peak.");
+  });
+});
+
+describe("the floor on a grid whose voxels are not equally long", () => {
+  // hexagonal, steps 0.1 / 0.075 / 0.08: each peak is flagged at 0.95 × its own floor along ρ
+  const grid: Grid = { ub: HEX.ub, steps: [0.1, 0.075, 0.08] };
+  const hkls = [[3, 0, 0], [0, 3, 0], [0, 0, 3], [1, 1, 0], [2, -1, 1], [-1, 2, 3], [1, 0, 2], [3, -3, 1]];
+  const peaks = hkls.map((hkl, i) => {
+    const own = sphericalFrame(grid.ub, hkl)!.map((u) => halfVoxelAlong(grid, u));
+    return peak({ index: i, center_hkl: hkl as [number, number, number], measured_width_q: [0.95 * own[0], 2 * own[1], 2 * own[2]], resolution_limited: [true, false, false] });
+  });
+  const f = widthFloors(peaks, true, grid);
+
+  it("is a range over the peaks, not one line: every flagged width is under the highest, and under its own", () => {
+    expect(f.exact).toBe(true);
+    const [lo, hi] = f.range[0]!;
+    expect(hi / lo).toBeGreaterThan(1.5);
+    expect(floorVaries(f.range[0])).toBe(true);
+    const flagged = peaks.map((p) => p.measured_width_q![0]);
+    // one line at the median would leave flagged widths above it: the reviewer's rings over the line
+    const sorted = f.perPeak.map((v) => v[0]!).sort((a, b) => a - b);
+    const median = (sorted[3] + sorted[4]) / 2;
+    expect(flagged.filter((w) => w > median).length).toBeGreaterThan(0);
+    expect(flagged.every((w) => w < hi)).toBe(true);
+    expect(flagged.every((w, i) => w < f.perPeak[i][0]!)).toBe(true);
+    expect(floorText(AXES, f.range)).toMatch(/^ρ 0\.\d{3}–0\.\d{3}, /);
+  });
+
+  it("is one figure on the demo's cubic grid", () => {
+    expect(floorVaries([0.0374, 0.0374])).toBe(false);
+    expect(floorVaries(null)).toBe(false);
   });
 });

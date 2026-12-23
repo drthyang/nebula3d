@@ -9,7 +9,7 @@
 //
 // The names here are the page's own.  NEBULA Pilot reads the record through
 // its bragg_peaks tool and keeps that tool's words ("not measured",
-// "resolution-limited"); nothing under llm/ reads this file's text
+// "resolution-limited"); nothing bragg_peaks imports reads this file's text
 // (llm/__tests__/braggPeaksUnchanged.test.ts).
 
 import type { BraggPeakWidth } from "../api/types";
@@ -38,8 +38,10 @@ export const resLimited = (p: BraggPeakWidth, a: number): boolean => Boolean(p.r
 
 /**
  * The multiple of the core's σ the record gives as a measured width
- * (PunchParams.integer_fit_radius_n_sigma, default 2.5; the console has no
- * control for it and the record does not hold the run's own).
+ * (PunchParams.integer_fit_radius_n_sigma, default 2.5).  The console has no
+ * control for it, but a run made another way can set another, and the record
+ * does not hold the run's own: the page calls 2.5 the default wherever it
+ * shows it.
  */
 export const MEASURED_N_SIGMA_DEFAULT = 2.5;
 
@@ -49,8 +51,9 @@ export const measurable = (p: BraggPeakWidth): boolean => p.measured_width_q !==
 /**
  * The half-voxel pad floor along one axis, which the record does not hold,
  * estimated from its resolution-limited flags: midway between the widest
- * measured width flagged and the narrowest not flagged (the widest flagged
- * alone when none is unflagged; null when none is flagged).
+ * measured width flagged and the narrowest not flagged.  Null when no width
+ * is flagged, and when none is unflagged: a flagged width is under the floor
+ * by an unknown margin (often it is 0), so it is never given as the floor.
  *
  * Each flag is paired with the width on the axis it was set on.  The flags
  * are per width axis of the record (nebula3d.pipeline
@@ -70,8 +73,7 @@ export function floorEstimate(peaks: readonly BraggPeakWidth[], axis: number, fr
     if (resLimited(p, axis)) flaggedMax = Math.max(flaggedMax, w);
     else cleanMin = Math.min(cleanMin, w);
   }
-  if (flaggedMax > -Infinity && cleanMin < Infinity) return (flaggedMax + cleanMin) / 2;
-  if (flaggedMax > -Infinity) return flaggedMax;
+  if (flaggedMax > -Infinity && cleanMin < Infinity && cleanMin > flaggedMax) return (flaggedMax + cleanMin) / 2;
   return null;
 }
 
@@ -180,11 +182,13 @@ export const CLASS_LABEL: Record<PeakClass, string> = {
   clean: "as the trend",
   res: "resolution-limited",
   broad: "broader than trend",
-  // No width is recorded when the peak's core is under 3 connected voxels
-  // (sharper than the grid) or it has no excess over the background (too
-  // weak); the record does not say which (nebula3d.analysis.bragg
-  // BraggRemover._core_moments).
-  none: "too sharp or too weak to measure",
+  // The record holds no width and not the reason (nebula3d.analysis.bragg
+  // BraggRemover._core_moments returns none when the core has under 3
+  // voxels, when the peak voxel has no excess over the background, and when
+  // the core's cut does not clear the noise of the fit window, which a
+  // strong, broad peak that fills the window fails too).  The page states no
+  // cause for a peak; the usual ones are behind the classes' "?".
+  none: "no width recorded",
 };
 
 /** The multiples of the trend the page offers as "broader than trend", and the one it opens with. */
@@ -333,10 +337,12 @@ export function wholeInside(p: BraggPeakWidth, ranges: readonly (readonly number
   });
 }
 
+/** Is the peak at a lattice node, by the record's own fields: found by the node test, or the Bragg peak of a node the search claimed? */
+export const atNode = (p: BraggPeakWidth): boolean => p.found_by === "integer" || p.source_node_hkl != null;
+
 /**
- * The peak a profile opens on: one that shows the page at work.  The most
- * significant peak (by peak intensity where the record holds no
- * significance) among the first of these groups that is not empty:
+ * The peak a profile opens on: one that shows the page at work.  The peaks
+ * are tried in groups, and the first group that is not empty gives the peak:
  *
  *   1. three real widths, whole inside the volume: every width measured,
  *      above zero and none at the half-voxel floor, and the peak with its
@@ -348,17 +354,30 @@ export function wholeInside(p: BraggPeakWidth, ranges: readonly (readonly number
  *   4. some measured width;
  *   5. any peak.
  *
- * The first peak when none has a significance or an intensity; −1 for no
- * peaks.  `ranges` are the volume's H, K and L ranges; without them no peak
- * counts as cut by a face.
+ * Within a group, a peak at a lattice node comes before one the search found
+ * elsewhere (on a record with both, a weak search entry is not what the page
+ * is about).  Then, peak by peak: the most significant; a peak with no
+ * significance comes after those that have one, the most intense first; one
+ * with neither comes last, in the record's order.  −1 for no peaks.
+ * `ranges` are the volume's H, K and L ranges; without them no peak counts
+ * as cut by a face.
  */
 export function defaultPeak(peaks: readonly BraggPeakWidth[], ranges?: readonly (readonly number[])[] | null): number {
-  const anySig = peaks.some((p) => finite(p.significance) != null);
+  // larger is better, compared entry by entry: at a node, has a significance, has an intensity, the figure itself
+  const rank = (p: BraggPeakWidth): [number, number, number, number] => {
+    const sig = finite(p.significance), int = finite(p.intensity);
+    return [atNode(p) ? 1 : 0, sig != null ? 1 : 0, sig == null && int != null ? 1 : 0, sig ?? int ?? 0];
+  };
+  const better = (a: readonly number[], b: readonly number[]): boolean => {
+    for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) return a[k] > b[k];
+    return false; // a tie keeps the earlier peak
+  };
   const top = (among: (p: BraggPeakWidth) => boolean): number => {
-    let best = -1, bestV = -Infinity;
+    let best = -1, bestRank: number[] = [];
     peaks.forEach((p, i) => {
-      const v = among(p) ? finite(anySig ? p.significance : p.intensity) : null;
-      if (v != null && v > bestV) { bestV = v; best = i; }
+      if (!among(p)) return;
+      const r = rank(p);
+      if (best < 0 || better(r, bestRank)) { best = i; bestRank = r; }
     });
     return best;
   };
@@ -375,5 +394,5 @@ export function defaultPeak(peaks: readonly BraggPeakWidth[], ranges?: readonly 
     const at = top(among);
     if (at >= 0) return at;
   }
-  return peaks.length ? 0 : -1;
+  return -1;
 }

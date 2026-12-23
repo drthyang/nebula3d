@@ -70,11 +70,60 @@ describe("what NEBULA Pilot reads of the Bragg peaks", () => {
     await expect(JSON.stringify(out, null, 1) + "\n").toMatchFileSnapshot("./__snapshots__/bragg-peaks-unchanged.json");
   });
 
-  it("does not read the Bragg page's wording: nothing under llm/ imports the page's text modules", () => {
-    const sources = import.meta.glob("../**/*.{ts,tsx}", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
-    const files = Object.keys(sources).filter((f) => !f.includes("__tests__"));
-    expect(files.length).toBeGreaterThan(50);
-    const readers = files.filter((f) => /components\/(braggPopulation|braggPeakFacts|braggFloor|BraggPeakDetails|BraggPeakTable|BraggPeakCard|BraggResolution|braggResolutionPlot)["']/.test(sources[f]));
-    expect(readers).toEqual([]);
+  // Everything the tool can run: the files it imports, and theirs, and so on.
+  const sources = import.meta.glob("../../**/*.{ts,tsx}", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+  const PAGE_TEXT = /\/components\/(braggPopulation|braggPeakFacts|braggFloor|BraggPeakDetails|BraggPeakTable|BraggPeakCard|BraggResolution|braggResolutionPlot)\.tsx?$/;
+  const dir = (f: string) => f.slice(0, f.lastIndexOf("/"));
+  const join = (base: string, rel: string) => {
+    const parts = base.split("/");
+    for (const seg of rel.split("/")) {
+      if (seg === "." || seg === "") continue;
+      if (seg === ".." && parts.length && parts[parts.length - 1] !== "..") parts.pop();
+      else parts.push(seg);
+    }
+    return parts.join("/");
+  };
+  const resolve = (from: string, spec: string, files: Record<string, string>): string | null => {
+    if (!spec.startsWith(".")) return null; // a package
+    const at = join(dir(from), spec);
+    return [at, `${at}.ts`, `${at}.tsx`, `${at}/index.ts`, `${at}/index.tsx`].find((f) => f in files) ?? null;
+  };
+  /** The files reachable from `start` by imports (static, re-exported or dynamic), type-only ones included. */
+  const closure = (start: string, files: Record<string, string>): Set<string> => {
+    const seen = new Set<string>([start]);
+    const queue = [start];
+    while (queue.length) {
+      const f = queue.pop()!;
+      for (const m of files[f].matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["']([^"']+)["']/g)) {
+        const to = resolve(f, m[1], files);
+        if (to && !seen.has(to)) {
+          seen.add(to);
+          queue.push(to);
+        }
+      }
+    }
+    return seen;
+  };
+  const TOOL = "../tools/defs/bragg_peaks.ts";
+
+  it("does not read the Bragg page's wording: nothing bragg_peaks imports, at any depth, is one of the page's text modules", () => {
+    expect(sources[TOOL]).toBeDefined();
+    const reached = closure(TOOL, sources);
+    // the walk does walk: the tool's own imports and theirs are in it
+    expect(reached.has("../../api/client.ts")).toBe(true);
+    expect(reached.has("../../components/reciprocal.ts")).toBe(true);
+    expect(reached.size).toBeGreaterThan(10);
+    expect([...reached].filter((f) => PAGE_TEXT.test(f))).toEqual([]);
+  });
+
+  it("would catch the page's text reached through another file: an import of braggPopulation added to components/reciprocal.ts", () => {
+    const planted = { ...sources, "../../components/reciprocal.ts": `import { CLASS_LABEL } from "./braggPopulation";\n${sources["../../components/reciprocal.ts"]}` };
+    expect([...closure(TOOL, planted)].filter((f) => PAGE_TEXT.test(f))).toContain("../../components/braggPopulation.ts");
+  });
+
+  it("holds for every tool the Pilot can call, not only bragg_peaks", () => {
+    const reached = closure("../tools/registry.ts", sources);
+    expect(reached.has(TOOL)).toBe(true);
+    expect([...reached].filter((f) => PAGE_TEXT.test(f))).toEqual([]);
   });
 });

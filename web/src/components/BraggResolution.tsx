@@ -20,7 +20,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { BraggPeakWidth } from "../api/types";
 import { useGlow } from "../llm/highlight";
 import type { ClassId } from "../llm/examine/overlays";
-import { widthText } from "./braggFloor";
+import { floorVaries, widthText } from "./braggFloor";
 import { FLOOR_ESTIMATE_TITLE, FLOOR_TITLE, MEASURED_NOTE } from "./braggPeakFacts";
 import {
   BROAD_FACTORS,
@@ -45,6 +45,7 @@ import {
   PLOT,
   plotGeometry,
   plotLegend,
+  trendDrawn,
   tickText,
   widthDomain,
   xOf,
@@ -77,7 +78,7 @@ const INK = {
   title: "#8b94a3",
   trend: "#e8ebf0",
   floor: "#6c7686",
-  res: "#cdd4df", // neutral: amber is the ρ axis's colour
+  res: "#cdd4df", // neutral: no class takes an axis's colour
   broad: "#ef6a6a",
   rug: "#8b94a3",
 } as const;
@@ -105,7 +106,7 @@ interface Props {
   standings: PeakStanding[];
   factor: number; // a width over this multiple of the trend is "broader than trend"
   onFactor: (f: number) => void;
-  floors: (number | null)[]; // the half-voxel floor per axis (Å⁻¹), null when not known
+  floors: ([number, number] | null)[]; // the half-voxel floor per axis (Å⁻¹): its lowest and highest over the peaks; null when not known
   floorsExact?: boolean; // from the volume's grid (braggFloor.ts); else an estimate from the record's flags
   peakFloors?: (number | null)[][]; // per peak, per axis: the floor its width was tested against
   shown: ReadonlySet<number> | null; // the peaks the table lists (null: all); the rest are dimmed
@@ -146,7 +147,8 @@ export function BraggResolution({ peaks, axes, trends, standings, factor, onFact
     if (!(w > PLOT.left + PLOT.right + 40)) return null;
     // the "broader" line at its highest stays in view
     const top = (a: number) => factor * Math.max(trendAt(trends[a], qRange[0]) ?? 0, trendAt(trends[a], qRange[1]) ?? 0);
-    return plotGeometry(w, qRange[1] * 1.04, axes.map((_, a) => widthDomain(values[a], top(a), floors[a] ?? null, log)), log);
+    // (the floor's lowest sets a log panel's foot, its highest stays in view)
+    return plotGeometry(w, qRange[1] * 1.04, axes.map((_, a) => widthDomain(values[a], Math.max(top(a), floors[a]?.[1] ?? 0), floors[a]?.[0] ?? null, log)), log);
   }, [w, qRange, axes, values, trends, factor, floors, log]);
 
   const points = useMemo<Points | null>(() => {
@@ -208,16 +210,17 @@ export function BraggResolution({ peaks, axes, trends, standings, factor, onFact
     let rug = false;
     for (let k = 0; k < points.n && !rug; k++) rug = points.kind[k] === RUG;
     return plotLegend({
-      trend: trends.some((t) => t != null),
-      floor: axes.some((_, a) => floorDrawn(geom, a, floors[a])),
+      trend: trends.some((t) => trendDrawn(t, qRange)),
+      floor: axes.some((_, a) => floorDrawn(geom, a, floors[a]?.[0]) || floorDrawn(geom, a, floors[a]?.[1])),
       rug,
       histogram: values.some((v) => v.length > 0),
     });
-  }, [geom, points, trends, axes, floors, values]);
+  }, [geom, points, trends, axes, floors, values, qRange]);
+  const floorsVary = floors.some(floorVaries);
   const legendEntry = {
-    trend: <span key="trend" className="bragg-leg" title="A straight line through the narrowest quarter of the widths along |Q|: it follows the narrower peaks"><i className="bragg-leg-trend" />trend</span>,
+    trend: <span key="trend" className="bragg-leg" title="A straight line through the 25th percentile of the widths in each bin of |Q|: a quarter of a bin's widths are narrower, so it follows the narrower peaks"><i className="bragg-leg-trend" />trend</span>,
     over: <span key="over" className="bragg-leg" title="A width above this line counts as broader than trend"><i className="bragg-leg-over" />{factor}× the trend</span>,
-    floor: <span key="floor" className="bragg-leg" title={floorsExact ? FLOOR_TITLE : FLOOR_ESTIMATE_TITLE}><i className="bragg-leg-floor" />{floorsExact ? "half-voxel floor" : "half-voxel floor (estimate)"}</span>,
+    floor: <span key="floor" className="bragg-leg" title={floorsExact ? FLOOR_TITLE : FLOOR_ESTIMATE_TITLE}><i className="bragg-leg-floor" />{!floorsExact ? "half-voxel floor (estimate)" : floorsVary ? "half-voxel floor: lowest and highest over the peaks" : "half-voxel floor"}</span>,
     rug: <span key="rug" className="bragg-leg" title="A tick on the |Q| axis: a peak at that |Q| with no width on this panel's axis"><i className="bragg-leg-rug" />tick: no width</span>,
     histogram: <span key="histogram" className="bragg-leg" title="The bars at the right of each panel: how many peaks have each width, on the panel's own width axis. The longest bar is the most common width."><i className="bragg-leg-hist" />bars: peaks at each width</span>,
   };
@@ -368,18 +371,28 @@ function draw(
     // the trend from the first peak to the last: a line between its first and
     // last bins, level beyond them (as trendAt reads it)
     const tr = d.trends[a];
-    const along = tr ? [d.qRange[0], tr.qLo, tr.qHi, d.qRange[1]].filter((q, k, all) => q >= d.qRange[0] && q <= d.qRange[1] && all.indexOf(q) === k).sort((x, y) => x - y) : [];
+    const along = trendDrawn(tr, d.qRange) && tr ? [d.qRange[0], tr.qLo, tr.qHi, d.qRange[1]].filter((q, k, all) => q >= d.qRange[0] && q <= d.qRange[1] && all.indexOf(q) === k).sort((x, y) => x - y) : [];
     const trace = (times: number) => {
       ctx.beginPath();
       along.forEach((q, k) => ctx[k ? "lineTo" : "moveTo"](xOf(g, q), yOf(g, a, times * (trendAt(tr, q) ?? 0))));
     };
+    // the half-voxel floor: one line, or its lowest and highest over the
+    // peaks (with the span between them shaded) where it differs by direction
     const floor = d.floors[a];
-    if (floorDrawn(g, a, floor) && floor != null) {
-      const y = Math.round(yOf(g, a, floor)) + 0.5;
+    if (floor) {
+      const [lo, hi] = floor;
+      if (floorVaries(floor) && floorDrawn(g, a, hi)) {
+        ctx.fillStyle = "rgba(108, 118, 134, 0.14)";
+        ctx.fillRect(g.left, yOf(g, a, hi), g.right - g.left, yOf(g, a, Math.max(lo, p.lo)) - yOf(g, a, hi));
+      }
       ctx.setLineDash([4, 4]);
       ctx.strokeStyle = INK.floor;
       ctx.lineWidth = 1.2;
-      line(ctx, g.left, y, g.right, y);
+      for (const f of floorVaries(floor) ? [lo, hi] : [hi]) {
+        if (!floorDrawn(g, a, f)) continue;
+        const y = Math.round(yOf(g, a, f)) + 0.5;
+        line(ctx, g.left, y, g.right, y);
+      }
       ctx.setLineDash([]);
     }
 

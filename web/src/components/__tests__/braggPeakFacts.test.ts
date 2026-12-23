@@ -145,11 +145,12 @@ describe("the two disclosures", () => {
     expect(html).not.toContain("<details");
   });
 
-  it("say why across the row of a peak with no measured width, in the page's words", () => {
+  it("say no width recorded across the row of a peak with none, in the page's words", () => {
     const q = peak({ measured_width_q: null, measured_width_hkl: null });
     const html = renderToStaticMarkup(createElement(PeakWidths, { peak: q, standing: standingOf(q), axes: AXES }));
-    expect(NOT_MEASURED).toBe("too sharp or too weak to measure");
-    expect(html.match(/too sharp or too weak to measure/g)?.length).toBe(2);
+    expect(NOT_MEASURED).toBe("no width recorded");
+    expect(html.match(/no width recorded/g)?.length).toBe(2);
+    expect(html).not.toMatch(/too sharp|too weak/); // no cause is stated for a peak
     expect(html).not.toMatch(/not measured/);
   });
 });
@@ -250,9 +251,13 @@ describe("what the recorded punch ellipsoid is to the hole as cut, by the peak's
 
 describe("the floor's line under Run details", () => {
   it("gives each axis its estimate, and — for an axis that has none", () => {
-    expect(floorText(AXES, [0.018, null, null])).toBe("ρ 0.018, θ —, φ — Å⁻¹");
+    expect(floorText(AXES, [[0.018, 0.018], null, null])).toBe("ρ 0.018, θ —, φ — Å⁻¹");
     // rounded up, as "under <floor>" prints it: a width under 0.0314 is under 0.032
-    expect(floorText(AXES, [0.018, 0.02, 0.0314])).toBe("ρ 0.018, θ 0.020, φ 0.032 Å⁻¹");
+    expect(floorText(AXES, [[0.018, 0.018], [0.02, 0.02], [0.0314, 0.0314]])).toBe("ρ 0.018, θ 0.020, φ 0.032 Å⁻¹");
+  });
+
+  it("gives the lowest and the highest where the floor differs from peak to peak", () => {
+    expect(floorText(AXES, [[0.0391, 0.0998], [0.05, 0.0502], null])).toBe("ρ 0.040–0.100, θ 0.051, φ — Å⁻¹");
   });
 
   it("is one — when no axis has an estimate", () => {

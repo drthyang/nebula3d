@@ -5,10 +5,10 @@
 // row that came and went would read as an oversight.
 
 import type { BraggPeakWidth } from "../api/types";
-import { floorNumber, widthText } from "./braggFloor";
+import { floorNumber, floorVaries, underFloor, widthText } from "./braggFloor";
 import { CLASS_LABEL, fittedQ, measurable, MEASURED_N_SIGMA_DEFAULT, measuredQ, resLimited, type PeakStanding } from "./braggPopulation";
 
-/** A width that could not be measured (no positive excess, or too few voxels): the page's words for it. */
+/** A peak the record holds no width for: the page's words for it (it states no cause: braggPopulation CLASS_LABEL). */
 export const NOT_MEASURED = CLASS_LABEL.none;
 /** A field a record written by an older version does not hold. */
 export const NOT_RECORDED = "not recorded";
@@ -129,22 +129,28 @@ export function punchWording(fitKind: string | null | undefined): PunchWording {
   };
 }
 
-/** The floor per axis (Å⁻¹) in one line, as widthText prints it: "—" for an axis without one, or alone when none has one. */
-export function floorText(axes: readonly { i: number; label: string }[], floors: readonly (number | null)[]): string {
-  if (axes.every((a) => floors[a.i] == null)) return "—";
-  return `${axes.map((a) => `${a.label} ${floors[a.i] != null ? floorNumber(floors[a.i]!) : "—"}`).join(", ")} Å⁻¹`;
+/**
+ * The floor per axis (Å⁻¹) in one line, as widthText prints it: one figure
+ * where every peak has the same floor on the axis, the lowest and the highest
+ * where it differs from peak to peak; "—" for an axis without one, or alone
+ * when none has one.
+ */
+export function floorText(axes: readonly { i: number; label: string }[], ranges: readonly (readonly [number, number] | null)[]): string {
+  if (axes.every((a) => ranges[a.i] == null)) return "—";
+  const one = (r: readonly [number, number] | null) => (r == null ? "—" : floorVaries(r) ? `${floorNumber(r[0])}–${floorNumber(r[1])}` : floorNumber(r[1]));
+  return `${axes.map((a) => `${a.label} ${one(ranges[a.i])}`).join(", ")} Å⁻¹`;
 }
 
 /** What the floor is, where the page computed it from the volume's grid (braggFloor.ts). */
 export const FLOOR_TITLE =
   "Half a voxel along the axis, from the volume's grid. A width under it is set by the grid, not the peak: the punch flags it, and the page gives it as \"under\" this figure, never as a number. " +
-  "Where the voxels are not equally long in every direction it differs a little from peak to peak; the line is drawn at the peaks' median.";
+  "Where the voxels are not equally long in every direction the floor differs from peak to peak: the plot then draws its lowest and its highest, and each peak is given its own.";
 
 /** What "Measured" is: the page's one definition, for the row, the table's columns and the plot. */
-export const MEASURED_NOTE = `half-width, ${MEASURED_N_SIGMA_DEFAULT} σ`;
+export const MEASURED_NOTE = `half-width, ${MEASURED_N_SIGMA_DEFAULT} σ (default)`;
 export const MEASURED_TITLE =
   `${MEASURED_N_SIGMA_DEFAULT} × the σ of the peak's core along the axis, from the core's intensity-weighted covariance, used as a half-width (for a Gaussian peak, 1.06 × its FWHM). ` +
-  `${MEASURED_N_SIGMA_DEFAULT} is the punch's default multiple; the record does not hold the run's own. No pad and no floor are added. ` +
+  `${MEASURED_N_SIGMA_DEFAULT} is the punch's default multiple: a run can set another, and the record does not hold the run's own. No pad and no floor are added. ` +
   "A width under half a voxel is given as \"under\" that floor, and has no ratio to the trend.";
 
 /**
@@ -231,16 +237,22 @@ export function peakReading(
   axes: readonly { i: number; label: string }[],
   factor: number,
   floors?: readonly (number | null)[] | null,
+  floorsExact = true, // false: the floors are the estimate read off the record's flags
 ): string {
   const flagged = axes.filter((a) => resLimited(peak, a.i));
   const atFloor = flagged.map((a) => a.label);
-  // The floor in figures where every flagged axis has one: one figure when they print alike.
-  const figures = flagged.map((a) => (floors?.[a.i] != null && floors[a.i]! > 0 ? floorNumber(floors[a.i]!) : null));
-  const known = figures.length > 0 && figures.every((f) => f != null);
-  const figure = !known ? "" : new Set(figures).size === 1 ? ` (${figures[0]} Å⁻¹)` : ` (${figures.join(", ")} Å⁻¹)`;
+  // The floor in figures only where every flagged width is under the figure
+  // the page has for it, as its row reads (widthText): one figure when they
+  // print alike.  Else no figure, as the row's "at the floor".
+  const under = flagged.length > 0 && flagged.every((a) => underFloor(measuredQ(peak, a.i), floors?.[a.i]));
+  const figures = under ? flagged.map((a) => floorNumber(floors![a.i]!)) : [];
+  const list = new Set(figures).size === 1 ? figures[0] : figures.join(", ");
+  const figure = !under ? "" : floorsExact ? ` (${list} Å⁻¹)` : ` (about ${list} Å⁻¹, an estimate)`;
   // (no sentence opens with an axis's name: a capital θ or ρ is another letter)
-  const floorNote = atFloor.length ? `Under half a voxel${figure} along ${listOf(atFloor)}: the grid sets ${atFloor.length > 1 ? "those widths" : "that width"}, not the peak.` : "";
-  if (s.cls === "none") return "Too sharp or too weak to measure: the peak's core is under 3 voxels, or it does not rise above the background. It has no width, so no place against the trend.";
+  const floorNote = !atFloor.length
+    ? ""
+    : `${under ? `Under half a voxel${figure}` : "At the half-voxel floor"} along ${listOf(atFloor)}: the grid sets ${atFloor.length > 1 ? "those widths" : "that width"}, not the peak.`;
+  if (s.cls === "none") return "No width is recorded for this peak, so it has no place against the trend.";
   if (s.cls === "broad") {
     const wide = axes.filter((a) => s.broad[a.i]).map((a) => `${a.label} ${s.ratio[a.i]!.toFixed(1)}×`);
     return `Broader than the trend at this |Q|: ${wide.join(", ")}. ${floorNote}`.trim();
@@ -252,7 +264,8 @@ export function peakReading(
 
 /**
  * The slices' legend: an entry for each thing drawn on at least one of the
- * three slices, and no other.  The punch ellipsoid is always drawn.
+ * three slices, and no other.  The punch ellipsoid is drawn on every slice
+ * that is drawn; null while none is (loading, or failed).
  */
 export interface SliceDrawn {
   measured: boolean; // a measured-width ellipse (both of a slice's widths above zero)
@@ -261,6 +274,7 @@ export interface SliceDrawn {
   swept: boolean; // tail-sweep voxels
 }
 export type SliceLegendKey = "punch" | "measured" | "floor" | "q" | "swept";
-export function sliceLegend(drawn: SliceDrawn): SliceLegendKey[] {
+export function sliceLegend(drawn: SliceDrawn | null): SliceLegendKey[] {
+  if (!drawn) return []; // no slice is drawn yet (loading, or failed)
   return ["punch", ...(["measured", "floor", "q", "swept"] as const).filter((k) => drawn[k])];
 }

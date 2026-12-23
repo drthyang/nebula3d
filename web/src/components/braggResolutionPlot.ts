@@ -153,7 +153,7 @@ export function nearestPoint(xs: ArrayLike<number>, ys: ArrayLike<number>, x: nu
  * chips; these are the plot's own lines and margins.
  */
 export interface PlotDrawn {
-  trend: boolean; // a trend line (and the "broader" line, a multiple of it)
+  trend: boolean; // a trend line of some length (and the "broader" line, a multiple of it): trendDrawn
   floor: boolean; // the half-voxel floor's line, inside a panel's range
   rug: boolean; // a tick on the |Q| axis: a peak with no width on that panel's axis
   histogram: boolean; // bars in the right margin
@@ -178,3 +178,10 @@ export const floorDrawn = (g: PlotGeom, a: number, floor: number | null | undefi
 // in the plane of Q and c*.  For a peak on c* itself the two are any pair
 // across Q.
 export const AXIS_NOTE: Record<string, string> = { ρ: "along Q", θ: "across Q, toward c*", φ: "across Q, around c*" };
+
+/**
+ * Is a trend's line drawn?  It runs from the first peak's |Q| to the last's
+ * (BraggResolution's canvas), so with one peak, or every peak at one |Q|, it
+ * has no length and nothing shows.
+ */
+export const trendDrawn = (trend: unknown, qRange: readonly [number, number]): boolean => trend != null && qRange[1] > qRange[0];

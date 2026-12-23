@@ -30,6 +30,7 @@ export interface CardPeak {
   peak: BraggPeakWidth;
   standing: PeakStanding;
   floors?: readonly (number | null)[] | null; // the half-voxel floors of this peak's widths (braggFloor.ts)
+  floorsExact?: boolean; // from the volume's grid (the default); false: an estimate
 }
 
 /** The card's body for one peak (no frame): exported for the tests. */
@@ -39,7 +40,7 @@ export function PeakCardBody({ item, axes, factor }: { item: CardPeak; axes: rea
   const rows = widthRows(peak, standing, axes, item.floors);
   return (
     <>
-      <p className={`bragg-reading${standing.cls === "broad" ? " bragg-reading--broad" : ""}`}>{peakReading(peak, standing, axes, factor, item.floors)}</p>
+      <p className={`bragg-reading${standing.cls === "broad" ? " bragg-reading--broad" : ""}`}>{peakReading(peak, standing, axes, factor, item.floors, item.floorsExact ?? true)}</p>
       <FactCells
         facts={[
           { key: "Centre (H K L)", value: centreText(peak.center_hkl) },

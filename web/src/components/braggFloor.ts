@@ -6,18 +6,25 @@
 // the grid sets such a width, not the peak, so the page never prints it as a
 // number ("0.000").  It prints "under <the floor>", and no ratio to the trend.
 //
-// The record holds the flags, not the floor.  For a record on the spherical
-// frame (widths along ρ, θ, φ) the floor follows from the volume's grid, as
-// the punch computes it: along a unit vector û it is ½·√(Σⱼ (û·vⱼ)²), with
-// vⱼ one voxel step along grid axis j as a Q vector (UB's column j × the
-// step, Å⁻¹).  It is computed here per peak and checked against every flag
-// of the record; where the grid is not known, the record is on the reciprocal
-// axes (its flags are set on r.l.u. widths, its Å⁻¹ widths are along
-// Cartesian axes), or a flag disagrees, the page falls back to the estimate
-// read off the flags (braggPopulation.floorEstimate) and says so.
+// The record holds the flags, not the floor.  The floor follows from the
+// volume's grid, as the punch computes it, and is checked here against every
+// flag of the record:
+//   - a record on the spherical frame (widths along ρ, θ, φ): along a unit
+//     vector û it is ½·√(Σⱼ (û·vⱼ)²), with vⱼ one voxel step along grid axis
+//     j as a Q vector (UB's column j × the step, Å⁻¹), per peak;
+//   - a record on the reciprocal axes (a*, b*, c*): the flag is set on the
+//     r.l.u. width along the grid axis, under half a step; in Å⁻¹ along that
+//     axis the floor is ½ · step · |the axis's reciprocal vector|.
+// Where the grid is not known or a flag disagrees, the page falls back to an
+// estimate read off the flags (braggPopulation.floorEstimate) and says so.
+//
+// A record on the reciprocal axes also gets its Å⁻¹ widths from here
+// (recordWidths): the page does not read that record's `measured_width_q`
+// where it can avoid it, because the record loses the finite widths of a
+// peak that has one width of zero (they read 0).
 
 import type { BraggPeakWidth } from "../api/types";
-import { floorEstimate, measuredQ, median, resLimited } from "./braggPopulation";
+import { floorEstimate, measuredQ, resLimited } from "./braggPopulation";
 
 type V3 = [number, number, number];
 
@@ -72,38 +79,88 @@ export interface Floors {
   exact: boolean;
   /** Per peak (as `peaks`), per width axis: the floor its width was tested against (Å⁻¹), null when not known. */
   perPeak: (number | null)[][];
-  /** Per width axis, one figure for the plot's line and the run's details: the peaks' median when exact. */
-  axis: (number | null)[];
+  /** Per width axis, the lowest and the highest floor over the peaks (equal on a grid whose voxels are as long in every direction); null when not known. */
+  range: ([number, number] | null)[];
 }
 
 /** A flag and a computed floor disagree only beyond this relative margin (the page reads the grid through JSON). */
 const AGREE = 1e-6;
 
-/** The half-voxel floor of every peak's widths: from the grid where that is sound, else the estimate (see the top of this file). */
+/** |column a of UB|: the length of the reciprocal vector of grid axis `a` (Å⁻¹ per r.l.u.). */
+const axisLength = (grid: Grid, a: number): number => Math.hypot(grid.ub[0][a], grid.ub[1][a], grid.ub[2][a]);
+
+const rangeOf = (perPeak: readonly (number | null)[][], a: number): [number, number] | null => {
+  const v = perPeak.map((f) => f[a]).filter((x): x is number => x != null && Number.isFinite(x));
+  return v.length ? [Math.min(...v), Math.max(...v)] : null;
+};
+
+/**
+ * The peaks with the Å⁻¹ widths the page shows.  A record on the spherical
+ * frame is taken as it is.  For one on the reciprocal axes the width along
+ * axis a is the recorded r.l.u. width × |that axis's reciprocal vector|
+ * (Å⁻¹), where the grid is known.  Where it is not, the record's own Å⁻¹
+ * width is kept, except one that reads 0 beside an r.l.u. width above zero,
+ * which the record lost: it becomes "no figure" (NaN, shown as "—").
+ */
+export function recordWidths(peaks: readonly BraggPeakWidth[], spherical: boolean, grid: Grid | null): BraggPeakWidth[] {
+  if (spherical) return peaks as BraggPeakWidth[];
+  return peaks.map((p) => {
+    const hkl = p.measured_width_hkl, q = p.measured_width_q;
+    if (!hkl || !q) return p;
+    const measured_width_q = grid
+      ? hkl.map((w, a) => Math.abs(w) * axisLength(grid, a))
+      : q.map((w, a) => (Math.abs(hkl[a]) > 0 && !(w > 0) ? NaN : w));
+    return { ...p, measured_width_q: measured_width_q as [number, number, number] };
+  });
+}
+
+/**
+ * The half-voxel floor of every peak's widths: from the grid where that is
+ * sound, else the estimate (see the top of this file).  `peaks` are those
+ * the page shows (recordWidths).
+ */
 export function widthFloors(peaks: readonly BraggPeakWidth[], spherical: boolean, grid: Grid | null): Floors {
-  if (spherical && grid) {
+  if (grid) {
+    const own = [0, 1, 2].map((a) => 0.5 * grid.steps[a] * axisLength(grid, a));
     const perPeak = peaks.map((p) => {
+      if (!spherical) return own;
       const frame = sphericalFrame(grid.ub, p.center_hkl);
       return frame ? frame.map((u) => halfVoxelAlong(grid, u)) : [null, null, null];
     });
     const agrees = peaks.every((p, i) =>
       [0, 1, 2].every((a) => {
-        const w = measuredQ(p, a), f = perPeak[i][a];
+        // the width the flag was set on, and its floor: Å⁻¹ along ρ, θ, φ; r.l.u. along H, K, L
+        const w = spherical ? measuredQ(p, a) : (p.measured_width_hkl?.[a] ?? null);
+        const f = spherical ? perPeak[i][a] : 0.5 * grid.steps[a];
         if (p.resolution_limited == null || w == null) return true;
         if (f == null) return false;
         return resLimited(p, a) === w < f || Math.abs(w - f) <= AGREE * f;
       }),
     );
-    if (agrees) return { exact: true, perPeak, axis: [0, 1, 2].map((a) => median(perPeak.map((f) => f[a]))) };
+    if (agrees) return { exact: true, perPeak, range: [0, 1, 2].map((a) => rangeOf(perPeak, a)) };
   }
   const axis = [0, 1, 2].map((a) => floorEstimate(peaks, a, "q", spherical));
-  return { exact: false, perPeak: peaks.map(() => axis), axis };
+  return { exact: false, perPeak: peaks.map(() => axis), range: axis.map((f) => (f != null ? [f, f] : null)) };
 }
 
-/** A floor as the page prints it: three decimals, rounded up, so "under 0.038" holds for every width under 0.0374. */
+/** Do an axis's floors differ from peak to peak by more than a hundredth? */
+export const floorVaries = (range: readonly [number, number] | null | undefined): boolean => range != null && range[1] > range[0] * 1.01;
+
+/**
+ * A floor as the page prints it: three decimals, never below the floor
+ * itself, so that "under 0.038" holds for every width under a floor of
+ * 0.0374.  A floor under 0.001 prints as 0.001, never as 0.000.
+ */
 export function floorNumber(floor: number): string {
-  return (Math.ceil(floor * 1000 - 1e-6) / 1000).toFixed(3);
+  let thousandths = Math.max(1, Math.ceil(floor * 1000));
+  // (the product can land a hair over a whole number: 0.037 × 1000 = 37.000000000000004)
+  if (thousandths > 1 && (thousandths - 1) / 1000 >= floor) thousandths -= 1;
+  return (thousandths / 1000).toFixed(3);
 }
+
+/** Is a flagged width under the figure the page has for its floor (always, for a floor from the grid; not always for an estimate)? */
+export const underFloor = (w: number | null | undefined, floor: number | null | undefined): boolean =>
+  w != null && Number.isFinite(w) && floor != null && floor > 0 && w < floor;
 
 /**
  * A measured width as the page prints it (Å⁻¹).  One the punch flagged at
@@ -115,6 +172,6 @@ export function floorNumber(floor: number): string {
 export function widthText(w: number | null | undefined, flagged: boolean, floor: number | null | undefined, short = false): string {
   if (w == null || !Number.isFinite(w)) return "—";
   if (!flagged) return w.toFixed(3);
-  if (floor != null && floor > 0 && w < floor) return short ? `<${floorNumber(floor)}` : `under ${floorNumber(floor)}`;
+  if (underFloor(w, floor)) return short ? `<${floorNumber(floor!)}` : `under ${floorNumber(floor!)}`;
   return short ? "floor" : "at the floor";
 }

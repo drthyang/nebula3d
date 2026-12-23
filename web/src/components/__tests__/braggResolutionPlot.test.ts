@@ -3,6 +3,9 @@
 
 import { describe, expect, it } from "vitest";
 
+import type { BraggPeakWidth } from "../../api/types";
+import { widthTrend } from "../braggPopulation";
+
 import {
   isClipped,
   linTicks,
@@ -20,6 +23,7 @@ import {
   yOf,
   floorDrawn,
   plotLegend,
+  trendDrawn,
 } from "../braggResolutionPlot";
 
 describe("plotGeometry", () => {
@@ -171,5 +175,17 @@ describe("the plot's legend", () => {
     expect(floorDrawn(lin, 0, 0)).toBe(false);
     const log = plotGeometry(600, 10, [[0.05, 1]], true);
     expect(floorDrawn(log, 0, 0.037)).toBe(false); // under a log panel's foot
+  });
+});
+
+describe("a trend's line", () => {
+  // Review round 1: with one peak the canvas draws no line (it runs from the first |Q| to the last), so the legend lists none.
+  it("is drawn only where the peaks span some |Q|", () => {
+    const one = widthTrend([{ q_abs: 3, measured_width_q: [0.1, 0.1, 0.1], resolution_limited: [false, false, false] } as unknown as BraggPeakWidth], 0);
+    expect(one).not.toBeNull(); // a trend exists
+    expect(trendDrawn(one, [3, 3])).toBe(false); // and has no length
+    expect(plotLegend({ trend: trendDrawn(one, [3, 3]), floor: false, rug: false, histogram: true })).toEqual(["histogram"]);
+    expect(trendDrawn(one, [1, 3])).toBe(true);
+    expect(trendDrawn(null, [1, 3])).toBe(false);
   });
 });
