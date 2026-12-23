@@ -102,7 +102,9 @@ and falls between nodes (to 1/√8 of eight equal σ at the centre of a cell),
 because interpolating averages the noise. The new file says so
 (`regrid_sigma = "propagated"`). A file regridded by an earlier version has
 no such attribute and holds Σ w·σ, which is too large for a voxel by up to
-√8.
+√8. When no σ came with the data, the new file holds none either and says so
+(`regrid_sigma = "estimated"`): the loader estimates √|I| from the regridded
+data, which for counts is about the σ before the regrid, like Σ w·σ.
 
 It is a σ per voxel. Neighbouring new voxels share old ones, so their errors
 are correlated: the scatter of a sum or a mean over a region of them is larger

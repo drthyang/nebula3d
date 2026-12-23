@@ -20,9 +20,12 @@ own) and its axes, which the regrid keeps: no data beyond the file's own.
 the old voxels' errors independent and of one σ around the set, with
 ``s_o = Σ_c w_oc²`` where the file's σ is each voxel's propagated σ (this
 version, ``regrid_sigma = "propagated"``) and ``s_o = (Σ_c w_oc)² = 1`` where it
-is the interpolated Σ w·σ of earlier versions (no marker).  ``Var(Σ I′) =
-F · Σ σ′²`` is then exact wherever σ is even across the set; a set many voxels
-across tends to F ≈ 1 / mean(Σ_c w²) for the first and to ≈ 1 for the second.
+is the interpolated Σ w·σ of earlier versions (no marker) or an estimate from
+the regridded data themselves (``regrid_sigma = "estimated"``: no σ came with
+the data, the file has none, and the loader takes √|I′|, which for counts is
+about the old voxels' σ, not the propagated one).  ``Var(Σ I′) = F · Σ σ′²``
+is then exact wherever σ is even across the set; a set many voxels across
+tends to F ≈ 1 / mean(Σ_c w²) for the first and to ≈ 1 for the others.
 """
 
 from __future__ import annotations
@@ -38,11 +41,13 @@ from numpy.typing import NDArray
 from nebula3d.utils.counting import bincount
 
 #: The regridded file's attribute that says what its σ is (``regrid_dataset``
-#: writes it): each voxel's propagated σ, √(Σ w²σ²).  A regridded file without
-#: it holds the interpolated σ, Σ w·σ, of the versions before.
+#: writes it): each voxel's propagated σ, √(Σ w²σ²), or, when no σ came with
+#: the data, none (the loader estimates √|I′| again).  A regridded file
+#: without it holds the interpolated σ, Σ w·σ, of the versions before.
 SIGMA_ATTR = "regrid_sigma"
 PROPAGATED = "propagated"
 INTERPOLATED = "interpolated"
+ESTIMATED = "estimated"
 
 
 def index_map(axes: Sequence[NDArray[np.floating]], ub_from: NDArray[np.floating],
@@ -64,7 +69,8 @@ def index_map(axes: Sequence[NDArray[np.floating]], ub_from: NDArray[np.floating
 @dataclass(frozen=True)
 class RegridNoise:
     """A regridded volume's map back to the grid its data were measured on,
-    and what its σ is (:data:`PROPAGATED` or :data:`INTERPOLATED`)."""
+    and what its σ is (:data:`PROPAGATED`, :data:`INTERPOLATED` or
+    :data:`ESTIMATED`)."""
 
     matrix: NDArray[np.float64]
     offset: NDArray[np.float64]
@@ -94,8 +100,9 @@ class RegridNoise:
         if isinstance(kind, bytes):
             kind = kind.decode("utf-8", "replace")
         matrix, offset = index_map(axes, ub_from, ub_to)
+        kind = str(kind)
         return cls(matrix=matrix, offset=offset,
-                   sigma=PROPAGATED if str(kind) == PROPAGATED else INTERPOLATED)
+                   sigma=kind if kind in (PROPAGATED, ESTIMATED) else INTERPOLATED)
 
     def _corners(self, points: NDArray[np.float64]
                  ) -> tuple[NDArray[np.int64], NDArray[np.float64]]:
@@ -117,7 +124,8 @@ class RegridNoise:
 
     def _own(self, weights: NDArray[np.float64]) -> NDArray[np.float64]:
         """Each new voxel's σ′², in units of the old σ²: Σ_c w² (propagated) or
-        (Σ_c w)² (interpolated)."""
+        (Σ_c w)² (interpolated, and estimated from the data: √|Σ w·I| is about
+        the old σ for counts)."""
         if self.sigma == PROPAGATED:
             return np.asarray((weights * weights).sum(axis=0))
         return np.asarray(weights.sum(axis=0) ** 2)
@@ -151,7 +159,9 @@ class RegridNoise:
         over the set is then Σ_v c_v·I′_v with ``c_v = Σ 1/|D_o|`` over the o
         whose images include v, so its variance is ``Σ_c (Σ_v c_v w_vc)²``
         old σ², exact for one old σ, near a symmetry element too, where an
-        orbit's images fall in the set together."""
+        orbit's images fall in the set together.  A σ estimated from the
+        averaged data (√|mean|) is about one old σ for every voxel, whatever
+        its images' number."""
         idx = np.asarray(idx, dtype=np.int64).reshape(-1, 3)
         if idx.shape[0] == 0:
             return 1.0
@@ -170,6 +180,9 @@ class RegridNoise:
         points = np.stack(np.unravel_index(voxels, tuple(int(d) for d in dims)),
                           axis=1).astype(np.float64)
         keys, weights = self._corners(points)
-        own_v = self._own(weights)  # σ′² of each image, in old σ²
-        own = float((own_v[which] / size[pairs[:, 0]] ** 2).sum())  # Σ_o σ_o²
+        if self.sigma == ESTIMATED:
+            own = float(idx.shape[0])  # √|mean| ≈ old σ for each voxel of the set
+        else:
+            own_v = self._own(weights)  # σ′² of each image, in old σ²
+            own = float((own_v[which] / size[pairs[:, 0]] ** 2).sum())  # Σ_o σ_o²
         return self._shared(keys, weights * coeff) / own if own > 0 else 1.0

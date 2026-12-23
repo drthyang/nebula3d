@@ -18,7 +18,13 @@ import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
 
-from nebula3d.analysis.regrid_noise import INTERPOLATED, PROPAGATED, RegridNoise, index_map
+from nebula3d.analysis.regrid_noise import (
+    ESTIMATED,
+    INTERPOLATED,
+    PROPAGATED,
+    RegridNoise,
+    index_map,
+)
 from nebula3d.analysis.ub_refine import _index_map, regrid
 from nebula3d.core import HKLVolume
 
@@ -72,7 +78,12 @@ def test_the_factor_is_the_variance_of_the_sum_over_noise_draws(cell, deg):
         for name, idx in sets.items():
             sums[name].append(float(d[tuple(idx.T)].sum()))
     matrix, offset = _index_map(_volume(ub, np.zeros((N, N, N))), new_ub)
-    for kind, sigma in ((PROPAGATED, sigma_new), (INTERPOLATED, sigma_old)):
+    # no σ with the data: the loader's estimate √|I′| on counts of mean 1 = σ²
+    # (one, here) is about the old σ, so the estimated form, like the
+    # interpolated σ, counts each new voxel's σ′² as one old σ²
+    sigma_est = np.ones((N, N, N))
+    for kind, sigma in ((PROPAGATED, sigma_new), (INTERPOLATED, sigma_old),
+                        (ESTIMATED, sigma_est)):
         noise = RegridNoise(matrix=matrix, offset=offset, sigma=kind)
         for name, idx in sets.items():
             measured = np.var(sums[name]) / float((sigma[tuple(idx.T)] ** 2).sum())

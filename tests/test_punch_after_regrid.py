@@ -21,12 +21,13 @@ import struct
 
 import h5py
 import numpy as np
+import pytest
 from scipy.spatial.transform import Rotation
 
 import nebula3d
 from nebula3d import pipeline
 from nebula3d.analysis.bragg import BraggRemover
-from nebula3d.analysis.regrid_noise import INTERPOLATED, PROPAGATED, RegridNoise
+from nebula3d.analysis.regrid_noise import ESTIMATED, INTERPOLATED, PROPAGATED, RegridNoise
 from nebula3d.analysis.ub_refine import _index_map, regrid
 from nebula3d.analysis.ub_regrid import REGRIDDED_WITHOUT_SOURCE, regrid_dataset
 from nebula3d.core import HKLVolume
@@ -89,6 +90,55 @@ def test_on_pure_noise_after_a_regrid_the_significance_is_a_standard_normal():
     # 104 draws: the spread to about ±0.07; a band of four of those
     assert 0.72 < float(np.std(with_)) < 1.28, np.std(with_)
     assert float(np.std(without)) > 1.4, np.std(without)
+
+
+def _counts_volume(n=97, a=8.0, step_inv_a=0.023, mean=30.0, seed=3):
+    """Poisson counts of *mean* on 0.023 Å⁻¹ voxels, no σ with the data: the
+    loader's estimate, √|I|, as a file without σ loads (round 3, item 1:
+    Claude's input, at 121³ there)."""
+    ub = 2 * np.pi / a * np.eye(3)
+    ax = (np.arange(n) - n // 2) * (step_inv_a / (2 * np.pi / a))
+    d = np.random.default_rng(seed).poisson(mean, (n, n, n)).astype(np.float32)
+    return HKLVolume(data=d, sigma=np.sqrt(np.abs(d)), mask=np.ones(d.shape, bool),
+                     h_axis=ax, k_axis=ax.copy(), l_axis=ax.copy(), ub_matrix=ub,
+                     sigma_estimated=True)
+
+
+@pytest.mark.parametrize("deg", [0.3, 0.8])
+def test_on_counts_without_sigma_the_punch_takes_the_estimated_form(deg):
+    """No σ came with the data, so the regridded file holds none and the
+    loader estimates √|I′| again, about the old voxels' σ, not the propagated
+    one: the estimated form of the factor gives a spread of 1 on pure noise;
+    the propagated form, which the file's marker would have given before,
+    well under it (0.46 to 0.82 measured at 121³).  The punch follows the σ
+    in hand, whatever the remover's noise model says."""
+    mean = 30.0
+    spreads = {"estimated": [], "propagated": []}
+    for seed in range(4):
+        vol = _counts_volume(seed=seed)
+        new_ub = _turn(deg) @ vol.ub_matrix
+        matrix, offset = _index_map(vol, new_ub)
+        rg = regrid(vol, new_ub)
+        assert rg.sigma_estimated
+        rg.sigma = np.sqrt(np.abs(rg.data))  # as the loader rebuilds it
+        idxs = []
+        for h in range(-1, 2):
+            for k in range(-1, 2):
+                for l_ in range(-1, 2):
+                    if (h, k, l_) != (0, 0, 0):
+                        idxs.append(tuple(int(np.argmin(np.abs(ax - v))) for ax, v in
+                                          zip((rg.h_axis, rg.k_axis, rg.l_axis), (h, k, l_))))
+        # the remover's model marked propagated, as the file's marker would have said
+        told = BraggRemover(regrid_noise=RegridNoise(matrix=matrix, offset=offset))
+        fp = told._bind(rg)
+        spreads["estimated"] += [told._peak_significance(rg, i, mean, np.sqrt(mean), fp)
+                                 for i in idxs]
+        rg.sigma_estimated = False  # the same σ taken as measured: the propagated form
+        spreads["propagated"] += [told._peak_significance(rg, i, mean, np.sqrt(mean), fp)
+                                  for i in idxs]
+    got = float(np.std(spreads["estimated"]))
+    assert 0.72 < got < 1.28, got
+    assert float(np.std(spreads["propagated"])) < 0.85, np.std(spreads["propagated"])
 
 
 # ---------------------------------------------------------------------------
@@ -187,6 +237,7 @@ def _crystal(ub_true, *, half=2.5, step=0.1, sigma_q=0.15, seed=1):
         data[box] += 500.0 * np.exp(-(d ** 2).sum(axis=-1) / (2 * sigma_q ** 2))
     vol.data = data.astype(np.float32)
     vol.sigma = np.sqrt(np.abs(vol.data))
+    vol.sigma_estimated = False  # σ came with the data
     return vol
 
 
@@ -214,6 +265,28 @@ def test_the_regridded_file_says_its_sigma_is_propagated(tmp_path):
     m, o = _index_map(nebula3d.load(raw, dtype=None), r.check.refinement.fit.ub)
     assert np.allclose(noise.matrix, m) and np.allclose(noise.offset, o)
     assert RegridNoise.read(raw) is None
+
+
+def test_a_regridded_file_without_sigma_says_its_sigma_is_estimated(tmp_path):
+    """No σ came with the data: the new file holds none, says so, and the
+    punch's model, its log and its record read that kind."""
+    root = _root(tmp_path)
+    vol = _crystal(_turn(0.3) @ UB)
+    vol.sigma_estimated = True
+    raw = _raw(root, vol)
+    r = regrid_dataset(raw, data_root=root)
+    assert r.written
+    with h5py.File(r.target, "r") as f:
+        assert "sigma" not in f["entry"]
+        assert f["entry"].attrs["regrid_sigma"] == "estimated"
+    noise = RegridNoise.read(r.target)
+    assert noise is not None and noise.sigma == ESTIMATED
+    assert nebula3d.load(r.target, dtype=None).sigma_estimated
+    words = pipeline.regrid_noise_words(noise)
+    assert "no σ came with its data" in words and "propagated" not in words
+    paths = run_pipeline(r.target, PipelineParams(rings_enabled=False),
+                         proc_dir=root / "processed", stages=("rings", "punch"))
+    assert pipeline.read_stage_record(paths.braggpunched)["regrid"] == ESTIMATED
 
 
 def test_a_file_regridded_by_an_earlier_version_reads_as_interpolated(tmp_path):

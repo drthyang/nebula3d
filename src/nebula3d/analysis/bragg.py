@@ -54,7 +54,7 @@ from nebula3d.analysis.footprint import (
     window_axes,
 )
 from nebula3d.analysis.misorientation import Misorientation, diagnose
-from nebula3d.analysis.regrid_noise import PROPAGATED, RegridNoise
+from nebula3d.analysis.regrid_noise import ESTIMATED, PROPAGATED, RegridNoise
 from nebula3d.analysis.tail_sweep import (
     SETTINGS as TAIL_SWEEP_SETTINGS,
 )
@@ -837,14 +837,19 @@ class BraggRemover:
         """The factor the variance of a sum over the voxels *where* (within the
         box *sl*) takes from the noise they share after a regrid
         (:meth:`RegridNoise.sum_factor`; with ``symmetry_ops``, over their
-        images); 1 without :attr:`regrid_noise`.  *measured_sigma* False: the
-        per-voxel error is the data's own scatter, not the file's σ, so the
-        propagated form applies whatever σ the file holds."""
+        images); 1 without :attr:`regrid_noise`.  The form follows the σ in
+        hand: *measured_sigma* False, the per-voxel error is the data's own
+        scatter, not the file's σ, so the propagated form applies whatever σ
+        the file holds; a σ the loader estimated (√|I|,
+        :attr:`HKLVolume.sigma_estimated`) is about the old voxels' σ, so the
+        estimated form applies, whatever the file says."""
         noise = self.regrid_noise
         if noise is None:
             return 1.0
-        if not measured_sigma and noise.sigma != PROPAGATED:
-            noise = dataclasses.replace(noise, sigma=PROPAGATED)
+        kind = (PROPAGATED if not measured_sigma
+                else ESTIMATED if vol.sigma_estimated else noise.sigma)
+        if kind != noise.sigma:
+            noise = dataclasses.replace(noise, sigma=kind)
         idx = np.argwhere(where) + np.array([s.start for s in sl])
         gs = self._grid_symmetry(vol)
         if gs is None:

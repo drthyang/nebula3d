@@ -36,7 +36,7 @@ from pathlib import Path
 import numpy as np
 
 import nebula3d
-from nebula3d.analysis.regrid_noise import PROPAGATED, SIGMA_ATTR, RegridNoise
+from nebula3d.analysis.regrid_noise import ESTIMATED, PROPAGATED, SIGMA_ATTR, RegridNoise
 from nebula3d.analysis.ub_refine import (
     UB_TURN,
     Ops,
@@ -221,8 +221,9 @@ def regrid_dataset(
       (:mod:`~nebula3d.analysis.regrid_noise`).
 
     The new file says what its σ is (``regrid_sigma``: ``"propagated"``, each
-    voxel's propagated σ); files regridded by earlier versions do not, and
-    hold the interpolated Σ w·σ.
+    voxel's propagated σ; ``"estimated"`` when no σ came with the data: the
+    file has none, and the loader estimates √|I| again); files regridded by
+    earlier versions do not, and hold the interpolated Σ w·σ.
 
     ``ValueError`` (from the fit) when too few peaks are found.
     """
@@ -333,7 +334,7 @@ def regrid_dataset(
     attrs = _provenance(source, refined_on, check, cell=cell, q_max=q_max,
                         edge_trim=edge_trim, ops=ops, ops_from=ops_from, ops_text=ops_text,
                         label=label, instrument=instrument, data_from=data_from,
-                        ub_start=ub_start)
+                        ub_start=ub_start, sigma_estimated=new.sigma_estimated)
     if not _write_new(target, new, attrs):
         return refuse(TARGET_EXISTS,
                       f"{target.name} appeared beside {source.name} while the regrid ran: "
@@ -427,11 +428,13 @@ def _provenance(source: Path, refined_on: Path, check: UBCheck, *,
                 cell: tuple[int, int, int], q_max: float | None, edge_trim: int,
                 ops: Ops | None, ops_from: str | None, ops_text: str | None,
                 label: str | None, instrument: str, data_from: Path | None = None,
-                ub_start: np.ndarray | None = None) -> dict[str, object]:
+                ub_start: np.ndarray | None = None,
+                sigma_estimated: bool = False) -> dict[str, object]:
     """The new file's ``/entry`` attributes: what was done, and from what.
     ``regrid_ub_start`` is the UB of the data regridded (*ub_start*): with
     ``regrid_ub`` it gives the regrid's weights back
-    (:class:`~nebula3d.analysis.regrid_noise.RegridNoise`)."""
+    (:class:`~nebula3d.analysis.regrid_noise.RegridNoise`).  *sigma_estimated*:
+    no σ came with the data, so the file holds none and says so."""
     from nebula3d import __version__
 
     f = check.refinement.fit
@@ -460,9 +463,10 @@ def _provenance(source: Path, refined_on: Path, check: UBCheck, *,
             + (f" from {data_from.name}" if data_from is not None else "")
             + (" and symmetrised" if ops_text else "")),
         "nebula3d_version": __version__,
-        # What the file's σ is: each voxel's propagated σ (a file without it
-        # holds the interpolated σ of earlier versions).
-        SIGMA_ATTR: PROPAGATED,
+        # What the file's σ is: each voxel's propagated σ, or none, estimated
+        # again by the loader (a file without the attribute holds the
+        # interpolated σ of earlier versions).
+        SIGMA_ATTR: ESTIMATED if sigma_estimated else PROPAGATED,
     }
     if data_from is not None:  # refined on one file, data from another
         attrs["regrid_refined_on"] = refined_on.name

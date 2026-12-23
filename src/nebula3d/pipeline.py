@@ -78,7 +78,7 @@ from nebula3d.analysis.delta_pdf import (
     unequal_axes_window_note,
 )
 from nebula3d.analysis.footprint import RESOLUTION_RADII_Q, Footprints
-from nebula3d.analysis.regrid_noise import PROPAGATED, RegridNoise
+from nebula3d.analysis.regrid_noise import ESTIMATED, PROPAGATED, RegridNoise
 from nebula3d.analysis.tail_sweep import TailSweep
 from nebula3d.core import HKLVolume, sigma_note
 from nebula3d.io.delta_pdf_file import load_delta_pdf, save_delta_pdf
@@ -2639,9 +2639,14 @@ class PunchOutput:
 
 def regrid_noise_words(noise: RegridNoise) -> str:
     """The punch's log line for a regridded input (:class:`RegridNoise`)."""
-    sigma = ("its σ is each voxel's propagated σ" if noise.sigma == PROPAGATED
-             else "its σ is the interpolated σ earlier versions wrote (too large for one "
-                  "voxel, about right for a sum over many), which the tests allow for")
+    if noise.sigma == PROPAGATED:
+        sigma = "its σ is each voxel's propagated σ"
+    elif noise.sigma == ESTIMATED:
+        sigma = ("no σ came with its data, so its σ is estimated from them (√|I|, about the "
+                 "σ before the regrid), which the tests allow for")
+    else:
+        sigma = ("its σ is the interpolated σ earlier versions wrote (too large for one "
+                 "voxel, about right for a sum over many), which the tests allow for")
     return ("the input is regridded: its neighbouring voxels share noise, so the significance "
             "and width tests take the variance of each sum from the regrid's own weights "
             f"(read from its two UBs); {sigma}")

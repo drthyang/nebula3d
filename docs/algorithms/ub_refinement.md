@@ -123,7 +123,9 @@ spreading them into rings.
   regrid's own weights, read from the file's two UBs. A regridded file says
   so (`regrid_sigma = "propagated"`). One regridded by an earlier version
   holds the interpolated Σ w·σ, too large for a voxel, and the punch allows
-  for that too.
+  for that too. When no σ came with the data, the regridded file holds none
+  (`regrid_sigma = "estimated"`): the loader estimates √|I| from the regridded
+  data, about the σ before the regrid, and the punch allows for that as well.
 
 **Trim the coverage edge first.** Voxels on the edge of the measured coverage
 are barely covered by the detectors and can sit orders of magnitude above the
