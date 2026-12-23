@@ -1694,7 +1694,10 @@ class BraggRemover:
         The significance test runs for all nodes at once
         (:func:`nebula3d.analysis.bragg_batch.node_test`: the same records and
         report, bit for bit); every other call, and the nodes that one hands
-        back, run :meth:`_detect_integer_per_node`, one node at a time.
+        back, run :meth:`_detect_integer_per_node`, one node at a time.  So
+        does a regridded volume (:attr:`regrid_noise`): only the
+        node-at-a-time functions take each sum's variance from the regrid's
+        weights (:meth:`_shared_noise`).
         """
         from nebula3d.analysis import bragg_batch
 

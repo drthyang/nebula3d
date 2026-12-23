@@ -16,6 +16,9 @@ Synthetic data only.
 
 from __future__ import annotations
 
+import dataclasses
+import struct
+
 import h5py
 import numpy as np
 from scipy.spatial.transform import Rotation
@@ -27,7 +30,14 @@ from nebula3d.analysis.regrid_noise import INTERPOLATED, PROPAGATED, RegridNoise
 from nebula3d.analysis.ub_refine import _index_map, regrid
 from nebula3d.analysis.ub_regrid import REGRIDDED_WITHOUT_SOURCE, regrid_dataset
 from nebula3d.core import HKLVolume
-from nebula3d.pipeline import PipelineParams, resume_plan, run_pipeline
+from nebula3d.demo import demo_volume
+from nebula3d.pipeline import (
+    PipelineParams,
+    PunchParams,
+    bragg_remover,
+    resume_plan,
+    run_pipeline,
+)
 
 
 def _turn(deg, axis=(1.0, 2.0, 3.0)):
@@ -79,6 +89,72 @@ def test_on_pure_noise_after_a_regrid_the_significance_is_a_standard_normal():
     # 104 draws: the spread to about ±0.07; a band of four of those
     assert 0.72 < float(np.std(with_)) < 1.28, np.std(with_)
     assert float(np.std(without)) > 1.4, np.std(without)
+
+
+# ---------------------------------------------------------------------------
+# the node test for all nodes at once (bragg_batch) knows no regrid
+# ---------------------------------------------------------------------------
+
+
+def _bits(x):
+    """*x* as nested tuples equal only when every part has the same type and
+    bytes (as tests/test_punch_batched.py compares records)."""
+    if isinstance(x, np.ndarray):
+        return ("array", x.dtype.str, x.shape, np.ascontiguousarray(x).tobytes())
+    if isinstance(x, (float, np.floating)):
+        return (type(x).__name__, struct.pack("<d", float(x)))
+    if isinstance(x, (tuple, list)):
+        return (type(x).__name__, tuple(_bits(v) for v in x))
+    if dataclasses.is_dataclass(x):
+        return (type(x).__name__,
+                tuple((f.name, _bits(getattr(x, f.name))) for f in dataclasses.fields(x)))
+    return (type(x).__name__, x)
+
+
+def _regridded_demo(deg=0.5):
+    """The simulated demo at 0.039 Å⁻¹ voxels (where the significance aperture
+    holds several of them; at the demo's own 0.157 Å⁻¹ it is one voxel, and
+    F = 1) regridded onto a UB turned by *deg*, with the punch's model of
+    the noise its voxels share (the pipeline's remover with the app's
+    defaults, told of the regrid)."""
+    base = demo_volume(161, extent=2.0)
+    new_ub = _turn(deg) @ base.ub_matrix
+    matrix, offset = _index_map(base, new_ub)
+    rg = regrid(base, new_ub)
+    rg.h_axis, rg.k_axis, rg.l_axis = base.h_axis, base.k_axis, base.l_axis
+    plain = bragg_remover(PunchParams())
+    cured = dataclasses.replace(plain, regrid_noise=RegridNoise(matrix=matrix, offset=offset))
+    return rg, plain, cured
+
+
+def test_a_regridded_volume_s_node_test_runs_one_node_at_a_time_with_the_shared_noise():
+    """The node test for all nodes at once (``bragg_batch.node_test``, pull
+    request 251) sums σ² as if the voxels were independent: it knows no
+    regrid.  Told of one, the punch hands the whole volume to the
+    node-at-a-time function, whose sums take the regrid's factor; without a
+    regrid the volume is covered as before."""
+    from nebula3d.analysis import bragg_batch
+
+    rg, plain, cured = _regridded_demo()
+    fp = cured._bind(rg)
+    got = cured._detect_integer(rg, None, fp=fp)
+    report = dict(cured._node_report)
+    want = cured._detect_integer_per_node(rg, None, fp=fp)
+    assert len(want) >= 20, f"{len(want)} kept nodes: too few to prove anything"
+    assert _bits(got) == _bits(want), (len(got), len(want))
+    assert report == cured._node_report
+    assert bragg_batch.covers(plain, rg)
+    assert not bragg_batch.covers(cured, rg)
+    # The teeth: the many-at-once function on the same remover ignores the
+    # factor, so its z is √F times the node-at-a-time one (F > 1 over an
+    # aperture of several voxels), and its records are not the punch's.
+    without = bragg_batch.node_test(cured, rg, fp)
+    assert _bits(without) != _bits(want)
+    z_with = {p.source_node_hkl: p.significance for p in want}
+    ratios = [p.significance / z_with[p.source_node_hkl] for p in without
+              if p.source_node_hkl in z_with
+              and np.isfinite(p.significance) and np.isfinite(z_with[p.source_node_hkl])]
+    assert len(ratios) >= 20 and min(ratios) > 1.02, (len(ratios), min(ratios, default=None))
 
 
 # ---------------------------------------------------------------------------
