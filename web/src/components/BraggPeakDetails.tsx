@@ -53,8 +53,8 @@ export function WidthTable({ rows, axes, label }: { rows: WidthRow[]; axes: read
 }
 
 /** The width rows kept in sight: measured, and measured ÷ trend. */
-export function PeakWidths({ peak, standing, axes }: { peak: BraggPeakWidth; standing: PeakStanding; axes: readonly PeakAxis[] }) {
-  return <WidthTable rows={widthRows(peak, standing, axes).shown} axes={axes} label="Widths of the selected peak, Å⁻¹" />;
+export function PeakWidths({ peak, standing, axes, floors }: { peak: BraggPeakWidth; standing: PeakStanding; axes: readonly PeakAxis[]; floors?: readonly (number | null)[] | null }) {
+  return <WidthTable rows={widthRows(peak, standing, axes, floors).shown} axes={axes} label="Widths of the selected peak, Å⁻¹" />;
 }
 
 function Fold({ className, summary, defaultOpen, children }: { className: string; summary: string; defaultOpen?: boolean; children: ReactNode }) {

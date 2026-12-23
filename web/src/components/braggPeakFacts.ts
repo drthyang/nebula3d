@@ -5,10 +5,11 @@
 // row that came and went would read as an oversight.
 
 import type { BraggPeakWidth } from "../api/types";
-import { fittedQ, measurable, measuredQ, resLimited, type PeakStanding } from "./braggPopulation";
+import { floorNumber, widthText } from "./braggFloor";
+import { CLASS_LABEL, fittedQ, measurable, MEASURED_N_SIGMA_DEFAULT, measuredQ, resLimited, type PeakStanding } from "./braggPopulation";
 
-/** A width that could not be measured (no positive excess, or too few voxels). */
-export const NOT_MEASURED = "not measured";
+/** A width that could not be measured (no positive excess, or too few voxels): the page's words for it. */
+export const NOT_MEASURED = CLASS_LABEL.none;
 /** A field a record written by an older version does not hold. */
 export const NOT_RECORDED = "not recorded";
 
@@ -128,11 +129,23 @@ export function punchWording(fitKind: string | null | undefined): PunchWording {
   };
 }
 
-/** The floor's estimates per axis (Å⁻¹) in one line: "—" for an axis without one, or alone when none has one. */
+/** The floor per axis (Å⁻¹) in one line, as widthText prints it: "—" for an axis without one, or alone when none has one. */
 export function floorText(axes: readonly { i: number; label: string }[], floors: readonly (number | null)[]): string {
   if (axes.every((a) => floors[a.i] == null)) return "—";
-  return `${axes.map((a) => `${a.label} ${floors[a.i] != null ? floors[a.i]!.toFixed(3) : "—"}`).join(", ")} Å⁻¹`;
+  return `${axes.map((a) => `${a.label} ${floors[a.i] != null ? floorNumber(floors[a.i]!) : "—"}`).join(", ")} Å⁻¹`;
 }
+
+/** What the floor is, where the page computed it from the volume's grid (braggFloor.ts). */
+export const FLOOR_TITLE =
+  "Half a voxel along the axis, from the volume's grid. A width under it is set by the grid, not the peak: the punch flags it, and the page gives it as \"under\" this figure, never as a number. " +
+  "Where the voxels are not equally long in every direction it differs a little from peak to peak; the line is drawn at the peaks' median.";
+
+/** What "Measured" is: the page's one definition, for the row, the table's columns and the plot. */
+export const MEASURED_NOTE = `half-width, ${MEASURED_N_SIGMA_DEFAULT} σ`;
+export const MEASURED_TITLE =
+  `${MEASURED_N_SIGMA_DEFAULT} × the σ of the peak's core along the axis, from the core's intensity-weighted covariance, used as a half-width (for a Gaussian peak, 1.06 × its FWHM). ` +
+  `${MEASURED_N_SIGMA_DEFAULT} is the punch's default multiple; the record does not hold the run's own. No pad and no floor are added. ` +
+  "A width under half a voxel is given as \"under\" that floor, and has no ratio to the trend.";
 
 /**
  * The floor the page draws is read off the record, which holds each width's
@@ -157,23 +170,38 @@ export interface WidthRow {
 
 const cell = (text: string, tone?: WidthCell["tone"]): WidthCell => (tone ? { text, tone } : { text });
 
-/** The peak's widths per axis (Å⁻¹): `shown` stay in sight, `more` fold behind "More". */
-export function widthRows(peak: BraggPeakWidth, standing: PeakStanding, axes: readonly { i: number }[]): { shown: WidthRow[]; more: WidthRow[] } {
+/**
+ * The peak's widths per axis (Å⁻¹): `shown` stay in sight, `more` fold behind
+ * "More".  `floors` are the half-voxel floors this peak's widths were tested
+ * against, per axis (braggFloor.ts): a width at the floor reads "under
+ * <floor>" and its ratio to the trend "—".
+ */
+export function widthRows(
+  peak: BraggPeakWidth,
+  standing: PeakStanding,
+  axes: readonly { i: number }[],
+  floors?: readonly (number | null)[] | null,
+): { shown: WidthRow[]; more: WidthRow[] } {
   const measured = measurable(peak);
   const punch = punchWording(peak.fit_kind);
   return {
     shown: [
       {
         key: "Measured",
-        title: "The peak's own width on the same scale, without the pad or the floor",
+        note: MEASURED_NOTE,
+        title: MEASURED_TITLE,
         ...(measured
-          ? { cells: axes.map((a) => cell(fmtWidth(measuredQ(peak, a.i)), resLimited(peak, a.i) ? "res" : standing.broad[a.i] ? "broad" : undefined)) }
+          ? { cells: axes.map((a) => cell(widthText(measuredQ(peak, a.i), resLimited(peak, a.i), floors?.[a.i]), resLimited(peak, a.i) ? "res" : standing.broad[a.i] ? "broad" : undefined)) }
           : { missing: NOT_MEASURED }),
       },
       {
         key: "Measured ÷ trend",
+        title: "The measured width ÷ the trend of the narrower peaks' widths at this |Q|. \"—\" for a width under the half-voxel floor.",
         ...(measured
-          ? { cells: axes.map((a) => cell(standing.ratio[a.i] != null ? `${standing.ratio[a.i]!.toFixed(2)}×` : "—", standing.broad[a.i] ? "broad" : undefined)) }
+          ? {
+              // no ratio for a width at the floor: the grid set it, not the peak
+              cells: axes.map((a) => cell(standing.ratio[a.i] != null && !resLimited(peak, a.i) ? `${standing.ratio[a.i]!.toFixed(2)}×` : "—", standing.broad[a.i] ? "broad" : undefined)),
+            }
           : { missing: NOT_MEASURED }),
       },
     ],
@@ -197,11 +225,22 @@ export function widthRows(peak: BraggPeakWidth, standing: PeakStanding, axes: re
 const listOf = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}` : xs[0] ?? "");
 
 /** In one sentence, where the peak's widths stand against the trend at its |Q|. */
-export function peakReading(peak: BraggPeakWidth, s: PeakStanding, axes: readonly { i: number; label: string }[], factor: number): string {
-  const atFloor = axes.filter((a) => resLimited(peak, a.i)).map((a) => a.label);
+export function peakReading(
+  peak: BraggPeakWidth,
+  s: PeakStanding,
+  axes: readonly { i: number; label: string }[],
+  factor: number,
+  floors?: readonly (number | null)[] | null,
+): string {
+  const flagged = axes.filter((a) => resLimited(peak, a.i));
+  const atFloor = flagged.map((a) => a.label);
+  // The floor in figures where every flagged axis has one: one figure when they print alike.
+  const figures = flagged.map((a) => (floors?.[a.i] != null && floors[a.i]! > 0 ? floorNumber(floors[a.i]!) : null));
+  const known = figures.length > 0 && figures.every((f) => f != null);
+  const figure = !known ? "" : new Set(figures).size === 1 ? ` (${figures[0]} Å⁻¹)` : ` (${figures.join(", ")} Å⁻¹)`;
   // (no sentence opens with an axis's name: a capital θ or ρ is another letter)
-  const floorNote = atFloor.length ? `At the half-voxel floor along ${listOf(atFloor)}: the grid sets ${atFloor.length > 1 ? "those widths" : "that width"}, not the peak.` : "";
-  if (s.cls === "none") return "No width could be measured for this peak, so it has no place against the trend.";
+  const floorNote = atFloor.length ? `Under half a voxel${figure} along ${listOf(atFloor)}: the grid sets ${atFloor.length > 1 ? "those widths" : "that width"}, not the peak.` : "";
+  if (s.cls === "none") return "Too sharp or too weak to measure: the peak's core is under 3 voxels, or it does not rise above the background. It has no width, so no place against the trend.";
   if (s.cls === "broad") {
     const wide = axes.filter((a) => s.broad[a.i]).map((a) => `${a.label} ${s.ratio[a.i]!.toFixed(1)}×`);
     return `Broader than the trend at this |Q|: ${wide.join(", ")}. ${floorNote}`.trim();
@@ -209,4 +248,19 @@ export function peakReading(peak: BraggPeakWidth, s: PeakStanding, axes: readonl
   if (s.cls === "res") return floorNote;
   if (s.ratio.every((r) => r == null)) return "Too few measured peaks to draw a trend to compare with.";
   return `Within ${factor}× the trend at this |Q| on every axis: ${axes.map((a) => `${a.label} ${s.ratio[a.i] != null ? `${s.ratio[a.i]!.toFixed(1)}×` : "—"}`).join(", ")}.`;
+}
+
+/**
+ * The slices' legend: an entry for each thing drawn on at least one of the
+ * three slices, and no other.  The punch ellipsoid is always drawn.
+ */
+export interface SliceDrawn {
+  measured: boolean; // a measured-width ellipse (both of a slice's widths above zero)
+  floor: boolean; // a floor ellipse
+  q: boolean; // the arrow along Q
+  swept: boolean; // tail-sweep voxels
+}
+export type SliceLegendKey = "punch" | "measured" | "floor" | "q" | "swept";
+export function sliceLegend(drawn: SliceDrawn): SliceLegendKey[] {
+  return ["punch", ...(["measured", "floor", "q", "swept"] as const).filter((k) => drawn[k])];
 }

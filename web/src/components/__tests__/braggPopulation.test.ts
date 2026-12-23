@@ -18,6 +18,9 @@ import {
   orderPeaks,
   peakStanding,
   quantile,
+  shownWorst,
+  threeRealWidths,
+  wholeInside,
   trendAt,
   TREND_BINS,
   TREND_MIN_PER_BIN,
@@ -303,6 +306,71 @@ describe("the peak table", () => {
     const top = peak({ index: 9, q_abs: 1, significance: 999, measured_width_q: null, resolution_limited: null });
     expect(defaultPeak([top, ...peaks])).toBe(2); // peaks[1], one place on
     expect(defaultPeak([top])).toBe(0); // none measured: the most significant of all
+  });
+
+  // The page's rule for the peak it opens on (braggPopulation.defaultPeak).
+  describe("the peak the page opens on", () => {
+    const RANGES = [[-4, 4], [-4, 4], [-4, 4]] as const;
+    const real: W3 = [0.09, 0.12, 0.17];
+    // the most significant: two widths at the half-voxel floor, on the volume's face (the demo's −4 0 −4)
+    const sharpOnFace = peak({ index: 0, q_abs: 8.46, center_hkl: [-4, 0, -4], significance: 140, width_hkl: [0.3, 0.35, 0.3], measured_width_q: [0, 0, 0.21], resolution_limited: [true, true, false] });
+    // three real widths, but cut by the volume's face
+    const realOnFace = peak({ index: 1, q_abs: 8.45, center_hkl: [0, 3.99, 4], significance: 139, width_hkl: [0.35, 0.3, 0.3], measured_width_q: real });
+    // inside, one width at the floor
+    const floorInside = peak({ index: 2, q_abs: 7.77, center_hkl: [-3, 3, -3], significance: 95, width_hkl: [0.14, 0.14, 0.14], measured_width_q: [0.11, 0.16, 0], resolution_limited: [false, false, true] });
+    // inside, three real widths, less significant than all of the above
+    const clean = peak({ index: 3, q_abs: 5.2, center_hkl: [2, 2, -2], significance: 60, width_hkl: [0.2, 0.2, 0.2], measured_width_q: real });
+    // inside and the most significant of all, with no width
+    const none = peak({ index: 4, q_abs: 2.99, center_hkl: [2, 0, 0], significance: 262, measured_width_q: null, measured_width_hkl: null, resolution_limited: null });
+
+    it("is the most significant with three real widths, whole inside the volume", () => {
+      expect(defaultPeak([none, sharpOnFace, realOnFace, floorInside, clean], RANGES)).toBe(4);
+    });
+
+    it("else the most significant with some width, whole inside the volume", () => {
+      expect(defaultPeak([none, sharpOnFace, realOnFace, floorInside], RANGES)).toBe(3);
+    });
+
+    it("else the most significant with three real widths, though a face cuts it", () => {
+      expect(defaultPeak([none, sharpOnFace, realOnFace], RANGES)).toBe(2);
+    });
+
+    it("else the most significant with some width, then the most significant of all", () => {
+      expect(defaultPeak([none, sharpOnFace], RANGES)).toBe(1);
+      expect(defaultPeak([none], RANGES)).toBe(0);
+    });
+
+    it("counts a peak as inside when its punch ellipsoid clears both faces on H, K and L", () => {
+      expect(wholeInside(clean, RANGES)).toBe(true);
+      expect(wholeInside(peak({ q_abs: 1, center_hkl: [3.7, 0, 0], width_hkl: [0.3, 0.3, 0.3] }), RANGES)).toBe(true);
+      expect(wholeInside(peak({ q_abs: 1, center_hkl: [3.71, 0, 0], width_hkl: [0.3, 0.3, 0.3] }), RANGES)).toBe(false);
+      expect(wholeInside(peak({ q_abs: 1, center_hkl: [0, 0, -3.9], width_hkl: [0.3, 0.3, 0.3] }), RANGES)).toBe(false);
+      expect(wholeInside(peak({ q_abs: 1, center_hkl: [0, 0, 3.9], width_hkl: [0.3, 0.3, 0.3] }), [[-4, 4], [-4, 4], [4, -4]])).toBe(false); // a range given high to low
+    });
+
+    it("treats no peak as cut by a face while the volume's ranges are not known", () => {
+      expect(wholeInside(realOnFace, null)).toBe(true);
+      expect(defaultPeak([none, sharpOnFace, realOnFace, floorInside])).toBe(2);
+    });
+
+    it("needs every width measured, above zero and off the floor to call them three real widths", () => {
+      expect(threeRealWidths(clean)).toBe(true);
+      expect(threeRealWidths(floorInside)).toBe(false);
+      expect(threeRealWidths(none)).toBe(false);
+      expect(threeRealWidths(peak({ q_abs: 1, measured_width_q: [0.1, 0, 0.1] }))).toBe(false);
+    });
+  });
+
+  it("shows and sorts by the largest ratio among the widths that are measurements", () => {
+    const p = peak({ q_abs: 1, measured_width_q: [0.001, 0.3, 0.1], resolution_limited: [true, false, false] });
+    const s = { cls: "broad", trend: [0.1, 0.1, 0.1], ratio: [0.01, 3, 1], broad: [false, true, false], worst: 3, worstAxis: 1 } as PeakStanding;
+    expect(shownWorst(p, s)).toBe(3);
+    // every width at the floor: no ratio to show, and the row sorts last
+    const floor = peak({ q_abs: 2, measured_width_q: [0, 0, 0], resolution_limited: [true, true, true] });
+    const sFloor = { cls: "res", trend: [0.1, 0.1, 0.1], ratio: [0, 0, 0], broad: [false, false, false], worst: 0, worstAxis: 0 } as PeakStanding;
+    expect(shownWorst(floor, sFloor)).toBeNull();
+    expect(orderPeaks([floor, p], [sFloor, s], [0, 1], { key: "ratio", dir: 1 })).toEqual([1, 0]);
+    expect(orderPeaks([floor, p], [sFloor, s], [0, 1], { key: "ratio", dir: -1 })).toEqual([1, 0]);
   });
 
   it("opens on the most intense where no significance is recorded, else the first", () => {

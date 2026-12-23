@@ -52,8 +52,10 @@ describe("the peak card", () => {
 
   it("keeps its shape for a peak that could not be measured, from an older record", () => {
     const t = text(body(peak({ measured_width_q: null, measured_width_hkl: null, resolution_limited: null, significance: undefined, found_by: null })));
-    expect(t).toContain("No width could be measured for this peak");
-    expect(t.match(/not measured/g)?.length).toBe(2); // the Measured and Measured ÷ trend rows
+    expect(t).toContain("Too sharp or too weak to measure: the peak");
+    expect(t).toContain("It has no width, so no place against the trend.");
+    expect(t.match(/too sharp or too weak to measure/g)?.length).toBe(2); // the Measured and Measured ÷ trend rows
+    expect(t).not.toMatch(/not measured/);
     expect(t.match(/not recorded/g)?.length).toBe(2); // Significance and Found by
     expect(t).toContain("Punch ellipsoid");
   });

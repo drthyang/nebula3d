@@ -18,6 +18,8 @@ import {
   widthDomain,
   xOf,
   yOf,
+  floorDrawn,
+  plotLegend,
 } from "../braggResolutionPlot";
 
 describe("plotGeometry", () => {
@@ -148,5 +150,26 @@ describe("nearestPoint", () => {
   it("finds none beyond reach", () => {
     expect(nearestPoint(xs, ys, 60, 60, 9)).toBe(-1);
     expect(nearestPoint([], [], 0, 0, 9)).toBe(-1);
+  });
+});
+
+describe("the plot's legend", () => {
+  it("lists what is drawn and nothing else", () => {
+    expect(plotLegend({ trend: true, floor: true, rug: true, histogram: true })).toEqual(["trend", "over", "floor", "rug", "histogram"]);
+    // no trend: neither it nor its multiple is drawn
+    expect(plotLegend({ trend: false, floor: true, rug: false, histogram: true })).toEqual(["floor", "histogram"]);
+    // every peak has a width on every axis: no ticks on the |Q| axis
+    expect(plotLegend({ trend: true, floor: false, rug: false, histogram: true })).toEqual(["trend", "over", "histogram"]);
+    expect(plotLegend({ trend: false, floor: false, rug: true, histogram: false })).toEqual(["rug"]);
+  });
+
+  it("counts the floor's line as drawn only inside the panel's range", () => {
+    const lin = plotGeometry(600, 10, [[0, 0.3]], false);
+    expect(floorDrawn(lin, 0, 0.037)).toBe(true);
+    expect(floorDrawn(lin, 0, 0.5)).toBe(false); // above the panel
+    expect(floorDrawn(lin, 0, null)).toBe(false);
+    expect(floorDrawn(lin, 0, 0)).toBe(false);
+    const log = plotGeometry(600, 10, [[0.05, 1]], true);
+    expect(floorDrawn(log, 0, 0.037)).toBe(false); // under a log panel's foot
   });
 });

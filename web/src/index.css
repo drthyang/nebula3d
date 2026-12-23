@@ -1197,7 +1197,8 @@ input[type="range"]::-moz-range-track {
 /* a peak's class, as a mark */
 .bragg-g { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 50%; }
 .bragg-g--clean { background: #9aa4b2; }
-.bragg-g--res { border: 1.6px solid var(--amber); }
+/* a neutral ring: amber is the ρ axis's colour, and an axis colour means the axis alone */
+.bragg-g--res { border: 1.6px solid #cdd4df; }
 .bragg-g--broad { background: var(--red); }
 .bragg-g--none,
 .bragg-leg > i.bragg-g--none { width: 2px; height: 10px; border-radius: 0; background: #8b94a3; }
@@ -1235,6 +1236,8 @@ input[type="range"]::-moz-range-track {
 .bragg-chip:hover:not(:disabled) { border-color: #3a4658; }
 .bragg-chip.on { background: #16202e; border-color: #3a5a94; color: #fff; }
 .bragg-chip:disabled { opacity: 0.45; cursor: default; }
+/* the classes in one plain line, under the chips */
+.bragg-class-line { flex: 1 1 100%; margin: 0; font: 500 11.5px/1.4 system-ui; color: #8b94a3; }
 .bragg-chips .helptip { position: static; }
 .bragg-chips .helptip-bubble { top: calc(100% + 6px); bottom: auto; left: 0; right: auto; width: min(460px, 100%); max-width: none; transform: none; }
 .bragg-chips .helptip-bubble::after { display: none; }
@@ -1281,6 +1284,8 @@ input[type="range"]::-moz-range-track {
 .bragg-leg > i.bragg-leg-trend { width: 14px; height: 0; border-radius: 0; border-top: 2px solid #e8ebf0; }
 .bragg-leg > i.bragg-leg-over { width: 14px; height: 0; border-radius: 0; border-top: 1.5px dashed var(--red); }
 .bragg-leg > i.bragg-leg-floor { width: 14px; height: 0; border-radius: 0; border-top: 1.5px dashed #6c7686; }
+.bragg-leg > i.bragg-leg-rug { width: 0; height: 8px; border-radius: 0; border-left: 1.5px solid #8b94a3; }
+.bragg-leg > i.bragg-leg-hist { width: 12px; height: 8px; border-radius: 0; background: linear-gradient(#8b94a3 0 2px, transparent 2px 3px, #8b94a3 3px 5px, transparent 5px 6px, #8b94a3 6px 8px); clip-path: polygon(0 0, 55% 0, 55% 37%, 100% 37%, 100% 63%, 35% 63%, 35% 100%, 0 100%); }
 
 /* the resolution plot: a canvas, with the selection, Pilot's rings and the
    pointer's readout as elements over it */
@@ -1370,7 +1375,7 @@ input[type="range"]::-moz-range-track {
 .bragg-trow.sel { background: #16202e; box-shadow: inset 2px 0 0 #4f8ff7; }
 .bragg-trow.sel .c-hkl { color: #cfe0ff; }
 .bragg-trow .is-res,
-.bragg-widths .is-res { color: var(--amber); }
+.bragg-widths .is-res { color: #8b94a3; font-weight: 500; }
 .bragg-trow .is-broad,
 .bragg-widths .is-broad { color: var(--red); }
 .bragg-trow .is-none { color: #56627a; }
@@ -1414,6 +1419,15 @@ input[type="range"]::-moz-range-track {
 .bragg-raster { position: absolute; inset: 0; width: 100%; height: 100%; display: block; background: #000004; }
 .bragg-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .bragg-cross { stroke: rgba(255, 255, 255, 0.25); stroke-width: 1; }
+/* the slice's axis names on a small view, dark-edged so they read on a bright slice */
+.bragg-axis-name text { font: 700 10px var(--font-mono); fill: var(--accent-hi); paint-order: stroke; stroke: rgba(8, 10, 13, 0.85); stroke-width: 3px; stroke-linejoin: round; }
+/* A slice is headed by its plane's fixed index ("L = −3"), which is never cut
+   short: the plane's name beside it shows only where the head has room for
+   both (the axes are named on the slice itself). */
+.bragg-ws .view-title { flex: none; overflow: visible; }
+@container viewhead (max-width: 270px) {
+  .bragg-ws .view-caption { visibility: hidden; }
+}
 .bragg-ell-fit { fill: none; stroke: #7fd4ff; stroke-width: 2.2; }
 .bragg-ell-meas { fill: none; stroke: rgba(255, 255, 255, 0.85); stroke-width: 1.6; stroke-dasharray: 5 4; }
 .bragg-ell-floor { fill: none; stroke: rgba(205, 212, 223, 0.55); stroke-width: 1.4; stroke-dasharray: 4 4; }

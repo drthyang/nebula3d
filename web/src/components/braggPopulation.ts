@@ -1,12 +1,16 @@
 // The Bragg-profile page's population of peaks: each peak's width per axis,
-// the trend of the widths with |Q| (the resolution function as the data give
-// it), where a peak stands against that trend, and the peak table's order and
+// the trend of the widths with |Q|, where a peak stands against that trend, and the peak table's order and
 // find box.
 //
 // Widths: `width_q` is the punch radius (pad and floor included); the
 // `measured_width_q` beside it is the data's own width on the same scale
 // (pipeline.py: n_sigma × the measured σ, pad-free), null where the peak could
 // not be measured and absent from records written before it was kept.
+//
+// The names here are the page's own.  NEBULA Pilot reads the record through
+// its bragg_peaks tool and keeps that tool's words ("not measured",
+// "resolution-limited"); nothing under llm/ reads this file's text
+// (llm/__tests__/braggPeaksUnchanged.test.ts).
 
 import type { BraggPeakWidth } from "../api/types";
 
@@ -31,6 +35,13 @@ export const measuredHkl = (p: BraggPeakWidth, a: number): number | null => {
 
 /** Is the measured width along axis `a` under the half-voxel pad? */
 export const resLimited = (p: BraggPeakWidth, a: number): boolean => Boolean(p.resolution_limited?.[a]);
+
+/**
+ * The multiple of the core's σ the record gives as a measured width
+ * (PunchParams.integer_fit_radius_n_sigma, default 2.5; the console has no
+ * control for it and the record does not hold the run's own).
+ */
+export const MEASURED_N_SIGMA_DEFAULT = 2.5;
 
 /** Could the peak's width be measured at all? */
 export const measurable = (p: BraggPeakWidth): boolean => p.measured_width_q !== null;
@@ -169,7 +180,11 @@ export const CLASS_LABEL: Record<PeakClass, string> = {
   clean: "as the trend",
   res: "resolution-limited",
   broad: "broader than trend",
-  none: "not measured",
+  // No width is recorded when the peak's core is under 3 connected voxels
+  // (sharper than the grid) or it has no excess over the background (too
+  // weak); the record does not say which (nebula3d.analysis.bragg
+  // BraggRemover._core_moments).
+  none: "too sharp or too weak to measure",
 };
 
 /** The multiples of the trend the page offers as "broader than trend", and the one it opens with. */
@@ -183,6 +198,19 @@ export interface PeakStanding {
   broad: boolean[]; // per axis: over `factor` × the trend, and not at the floor
   worst: number | null; // the largest ratio over the axes
   worstAxis: number; // its axis, −1 with no ratio
+}
+
+/**
+ * The ratio the table shows and sorts by: the largest measured ÷ trend over
+ * the axes whose width is a measurement.  A width at the half-voxel floor is
+ * set by the grid, so its ratio is not shown; null when no axis is left.
+ */
+export function shownWorst(p: BraggPeakWidth, s: PeakStanding): number | null {
+  let worst: number | null = null;
+  s.ratio.forEach((r, a) => {
+    if (r != null && !resLimited(p, a) && (worst == null || r > worst)) worst = r;
+  });
+  return worst;
 }
 
 export function peakStanding(p: BraggPeakWidth, trends: readonly (Trend | null)[], factor: number = BROAD_FACTOR): PeakStanding {
@@ -230,7 +258,7 @@ function sortNumber(p: BraggPeakWidth, s: PeakStanding, key: SortKey): number | 
     case "w0": return measuredQ(p, 0);
     case "w1": return measuredQ(p, 1);
     case "w2": return measuredQ(p, 2);
-    case "ratio": return s.worst;
+    case "ratio": return shownWorst(p, s);
     default: return null;
   }
 }
@@ -283,13 +311,48 @@ export function matchesHkl(p: BraggPeakWidth, query: string): boolean {
   return tokens.every((t, i) => (i < tokens.length - 1 || whole ? own[i] === t : own[i].startsWith(t)));
 }
 
+/** Were all three widths measured, each above zero and none at the half-voxel floor? */
+export const threeRealWidths = (p: BraggPeakWidth): boolean =>
+  p.measured_width_q != null &&
+  [0, 1, 2].every((a) => {
+    const w = measuredQ(p, a);
+    return w != null && w > 0 && !resLimited(p, a);
+  });
+
 /**
- * The peak a profile opens on: the most significant of those whose width was
- * measured (by intensity where no significance is recorded); of all the peaks
- * when none was measured; the first peak when none has either figure; −1 for
- * no peaks.
+ * Is the peak whole inside the volume: on H, K and L, its centre at least
+ * its recorded punch half-width from both faces?  True when the volume's
+ * ranges are not known.
  */
-export function defaultPeak(peaks: readonly BraggPeakWidth[]): number {
+export function wholeInside(p: BraggPeakWidth, ranges: readonly (readonly number[])[] | null | undefined): boolean {
+  if (!ranges) return true;
+  return [0, 1, 2].every((a) => {
+    const lo = Math.min(ranges[a][0], ranges[a][1]), hi = Math.max(ranges[a][0], ranges[a][1]);
+    const half = Math.abs(p.width_hkl?.[a] ?? 0);
+    return Number.isFinite(half) && p.center_hkl[a] - half >= lo && p.center_hkl[a] + half <= hi;
+  });
+}
+
+/**
+ * The peak a profile opens on: one that shows the page at work.  The most
+ * significant peak (by peak intensity where the record holds no
+ * significance) among the first of these groups that is not empty:
+ *
+ *   1. three real widths, whole inside the volume: every width measured,
+ *      above zero and none at the half-voxel floor, and the peak with its
+ *      recorded punch ellipsoid clear of the volume's faces on H, K and L;
+ *   2. some measured width, whole inside the volume (a peak cut by a face
+ *      opens with part of each slice blank, and its widths are of what is
+ *      left of it);
+ *   3. three real widths;
+ *   4. some measured width;
+ *   5. any peak.
+ *
+ * The first peak when none has a significance or an intensity; −1 for no
+ * peaks.  `ranges` are the volume's H, K and L ranges; without them no peak
+ * counts as cut by a face.
+ */
+export function defaultPeak(peaks: readonly BraggPeakWidth[], ranges?: readonly (readonly number[])[] | null): number {
   const anySig = peaks.some((p) => finite(p.significance) != null);
   const top = (among: (p: BraggPeakWidth) => boolean): number => {
     let best = -1, bestV = -Infinity;
@@ -299,8 +362,18 @@ export function defaultPeak(peaks: readonly BraggPeakWidth[]): number {
     });
     return best;
   };
-  const measured = top((p) => [0, 1, 2].some((a) => measuredQ(p, a) != null));
-  if (measured >= 0) return measured;
-  const any = top(() => true);
-  return any < 0 && peaks.length ? 0 : any;
+  const someWidth = (p: BraggPeakWidth) => [0, 1, 2].some((a) => measuredQ(p, a) != null);
+  const inside = (p: BraggPeakWidth) => wholeInside(p, ranges);
+  const groups: ((p: BraggPeakWidth) => boolean)[] = [
+    (p) => threeRealWidths(p) && inside(p),
+    (p) => someWidth(p) && inside(p),
+    threeRealWidths,
+    someWidth,
+    () => true,
+  ];
+  for (const among of groups) {
+    const at = top(among);
+    if (at >= 0) return at;
+  }
+  return peaks.length ? 0 : -1;
 }
