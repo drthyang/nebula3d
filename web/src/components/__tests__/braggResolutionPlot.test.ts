@@ -22,6 +22,7 @@ import {
   xOf,
   yOf,
   floorDrawn,
+  histogramDrawn,
   plotLegend,
   trendDrawn,
 } from "../braggResolutionPlot";
@@ -187,5 +188,20 @@ describe("a trend's line", () => {
     expect(plotLegend({ trend: trendDrawn(one, [3, 3]), floor: false, rug: false, histogram: true })).toEqual(["histogram"]);
     expect(trendDrawn(one, [1, 3])).toBe(true);
     expect(trendDrawn(null, [1, 3])).toBe(false);
+  });
+});
+
+describe("the histogram's legend entry", () => {
+  // Review round 2: one peak, every width 1e-9 Å⁻¹ and flagged, floors 0.04, log scale: the widths
+  // lie under the panel's foot, no bar is drawn, and the legend lists none.
+  it("is listed only where a bar is drawn", () => {
+    const values = [1e-9];
+    const log = plotGeometry(600, 10, [widthDomain(values, 0, 0.04, true)], true);
+    expect(values.length).toBeGreaterThan(0); // the old test of "drawn"
+    expect(panelHistogram(log, 0, values, 24).every((n) => n === 0)).toBe(true);
+    expect(histogramDrawn(log, 0, values, 24)).toBe(false);
+    expect(plotLegend({ trend: false, floor: true, rug: false, histogram: histogramDrawn(log, 0, values, 24) })).toEqual(["floor"]);
+    const lin = plotGeometry(600, 10, [widthDomain([0.1, 0.12], 0, 0.04, false)], false);
+    expect(histogramDrawn(lin, 0, [0.1, 0.12], 24)).toBe(true);
   });
 });

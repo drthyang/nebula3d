@@ -37,6 +37,7 @@ import {
 import {
   AXIS_NOTE,
   floorDrawn,
+  histogramDrawn,
   isClipped,
   linTicks,
   logTicks,
@@ -213,7 +214,7 @@ export function BraggResolution({ peaks, axes, trends, standings, factor, onFact
       trend: trends.some((t) => trendDrawn(t, qRange)),
       floor: axes.some((_, a) => floorDrawn(geom, a, floors[a]?.[0]) || floorDrawn(geom, a, floors[a]?.[1])),
       rug,
-      histogram: values.some((v) => v.length > 0),
+      histogram: values.some((v, a) => histogramDrawn(geom, a, v, HIST_BINS)),
     });
   }, [geom, points, trends, axes, floors, values, qRange]);
   const floorsVary = floors.some(floorVaries);

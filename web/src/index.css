@@ -1175,7 +1175,7 @@ input[type="range"]::-moz-range-track {
 
 /* ---------------------------------------------------------------------------
    Bragg profile · width diagnostics.  The three axis colours are the width
-   axes' alone: ρ / a* violet #b794f6, θ / b* teal #2ec4b6, φ / c* lime #b8d552 (BraggProfileViewer AXIS_COLORS).  A peak's class
+   axes' alone: pale green, yellow and olive (braggResolutionPlot BRAGG_AXIS_COLORS).  A peak's class
    has its own marks (.bragg-g): as the trend a grey dot, resolution-limited an
    grey ring, broader than trend a red dot, no width recorded a tick.
    (Star-slash inside a comment ends it.)
@@ -1462,6 +1462,11 @@ input[type="range"]::-moz-range-track {
 .bragg-widths > .bragg-widths-key { text-align: left; font: 500 11px system-ui; color: #8b94a3; }
 .bragg-widths > .bragg-widths-head { background: #0d1014; font: 700 11px system-ui; }
 .bragg-widths .is-dim { color: #8b94a3; }
+/* a record on the reciprocal axes: the corner cell says "extent along" and carries the "?" */
+.bragg-widths--extents { position: relative; overflow: visible; }
+.bragg-widths--extents > .bragg-widths-key .helptip { position: static; margin-left: 4px; }
+.bragg-widths--extents .helptip-bubble { top: calc(100% + 6px); bottom: auto; left: 0; right: auto; width: min(420px, 100%); max-width: none; transform: none; }
+.bragg-widths--extents .helptip-bubble::after { display: none; }
 .bragg-widths-note { display: block; margin-top: 2px; font: 500 10px system-ui; color: #6c7686; }
 
 .bragg-fact-v.is-missing { font: 500 11.5px system-ui; color: #8b94a3; }

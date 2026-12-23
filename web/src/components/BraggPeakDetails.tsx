@@ -6,7 +6,8 @@ import type { ReactNode } from "react";
 
 import type { BraggPeakWidth } from "../api/types";
 import type { PeakStanding } from "./braggPopulation";
-import { peakFacts, widthRows, type Fact, type WidthRow } from "./braggPeakFacts";
+import { EXTENT_NOTE, peakFacts, widthRows, type Fact, type WidthRow } from "./braggPeakFacts";
+import { HelpTip } from "./ui";
 
 export interface PeakAxis {
   i: 0 | 1 | 2;
@@ -33,11 +34,16 @@ export function PeakFacts({ peak }: { peak: BraggPeakWidth }) {
   return <FactCells facts={peakFacts(peak).shown} />;
 }
 
-/** A widths table: a row per entry, a cell per axis. */
-export function WidthTable({ rows, axes, label }: { rows: WidthRow[]; axes: readonly PeakAxis[]; label: string }) {
+/**
+ * A widths table: a row per entry, a cell per axis.  `extents`: the record
+ * is on the reciprocal axes, so the figures are the peak's extents along h,
+ * k and l (braggFloor recordWidths), headed so, with what that means behind
+ * a "?".
+ */
+export function WidthTable({ rows, axes, label, extents }: { rows: WidthRow[]; axes: readonly PeakAxis[]; label: string; extents?: boolean }) {
   return (
-    <div className="bragg-widths" role="table" aria-label={label}>
-      <span className="bragg-widths-key">Å⁻¹</span>
+    <div className={`bragg-widths${extents ? " bragg-widths--extents" : ""}`} role="table" aria-label={extents ? `${label}: extents along h, k and l` : label}>
+      <span className="bragg-widths-key">{extents ? <>extent along, Å⁻¹ <HelpTip>{EXTENT_NOTE}</HelpTip></> : "Å⁻¹"}</span>
       {axes.map((a) => <span key={a.i} className="bragg-widths-head" style={{ color: a.color }}>{a.label}</span>)}
       {rows.map((row) => [
         <span key={row.key} className="bragg-widths-key" title={row.title}>
@@ -53,8 +59,8 @@ export function WidthTable({ rows, axes, label }: { rows: WidthRow[]; axes: read
 }
 
 /** The width rows kept in sight: measured, and measured ÷ trend. */
-export function PeakWidths({ peak, standing, axes, floors }: { peak: BraggPeakWidth; standing: PeakStanding; axes: readonly PeakAxis[]; floors?: readonly (number | null)[] | null }) {
-  return <WidthTable rows={widthRows(peak, standing, axes, floors).shown} axes={axes} label="Widths of the selected peak, Å⁻¹" />;
+export function PeakWidths({ peak, standing, axes, floors, extents }: { peak: BraggPeakWidth; standing: PeakStanding; axes: readonly PeakAxis[]; floors?: readonly (number | null)[] | null; extents?: boolean }) {
+  return <WidthTable rows={widthRows(peak, standing, axes, floors).shown} axes={axes} label="Widths of the selected peak, Å⁻¹" extents={extents} />;
 }
 
 function Fold({ className, summary, defaultOpen, children }: { className: string; summary: string; defaultOpen?: boolean; children: ReactNode }) {
@@ -67,12 +73,12 @@ function Fold({ className, summary, defaultOpen, children }: { className: string
 }
 
 /** "More": background, footprint and found by; the punch ellipsoid and the trend per axis. */
-export function PeakMore({ peak, standing, axes, defaultOpen }: { peak: BraggPeakWidth; standing: PeakStanding; axes: readonly PeakAxis[]; defaultOpen?: boolean }) {
+export function PeakMore({ peak, standing, axes, defaultOpen, extents }: { peak: BraggPeakWidth; standing: PeakStanding; axes: readonly PeakAxis[]; defaultOpen?: boolean; extents?: boolean }) {
   return (
     <Fold className="bragg-more" summary="More" defaultOpen={defaultOpen}>
       <div className="bragg-fold-body">
         <FactCells facts={peakFacts(peak).more} />
-        <WidthTable rows={widthRows(peak, standing, axes).more} axes={axes} label="The punch ellipsoid and the trend at the selected peak, Å⁻¹" />
+        <WidthTable rows={widthRows(peak, standing, axes).more} axes={axes} label="The punch ellipsoid and the trend at the selected peak, Å⁻¹" extents={extents} />
       </div>
     </Fold>
   );

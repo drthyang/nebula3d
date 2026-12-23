@@ -18,10 +18,16 @@
 // Where the grid is not known or a flag disagrees, the page falls back to an
 // estimate read off the flags (braggPopulation.floorEstimate) and says so.
 //
-// A record on the reciprocal axes also gets its Å⁻¹ widths from here
-// (recordWidths): the page does not read that record's `measured_width_q`
-// where it can avoid it, because the record loses the finite widths of a
-// peak that has one width of zero (they read 0).
+// A record on the reciprocal axes also gets its Å⁻¹ figures from here
+// (recordWidths).  That record holds no covariance, only half-widths along
+// the grid's h, k and l, so what the page can truly show is the peak's
+// extent along each reciprocal axis: the r.l.u. half-width × the length of
+// a*, b* or c*, for the measured width and the punch ellipsoid alike.  On an
+// oblique cell that is not a width along a direction (√(ûᵀΣû) needs the
+// covariance), and the page heads it "extent" along h, k, l and says so.  It
+// does not read the record's own Å⁻¹ figures there: they are along Cartesian
+// axes, and the measured ones lose the finite widths of a peak that has one
+// width of zero (they read 0).
 
 import type { BraggPeakWidth } from "../api/types";
 import { floorEstimate, measuredQ, resLimited } from "./braggPopulation";
@@ -95,22 +101,31 @@ const rangeOf = (perPeak: readonly (number | null)[][], a: number): [number, num
 };
 
 /**
- * The peaks with the Å⁻¹ widths the page shows.  A record on the spherical
- * frame is taken as it is.  For one on the reciprocal axes the width along
- * axis a is the recorded r.l.u. width × |that axis's reciprocal vector|
- * (Å⁻¹), where the grid is known.  Where it is not, the record's own Å⁻¹
- * width is kept, except one that reads 0 beside an r.l.u. width above zero,
- * which the record lost: it becomes "no figure" (NaN, shown as "—").
+ * Does the page show this record's figures as extents along h, k and l
+ * (recordWidths): a record on the reciprocal axes, with the grid known?
+ */
+export const showsExtents = (spherical: boolean, grid: Grid | null): boolean => !spherical && grid != null;
+
+/**
+ * The peaks with the Å⁻¹ figures the page shows.  A record on the spherical
+ * frame is taken as it is.  For one on the reciprocal axes, where the grid
+ * is known, the measured width and the punch ellipsoid's half-width along
+ * axis a are both the recorded r.l.u. half-width × |that axis's reciprocal
+ * vector| (Å⁻¹): the peak's extent along h, k and l (showsExtents).  Where
+ * the grid is not known, the record's own Å⁻¹ figures are kept, except a
+ * measured one that reads 0 beside an r.l.u. width above zero, which the
+ * record lost: it becomes "no figure" (NaN, shown as "—").
  */
 export function recordWidths(peaks: readonly BraggPeakWidth[], spherical: boolean, grid: Grid | null): BraggPeakWidth[] {
   if (spherical) return peaks as BraggPeakWidth[];
   return peaks.map((p) => {
     const hkl = p.measured_width_hkl, q = p.measured_width_q;
-    if (!hkl || !q) return p;
-    const measured_width_q = grid
-      ? hkl.map((w, a) => Math.abs(w) * axisLength(grid, a))
-      : q.map((w, a) => (Math.abs(hkl[a]) > 0 && !(w > 0) ? NaN : w));
-    return { ...p, measured_width_q: measured_width_q as [number, number, number] };
+    const along = (w: readonly number[]) => w.map((x, a) => Math.abs(x) * axisLength(grid!, a)) as [number, number, number];
+    // the punch ellipsoid, on the same footing as the measured width
+    const out: BraggPeakWidth = grid && p.width_hkl?.length === 3 ? { ...p, width_q: along(p.width_hkl) } : p;
+    if (!hkl || !q) return out;
+    const measured_width_q = grid ? along(hkl) : q.map((w, a) => (Math.abs(hkl[a]) > 0 && !(w > 0) ? NaN : w));
+    return { ...out, measured_width_q: measured_width_q as [number, number, number] };
   });
 }
 

@@ -6,6 +6,7 @@
 // snapshot was written before the page's words changed and must not change
 // with them.  The tool's modules must not read the page's wording either.
 
+import ts from "typescript";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { BraggProfile, Dataset } from "../../api/types";
@@ -88,14 +89,20 @@ describe("what NEBULA Pilot reads of the Bragg peaks", () => {
     const at = join(dir(from), spec);
     return [at, `${at}.ts`, `${at}.tsx`, `${at}/index.ts`, `${at}/index.tsx`].find((f) => f in files) ?? null;
   };
-  /** The files reachable from `start` by imports (static, re-exported or dynamic), type-only ones included. */
+  /**
+   * What a file imports, read by the TypeScript compiler's own scanner (not a
+   * pattern over the text): static imports, re-exports, type-only imports and
+   * dynamic import() calls, whatever comments or line breaks sit inside them.
+   */
+  const importsOf = (text: string): string[] => ts.preProcessFile(text, true, true).importedFiles.map((f) => f.fileName);
+  /** The files reachable from `start` by imports, at any depth. */
   const closure = (start: string, files: Record<string, string>): Set<string> => {
     const seen = new Set<string>([start]);
     const queue = [start];
     while (queue.length) {
       const f = queue.pop()!;
-      for (const m of files[f].matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["']([^"']+)["']/g)) {
-        const to = resolve(f, m[1], files);
+      for (const spec of importsOf(files[f])) {
+        const to = resolve(f, spec, files);
         if (to && !seen.has(to)) {
           seen.add(to);
           queue.push(to);
@@ -116,9 +123,27 @@ describe("what NEBULA Pilot reads of the Bragg peaks", () => {
     expect([...reached].filter((f) => PAGE_TEXT.test(f))).toEqual([]);
   });
 
-  it("would catch the page's text reached through another file: an import of braggPopulation added to components/reciprocal.ts", () => {
-    const planted = { ...sources, "../../components/reciprocal.ts": `import { CLASS_LABEL } from "./braggPopulation";\n${sources["../../components/reciprocal.ts"]}` };
-    expect([...closure(TOOL, planted)].filter((f) => PAGE_TEXT.test(f))).toContain("../../components/braggPopulation.ts");
+  it("would catch the page's text reached through another file, however the import is written", () => {
+    const RECIPROCAL = "../../components/reciprocal.ts";
+    const plants = [
+      `import { CLASS_LABEL } from "./braggPopulation";`,
+      // a comment between "from" and the path (review round 2)
+      `import { CLASS_LABEL } from /* the page's words */ "./braggPopulation";`,
+      // a dynamic import with a comment inside the call
+      `export const late = () => import(/* webpackChunkName: "page" */ "./braggPopulation");`,
+      `export const late = () => import(\n  // the page's words\n  "./braggPopulation"\n);`,
+      `export { CLASS_LABEL } from\n  "./braggPopulation";`,
+      `import type { PeakClass } from "./braggPopulation";`,
+    ];
+    for (const plant of plants) {
+      const planted = { ...sources, [RECIPROCAL]: `${plant}\n${sources[RECIPROCAL]}` };
+      expect([...closure(TOOL, planted)].filter((f) => PAGE_TEXT.test(f)), plant).toContain("../../components/braggPopulation.ts");
+    }
+    // an import that is only written in a comment or a string is not one
+    for (const not of [`// import { CLASS_LABEL } from "./braggPopulation";`, `export const words = 'import x from "./braggPopulation"';`]) {
+      const planted = { ...sources, [RECIPROCAL]: `${not}\n${sources[RECIPROCAL]}` };
+      expect([...closure(TOOL, planted)].filter((f) => PAGE_TEXT.test(f)), not).toEqual([]);
+    }
   });
 
   it("holds for every tool the Pilot can call, not only bragg_peaks", () => {

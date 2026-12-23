@@ -146,6 +146,15 @@ export const FLOOR_TITLE =
   "Half a voxel along the axis, from the volume's grid. A width under it is set by the grid, not the peak: the punch flags it, and the page gives it as \"under\" this figure, never as a number. " +
   "Where the voxels are not equally long in every direction the floor differs from peak to peak: the plot then draws its lowest and its highest, and each peak is given its own.";
 
+/**
+ * What the figures are for a record on the reciprocal axes (braggFloor
+ * recordWidths), behind the widths table's "?".
+ */
+export const EXTENT_NOTE =
+  "This run's punch was on the reciprocal axes, and its record holds each peak's half-width along h, k and l only, no covariance. " +
+  "So each figure here is the peak's extent along a reciprocal axis: the r.l.u. half-width × the length of a*, b* or c*, in Å⁻¹, for the measured width and the punch ellipsoid alike. " +
+  "They are extents along the reciprocal axes, not widths along orthogonal directions. Where a*, b* and c* are at right angles the two are the same.";
+
 /** What "Measured" is: the page's one definition, for the row, the table's columns and the plot. */
 export const MEASURED_NOTE = `half-width, ${MEASURED_N_SIGMA_DEFAULT} σ (default)`;
 export const MEASURED_TITLE =
@@ -267,6 +276,17 @@ export function peakReading(
  * three slices, and no other.  The punch ellipsoid is drawn on every slice
  * that is drawn; null while none is (loading, or failed).
  */
+/** One slice, for the legend: is it drawn at all (in the layout, loaded, not failed), and what is on it. */
+export interface SliceState extends SliceDrawn {
+  shown: boolean;
+}
+/** What the slices that are drawn show between them; null when none is drawn. */
+export function slicesDrawn(tiles: readonly SliceState[]): SliceDrawn | null {
+  const on = tiles.filter((t) => t.shown);
+  if (!on.length) return null;
+  return { measured: on.some((t) => t.measured), floor: on.some((t) => t.floor), q: on.some((t) => t.q), swept: on.some((t) => t.swept) };
+}
+
 export interface SliceDrawn {
   measured: boolean; // a measured-width ellipse (both of a slice's widths above zero)
   floor: boolean; // a floor ellipse

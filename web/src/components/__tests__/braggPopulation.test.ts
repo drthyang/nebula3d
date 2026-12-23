@@ -374,7 +374,24 @@ describe("the peak table", () => {
       expect(defaultPeak([bare({ center_hkl: [4, 0, 0] })], RANGES)).toBe(0);
     });
 
-    it("takes a peak at a lattice node before a search entry elsewhere, within a group", () => {
+    it("takes a peak at a lattice node before any search entry elsewhere, whatever their widths", () => {
+      // Review round 2: two node peaks, each with one width under the floor, and a weak off-lattice
+      // search entry with three real widths, all inside the volume.  The page opens on a Bragg peak.
+      const n260 = peak({ index: 0, q_abs: 3, center_hkl: [2, 0, 0], significance: 260, found_by: "integer", source_node_hkl: [2, 0, 0], width_hkl: [0.2, 0.2, 0.2], measured_width_q: [0.02, 0.12, 0.17], resolution_limited: [true, false, false] });
+      const n180 = peak({ index: 1, q_abs: 4, center_hkl: [2, 2, 0], significance: 180, found_by: "integer", source_node_hkl: [2, 2, 0], width_hkl: [0.2, 0.2, 0.2], measured_width_q: [0.02, 0.12, 0.17], resolution_limited: [true, false, false] });
+      const entry = peak({ index: 2, q_abs: 3.1, center_hkl: [1.9, 0.1, -0.85], significance: 6, found_by: "search", source_node_hkl: null, width_hkl: [0.2, 0.2, 0.2], measured_width_q: real });
+      expect(defaultPeak([entry, n180, n260], RANGES)).toBe(2);
+      // among the node peaks the groups hold: three real widths inside before the more significant one at the floor
+      const nClean = peak({ index: 3, q_abs: 5, center_hkl: [2, 2, 2], significance: 40, found_by: "integer", source_node_hkl: [2, 2, 2], width_hkl: [0.2, 0.2, 0.2], measured_width_q: real });
+      expect(defaultPeak([entry, n180, n260, nClean], RANGES)).toBe(3);
+      // a node peak with no width still comes before the search entry
+      const nNone = peak({ index: 4, q_abs: 3, center_hkl: [0, 2, 0], significance: 50, found_by: "integer", source_node_hkl: [0, 2, 0], measured_width_q: null, measured_width_hkl: null, resolution_limited: null });
+      expect(defaultPeak([entry, nNone], RANGES)).toBe(1);
+      // no peak at a node: the search entries, by the groups
+      expect(defaultPeak([entry], RANGES)).toBe(0);
+    });
+
+    it("tells a node peak from a search entry by the record's own fields", () => {
       // a record without ring removal: a 14 σ search entry with three widths, inside, and 140 σ Bragg peaks
       const search = peak({ index: 0, q_abs: 3, center_hkl: [1.9, 0.1, -0.85], significance: 14, found_by: "search", source_node_hkl: null, width_hkl: [0.2, 0.2, 0.2], measured_width_q: real });
       const node = peak({ index: 1, q_abs: 5, center_hkl: [2, 2, -2], significance: 9, found_by: "integer", source_node_hkl: [2, 2, -2], width_hkl: [0.2, 0.2, 0.2], measured_width_q: real });
@@ -384,8 +401,6 @@ describe("the peak table", () => {
       expect(atNode(claimed)).toBe(true); // the Bragg peak of a node the search claimed
       expect(defaultPeak([search, node], RANGES)).toBe(1);
       expect(defaultPeak([search, node, claimed], RANGES)).toBe(2);
-      // the group still comes first: a node peak with no width does not beat a search entry with three
-      expect(defaultPeak([search, none], RANGES)).toBe(0);
       // a record that names no node (an older one): by significance alone
       const old = (sig: number) => peak({ q_abs: 1, center_hkl: [1, 1, 1], significance: sig, found_by: undefined, source_node_hkl: null, measured_width_q: real });
       expect(defaultPeak([old(5), old(8)], RANGES)).toBe(1);

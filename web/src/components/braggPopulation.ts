@@ -341,8 +341,13 @@ export function wholeInside(p: BraggPeakWidth, ranges: readonly (readonly number
 export const atNode = (p: BraggPeakWidth): boolean => p.found_by === "integer" || p.source_node_hkl != null;
 
 /**
- * The peak a profile opens on: one that shows the page at work.  The peaks
- * are tried in groups, and the first group that is not empty gives the peak:
+ * The peak a profile opens on: one that shows the page at work.
+ *
+ * Peaks at lattice nodes come first: a search entry elsewhere is tried only
+ * when the record has no peak at a node (the page is about the Bragg peaks,
+ * and a weak off-lattice entry with tidy widths is not one).  Among the
+ * peaks so chosen, the first of these groups that is not empty gives the
+ * peak:
  *
  *   1. three real widths, whole inside the volume: every width measured,
  *      above zero and none at the half-voxel floor, and the peak with its
@@ -354,19 +359,17 @@ export const atNode = (p: BraggPeakWidth): boolean => p.found_by === "integer" |
  *   4. some measured width;
  *   5. any peak.
  *
- * Within a group, a peak at a lattice node comes before one the search found
- * elsewhere (on a record with both, a weak search entry is not what the page
- * is about).  Then, peak by peak: the most significant; a peak with no
+ * Within a group, peak by peak: the most significant; a peak with no
  * significance comes after those that have one, the most intense first; one
  * with neither comes last, in the record's order.  −1 for no peaks.
  * `ranges` are the volume's H, K and L ranges; without them no peak counts
  * as cut by a face.
  */
 export function defaultPeak(peaks: readonly BraggPeakWidth[], ranges?: readonly (readonly number[])[] | null): number {
-  // larger is better, compared entry by entry: at a node, has a significance, has an intensity, the figure itself
-  const rank = (p: BraggPeakWidth): [number, number, number, number] => {
+  // larger is better, compared entry by entry: has a significance, has an intensity, the figure itself
+  const rank = (p: BraggPeakWidth): [number, number, number] => {
     const sig = finite(p.significance), int = finite(p.intensity);
-    return [atNode(p) ? 1 : 0, sig != null ? 1 : 0, sig == null && int != null ? 1 : 0, sig ?? int ?? 0];
+    return [sig != null ? 1 : 0, sig == null && int != null ? 1 : 0, sig ?? int ?? 0];
   };
   const better = (a: readonly number[], b: readonly number[]): boolean => {
     for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) return a[k] > b[k];
@@ -390,9 +393,11 @@ export function defaultPeak(peaks: readonly BraggPeakWidth[], ranges?: readonly 
     someWidth,
     () => true,
   ];
-  for (const among of groups) {
-    const at = top(among);
-    if (at >= 0) return at;
+  for (const node of [true, false]) {
+    for (const among of groups) {
+      const at = top((p) => atNode(p) === node && among(p));
+      if (at >= 0) return at;
+    }
   }
   return -1;
 }

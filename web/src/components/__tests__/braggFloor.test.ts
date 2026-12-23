@@ -1,18 +1,18 @@
 // The half-voxel floor of the Bragg page's widths (components/braggFloor.ts)
 // and how a width at it is written: "under <floor>", never a number, with no
-// ratio to the trend; a peak with no width reads "too sharp or too weak to
-// measure"; "Measured" says what it is; the slices' legend lists what is
-// drawn.
+// ratio to the trend; a peak with no width reads "no width recorded";
+// "Measured" says what it is; the slices' legend lists what is drawn; a
+// record on the reciprocal axes is shown as extents along h, k and l.
 
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import type { BraggPeakWidth } from "../../api/types";
-import { floorNumber, floorVaries, gridOf, halfVoxelAlong, recordWidths, sphericalFrame, widthFloors, widthText, type Grid } from "../braggFloor";
+import { floorNumber, floorVaries, gridOf, halfVoxelAlong, recordWidths, showsExtents, sphericalFrame, widthFloors, widthText, type Grid } from "../braggFloor";
 import { PeakCardBody } from "../BraggPeakCard";
-import { PeakWidths } from "../BraggPeakDetails";
-import { floorText, MEASURED_NOTE, MEASURED_TITLE, peakReading, sliceLegend, widthRows } from "../braggPeakFacts";
+import { PeakMore, PeakWidths } from "../BraggPeakDetails";
+import { EXTENT_NOTE, floorText, MEASURED_NOTE, MEASURED_TITLE, peakReading, sliceLegend, slicesDrawn, widthRows } from "../braggPeakFacts";
 import { CLASS_LABEL, floorEstimate, MEASURED_N_SIGMA_DEFAULT, peakStanding, type Trend } from "../braggPopulation";
 import { AXIS_NOTE } from "../braggResolutionPlot";
 
@@ -208,7 +208,7 @@ describe("what Measured is", () => {
 
 describe("the plot's panels", () => {
   it("tell θ from φ: toward c* and around c*", () => {
-    expect(AXIS_NOTE).toEqual({ ρ: "along Q", θ: "across Q, toward c*", φ: "across Q, around c*" });
+    expect(AXIS_NOTE).toMatchObject({ ρ: "along Q", θ: "across Q, toward c*", φ: "across Q, around c*" });
     // φ̂ has no component along c*; θ̂ lies in the plane of Q and c*
     const [rho, theta, phi] = sphericalFrame(CUBIC.ub, [1, 2, 3])!;
     expect(phi[2]).toBeCloseTo(0, 12);
@@ -332,5 +332,79 @@ describe("the floor on a grid whose voxels are not equally long", () => {
   it("is one figure on the demo's cubic grid", () => {
     expect(floorVaries([0.0374, 0.0374])).toBe(false);
     expect(floorVaries(null)).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Review round 2
+// ---------------------------------------------------------------------------
+
+describe("a record on the reciprocal axes of an oblique cell: extents along h, k, l", () => {
+  const HKL_AXES = [
+    { i: 0 as const, label: "h", color: "#c3ffb4" },
+    { i: 1 as const, label: "k", color: "#fff000" },
+    { i: 2 as const, label: "l", color: "#5a9600" },
+  ];
+  // a* and b* at 60°, each of length 1 Å⁻¹; c* at right angles, length 1
+  const OBLIQUE: Grid = { ub: [[1, 0.5, 0], [0, Math.sqrt(3) / 2, 0], [0, 0, 1]], steps: [0.05, 0.05, 0.05] };
+  // the measured ellipsoid and the punch ellipsoid are the same, [0.1, 0.2, 0.3] r.l.u.; the record's
+  // own Å⁻¹ figures are along Cartesian axes (0.141, 0.173, 0.300 for the punch ellipsoid)
+  const same = peak({ center_hkl: [1, 1, 0], width_hkl: [0.1, 0.2, 0.3], width_q: [0.1414, 0.1732, 0.3], measured_width_hkl: [0.1, 0.2, 0.3], measured_width_q: [0.1414, 0.1732, 0.3], resolution_limited: [false, false, false] });
+
+  it("gives identical rows for identical ellipsoids: both are the r.l.u. half-width × the axis's length", () => {
+    const [p] = recordWidths([same], false, OBLIQUE);
+    const rows = widthRows(p, standingOf(p), HKL_AXES);
+    const measured = rows.shown[0].cells!.map((c) => c.text);
+    const punch = rows.more[0].cells!.map((c) => c.text);
+    expect(measured).toEqual(["0.100", "0.200", "0.300"]);
+    expect(punch).toEqual(measured);
+  });
+
+  it("is headed as extents along h, k and l, with what that means behind a ?", () => {
+    expect(showsExtents(false, OBLIQUE)).toBe(true);
+    expect(showsExtents(true, OBLIQUE)).toBe(false); // a spherical record holds the covariance's widths
+    expect(showsExtents(false, null)).toBe(false); // no grid: the record's own figures, under its own names
+    const [p] = recordWidths([same], false, HEX);
+    const shown = text(renderToStaticMarkup(createElement(PeakWidths, { peak: p, standing: standingOf(p), axes: HKL_AXES, extents: true })));
+    const more = text(renderToStaticMarkup(createElement(PeakMore, { peak: p, standing: standingOf(p), axes: HKL_AXES, extents: true, defaultOpen: true })));
+    for (const t of [shown, more]) {
+      expect(t).toContain("extent along, Å⁻¹");
+      expect(t).toContain("They are extents along the reciprocal axes, not widths along orthogonal directions.");
+      expect(t).toMatch(/ h k l /);
+      expect(t).not.toContain(" a* b* c* ");
+    }
+    expect(EXTENT_NOTE).toContain("no covariance");
+    expect(AXIS_NOTE).toMatchObject({ h: "extent along a*", k: "extent along b*", l: "extent along c*" });
+    // on the hexagonal cell: 0.1 r.l.u. × |a*| = 0.1 × 1.61227 Å⁻¹
+    expect(p.measured_width_q![0]).toBeCloseTo(0.161227, 6);
+    expect(p.width_q[0]).toBeCloseTo(0.161227, 6);
+    // a spherical record's table has no such heading
+    const sph = text(renderToStaticMarkup(createElement(PeakWidths, { peak: same, standing: standingOf(same), axes: AXES })));
+    expect(sph).not.toContain("extent");
+  });
+
+  it("changes nothing on right-angled reciprocal axes", () => {
+    // cubic: the record's Cartesian figures are the extents already
+    const rec = peak({ width_hkl: [0.1, 0.2, 0.3], width_q: [0.1 * 1.4959965017094252, 0.2 * 1.4959965017094252, 0.3 * 1.4959965017094252], measured_width_hkl: [0.07, 0.08, 0.11], measured_width_q: [0.07 * 1.4959965017094252, 0.08 * 1.4959965017094252, 0.11 * 1.4959965017094252], resolution_limited: [false, false, false] });
+    const [p] = recordWidths([rec], false, CUBIC);
+    p.width_q.forEach((v, a) => expect(v).toBeCloseTo(rec.width_q[a], 12));
+    p.measured_width_q!.forEach((v, a) => expect(v).toBeCloseTo(rec.measured_width_q![a], 12));
+  });
+});
+
+describe("the slices' legend lists only what the slices in sight draw", () => {
+  const tile = (over: Partial<Parameters<typeof slicesDrawn>[0][number]>) => ({ shown: true, measured: false, floor: false, q: false, swept: false, ...over });
+
+  it("drops a slice that failed, though an earlier load is still held", () => {
+    // all three failed on a refetch: the tiles read "slice failed", and the legend lists nothing
+    expect(sliceLegend(slicesDrawn([tile({ shown: false, measured: true, q: true }), tile({ shown: false, measured: true, q: true }), tile({ shown: false, q: true })]))).toEqual([]);
+    // one is left
+    expect(sliceLegend(slicesDrawn([tile({ shown: false, measured: true, q: true }), tile({ shown: false, measured: true }), tile({ q: true })]))).toEqual(["punch", "q"]);
+  });
+
+  it("drops what only a hidden slice draws: the one-view layout on HK, for the peak 0 0 1 with widths 0, 0.1, 0.1", () => {
+    // HK shows no measured ellipse (its H width is 0) and no arrow along Q (Q is along L); HL and KL would
+    expect(sliceLegend(slicesDrawn([tile({}), tile({ shown: false, q: true }), tile({ shown: false, measured: true, q: true })]))).toEqual(["punch"]);
+    expect(sliceLegend(slicesDrawn([tile({}), tile({ q: true }), tile({ measured: true, q: true })]))).toEqual(["punch", "measured", "q"]);
   });
 });

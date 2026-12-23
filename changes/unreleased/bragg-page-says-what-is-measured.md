@@ -8,15 +8,16 @@
     own flags; where the grid is not known it is the estimate as before,
     labelled an estimate. Where the voxels are not equally long the plot draws
     the floor's lowest and highest over the peaks.
-  - For a run on the reciprocal axes (a\*, b\*, c\*) the page takes the Å⁻¹
-    widths from the recorded r.l.u. widths: the record's own read 0 for a peak
-    with one width of zero.
+  - For a run on the reciprocal axes (a\*, b\*, c\*) the page shows the peak's
+    extent along h, k and l (the recorded r.l.u. half-width × the axis's
+    length, Å⁻¹) for the measured width and the punch ellipsoid alike, headed
+    so. The record's own Å⁻¹ figures read 0 for a peak with one width of zero.
   - A peak with no width reads *no width recorded*, not *not measured*. The
     record does not say why, so the page states no cause for a peak; the usual
     ones are behind **?**.
   - The page opens on the most significant peak with three real widths that is
-    whole inside the volume, where the record has one, lattice-node peaks
-    first; before, it opened on the
+    whole inside the volume, where the record has one, and on a peak at a
+    lattice node before any search entry elsewhere; before, it opened on the
     most significant peak with any width, which on the demo is a peak on the
     volume's face with two widths at the floor.
   - *Measured* is labelled: a half-width at 2.5 σ of the peak's core (the
@@ -26,5 +27,6 @@
     is drawn and names the ticks and the bars, and the slices' legend does the
     same. Each slice is headed by its fixed index and names its two axes with
     their unit, at every size.
-  - The three axes are violet, teal and lime, colours nothing else on the
-    page uses; the resolution-limited class is a grey ring. The classes have one plain line; the detail is behind **?**.
+  - The three axes are pale green, yellow and olive, colours nothing else on
+    the page uses and that stay apart for colour-blind viewers; the
+    resolution-limited class is a grey ring. The classes have one plain line; the detail is behind **?**.
