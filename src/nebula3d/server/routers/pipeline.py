@@ -18,6 +18,7 @@ from nebula3d.server.config import ServerConfig
 from nebula3d.server.datasets import Dataset, find_dataset, stale_outputs
 from nebula3d.server.deps import get_config
 from nebula3d.server.jobs import JobManager
+from nebula3d.server.loaded import link_target
 from nebula3d.server.params import build_params
 from nebula3d.server.schemas import (
     JobOut,
@@ -50,7 +51,9 @@ def run(req: PipelineRunRequest, request: Request,
     if ds is None:
         raise HTTPException(404, f"unknown dataset {req.dataset_id!r}")
     if not ds.raw_path.exists():
-        raise HTTPException(400, f"raw input not found for {req.dataset_id!r}; "
+        moved = link_target(ds.raw_path)
+        why = f" ({moved} is not there any more)" if moved else ""
+        raise HTTPException(400, f"raw input not found for {req.dataset_id!r}{why}; "
                                  "cannot run the pipeline")
     if req.force_from is not None and req.force_from not in STAGES:
         raise HTTPException(400, f"force_from must be one of {STAGES}")

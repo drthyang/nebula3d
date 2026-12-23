@@ -27,6 +27,9 @@ export interface Dataset {
   // on disk, absent from a server that does not say. A saved session checks
   // its input against it (state/session.ts).
   raw_file?: { size: number; mtime: number | null } | null;
+  // The volume's own path when raw/ holds a link to it (the native console's
+  // Load volume…); absent in the browser build.
+  loaded_from?: string | null;
 }
 
 export interface DataRoot {
@@ -34,7 +37,24 @@ export interface DataRoot {
   raw_exists: boolean;
   processed_exists: boolean;
   n_datasets: number;
+  // The native console's: where outputs are written, and how many volumes lie
+  // in the folder itself while its raw/, where datasets are looked for, has none.
+  processed_dir?: string;
+  loose_volumes?: number;
 }
+
+/** What the native console's Load volume… or Use demo gave (server/loaded.py); no dataset when the user cancelled. */
+export interface LoadedVolume {
+  dataset_id: string | null;
+  raw_name: string | null; // its file in raw/
+  loaded_from: string | null; // the volume that file links to
+  processed_dir: string | null; // where its outputs are written
+  // Why raw_name is not the volume's own name (server/loaded.py RenameReason).
+  renamed_because?: RenameReason | null;
+}
+
+/** Why a loaded volume's link in raw/ does not have the file's own name. */
+export type RenameReason = "taken" | "outputs" | "listing" | "no_id";
 
 export interface Lattice {
   a: number | null;

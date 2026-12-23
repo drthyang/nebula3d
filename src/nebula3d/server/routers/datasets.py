@@ -6,10 +6,8 @@
 from __future__ import annotations
 
 import gc
+import ipaddress
 import math
-import platform
-import shutil
-import subprocess
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -18,6 +16,8 @@ from nebula3d.server import consistency as consistency_mod
 from nebula3d.server import datasets as ds_mod
 from nebula3d.server import deltapdf as dpdf_mod
 from nebula3d.server import laue as laue_mod
+from nebula3d.server import loaded as loaded_mod
+from nebula3d.server import picker
 from nebula3d.server import regrid as regrid_mod
 from nebula3d.server import setaside as setaside_mod
 from nebula3d.server import volumes as vol_mod
@@ -27,6 +27,7 @@ from nebula3d.server.schemas import (
     DataRootIn,
     DataRootOut,
     DatasetOut,
+    LoadedOut,
     RawFileOut,
     RegridIn,
     RegridOut,
@@ -43,6 +44,8 @@ def _data_root_out(cfg: ServerConfig) -> DataRootOut:
         processed_exists=cfg.processed_dir.is_dir(),
         # The folder's own datasets: a tuning run's view of one is no dataset of its own.
         n_datasets=sum(1 for d in ds_mod.discover_datasets(cfg) if d.artifacts is None),
+        processed_dir=str(cfg.processed_dir),
+        loose_volumes=loaded_mod.loose_volumes(cfg),
     )
 
 
@@ -70,74 +73,46 @@ def _release_caches() -> None:
 
 def _choose_directory(initial: Path) -> Path | None:
     """Ask the server's desktop session for a folder path."""
-    initial = initial.expanduser().resolve()
-    system = platform.system()
-
-    if system == "Darwin":
-        escaped = str(initial).replace("\\", "\\\\").replace('"', '\\"')
-        script = (
-            f'set initialFolder to POSIX file "{escaped}"\n'
-            "try\n"
-            '  set chosenFolder to choose folder with prompt "Choose nebula3d data folder" '
-            "default location initialFolder\n"
-            "  POSIX path of chosenFolder\n"
-            "on error number -128\n"
-            '  return ""\n'
-            "end try\n"
-        )
-        proc = subprocess.run(
-            ["osascript", "-e", script],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        if proc.returncode != 0:
-            msg = proc.stderr.strip() or "macOS folder picker failed"
-            raise HTTPException(status_code=500, detail=msg)
-        selected = proc.stdout.strip()
-        return Path(selected) if selected else None
-
-    if system == "Linux" and shutil.which("zenity"):
-        proc = subprocess.run(
-            [
-                "zenity",
-                "--file-selection",
-                "--directory",
-                f"--filename={initial}/",
-                "--title=Choose nebula3d data folder",
-            ],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        if proc.returncode == 1:
-            return None
-        if proc.returncode != 0:
-            msg = proc.stderr.strip() or "Linux folder picker failed"
-            raise HTTPException(status_code=500, detail=msg)
-        return Path(proc.stdout.strip())
-
     try:
-        import tkinter as tk
-        from tkinter import filedialog
-    except Exception as exc:  # pragma: no cover - platform fallback
-        raise HTTPException(
-            status_code=501,
-            detail="No local folder picker is available; paste the full folder path.",
-        ) from exc
+        return picker.choose_directory(initial, "Choose nebula3d data folder")
+    except picker.NoWindow as exc:
+        raise HTTPException(501, f"No folder window can open here: {exc}. "
+                                 "Paste the folder's full path instead.") from exc
 
-    root = tk.Tk()
-    root.withdraw()
-    root.attributes("-topmost", True)
+
+def _choose_volume(initial: Path) -> Path | None:
+    """Ask the server's desktop session for a volume file."""
+    kinds = ", ".join(loaded_mod.SUFFIXES)
     try:
-        selected = filedialog.askdirectory(
-            initialdir=str(initial),
-            title="Choose nebula3d data folder",
-            mustexist=True,
-        )
-    finally:
-        root.destroy()
-    return Path(selected) if selected else None
+        return picker.choose_file(initial, f"Choose a volume ({kinds})", loaded_mod.SUFFIXES)
+    except picker.NoWindow as exc:
+        raise _no_file_window(str(exc)) from exc
+
+
+def _no_file_window(why: str) -> HTTPException:
+    return HTTPException(501, f"No file window can open here: {why}. Put the volume in the "
+                              "raw/ folder of a data folder, and enter that folder below.")
+
+
+def _same_computer(request: Request) -> bool:
+    """Whether the page asking is open on the computer the server runs on."""
+    if request.client is None:  # a local socket
+        return True
+    try:
+        ip = ipaddress.ip_address(request.client.host)
+    except ValueError:
+        return False
+    return (getattr(ip, "ipv4_mapped", None) or ip).is_loopback
+
+
+def _require_page(request: Request) -> None:
+    """Only the console's own page sends this header.  A page of another site
+    that calls the server by its address cannot add it without the server's
+    leave (CORS), which only pages served from the development server's port
+    have.  It does not stop one that reaches the server under a name
+    of its own (DNS rebinding): the Host header is not checked."""
+    if request.headers.get("x-nebula3d-local") != "1":
+        raise HTTPException(status_code=403, detail="Missing local request header")
 
 
 @router.post("/release")
@@ -166,13 +141,57 @@ def browse_data_root(
     cfg: ServerConfig = Depends(get_config),
 ) -> DataRootOut:
     """Open a trusted local folder picker and switch to the selected root."""
-    if request.headers.get("x-nebula3d-local") != "1":
-        raise HTTPException(status_code=403, detail="Missing local request header")
-
+    _require_page(request)
     selected = _choose_directory(cfg.data_root)
     if selected is None:
         raise HTTPException(status_code=409, detail="Folder selection canceled")
     return _switch_data_root(selected, request)
+
+
+def _loaded_out(cfg: ServerConfig, got: loaded_mod.Loaded) -> LoadedOut:
+    return LoadedOut(dataset_id=got.dataset_id, raw_name=got.raw_path.name,
+                     loaded_from=loaded_mod.link_target(got.raw_path),
+                     processed_dir=str(cfg.processed_dir),
+                     renamed_because=got.renamed_because)
+
+
+@router.post("/load/browse", response_model=LoadedOut)
+def browse_volume(request: Request) -> LoadedOut:
+    """Load volume…: open a file window on this computer and make the volume
+    picked there a dataset of the data folder, by a link in raw/ (see
+    server.loaded).  The path comes from that window, never from the request.
+    No dataset in the answer when the user cancels; 501, saying why, where no
+    window can open."""
+    _require_page(request)
+    if not _same_computer(request):
+        raise _no_file_window("it would open on the computer that runs the server, "
+                              "not on this one")
+    state = request.app.state
+    selected = _choose_volume(getattr(state, "volume_folder", state.config.data_root))
+    if selected is None:
+        return LoadedOut()
+    state.volume_folder = selected.parent  # where the next window opens
+    cfg = state.config  # as it is now: the window can stay open for long
+    try:
+        return _loaded_out(cfg, loaded_mod.load_volume(cfg, selected))
+    except loaded_mod.LoadRefused as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/load/demo", response_model=LoadedOut)
+def load_demo(request: Request, cfg: ServerConfig = Depends(get_config)) -> LoadedOut:
+    """Use demo: the synthetic volume as a dataset of the data folder, written
+    to its raw/ the first time.  Only for a page open on the computer that
+    runs the server: it writes about 45 MB there."""
+    _require_page(request)
+    if not _same_computer(request):
+        raise HTTPException(403, "Use demo writes the demo volume (about 45 MB) to the data "
+                                 "folder of the computer that runs the server, so only a page "
+                                 "open on that computer can ask for it.")
+    try:
+        return _loaded_out(cfg, loaded_mod.load_demo(cfg))
+    except loaded_mod.LoadRefused as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 def _dataset_out(ds: ds_mod.Dataset) -> DatasetOut:
@@ -188,6 +207,7 @@ def _dataset_out(ds: ds_mod.Dataset) -> DatasetOut:
         id=ds.id, temperature=ds.temperature, raw_name=ds.raw_name,
         stem=ds.stem, stages=stages,
         raw_file=RawFileOut(size=raw[0], mtime=raw[1]) if raw else None,
+        loaded_from=loaded_mod.link_target(ds.raw_path),
     )
 
 

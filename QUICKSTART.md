@@ -7,7 +7,7 @@ interchangeable run modes that share the same UI and the same reduction code:
 | Mode | Use it for | Needs |
 | --- | --- | --- |
 | **In-browser** (GitHub Pages) | The complete pipeline, no install; your data stays local. | A browser |
-| **Native** (`nebula3d-web`) | Local work with no size limit; your data in `./data`. | Python 3.10+ |
+| **Native** (`nebula3d-web`) | Local work with no size limit; any volume on your computer. | Python 3.10+ |
 
 ## In-browser — no install, fully static
 
@@ -41,11 +41,18 @@ pip install -e ".[web]"
 nebula3d-web                 # serves http://127.0.0.1:8000 and opens a browser
 ```
 
+On the Configure page, **Load volume…** opens your computer's file window: pick
+a `.nxs`, `.h5` or `.hdf5` file anywhere on it. The file stays where it is and is
+not copied; the data folder gets a link to it in `raw/`, and its outputs in
+`processed/`. **Use demo** writes a simulated volume to the data folder
+(`raw/synthetic_rocksalt.nxs`, about 45 MB). Volumes you put in `raw/` yourself
+are listed too. Every `.nxs` belongs in `raw/`, not in the data folder itself.
+
 Useful flags:
 
 ```bash
 nebula3d-web --data-root /path/to/data   # if raw/ + processed/ live elsewhere
-nebula3d-web --no-browser                # headless / remote
+nebula3d-web --no-browser                # headless / remote (no file window: use raw/)
 ```
 
 From a source checkout, build the UI once first (otherwise only the API serves):
