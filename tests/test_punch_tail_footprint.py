@@ -137,17 +137,24 @@ def test_with_a_declared_modulation_the_guard_is_as_set(lattice):
 
 def test_too_few_peaks_fall_back_to_the_ellipsoid_as_under_profile():
     """With too few bright peaks no profile is learned: every peak keeps the
-    ellipsoid, as under "profile", and the guard is off all the same."""
+    ellipsoid, as under "profile", and the guard is off all the same.  A
+    margin of 0.1 Å⁻¹ makes these ellipsoid holes reach past the guard, so
+    whether it is on shows in the holes."""
     few = [(1, 0, 0), (0, 2, 0), (2, 1, 1), (0, 1, 2), (1, 1, 0)]
     vol = _lattice(few, lambda n: 200.0)
-    tail = _remover("tail")
+    wide = {"margin": 0.1}
+    tail = _remover("tail", **wide)
     found = tail.detect(vol)
     assert found.footprint is None
     assert found.peaks and all(p.footprint is None for p in found.peaks)
-    ellipsoid = _remover("ellipsoid", integer_h_guard_hkl=None)
-    assert np.array_equal(tail.build_mask(vol), ellipsoid.build_mask(vol))
-    declared = _remover("tail", search_protect=THIRDS)
-    assert np.array_equal(declared.build_mask(vol), _remover("ellipsoid").build_mask(vol))
+    guarded = _remover("ellipsoid", **wide).build_mask(vol)
+    unguarded = _remover("ellipsoid", integer_h_guard_hkl=None, **wide).build_mask(vol)
+    assert not np.array_equal(guarded, unguarded)  # the guard trims these holes
+    assert np.array_equal(tail.build_mask(vol), unguarded)
+    declared = _remover("tail", search_protect=THIRDS, **wide).build_mask(vol)
+    assert np.array_equal(
+        declared, _remover("ellipsoid", search_protect=THIRDS, **wide).build_mask(vol))
+    assert not np.array_equal(declared, unguarded)
 
 
 def test_the_settings_are_not_changed_by_the_choice():
