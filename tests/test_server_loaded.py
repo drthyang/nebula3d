@@ -233,6 +233,7 @@ def test_a_loaded_volume_takes_over_nothing_the_folder_has(tmp_path, root, clien
 
 
 @pytest.mark.parametrize(("name", "temperature"), [("FeGe_300K.nxs", "300K"),
+                                                   ("sample_0.3K.nxs", "0.3K"),
                                                    ("crystal.nxs", None)])
 def test_a_renamed_link_keeps_the_files_temperature(tmp_path, client, pick, name, temperature):
     """The folders' names have temperatures of their own: none of them is
