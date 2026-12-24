@@ -173,6 +173,11 @@ export const EXTENT_NOTE =
   "So each figure here is the peak's extent along a reciprocal axis: the r.l.u. half-width × the length of a*, b* or c*, in Å⁻¹, for the measured width and the punch ellipsoid alike. " +
   "They are extents along the reciprocal axes, not widths along orthogonal directions. Where a*, b* and c* are at right angles the two are the same.";
 
+/** New reciprocal records use the same projection for the peak and punch. */
+export const FULL_EXTENT_NOTE =
+  "The full extent of the peak along a*, b*, c*, in Å⁻¹, including its tilt. The measured width and punch ellipsoid use the same rule. " +
+  "On an oblique cell, an axis too sharp for the grid can still read above zero: the extent includes part of the other axes.";
+
 /** What "Measured" is: the page's one definition, for the row, the table's columns and the plot. */
 export const MEASURED_NOTE = `half-width, ${MEASURED_N_SIGMA_DEFAULT} σ (default)`;
 export const MEASURED_TITLE =

@@ -15,7 +15,7 @@ import { fetchSlice } from "../api/client";
 import { useBraggProfile, useDatasets, useMeta } from "../api/hooks";
 import type { BraggPeakWidth, Slice, TailSweepRecord, VolumeMeta } from "../api/types";
 import { PeakFacts, PeakMore, PeakWidths, RunDetails } from "../components/BraggPeakDetails";
-import { gridOf, recordWidths, showsExtents, widthFloors } from "../components/braggFloor";
+import { gridOf, recordWidths, showsExtents, widthFloors, type Extents } from "../components/braggFloor";
 import { BRAGG_AXIS_COLORS } from "../components/braggResolutionPlot";
 import { FLOOR_ESTIMATE_TITLE, FLOOR_TITLE, floorText, fmtWidth as fmt, MEASURED_NOTE, peakReading, punchWording, sliceLegend, slicesDrawn } from "../components/braggPeakFacts";
 import { BraggPeakCard } from "../components/BraggPeakCard";
@@ -93,9 +93,7 @@ import { usePageHighlights } from "../llm/examine/store";
 // and the Pilot's "resolution-limited", magenta the tail sweep, grey and
 // white the neutral marks (a peak's class: index.css .bragg-g--*).
 // Labels are profile-driven: the spherical punch reports widths along (ρ, θ, φ);
-// a record on the reciprocal axes is shown as extents along h, k, l where the
-// volume's grid is known (braggFloor recordWidths), else under the record's
-// own names (a*, b*, c*).
+// new reciprocal records use a*, b*, c*. Legacy grid figures use h, k, l.
 const AXIS_COLORS = BRAGG_AXIS_COLORS;
 const EXTENT_LABELS = ["h", "k", "l"];
 const DEFAULT_AXIS_LABELS = ["a*", "b*", "c*"] as const;
@@ -180,7 +178,7 @@ function SelectedPeak({
   axes: WidthAxis[];
   floors: (number | null)[][]; // per listed peak, per axis: the half-voxel floor (braggFloor.ts)
   floorsExact: boolean; // from the volume's grid; false: an estimate
-  extents: boolean; // a record on the reciprocal axes: the figures are extents along h, k, l
+  extents: Extents; // legacy grid figures or recorded reciprocal extents
   meta: VolumeMeta | undefined;
   sweep?: TailSweepRecord | null;
   footprint?: string | null; // the run's punch footprint, as the record names it
@@ -238,8 +236,8 @@ function SelectedPeak({
   const spherical = axes[0].label === "ρ";
   // The floor along H, K and L, for a record on the reciprocal axes: half a
   // voxel where the grid gave the floors (braggFloor.ts), else the estimate.
-  // None from a spherical record, whose flags are ρ, θ and φ's.
-  const floorHkl = spherical ? [null, null, null] : floorsExact && steps ? steps.map((x) => x / 2) : axes.map((a) => floorEstimate(peaks, a.i, "hkl", spherical));
+  // No HKL floor from projected Q flags, spherical or reciprocal.
+  const floorHkl = spherical || extents === "extent" ? [null, null, null] : floorsExact && steps ? steps.map((x) => x / 2) : axes.map((a) => floorEstimate(peaks, a.i, "hkl", spherical));
   // The measured-width ellipse on a slice: drawn only where both of the
   // slice's widths are above zero (a zero width has no outline to draw; the
   // record gives one as 0 or as rounding dust, 1e-15 r.l.u.).
@@ -432,17 +430,17 @@ export function BraggProfileViewer() {
   const meta = useMeta(sliceVolumeId);
   const volumeGrid = useMemo(() => gridOf(meta.data), [meta.data]);
   const sphericalFrame = profile?.width_labels?.[0] === "ρ";
-  // A record on the reciprocal axes, with the grid known: its figures are extents along h, k, l.
-  const extents = showsExtents(sphericalFrame, volumeGrid);
+  // The marker distinguishes full reciprocal extents from legacy grid figures.
+  const extents = showsExtents(sphericalFrame, volumeGrid, profile?.width_q_kind);
 
   // Per-axis width frame: spherical (ρ, θ, φ), extents (h, k, l), or the record's own names.
-  const axes = useMemo(() => buildAxes(extents ? EXTENT_LABELS : profile?.width_labels), [extents, profile?.width_labels]);
+  const axes = useMemo(() => buildAxes(extents === true ? EXTENT_LABELS : profile?.width_labels), [extents, profile?.width_labels]);
 
   // The record's peaks with the Å⁻¹ widths the page shows (braggFloor.recordWidths:
-  // a record on the reciprocal axes has them from its r.l.u. widths).
+  // only legacy reciprocal records rebuild them from r.l.u. widths).
   // Optionally keep only near-integer-hkl peaks (the actual Bragg reflections),
   // hiding fractional satellite / diffuse entries.
-  const rawPeaks = useMemo(() => recordWidths(profile?.peaks ?? [], sphericalFrame, volumeGrid), [profile, sphericalFrame, volumeGrid]);
+  const rawPeaks = useMemo(() => recordWidths(profile?.peaks ?? [], sphericalFrame, volumeGrid, profile?.width_q_kind), [profile, sphericalFrame, volumeGrid]);
   const peaks = useMemo(
     () =>
       integerHklOnly
@@ -496,7 +494,7 @@ export function BraggProfileViewer() {
   }, [peaks, axes]);
   // The half-voxel floor of every listed peak's widths: from the volume's grid
   // where that holds for the record, else an estimate (braggFloor.ts).
-  const floors = useMemo(() => widthFloors(peaks, sphericalFrame, volumeGrid), [peaks, sphericalFrame, volumeGrid]);
+  const floors = useMemo(() => widthFloors(peaks, sphericalFrame, volumeGrid, profile?.width_q_kind), [peaks, sphericalFrame, volumeGrid, profile?.width_q_kind]);
   const floorQ = floors.range;
 
   const lat = meta.data?.lattice;

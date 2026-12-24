@@ -408,3 +408,36 @@ describe("the slices' legend lists only what the slices in sight draw", () => {
     expect(sliceLegend(slicesDrawn([tile({}), tile({ q: true }), tile({ measured: true, q: true })]))).toEqual(["punch", "measured", "q"]);
   });
 });
+
+describe("recorded reciprocal full extents", () => {
+  const grid: Grid = { ub: [[1, .5, 0], [0, Math.sqrt(3) / 2, 0], [0, 0, 1]], steps: [.1, .2, .3] };
+  const p = peak({ measured_width_hkl: [.06 * 2 / Math.sqrt(3), .06 * 2 / Math.sqrt(3), .06], measured_width_q: [.06, .06, .06], width_q: [.16, .144222, .05], resolution_limited: [true, true, true] });
+  it("keeps the record's own measured and punch extents, even without a grid", () => {
+    for (const g of [grid, null]) {
+      expect(recordWidths([p], false, g, "extent")[0]).toBe(p);
+      expect(showsExtents(false, g, "extent")).toBe("extent");
+    }
+  });
+  it("checks Q flags against half a voxel projected from all three grid steps", () => {
+    const floors = widthFloors([p], false, grid, "extent");
+    expect(floors.exact).toBe(true);
+    [Math.sqrt(.02) / 2, Math.sqrt(.0425) / 2, .15].forEach((f, a) => expect(floors.perPeak[0][a]).toBeCloseTo(f, 12));
+    expect(widthFloors([{ ...p, resolution_limited: [false, true, true] }], false, grid, "extent").exact).toBe(false);
+    // Legacy flags were on r.l.u.: a* is not limited under that old rule.
+    const legacy = { ...p, resolution_limited: [false, true, true] as [boolean, boolean, boolean] };
+    const old = recordWidths([legacy], false, grid)[0];
+    expect(old.measured_width_q).toEqual(legacy.measured_width_hkl);
+    expect(old.width_q).toEqual(legacy.width_hkl);
+    expect(widthFloors([old], false, grid).perPeak[0]).toEqual([.05, .1, .15]);
+    expect(widthFloors([old], false, grid).exact).toBe(true);
+  });
+  it("heads and explains full extents along a*, b*, c* for the new record", () => {
+    const axes = AXES.map((a, i) => ({ ...a, label: ["a*", "b*", "c*"][i] }));
+    const shown = text(renderToStaticMarkup(createElement(PeakWidths, { peak: p, standing: standingOf(p), axes, extents: "extent" })));
+    expect(shown).toContain("full extent along, Å⁻¹");
+    expect(shown).toContain("The full extent of the peak along a*, b*, c*");
+    expect(shown).toContain("including its tilt");
+    expect(shown).not.toContain("no covariance");
+    expect(AXIS_NOTE["a*"]).toBe("full extent along a*");
+  });
+});

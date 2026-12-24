@@ -10,12 +10,14 @@
   Nothing switches and nothing is recommended. You pick the footprint.
   The holes and output files are unchanged.
 
-  The split into a steady part is approximate. Part of a strong halo that
-  grows with |Q|, as thermal diffuse does, can count as steady. A halo in
-  one direction only, on one side only, or on a few very strong peaks can
-  raise “steady” too. Compare it with “all of the halo”. That can be much
-  smaller, near zero for one direction or a few peaks. With growth in |Q|,
-  it can be much larger than steady.
+  The split into a steady part is approximate, and comparing the two numbers
+  does not show every problem. Part of a strong halo that grows with |Q|, as
+  thermal diffuse does, can count as steady; all of the halo is then larger.
+  A rod along one crystal axis, or a halo on a few very strong peaks, can
+  raise steady while all of the halo stays near zero. A halo that is missing
+  one direction, or lies on one side of the peaks only, raises both numbers,
+  so the comparison does not show it. Steady can also read somewhat above
+  all of the halo for an even halo.
 
   A skirt still standing beyond 0.4 Å⁻¹ reads low. The peak's own background
   is taken there at the default reach. Ellipsoid and search-only runs have

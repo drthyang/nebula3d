@@ -439,7 +439,7 @@ def test_bragg_profile_json_is_the_servers_response(ran_pipeline, tmp_path):
     served = client.get(f"/api/bragg/{dataset_id}/profile")
     assert served.status_code == 200, served.text
     assert bridged == served.json()
-    assert set(bridged) == set(BraggProfileOut.model_fields)
+    assert set(bridged) == set(BraggProfileOut.model_fields) - {"width_q_kind"}
     left = bridged["node_test"]
     assert left["under_floor"] == left["examined"] > 0 and left["left_to_search"] is True
     assert left["voxel_q"] > left["needs_q"] == 0.1433

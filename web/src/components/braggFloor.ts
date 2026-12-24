@@ -1,36 +1,18 @@
-// The half-voxel floor of the Bragg page's widths, and how a width at it is
-// written.
-//
-// The punch flags a measured width as resolution-limited when it is under
-// half a voxel along its axis (nebula3d.pipeline bragg_profile_from_records):
-// the grid sets such a width, not the peak, so the page never prints it as a
-// number ("0.000").  It prints "under <the floor>", and no ratio to the trend.
-//
-// The record holds the flags, not the floor.  The floor follows from the
-// volume's grid, as the punch computes it, and is checked here against every
-// flag of the record:
-//   - a record on the spherical frame (widths along ρ, θ, φ): along a unit
-//     vector û it is ½·√(Σⱼ (û·vⱼ)²), with vⱼ one voxel step along grid axis
-//     j as a Q vector (UB's column j × the step, Å⁻¹), per peak;
-//   - a record on the reciprocal axes (a*, b*, c*): the flag is set on the
-//     r.l.u. width along the grid axis, under half a step; in Å⁻¹ along that
-//     axis the floor is ½ · step · |the axis's reciprocal vector|.
-// Where the grid is not known or a flag disagrees, the page falls back to an
-// estimate read off the flags (braggPopulation.floorEstimate) and says so.
-//
-// A record on the reciprocal axes also gets its Å⁻¹ figures from here
-// (recordWidths).  That record holds no covariance, only half-widths along
-// the grid's h, k and l, so what the page can truly show is the peak's
-// extent along each reciprocal axis: the r.l.u. half-width × the length of
-// a*, b* or c*, for the measured width and the punch ellipsoid alike.  On an
-// oblique cell that is not a width along a direction (√(ûᵀΣû) needs the
-// covariance), and the page heads it "extent" along h, k, l and says so.  It
-// does not read the record's own Å⁻¹ figures there: they are along Cartesian
-// axes, and the measured ones lose the finite widths of a peak that has one
-// width of zero (they read 0).
+// Widths and their half-voxel floors on the Bragg page.
+// Spherical records and reciprocal records marked width_q_kind="extent"
+// use the recorded Q extents. Their floor along a unit vector û is
+// ½·√(Σⱼ (û·vⱼ)²), with vⱼ a voxel step in Q. Reciprocal directions are
+// the normalised columns of UB; spherical directions vary by peak.
+// Old reciprocal records use r.l.u. half-width × reciprocal-axis length.
+// Their flags were tested against half a grid step in r.l.u. The old Q
+// figures lost tilt and could lose finite widths beside a zero axis.
+// Every floor is checked against the record's flags. Unknown grids or
+// disagreements fall back to an estimate, labelled as such.
 
 import type { BraggPeakWidth } from "../api/types";
 import { floorEstimate, measuredQ, resLimited } from "./braggPopulation";
+
+export type Extents = boolean | "extent";
 
 type V3 = [number, number, number];
 
@@ -100,24 +82,13 @@ const rangeOf = (perPeak: readonly (number | null)[][], a: number): [number, num
   return v.length ? [Math.min(...v), Math.max(...v)] : null;
 };
 
-/**
- * Does the page show this record's figures as extents along h, k and l
- * (recordWidths): a record on the reciprocal axes, with the grid known?
- */
-export const showsExtents = (spherical: boolean, grid: Grid | null): boolean => !spherical && grid != null;
+/** Legacy reciprocal figures need a grid; new extents are in the record. */
+export const showsExtents = (spherical: boolean, grid: Grid | null, kind?: "extent" | null): Extents =>
+  !spherical && (kind === "extent" ? "extent" : grid != null);
 
-/**
- * The peaks with the Å⁻¹ figures the page shows.  A record on the spherical
- * frame is taken as it is.  For one on the reciprocal axes, where the grid
- * is known, the measured width and the punch ellipsoid's half-width along
- * axis a are both the recorded r.l.u. half-width × |that axis's reciprocal
- * vector| (Å⁻¹): the peak's extent along h, k and l (showsExtents).  Where
- * the grid is not known, the record's own Å⁻¹ figures are kept, except a
- * measured one that reads 0 beside an r.l.u. width above zero, which the
- * record lost: it becomes "no figure" (NaN, shown as "—").
- */
-export function recordWidths(peaks: readonly BraggPeakWidth[], spherical: boolean, grid: Grid | null): BraggPeakWidth[] {
-  if (spherical) return peaks as BraggPeakWidth[];
+/** Keep new extents as recorded. Rebuild only legacy reciprocal figures. */
+export function recordWidths(peaks: readonly BraggPeakWidth[], spherical: boolean, grid: Grid | null, kind?: "extent" | null): BraggPeakWidth[] {
+  if (spherical || kind === "extent") return peaks as BraggPeakWidth[];
   return peaks.map((p) => {
     const hkl = p.measured_width_hkl, q = p.measured_width_q;
     const along = (w: readonly number[]) => w.map((x, a) => Math.abs(x) * axisLength(grid!, a)) as [number, number, number];
@@ -134,19 +105,21 @@ export function recordWidths(peaks: readonly BraggPeakWidth[], spherical: boolea
  * sound, else the estimate (see the top of this file).  `peaks` are those
  * the page shows (recordWidths).
  */
-export function widthFloors(peaks: readonly BraggPeakWidth[], spherical: boolean, grid: Grid | null): Floors {
+export function widthFloors(peaks: readonly BraggPeakWidth[], spherical: boolean, grid: Grid | null, kind?: "extent" | null): Floors {
+  const projected = spherical || kind === "extent";
   if (grid) {
     const own = [0, 1, 2].map((a) => 0.5 * grid.steps[a] * axisLength(grid, a));
     const perPeak = peaks.map((p) => {
-      if (!spherical) return own;
-      const frame = sphericalFrame(grid.ub, p.center_hkl);
+      if (!projected) return own;
+      const frame = spherical ? sphericalFrame(grid.ub, p.center_hkl) :
+        [0, 1, 2].map((a) => unit([grid.ub[0][a], grid.ub[1][a], grid.ub[2][a]]));
       return frame ? frame.map((u) => halfVoxelAlong(grid, u)) : [null, null, null];
     });
     const agrees = peaks.every((p, i) =>
       [0, 1, 2].every((a) => {
-        // the width the flag was set on, and its floor: Å⁻¹ along ρ, θ, φ; r.l.u. along H, K, L
-        const w = spherical ? measuredQ(p, a) : (p.measured_width_hkl?.[a] ?? null);
-        const f = spherical ? perPeak[i][a] : 0.5 * grid.steps[a];
+        // New extents and spherical widths use Q; legacy flags use r.l.u.
+        const w = projected ? measuredQ(p, a) : (p.measured_width_hkl?.[a] ?? null);
+        const f = projected ? perPeak[i][a] : 0.5 * grid.steps[a];
         if (p.resolution_limited == null || w == null) return true;
         if (f == null) return false;
         return resLimited(p, a) === w < f || Math.abs(w - f) <= AGREE * f;

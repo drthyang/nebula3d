@@ -177,11 +177,14 @@ export const floorDrawn = (g: PlotGeom, a: number, floor: number | null | undefi
 // tangent of the circle about c* (perpendicular to both c* and Q); θ̂ = φ̂ × ρ̂,
 // in the plane of Q and c*.  For a peak on c* itself the two are any pair
 // across Q.
-// h, k, l: a record on the reciprocal axes, shown as extents (braggFloor recordWidths).
+// h, k, l: legacy grid figures. a*, b*, c*: recorded full extents.
 export const AXIS_NOTE: Record<string, string> = {
   ρ: "along Q",
   θ: "across Q, toward c*",
   φ: "across Q, around c*",
+  "a*": "full extent along a*",
+  "b*": "full extent along b*",
+  "c*": "full extent along c*",
   h: "extent along a*",
   k: "extent along b*",
   l: "extent along c*",

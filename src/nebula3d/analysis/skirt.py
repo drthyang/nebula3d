@@ -13,11 +13,15 @@ Both compare radial and transverse readings and take the weaker group.
 The third number reads what remains at 0.40 Å⁻¹. All use diffuse-scatter units.
 Nothing switches or is recommended. The user picks the footprint.
 
-The steady split is approximate. Part of a strong halo growing with |Q|,
-as thermal diffuse does, can count as steady. A halo in one direction,
-on one side, or on a few very strong peaks can raise steady too. Compare
-it with all of the halo: that can be near zero for one direction or a few
-peaks, but larger than steady for growth with |Q|.
+The split into a steady part is approximate, and comparing the two numbers
+does not show every problem. Part of a strong halo that grows with |Q|, as
+thermal diffuse does, can count as steady; all of the halo is then larger. A
+rod along one crystal axis, or a halo on a few very strong peaks, can raise
+steady while all of the halo stays near zero. A halo that is missing one
+direction, or lies on one side of the peaks only, raises both numbers, so
+the comparison does not show it. Steady can also read somewhat above all of
+the halo for an even halo.
+
 A skirt still standing beyond 0.4 Å⁻¹ reads low. The peak's own background
 is taken there at the default reach (beyond 80% of the profile reach).
 Ellipsoid and search-only runs have no reading. Wide peaks, coarse grids,

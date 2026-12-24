@@ -1,3 +1,4 @@
+import type { Extents } from "./braggFloor";
 // The card a click on a recorded Bragg peak in a slice opens (braggHit.ts):
 // the peak's hkl and class, the one sentence on where its widths stand, its
 // centre and facts, and its widths per axis.  The record holds no fit-quality
@@ -31,7 +32,7 @@ export interface CardPeak {
   standing: PeakStanding;
   floors?: readonly (number | null)[] | null; // the half-voxel floors of this peak's widths (braggFloor.ts)
   floorsExact?: boolean; // from the volume's grid (the default); false: an estimate
-  extents?: boolean; // a record on the reciprocal axes: the figures are extents along h, k, l
+  extents?: Extents; // recorded reciprocal extents or legacy grid figures
   footprint?: string | null; // the run's punch footprint, as the record names it (what the punch row says of the H guard)
 }
 

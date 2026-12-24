@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, SerializerFunctionWrapHandler, model_serializer
 
 
 class StageStatusOut(BaseModel):
@@ -732,6 +732,7 @@ class BraggProfileOut(BaseModel):
     profile_path: str | None = None
     has_profile: bool
     schema_version: int = 1
+    width_q_kind: Literal["extent"] | None = None
     width_labels: list[str] = []
     hkl_width_labels: list[str] = []
     width_units: dict[str, str] = {}
@@ -752,6 +753,14 @@ class BraggProfileOut(BaseModel):
     # record written before the punch kept them.
     misorientation: MisorientationOut | None = None
     tail_sweep: TailSweepOut | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_legacy_width_kind(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """Keep spherical and old reciprocal responses unchanged, including keys."""
+        out = handler(self)
+        if self.width_q_kind is None:
+            out.pop("width_q_kind", None)
+        return out
 
 
 class ModulationPositionOut(BaseModel):
