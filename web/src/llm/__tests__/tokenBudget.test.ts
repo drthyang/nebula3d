@@ -193,10 +193,16 @@ type Component = (typeof ROWS)[number];
 // (every definition) est. tokens the 32k run policy's wording added (main
 // 2bef34f7), and the skills the fraction of a token past 4,736 they had
 // reached, which sat in this line's room.
+// The Tail-following footprint (owner, D-159 B and D-160 A) adds `tail|` to
+// update_settings' catalogue of settings, 5 characters, 1.43 est. tokens: the
+// tools offered go 5,588.86 -> 5,590.29 and every definition 6,175 -> 6,176,
+// each one over a ceiling with no room left. Both are raised by 1 for it
+// (tools 5,590 -> 5,591, every definition 6,175 -> 6,176); the user's yes to
+// that is asked in the pull request, with the wording itself.
 // Arm B's worst local request, before the loop's compaction, by component:
-const MEASURED: Record<Component, number> = { system: 1_363, tools: 5_590, context: 288, skills: 4_737, results: 8_621 };
+const MEASURED: Record<Component, number> = { system: 1_363, tools: 5_591, context: 288, skills: 4_737, results: 8_621 };
 // Every tool's definition, as the console sends them (Claude).
-const MEASURED_ALL_TOOLS = 6_175;
+const MEASURED_ALL_TOOLS = 6_176;
 // Each configuration's largest prompt.
 const MEASURED_PROMPT = {
   console: 21_181,
@@ -937,7 +943,11 @@ describe("the headroom target (docs/pilot-context-design.md §5.8), enforced sin
 // asked, 2026-11-09): the ΔPDF skill's core, which the worst fix reads,
 // carries the magnetic reading of the signs (201 characters);
 // 10,800 + 6,144 = 16,944, 9,270 under the target.
-const AUTO_FIX_CEILING = 10_800;
+// Raised 10,800 -> 10,801 for the Tail-following footprint (owner, D-159 B
+// and D-160 A; the user's yes to the raise is asked in the pull request, 1
+// asked): update_settings' catalogue, which the worst fix is offered, names
+// `tail`; 10,801 + 6,144 = 16,945, 9,269 under the target.
+const AUTO_FIX_CEILING = 10_801;
 // Raised 13,048 -> 13,064 with the user's yes (fix/run3-bugs, about 20 asked):
 // the report's digest names the checks the chat ran before the run, which an
 // auto reply does not see (one line, 18 est. tokens with the Laue comparison;
