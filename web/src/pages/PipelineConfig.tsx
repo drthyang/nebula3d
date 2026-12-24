@@ -1491,7 +1491,7 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
                   <Field className={flash("punchFootprint")} label={SETTING_LABEL.punchFootprint}>
                     <select
                       value={s.punchFootprint}
-                      title="How far each peak is punched. Own width (default): each peak to its own measured width, as far as that peak stays above the noise, so a sharp spike on a broad maximum takes a small punch. Profile-matched: every peak shares the dataset's learned Bragg profile (a consistent width), punched as far as it stays above the noise. Tail-following: the Profile-matched hole with the H guard off unless a modulation is declared, for peaks with a skirt in every direction. Ellipsoid: the fixed resolution ellipsoid below, scaled with intensity."
+                      title="How far each peak is punched. Own width (default): each peak to its own measured width, as far as that peak stays above the noise, so a sharp spike on a broad maximum takes a small punch. Profile-matched: every peak shares the dataset's learned Bragg profile (a consistent width), punched as far as it stays above the noise. Tail-following: the Profile-matched hole with the H guard off unless a modulation is declared, for peaks with a skirt in every direction (the run log shows the skirt reading). Ellipsoid: the fixed resolution ellipsoid below, scaled with intensity."
                       onChange={(e) => patch({ punchFootprint: e.target.value })}
                     >
                       <option value="">Own width (default)</option>

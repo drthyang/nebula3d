@@ -2537,8 +2537,13 @@ class _PunchLog(PunchLog):
     steps ends (:class:`~nebula3d.analysis.bragg.PunchLog`)."""
 
     def __init__(self, progress: ProgressFn | None, p: PunchParams,
-                 symmetry: GridSymmetry | None) -> None:
+                 symmetry: GridSymmetry | None, modulation: Modulation | None = None) -> None:
         self.progress, self.p, self.symmetry = progress, p, symmetry
+        self.modulation = modulation
+        self._skirt_lines: tuple[str, ...] = ()
+
+    def skirt(self, lines: tuple[str, ...]) -> None:
+        self._skirt_lines = lines
 
     def _say(self, message: str) -> None:
         _emit(self.progress, "punch", "progress", None, message)
@@ -2601,6 +2606,21 @@ class _PunchLog(PunchLog):
                 + (f"shared Bragg profile (learned from {sum(footprint.n_peaks)} peaks"
                    f"{learned})" if footprint is not None and from_search else
                    "shared Bragg profile" if footprint is not None else "ellipsoid"))
+        elif p.punch_footprint == "tail":
+            guard = ("off" if p.integer_h_guard_hkl is None else
+                     f"±{p.integer_h_guard_hkl:g} r.l.u.")
+            guard = (f"{guard} (modulation declared)" if self.modulation is not None else
+                     "off (no modulation declared)")
+            self._say(
+                f"tail-following punch: Bragg profile learned from "
+                f"{sum(footprint.n_peaks)} peaks in {len(footprint.n_peaks)} |Q| range(s)"
+                f"; H guard {guard}"
+                if footprint is not None else
+                "tail-following punch: too few bright peaks to learn the Bragg "
+                "profile; every peak gets the ellipsoid punch")
+        for line in self._skirt_lines:
+            self._say(line)
+        self._skirt_lines = ()
 
     def round1(self, found: Detection, shared: int | None) -> None:
         if self.symmetry is not None and shared is not None:
@@ -2718,7 +2738,7 @@ def punch_bragg_output(vol: HKLVolume, params: PunchParams | None = None, *,
     if regrid_noise is not None:
         remover = dataclasses.replace(remover, regrid_noise=regrid_noise)
         _emit(progress, "punch", "progress", None, regrid_noise_words(regrid_noise))
-    result = remover.punch(vol, _PunchLog(progress, p, symmetry))
+    result = remover.punch(vol, _PunchLog(progress, p, symmetry, modulation))
     found, sweep = result.found, result.sweep
     peak_records = found.peaks
     node_test = _node_test_record(found.node_report)
