@@ -281,7 +281,7 @@ describe("the settings the pre-run sensing recommends", () => {
     model.respond = () => say("Done.");
     await start();
     expect(run().state).toBe("done");
-    // The sensing ran and recommended the ellipsoid; the app set nothing after it.
+    // The sensing ran, recommending nothing in its place (tools/defs/bragg_sense.ts); the app set nothing after it.
     const names = run().steps.filter(isAppStep).map((x) => x.name);
     expect(names).toContain("bragg_sense");
     expect(names).not.toContain("update_settings");
@@ -292,6 +292,20 @@ describe("the settings the pre-run sensing recommends", () => {
     expect(decisions().filter((d) => d.kind === "setting")).toEqual([]);
     expect(run().sensed).toBeUndefined();
     expect(run().plan.find((r) => r.id === "preflight")!.detail).not.toMatch(/from the sensing/);
+  });
+
+  it("leaves it alone when the user picks it while the sensing runs, which then still recommends the ellipsoid", async () => {
+    sensing();
+    api.fetchBraggSense.mockImplementationOnce(async (id: string) => {
+      usePipelineStore.getState().patch({ punchFootprint: "tail" });
+      return braggSense(id);
+    });
+    outputs.tweak = (stage, e) => (stage === "rings" ? cleanRings(e) : stage === "punch" ? cleanPunch(e) : e);
+    model.respond = () => say("Done.");
+    await start();
+    expect(JSON.parse(run().steps.find((x) => x.name === "bragg_sense")!.result!).recommend).toEqual({ punchFootprint: "ellipsoid", punchFitUnconstrained: true });
+    expect([usePipelineStore.getState().punchFootprint, usePipelineStore.getState().punchFitUnconstrained]).toEqual(["tail", false]);
+    expect(decisions().filter((d) => d.kind === "setting")).toEqual([]);
   });
 
   it("still sets them over any other footprint the user picked: only Tail-following is left alone", async () => {
