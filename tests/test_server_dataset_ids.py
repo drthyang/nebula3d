@@ -5,12 +5,10 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from fastapi.testclient import TestClient
 
 import nebula3d
 from nebula3d.core import HKLVolume
 from nebula3d.server import datasets, tuning
-from nebula3d.server.app import create_app
 from nebula3d.server.config import ServerConfig
 
 
@@ -35,6 +33,10 @@ def _ids(cfg):
 
 
 def test_clashing_raw_ids_open_and_run_their_own_file(cfg, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from nebula3d.server.app import create_app
+
     paths = [_raw(cfg, "demo 10K", 2), _raw(cfg, "demo_10K", 7)]
     before = {p: p.read_bytes() for p in paths}
     app = create_app(cfg)
@@ -173,6 +175,10 @@ def test_old_tuning_run_does_not_attach_when_only_the_other_stem_remains(cfg):
 
 @pytest.mark.parametrize("endpoint", ["volume", "stale", "run"])
 def test_shared_id_is_404(cfg, endpoint, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from nebula3d.server.app import create_app
+
     _raw(cfg, "demo 10K")
     _raw(cfg, "demo_10K")
     app = create_app(cfg)
