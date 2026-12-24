@@ -172,7 +172,7 @@ References of this skill (read one with read_skill and `reference`; a long one o
 
 ## read_skill {"name":"bragg-node-audit","section":"Details"}
 
-4039 characters sent.
+4040 characters sent.
 
 ```text
 Skill bragg-node-audit, section "Details"
@@ -189,8 +189,9 @@ console's own.
 Read with the core while the dataset has no outputs yet.
 
 - `bragg_sense` first. Set what `recommend` names with `update_settings`,
-  citing `footprint` and `constraints`; "keep the defaults": change nothing.
-- `q`: a reach growing with |Q|, which no setting follows: say so.
+  citing `footprint` and `constraints`; "keep the defaults": change nothing;
+  leave a picked `tail` alone.
+- `q`: reach grows with |Q|: say so.
 - `symmetry`: declaring it is the user's (a card). Never set it yourself.
 
 ### Settle the nodes

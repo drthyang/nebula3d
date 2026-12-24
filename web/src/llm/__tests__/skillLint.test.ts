@@ -53,7 +53,7 @@ import { FILL_BIAS_FLOOR } from "../metrics/texture";
 import { GATES_MAX, gatesOf, SKILL_CORE_MAX, TEXT_HEAD } from "../readings/compact";
 import { allSkills, headingsOf, joinPath, readSkill, REFERENCE_MAX_CHARS } from "../skills";
 import { callTool, CHAT_TOOLS, type ToolContext } from "../tools";
-import { TUNE_STAGES } from "../tune/catalog";
+import { TUNE_PARAMS, TUNE_STAGES } from "../tune/catalog";
 import { outOfBounds } from "../tune/evaluate";
 import { useTuneStore } from "../tune/tuner";
 import { BACK_FFT_R_OK, UB_TURNED } from "../verdicts/rules";
@@ -393,6 +393,11 @@ const OTHER_NAMES: { name: string; what: string; holds: () => boolean }[] = [
     name: "symmetry",
     what: "bragg_sense's symmetry, only for data symmetrised already that declare none, which the synthetic crystal does not",
     holds: () => source("web/src/llm/tools/defs/bragg_sense.ts").includes("{ symmetry: l.symmetry }"),
+  },
+  {
+    name: "tail",
+    what: "punchFootprint's Tail-following value, the user's own choice (tune/catalog.ts)",
+    holds: () => TUNE_PARAMS.find((p) => p.key === "punchFootprint")!.options!.some((o) => o.name === "tail"),
   },
   { name: "chi2", what: "compare_laue_classes' χ²/dof of each class", holds: () => has("compare_laue_classes", "chi2") },
   {

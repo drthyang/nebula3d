@@ -15,6 +15,7 @@ import { evidenceGaps } from "../answerChecks";
 import { buildProposals } from "../apply/proposals";
 import { examining, overlaysOf } from "../examine/overlays";
 import { offeredOn, toolsFor } from "../localTools";
+import { readSkill } from "../skills";
 import { callTool, CHAT_TOOLS, factsOf } from "../tools";
 import { usePipelineStore } from "../../state/pipelineStore";
 import { BRAGG_SENSE_LINES, DATASET, DATASETS, freshConsole, installBackend } from "./syntheticCrystal";
@@ -102,6 +103,24 @@ describe("bragg_sense's result", () => {
     expect(out.recommend).toBe("keep the defaults");
     expect(out.symmetry).toMatch(/declaring mmm is the user's$/);
     expect(r.summary).toBe("195 strong nodes · keep the default footprint · symmetrised, declares none (mmm)");
+  });
+
+  // The Tail-following footprint is the user's own choice for a run (owner,
+  // D-159 B, D-160 A): the rule's choice, own or the ellipsoid, is not offered in its place.
+  it("recommends nothing in place of a Tail-following footprint the user picked", async () => {
+    freshConsole();
+    usePipelineStore.setState({ punchFootprint: "tail" });
+    const r = await sensed();
+    // Neither of the rule's lines (footprint, constraints), both of which name a setting to change.
+    const { shape, left, q } = BRAGG_SENSE_LINES;
+    expect(JSON.parse(r.text)).toEqual({ shape, left, q, recommend: "keep the picked tail" });
+    expect(r.text).not.toMatch(/punchFootprint|punchFitUnconstrained/);
+    expect(r.summary).toBe("195 strong nodes · keep the Tail-following footprint · reach grows with |Q|");
+    usePipelineStore.setState({ punchFootprint: "" });
+  });
+
+  it("is read with a skill that leaves a picked tail alone", () => {
+    expect(readSkill("bragg-node-audit", undefined, undefined, { beforeRun: true }).replace(/\s+/g, " ")).toContain("leave a picked `tail` alone");
   });
 
   it("reads the run's edge trim and punch settings, and no other", async () => {
