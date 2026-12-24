@@ -225,13 +225,13 @@ class Bridge:
                 self.emit({"id": rid, "type": "error", "message": report["message"],
                            "code": "size_gate", "report": report})
                 return
-            self.result(rid, self.wb.load_input(req["name"], str(tmp)))
+            self.result(rid, self.wb.load_input(req["name"], str(tmp), req.get("names")))
         finally:
             tmp.unlink(missing_ok=True)
 
     def load_demo(self, rid: object, req: dict[str, Any], _body: bytes) -> None:
         # ``n`` is not a Worker field: the Python test asks for a coarse demo.
-        self.result(rid, self.wb.make_demo_input(int(req.get("n", DEMO_N))))
+        self.result(rid, self.wb.make_demo_input(int(req.get("n", DEMO_N)), req.get("names")))
 
     def run_pipeline(self, rid: object, req: dict[str, Any], _body: bytes) -> None:
         selected = req.get("stages") or STAGES

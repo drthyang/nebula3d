@@ -66,7 +66,7 @@ FROM_STAGES: tuple[str, ...] = ("symmetry_average", *TUNE_STAGES)
 #: blocks alone: the cost is the files' size either way.
 FREE_SPACE_MARGIN_BYTES = 1 << 30
 
-_DATASET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
+_DATASET_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*")
 
 
 @dataclass(frozen=True)
@@ -100,7 +100,7 @@ def set_aside_root(cfg: ServerConfig) -> Path:
 
 
 def _folder(cfg: ServerConfig, dataset_id: str) -> Path:
-    if not _DATASET_RE.match(dataset_id):
+    if not _DATASET_RE.fullmatch(dataset_id):
         raise ValueError(f"bad dataset id {dataset_id!r}")
     return set_aside_root(cfg) / dataset_id
 
@@ -160,7 +160,7 @@ def sweep(cfg: ServerConfig) -> int:
         return 0
     n = 0
     for folder in sorted(root.iterdir()):
-        if folder.is_dir() and _DATASET_RE.match(folder.name):
+        if folder.is_dir() and _DATASET_RE.fullmatch(folder.name):
             shutil.rmtree(folder, ignore_errors=True)
             n += 1
     try:

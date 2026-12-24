@@ -13,7 +13,9 @@ absent), so the UI still works on a checkout that only has the processed outputs
 from __future__ import annotations
 
 import functools
+import hashlib
 import re
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -136,6 +138,35 @@ def _slug(stem: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "-", stem).strip("-")
 
 
+def _dataset_ids(stems: Iterable[str]) -> dict[str, str]:
+    """Assign IDs once for all listed stems, reserving plain slugs unchanged.
+
+    The underscore cannot occur in a slug. A tagged ID therefore cannot
+    take a plain ID, even when a filename spells another stem's tagged ID.
+    Empty slugs always need a tag to be addressable. Only colliding short
+    hashes within one slug group expand to their full SHA-256 digests.
+    """
+    groups: dict[str, list[str]] = defaultdict(list)
+    for stem in stems:
+        groups[_slug(stem)].append(stem)
+    ids: dict[str, str] = {}
+    for slug, group in groups.items():
+        if slug and len(group) == 1:
+            ids[group[0]] = slug
+            continue
+        digests = {stem: hashlib.sha256(stem.encode("utf-8")).hexdigest() for stem in group}
+        counts = Counter(digest[:10] for digest in digests.values())
+        for stem, digest in digests.items():
+            tag = digest if counts[digest[:10]] > 1 else digest[:10]
+            ids[stem] = f"{slug}-_{tag}" if slug else f"_{tag}"
+    return ids
+
+
+def dataset_id_for(cfg: ServerConfig, stem: str) -> str:
+    """The ID under which an existing raw or processed stem is listed."""
+    return _dataset_ids(set(_dataset_stems(cfg)) | set(cfg.reserved_stems))[stem]
+
+
 def _detect_temp(stem: str) -> str | None:
     m = _TEMP_RE.search(stem)
     return f"{m.group(1)}K" if m else None
@@ -209,6 +240,7 @@ def discover_datasets(cfg: ServerConfig, *, also: Path | None = None) -> list[Da
     *also*: a file of ``raw/`` that is not there, listed as if it were (what
     a volume loaded under that name would give, :mod:`nebula3d.server.loaded`)."""
     stems = _dataset_stems(cfg, also=also)
+    ids = _dataset_ids(set(stems) | set(cfg.reserved_stems))
     datasets: list[Dataset] = []
     for stem in sorted(stems):
         raw = stems[stem]
@@ -222,14 +254,15 @@ def discover_datasets(cfg: ServerConfig, *, also: Path | None = None) -> list[Da
                 continue
             stages.append(StageStatus(name, path.exists(), path, kind))
         datasets.append(Dataset(
-            id=_slug(stem), stem=stem, temperature=_detect_temp(stem),
+            id=ids[stem], stem=stem, temperature=_detect_temp(stem),
             raw_name=raw.name, raw_path=raw, stages=stages,
         ))
     # Each tuning run with a chosen stage is listed after its dataset.
     by_id = {d.id: d for d in datasets}
     for run in tuning.list_runs(cfg):
         parent = by_id.get(run.dataset_id)
-        if parent is not None and any(run.chain.iterdir()):
+        if (parent is not None and parent.raw_name == run.raw_path.name
+                and any(run.chain.iterdir())):
             view = _tuning_view(cfg, parent, run, None)
             datasets.insert(datasets.index(parent) + 1, view)
     return datasets
@@ -261,7 +294,8 @@ def find_dataset(cfg: ServerConfig, dataset_id: str) -> Dataset | None:
         base_id, run_id, trial = view
         run = tuning.load_run(cfg, run_id)
         base = next((d for d in discover_datasets(cfg) if d.id == base_id), None)
-        if run is None or base is None or run.dataset_id != base_id:
+        if (run is None or base is None or run.dataset_id != base_id
+                or run.raw_path.name != base.raw_name):
             return None
         try:
             return _tuning_view(cfg, base, run, trial)

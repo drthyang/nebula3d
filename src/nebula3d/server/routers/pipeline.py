@@ -78,8 +78,8 @@ def run(req: PipelineRunRequest, request: Request,
                 raise ValueError(f"a {stage} trial runs only "
                                  f"{tuning.TRIAL_PIPELINE_STAGES[stage]}")
             trial_run = tuning.load_run(cfg, req.tuning.run_id)
-            if trial_run is not None and trial_run.dataset_id != ds.id.split(tuning.VIEW_SEP)[0]:
-                raise ValueError(f"run {trial_run.id} belongs to {trial_run.dataset_id!r}")
+            if trial_run is not None:
+                tuning.check_input(trial_run, ds.id, ds.raw_path)
             target_run, proc_dir, inputs = tuning.trial_target(
                 cfg, req.tuning.run_id, req.tuning.trial)
             force = not tuning.reuse_existing_output(

@@ -71,6 +71,23 @@ describe("rememberConfig", () => {
     expect(sampleOf("Ab2Cd3-150K-all-hex-h-k-0")).toBe("Ab2Cd3");
     expect(sampleOf("EfGh4-15K-mmm-0-k-l")).toBe("EfGh4");
     expect(sampleOf("demo")).toBe("demo");
+    expect(sampleOf("demo-10K-_2304a18301")).toBe("demo");
+    expect(sampleOf("demo-_2304a18301")).toBe("demo");
+  });
+
+  it("starts separate memory for tagged ids without restoring the shared key", () => {
+    store.set(KEY, JSON.stringify({ "demo-10K": { punchSupercellH: "7" } }));
+    useDatasetStore.setState({ datasetId: "demo-10K-_2304a18301" });
+    usePipelineStore.getState().patch({ punchSupercellH: "2" });
+    const stop = rememberConfig();
+    expect(usePipelineStore.getState().punchSupercellH).toBe("2");
+    useDatasetStore.getState().setDataset("demo-10K-_0966bb16de");
+    expect(usePipelineStore.getState().punchSupercellH).toBe("2");
+    usePipelineStore.getState().patch({ punchSupercellH: "3" });
+    useDatasetStore.getState().setDataset("demo-10K-_2304a18301");
+    expect(usePipelineStore.getState().punchSupercellH).toBe("2");
+    expect(JSON.parse(store.get(KEY)!)["demo-10K"].punchSupercellH).toBe("7");
+    stop();
   });
 
   it("ignores job events, which are not settings", () => {

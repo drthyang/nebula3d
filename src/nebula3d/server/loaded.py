@@ -20,7 +20,7 @@ import re
 import secrets
 import threading
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
@@ -93,7 +93,7 @@ def load_volume(cfg: ServerConfig, source: Path) -> Loaded:
         if cfg.raw_dir.is_dir():
             for p in sorted(cfg.raw_dir.glob("*.nxs")):
                 if _same_file(p, source):
-                    return Loaded(_ds._slug(p.stem), p)
+                    return Loaded(_ds.dataset_id_for(cfg, p.stem), p)
         _make_folder(cfg.raw_dir)
         tried: list[str] = []
         # Why the file's own name is not the link's: the first name's reason.
@@ -108,7 +108,7 @@ def load_volume(cfg: ServerConfig, source: Path) -> Loaded:
                 except FileExistsError:  # made meanwhile, by another program
                     why = "taken"
                 else:
-                    return Loaded(_ds._slug(stem), link, reason)
+                    return Loaded(_ds.dataset_id_for(cfg, stem), link, reason)
             reason = reason or why
     raise LoadRefused(
         f"No name in {cfg.raw_dir} gives {source.name} a dataset of its own: the data "
@@ -229,7 +229,8 @@ def _taken(cfg: ServerConfig, link: Path) -> RenameReason | None:
         after = _ds.discover_datasets(cfg, also=link)
         new = next(d for d in after if d.raw_path == link)
         others = [d for d in after if d is not new]
-        if any(d.id == new.id for d in others):
+        if any(d.artifacts is None and _ds._slug(d.stem) == _ds._slug(new.stem)
+               for d in others):
             return "taken"
         if any(s.exists for s in new.stages):
             return "outputs"
@@ -252,6 +253,15 @@ def _holders(cfg: ServerConfig, link: Path) -> dict[HoldKind, list[str]]:
     file are left out."""
     before = _ds.discover_datasets(cfg)
     after = _ds.discover_datasets(cfg, also=link)
+    # Compare the original slug claims, not the disambiguated IDs. Merely
+    # tagging an existing dataset must not add "hidden" or "changed" to
+    # the refusal. Its tuning views becoming unavailable is the same clash.
+    def claims(items: list[_ds.Dataset]) -> list[_ds.Dataset]:
+        return [replace(d, id=_ds._slug(d.stem)) if d.artifacts is None else d
+                for d in items
+                if d.artifacts is None or _ds._slug(d.raw_path.stem) != _ds._slug(link.stem)]
+
+    before, after = claims(before), claims(after)
     new = next(d for d in after if d.raw_path == link)
     others = [d for d in after if d is not new]
     ids_after = {d.id for d in others}
@@ -317,7 +327,7 @@ def load_demo(cfg: ServerConfig) -> Loaded:
     dest = cfg.raw_dir / DEMO_FILE
     with _LOCK:  # no volume is loaded under its name meanwhile
         if os.path.lexists(dest):
-            return _found_demo(dest)
+            return _found_demo(cfg, dest)
         _check_demo_name(cfg, dest)
         _make_folder(cfg.raw_dir)
         # Under another name until it is whole: a page may list raw/ meanwhile.
@@ -333,12 +343,12 @@ def load_demo(cfg: ServerConfig) -> Loaded:
             _check_demo_name(cfg, dest)
             _publish(part, dest)
         except FileExistsError:  # put there meanwhile, by another program
-            return _found_demo(dest)
+            return _found_demo(cfg, dest)
         except (OSError, RuntimeError) as exc:  # RuntimeError: HDF5's, on a full disk
             raise LoadRefused(f"Could not write the demo volume to {dest}: {exc}.") from exc
         finally:
             part.unlink(missing_ok=True)
-    return Loaded(_ds._slug(dest.stem), dest)
+    return Loaded(_ds.dataset_id_for(cfg, dest.stem), dest)
 
 
 def _check_demo_name(cfg: ServerConfig, dest: Path) -> None:
@@ -365,7 +375,7 @@ def _check_demo_name(cfg: ServerConfig, dest: Path) -> None:
         f"move or remove {'it' if n == 1 else 'them'}, or choose another data folder.")
 
 
-def _found_demo(dest: Path) -> Loaded:
+def _found_demo(cfg: ServerConfig, dest: Path) -> Loaded:
     """The demo at *dest*, which is there: :class:`LoadRefused` when the file
     there is not the demo."""
     if not _is_demo(dest):
@@ -375,7 +385,7 @@ def _found_demo(dest: Path) -> Loaded:
             f"raw/{DEMO_FILE} in this data folder is not the demo volume: it is "
             f"{what}. To use the demo, rename or remove it, or choose another "
             "data folder.")
-    return Loaded(_ds._slug(dest.stem), dest)
+    return Loaded(_ds.dataset_id_for(cfg, dest.stem), dest)
 
 
 def _publish(part: Path, dest: Path) -> None:

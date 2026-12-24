@@ -137,6 +137,62 @@ def test_the_same_file_again_is_the_same_dataset(tmp_path, root, client, pick):
     assert sorted(p.name for p in (root / "raw").iterdir()) == ["crystal.nxs", "own.nxs"]
 
 
+def test_loading_again_returns_the_tagged_id(root, client, pick):
+    first = _file(root / "raw" / "demo 10K.nxs")
+    second = _file(root / "raw" / "demo_10K.nxs", seed=1)
+    for path, identity in ((first, "demo-10K-_2304a18301"),
+                           (second, "demo-10K-_0966bb16de")):
+        assert pick(path).json()["dataset_id"] == identity
+        assert client.get(f"/api/datasets/{identity}").json()["raw_name"] == path.name
+
+
+@pytest.mark.parametrize("pair", [False, True])
+def test_load_keeps_slug_refusals_even_with_unique_ids(tmp_path, root, client, pick, pair):
+    _file(root / "raw" / "demo 10K.nxs")
+    if pair:
+        _file(root / "raw" / "demo_10K.nxs", seed=1)
+    cfg = ServerConfig(data_root=root)
+    target = root / "raw" / "demo-10K.nxs"
+    assert loaded._taken(cfg, target) == "taken"
+    assert loaded._holders(cfg, target) == {
+        "same_id": ["raw/demo 10K.nxs", "raw/demo_10K.nxs"] if pair else ["raw/demo 10K.nxs"]}
+    before = client.get("/api/datasets").json()
+    source = _file(tmp_path / "elsewhere" / "demo-10K.nxs", seed=2)
+    got = pick(source).json()
+    assert got["raw_name"] == "demo-10K_2.nxs"
+    assert got["dataset_id"] == "demo-10K-2"
+    assert got["renamed_because"] == "taken"
+    assert [d for d in client.get("/api/datasets").json()
+            if d["id"] != "demo-10K-2"] == before
+
+
+@pytest.mark.parametrize("pair", [False, True])
+def test_demo_keeps_same_id_refusal_words(root, client, pair):
+    _file(root / "raw" / "synthetic-rocksalt.nxs")
+    names = ["raw/synthetic-rocksalt.nxs"]
+    if pair:
+        _file(root / "raw" / "synthetic rocksalt.nxs", seed=1)
+        names.insert(0, "raw/synthetic rocksalt.nxs")
+    before = client.get("/api/datasets").json()
+    got = client.post("/api/load/demo", headers=LOCAL)
+    assert got.status_code == 422
+    assert got.json()["detail"] == (
+        "The demo cannot be written as raw/synthetic_rocksalt.nxs: "
+        f"it would have the id of another dataset ({', '.join(names)}). To use the demo, "
+        f"move or remove {'them' if pair else 'it'}, or choose another data folder.")
+    assert client.get("/api/datasets").json() == before
+
+
+def test_existing_demo_returns_its_listed_id_after_a_clash(root, client, monkeypatch):
+    monkeypatch.setattr(loaded, "DEMO_N", 9)
+    assert client.post("/api/load/demo", headers=LOCAL).json()["dataset_id"] == "synthetic-rocksalt"
+    _file(root / "raw" / "synthetic rocksalt.nxs")
+    listed = {d["raw_name"]: d["id"] for d in client.get("/api/datasets").json()}
+    identity = client.post("/api/load/demo", headers=LOCAL).json()["dataset_id"]
+    assert identity == listed["synthetic_rocksalt.nxs"]
+    assert identity != "synthetic-rocksalt"
+
+
 def test_cancel_changes_nothing(root, client, pick):
     before = client.get("/api/data-root").json()
     got = pick(None)

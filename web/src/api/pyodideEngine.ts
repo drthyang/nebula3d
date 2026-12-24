@@ -509,7 +509,8 @@ async function sliceCall(method: string, args: unknown[]): Promise<Slice> {
 // ---------------------------------------------------------------------------
 // Loaded inputs
 // ---------------------------------------------------------------------------
-// How each dataset's volume reached the worker, so a run can load it again.
+// Sources keyed by file name: IDs can change when another name clashes.
+// Python alone assigns IDs, reserving every name the page remembers.
 // Cancel and a worker crash both terminate the worker, and its Pyodide
 // workspace goes with it, while the page keeps the dataset selected: without
 // this, the next run reaches a fresh worker with no input loaded.  A File
@@ -518,8 +519,12 @@ async function sliceCall(method: string, args: unknown[]): Promise<Slice> {
 type InputSource = { kind: "file"; file: File } | { kind: "demo" };
 const inputSources = new Map<string, InputSource>();
 
+function inputNames(): string {
+  return JSON.stringify([...inputSources.keys()]);
+}
+
 async function sendInput(src: InputSource): Promise<string> {
-  if (src.kind === "demo") return (await rpc("load_demo")) as string;
+  if (src.kind === "demo") return (await rpc("load_demo", { names: inputNames() })) as string;
   let buffer: ArrayBuffer;
   try {
     buffer = await src.file.arrayBuffer();
@@ -529,13 +534,15 @@ async function sendInput(src: InputSource): Promise<string> {
       `Could not read ${src.file.name} again (${(e as Error).message}). Load the volume again, then run.`,
     );
   }
-  return (await rpc("load_file", { name: src.file.name, buffer }, [buffer])) as string;
+  return (await rpc("load_file", { name: src.file.name, buffer, names: inputNames() }, [buffer])) as string;
 }
 
 async function loadInput(src: InputSource): Promise<string> {
   await ensureBooted({ again: true });
   const id = await sendInput(src);
-  inputSources.set(id, src);
+  const name = src.kind === "file" ? src.file.name : "synthetic_rocksalt.nxs";
+  inputSources.delete(name); // keep replacement loads last, including extension aliases
+  inputSources.set(name, src);
   return id;
 }
 
@@ -545,8 +552,10 @@ async function selectInput(
   datasetId: string,
   onProgress?: (ev: PipelineProgressEvent) => void,
 ): Promise<void> {
-  if (await jsonCall<boolean>("select_input", [datasetId])) return;
-  const src = inputSources.get(datasetId);
+  const select = () => jsonCall<boolean>("select_input", [datasetId, inputNames()]);
+  if (await select()) return;
+  const sourceName = await jsonCall<string | null>("input_name_json", [datasetId]);
+  const src = sourceName === null ? undefined : inputSources.get(sourceName);
   if (!src) {
     throw new Error(
       `${datasetId} is not loaded in the in-browser engine. Load the volume again, then run.`,
@@ -560,6 +569,11 @@ async function selectInput(
     message: `The in-browser engine was restarted: loading ${name} again`,
   });
   await sendInput(src);
+  if (!await select()) {
+    throw new Error(
+      `${datasetId} is not loaded in the in-browser engine. Load the volume again, then run.`,
+    );
+  }
 }
 
 interface RunOptions {

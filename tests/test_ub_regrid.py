@@ -482,6 +482,37 @@ def test_regrid_endpoint_refusals_and_errors(tmp_path):
     assert out["dataset_id"] is None
 
 
+@pytest.mark.parametrize("pair", [False, True])
+def test_regrid_preserves_slug_refusal_words_with_clashes(tmp_path, pair):
+    root = _root(tmp_path)
+    _raw(root)
+    names = [NEW_STEM.replace("_", "-")]
+    if pair:
+        names.insert(0, NEW_STEM.replace("_", " "))
+    for stem in names:
+        (root / "raw" / f"{stem}.nxs").touch()
+    client = _client(root)
+    out = client.post(f"/api/datasets/{SLUG}/regrid", json={}).json()
+    assert out["written"] is False
+    assert out["refusal"] == {"code": TARGET_EXISTS, "reason": (
+        f"The new dataset's id {NEW_SLUG!r} is in use already, by {names[-1]}.nxs: "
+        f"{NEW_STEM}.nxs would be listed under it and inherit its outputs. Nothing was written.")}
+    assert not (root / "raw" / f"{NEW_STEM}.nxs").exists()
+
+
+def test_regrid_existing_target_returns_its_listed_id_after_a_clash(tmp_path):
+    root = _root(tmp_path)
+    _raw(root)
+    client = _client(root)
+    assert client.post(f"/api/datasets/{SLUG}/regrid", json={}).json()["written"] is True
+    (root / "raw" / f"{NEW_STEM.replace('_', ' ')}.nxs").touch()
+    listed = {d["raw_name"]: d["id"] for d in client.get("/api/datasets").json()}
+    out = client.post(f"/api/datasets/{SLUG}/regrid", json={}).json()
+    assert out["refusal"]["code"] == TARGET_EXISTS
+    assert out["dataset_id"] == listed[f"{NEW_STEM}.nxs"]
+    assert out["dataset_id"] != NEW_SLUG
+
+
 # ---------------------------------------------------------------------------
 # The browser bridge, and its parity with the API
 # ---------------------------------------------------------------------------

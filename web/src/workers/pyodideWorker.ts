@@ -39,8 +39,8 @@ const post: PostFn = (
 // (llm/evals/devData/bridgeWorker.ts) carries every one of them.
 export type WorkerRequest =
   | { id: number; type: "boot"; wheelBase: string; mobile?: boolean }
-  | { id: number; type: "load_file"; name: string; buffer: ArrayBuffer }
-  | { id: number; type: "load_demo" }
+  | { id: number; type: "load_file"; name: string; buffer: ArrayBuffer; names?: string }
+  | { id: number; type: "load_demo"; names?: string }
   | {
       id: number;
       type: "run_pipeline";
@@ -174,7 +174,7 @@ async function dispatch(req: WorkerRequest): Promise<void> {
             post({ id, type: "error", message: report.message, code: "size_gate", report });
             break;
           }
-          const dsId = (bridge!.load_input as (n: string, p: string) => string)(req.name, tmp);
+          const dsId = (bridge!.load_input as (n: string, p: string, names: string) => string)(req.name, tmp, req.names ?? "[]");
           reply(dsId);
         } finally {
           try {
@@ -190,7 +190,7 @@ async function dispatch(req: WorkerRequest): Promise<void> {
         // Demo grid: 161³ over ±4 r.l.u. (step 0.05, integer nodes on-grid) —
         // fine enough for resolution-limited Bragg peaks and a 0.5 Å ΔPDF grid,
         // small enough (4.2 M voxels) to run the full chain in seconds.
-        const dsId = (bridge!.make_demo_input as (n: number) => string)(161);
+        const dsId = (bridge!.make_demo_input as (n: number, names: string) => string)(161, req.names ?? "[]");
         reply(dsId);
         break;
       }
