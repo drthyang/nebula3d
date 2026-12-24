@@ -12,5 +12,8 @@
     the same sample, as before.
   - A file whose name has no letter or digit the id can hold, such as
     `!!!.nxs`, now has an id too, and can be opened.
-  - Browser restarts keep these ids; set-aside works with them, and an old
-    tuning run cannot run on a different raw file.
+  - Restarting the in-browser engine keeps these ids. The exception is a file
+    that clashes with a regridded one: the restart loses the regridded file,
+    and the other must be loaded again.
+  - Set-aside works with these ids, and an old tuning run cannot run on a
+    different raw file.

@@ -145,3 +145,15 @@ it("reserves the demo's name and forgets it when the volume closes", async () =>
   mod.restartEngine();
   expect(await mod.engine.loadDemo()).toBe("synthetic-rocksalt");
 });
+
+// webbridge.input_name_json takes the last name of one stem: the latest load must come last.
+it("names a file loaded again last, after another file of the same stem", async () => {
+  const upload = "synthetic_rocksalt.h5";
+  await mod.engine.loadFile(file(upload));
+  await mod.engine.loadDemo();
+  mod.cancelPipeline();
+  await mod.engine.loadFile(file(upload));
+  mod.cancelPipeline();
+  await run("not-an-id").catch(() => undefined); // tells the new worker the names
+  expect(FakeWorker.last.names).toEqual([DEMO, upload]);
+});
