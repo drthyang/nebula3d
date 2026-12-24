@@ -70,8 +70,12 @@ const H_GUARD_NOTE = `Along H, and along H's symmetry images when a symmetry is 
 // (nebula3d.analysis.bragg, BraggRemover._bind), so the sentence above, that
 // the hole was trimmed to ±0.12, is not true of it.
 const TAIL_GUARD_NOTE = "This run cut the Tail-following hole: the H guard was off unless a modulation was declared (the record does not hold it).";
-/** What the page says of the integer-H guard, by the footprint the record names (`punch_footprint`; none in an older record). */
-const guardNote = (footprint: string | null | undefined): string => (footprint === "tail" ? TAIL_GUARD_NOTE : H_GUARD_NOTE);
+// A peak of such a run cut from the ellipsoid (too few peaks to learn a
+// profile): its hole is not the Tail-following one.
+const TAIL_FALLBACK_NOTE =
+  "In this Tail-following run this peak's hole was cut from the ellipsoid, and the H guard was off unless a modulation was declared (the record does not hold it).";
+/** What the page says of the integer-H guard, by the footprint the record names (`punch_footprint`; none in an older record) and how the peak was cut. */
+const guardNote = (tail: boolean, relation: PunchRelation): string => (!tail ? H_GUARD_NOTE : relation === "enlarged" ? TAIL_FALLBACK_NOTE : TAIL_GUARD_NOTE);
 /**
  * What the recorded punch ellipsoid is to the hole as cut depends on how the
  * peak's punch was made (nebula3d.analysis.bragg BraggRemover._final_punch),
@@ -90,7 +94,8 @@ const guardNote = (footprint: string | null | undefined): string => (footprint =
  * The row, the slices' legend and their tooltips are worded by it, so the
  * page never calls the recorded ellipsoid the hole as cut.  What they say of
  * the guard follows the run's footprint (the record's `punch_footprint`):
- * a Tail-following run's guard was off unless a modulation was declared.
+ * a Tail-following run's guard was off unless a modulation was declared, so
+ * no word of its peaks says that the guard trimmed the hole.
  */
 export type PunchRelation = "recorded" | "enlarged" | "unknown";
 export interface PunchWording {
@@ -102,31 +107,34 @@ export interface PunchWording {
 }
 const RECORDED_KINDS = new Set(["own", "profile"]);
 const ENLARGED_KINDS = new Set(["tilted", "spherical", "axis_aligned"]);
-const ENLARGED_NOTE =
-  "For this peak the hole as cut is this ellipsoid enlarged by the intensity scaling, the φ-tail and the margin, as far as the run set them (none of them can shrink it, and the record holds none of them), and then trimmed by the integer-H guard. ";
+const enlargedNote = (tail: boolean): string =>
+  "For this peak the hole as cut is this ellipsoid enlarged by the intensity scaling, the φ-tail and the margin, as far as the run set them (none of them can shrink it, and the record holds none of them)" +
+  (tail ? ". " : ", and then trimmed by the integer-H guard. ");
 
 export function punchWording(fitKind: string | null | undefined, footprint?: string | null): PunchWording {
   const kind = fitKind ?? "";
-  const guard = guardNote(footprint);
   const relation: PunchRelation = RECORDED_KINDS.has(kind) ? "recorded" : ENLARGED_KINDS.has(kind) ? "enlarged" : "unknown";
+  const tail = footprint === "tail";
+  const guard = guardNote(tail, relation);
   const row = "The punch ellipsoid's half-width along each axis";
   const section = "The punch ellipsoid's section by this plane";
   if (relation === "recorded") {
+    const before = tail ? "before any" : "before the"; // under "tail" the run may have had no guard
     return {
       relation,
-      note: "before the H guard",
-      rowTitle: `${row}, pad and floor included, as recorded: before the integer-H guard. ${guard}`,
-      legend: "punch ellipsoid, before the H guard",
-      legendTitle: `${section}, as recorded: before the integer-H guard. ${guard}`,
+      note: `${before} H guard`,
+      rowTitle: `${row}, pad and floor included, as recorded: ${before} integer-H guard. ${guard}`,
+      legend: `punch ellipsoid, ${before} H guard`,
+      legendTitle: `${section}, as recorded: ${before} integer-H guard. ${guard}`,
     };
   }
   if (relation === "enlarged") {
     return {
       relation,
       note: "as recorded: the hole is this or larger",
-      rowTitle: `${row}, as recorded. ${ENLARGED_NOTE}${guard}`,
+      rowTitle: `${row}, as recorded. ${enlargedNote(tail)}${guard}`,
       legend: "punch ellipsoid, as recorded: the hole is this or larger",
-      legendTitle: `${section}, as recorded. ${ENLARGED_NOTE}${guard}`,
+      legendTitle: `${section}, as recorded. ${enlargedNote(tail)}${guard}`,
     };
   }
   const unknown = `The record's fit kind for this peak${kind ? ` (${kind})` : ""} does not say how the hole was cut from it.`;

@@ -110,20 +110,33 @@ describe("a peak's width rows", () => {
   // "tail"; owner, D-159 B): the guard was off unless a modulation was
   // declared, so the page no longer says the hole was trimmed to ±0.12.
   const TAIL_NOTE = "This run cut the Tail-following hole: the H guard was off unless a modulation was declared (the record does not hold it).";
+  // A peak of such a run that fell back to the ellipsoid: no Tail-following hole was cut there.
+  const TAIL_FALLBACK_NOTE =
+    "In this Tail-following run this peak's hole was cut from the ellipsoid, and the H guard was off unless a modulation was declared (the record does not hold it).";
   const TRIMMED = /trimmed to ±0\.12 r\.l\.u\./;
 
   it("says of a Tail-following run that the H guard was off unless a modulation was declared", () => {
     const p = peak({ fit_kind: "profile" });
     const row = widthRows(p, standingOf(p), AXES, null, "tail").more[0];
-    expect(row.title).toBe(`The punch ellipsoid's half-width along each axis, pad and floor included, as recorded: before the integer-H guard. ${TAIL_NOTE}`);
-    expect(row.title).not.toMatch(TRIMMED);
-    // The legend's tooltip too, and a peak that fell back to the ellipsoid.
-    expect(punchWording("profile", "tail").legendTitle).toBe(`The punch ellipsoid's section by this plane, as recorded: before the integer-H guard. ${TAIL_NOTE}`);
+    expect(row.title).toBe(`The punch ellipsoid's half-width along each axis, pad and floor included, as recorded: before any integer-H guard. ${TAIL_NOTE}`);
+    expect(row.note).toBe("before any H guard");
+    // The legend and its tooltip too.
+    const profile = punchWording("profile", "tail");
+    expect(profile.legend).toBe("punch ellipsoid, before any H guard");
+    expect(profile.legendTitle).toBe(`The punch ellipsoid's section by this plane, as recorded: before any integer-H guard. ${TAIL_NOTE}`);
+  });
+
+  it("says of a Tail-following run's peak that fell back to the ellipsoid neither that the guard trimmed its hole nor that the hole is Tail-following", () => {
+    const enlarged =
+      "For this peak the hole as cut is this ellipsoid enlarged by the intensity scaling, the φ-tail and the margin, as far as the run set them (none of them can shrink it, and the record holds none of them). ";
     for (const kind of ["tilted", "spherical", "axis_aligned"]) {
       const w = punchWording(kind, "tail");
-      expect(w.rowTitle.endsWith(TAIL_NOTE)).toBe(true);
-      expect(w.legendTitle.endsWith(TAIL_NOTE)).toBe(true);
-      expect(w.rowTitle + w.legendTitle).not.toMatch(TRIMMED);
+      expect(w.rowTitle).toBe(`The punch ellipsoid's half-width along each axis, as recorded. ${enlarged}${TAIL_FALLBACK_NOTE}`);
+      expect(w.legendTitle).toBe(`The punch ellipsoid's section by this plane, as recorded. ${enlarged}${TAIL_FALLBACK_NOTE}`);
+    }
+    // Whatever the kind, no word of a Tail-following run's peak says the guard trimmed the hole or was there to.
+    for (const kind of ["own", "profile", "tilted", "spherical", "axis_aligned", "moment"]) {
+      expect(Object.values(punchWording(kind, "tail")).join(" ")).not.toMatch(/trimmed|before the (integer-)?H guard/);
     }
   });
 
