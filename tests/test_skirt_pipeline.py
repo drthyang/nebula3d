@@ -7,6 +7,7 @@ import json
 
 import numpy as np
 import pytest
+from scipy.special import erf
 
 import nebula3d
 from nebula3d import pipeline
@@ -114,7 +115,7 @@ def test_saved_pipeline_outputs_and_stage_records_are_identical(tmp_path, monkey
     assert result.verdict == "identical", result.report()
 
 
-def synthetic_lattice(n=121, extent=3.0, halo=0.04):
+def synthetic_lattice(n=121, extent=3.0, halo=0.04, kind="even"):
     """Narrow isotropic peaks on flat, noisy diffuse; no measured data."""
     ax = np.linspace(-extent, extent, n)
     data = 1 + np.random.default_rng(72).normal(0, 0.01, (n, n, n))
@@ -129,8 +130,33 @@ def synthetic_lattice(n=121, extent=3.0, halo=0.04):
         grids = np.meshgrid(*(ax[s] - v for s, v in zip(sl, c)), indexing="ij")
         r = np.sqrt(sum(g**2 for g in grids))
         amp = 80 + (13 * c[0] + 7 * c[1] + 3 * c[2]) % 11 * 4
-        data[sl] += amp * (np.exp(-0.5 * (r / 0.025)**2)
-                           + halo * np.exp(-r / 0.1) * (r <= 0.5))
+        shape = np.ones_like(r)
+        if kind == "rod":
+            shape = np.exp(-0.5 * (grids[0]**2 + grids[1]**2) / 0.03**2)
+        elif kind == "plane":
+            shape = np.exp(-0.5 * grids[2]**2 / 0.03**2)
+        elif kind == "missing-phi":
+            # Azimuth is (-k,h,0), with y at either pole.
+            phi = np.array([-c[1], c[0], 0.], float)
+            if not phi.any():
+                phi[1] = 1
+            phi /= np.linalg.norm(phi)
+            across = sum(g * v for g, v in zip(grids, phi))
+            shape = np.exp(-0.5 * across**2 / 0.03**2)
+        elif kind == "plus-rho":
+            along = sum(g * v for g, v in zip(grids, c)) / np.linalg.norm(c)
+            shape = 0.5 * (1 + erf(along / (np.sqrt(2) * 0.025)))
+        elif kind == "one-bright":
+            shape *= np.array_equal(c, [1, 1, 0])
+            if shape.any():
+                amp = 1000
+        elif kind == "absolute":
+            # Same halo height, very different core amplitudes. One extreme core
+            # drives the amplitude fit down, without any |Q| growth in the halo.
+            amp = 10000 if np.array_equal(c, [2, 2, 2]) else amp
+        skirt_amp = 100 * halo if kind == "absolute" else amp * halo
+        data[sl] += (amp * np.exp(-0.5 * (r / 0.025)**2)
+                     + skirt_amp * shape * np.exp(-r / 0.1) * (r <= 0.5))
     return HKLVolume.from_arrays(data, (-extent, extent), (-extent, extent),
                                  (-extent, extent), ub_matrix=np.eye(3),
                                  sigma=np.full(data.shape, 0.01))
@@ -190,8 +216,8 @@ def test_long_axis_neighbours_are_not_a_skirt_even_when_not_detected():
     lines = []
     learned = BraggRemover(profile_q_bins=1)._learn_profile(vol, peaks, skirt_log=lines.extend)
     assert learned is not None and sum(learned.n_peaks) >= 20
-    assert lines == ["skirt reading: not read (a reciprocal axis is shorter than 0.5 Å⁻¹: "
-                     "the reading point lies at the next node)"]
+    assert lines == ["skirt reading: not read (a neighbouring node is too close: "
+                     "the reading point lies nearer to it)"]
 
 
 def test_second_learning_does_not_read_again(volume, monkeypatch):
@@ -234,3 +260,48 @@ def test_numerical_failure_does_not_change_pipeline_output(monkeypatch):
     assert "skirt reading: not read (the numerical reading could not be completed)" in lines
     assert good.volume.mask.tobytes() == failed.volume.mask.tobytes()
     assert json.dumps(good.profile, sort_keys=True) == json.dumps(failed.profile, sort_keys=True)
+
+
+@pytest.mark.parametrize("kind,halo", [
+    ("rod", 0.4), ("plane", 0.1), ("missing-phi", 0.04),
+    ("missing-phi", 0.10), ("plus-rho", 0.04), ("one-bright", 0.04),
+    ("even", 0.006), ("even", 0.01), ("even", 0.04),
+])
+def test_full_punch_hint_requires_a_skirt_on_every_side(kind, halo):
+    lines = []
+    pipeline.punch_bragg_output(
+        synthetic_lattice(halo=halo, kind=kind), pipeline.PunchParams(mode="integer"),
+        progress=lambda *a: lines.append(a[-1]))
+    assert any(line.startswith("skirt reading,") for line in lines)
+    assert any(line.startswith("hint:") for line in lines) == (kind == "even")
+
+
+def test_absolute_halo_does_not_claim_growth():
+    lines = []
+    pipeline.punch_bragg_output(
+        synthetic_lattice(halo=0.04, kind="absolute"), pipeline.PunchParams(mode="integer"),
+        progress=lambda *a: lines.append(a[-1]))
+    assert ("no hint: the steady part is under 3. The rest may grow with |Q|, "
+            "as thermal diffuse and some instrument tails do; this reading cannot "
+            "tell them apart") in lines
+
+
+@pytest.mark.parametrize("guard", [None, 0., -0.1, 0.12, np.inf])
+@pytest.mark.parametrize("declared", [False, True])
+def test_same_hole_message_matches_actual_masks(volume, guard, declared):
+    modulation = Modulation.parse({"k": "1/3, 0, 0", "form": "planes"}) if declared else None
+    lines, outputs = [], []
+    for footprint in ("profile", "tail"):
+        log = []
+        outputs.append(pipeline.punch_bragg_output(
+            volume, pipeline.PunchParams(mode="integer", punch_footprint=footprint,
+                                         integer_h_guard_hkl=guard),
+            modulation=modulation, progress=lambda *a: log.append(a[-1])))
+        lines.append(log)
+    same = declared or guard is None or guard == np.inf
+    assert np.array_equal(outputs[0].punched, outputs[1].punched) == same
+    assert np.array_equal(outputs[0].volume.mask, outputs[1].volume.mask) == same
+    message = ("a steady skirt in every direction (3 or more × the diffuse scatter). "
+               "Tail-following would cut the same hole here")
+    assert (message in lines[0]) == same
+    assert any(line.startswith("hint:") for line in lines[0]) == (not same)

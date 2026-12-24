@@ -6,6 +6,12 @@ The learner lends each accepted peak's existing voxel samples to ``sample``;
 only twelve means and their exclusion flags survive that call. ``finish``
 reads the completed raw stack and, lazily, the untouched volume's scatter.
 Failures of this optional reading become log text, never failures of a run.
+
+A hint needs all six side medians from the same bright subset as total.
+Each side needs 20 peaks. Growth as |Q|² or faster gives no steady hint;
+growth as |Q| can. An even halo just above 3 may give no hint.
+A skirt still standing beyond 0.4 Å⁻¹ reads low: the peak's own background
+is taken there (beyond 80% of the profile reach).
 """
 
 from __future__ import annotations
@@ -37,31 +43,52 @@ class Reading:
     excluded: bool = False
     reason: str | None = None
 
-    def lines(self, footprint: str) -> tuple[str, ...]:
+    weakest: float | None = None
+    all_sides: bool = False
+    reach: float = 0.5
+
+    def lines(self, footprint: str, *, same_hole: bool = False) -> tuple[str, ...]:
         if self.reason is not None:
             return (f"skirt reading: not read ({self.reason})",)
-        far = "not read" if self.far is None else f"{self.far:.1f}"
+        # Decisions use exactly the displayed decimal, including at a boundary.
+        def printed(value: float) -> float:
+            return float(f"{value:.1f}") or 0.0
+
+        steady, total = printed(self.steady), printed(self.total)
+        weakest = None if self.weakest is None else printed(self.weakest)
+        far_value = None if self.far is None else printed(self.far)
+        far = "not read" if far_value is None else f"{far_value:.1f}"
         lines = [
             f"skirt reading, 0.25 Å⁻¹ from the {self.bright} brightest peaks, "
-            f"× the diffuse scatter: steady {self.steady:.1f} · all of the halo "
-            f"{self.total:.1f} · 0.40 Å⁻¹ out {far} "
+            f"× the diffuse scatter: steady {steady:.1f} · all of the halo "
+            f"{total:.1f} · 0.40 Å⁻¹ out {far} "
             f"({self.counted} of {self.stacked} peaks read)"
             + (" (sides that reach a neighbouring node left out)" if self.excluded else "")]
-        if self.steady >= 3 and footprint != "tail":
+        if steady >= 3 and footprint != "tail":
+            if self.all_sides and weakest is not None and weakest >= 3:
+                lines.append(
+                    "a steady skirt in every direction (3 or more × the diffuse scatter). "
+                    "Tail-following would cut the same hole here" if same_hole else
+                    "hint: a steady skirt in every direction (3 or more × the diffuse scatter). "
+                    "The Tail-following footprint follows it; this hole leaves it as a rim. "
+                    "Nothing was switched: the choice is yours")
+            elif weakest is not None and weakest < 3:
+                lines.append(
+                    "no hint: at least one side of the peaks carries little of it "
+                    f"(weakest side {weakest:.1f} × the diffuse scatter)")
+            else:
+                lines.append("no hint: at least one side of the peaks could not be read")
+        if steady < 3 and total >= 3:
             lines.append(
-                "hint: a steady skirt in every direction (3 or more × the diffuse scatter). "
-                "The Tail-following footprint follows it; this hole leaves it as a rim. "
-                "Nothing was switched: the choice is yours")
-        if self.steady < 3 and self.total >= 3:
-            lines.append(
-                "no hint: the halo grows with |Q|. Thermal diffuse does that, and so do "
-                "some instrument tails; this reading cannot tell them apart")
-        if self.far is not None and self.far >= 10:
+                "no hint: the steady part is under 3. The rest may grow with |Q|, "
+                "as thermal diffuse and some instrument tails do; this reading cannot "
+                "tell them apart")
+        if far_value is not None and far_value >= 10:
             lines.append(
                 f"the skirt is still {self.far:.0f} × the diffuse scatter 0.40 Å⁻¹ out; "
-                "the Tail-following hole reaches 0.5 Å⁻¹ at most")
-        if footprint == "tail" and self.steady < 3:
-            lines.append(f"no steady skirt was read ({self.steady:.1f}). "
+                f"the Tail-following hole reaches {self.reach:g} Å⁻¹ at most")
+        if footprint == "tail" and steady < 3:
+            lines.append(f"the steady skirt reads under 3 ({steady:.1f}). "
                          "On sharp peaks the own-width hole cuts less diffuse")
         return tuple(lines)
 
@@ -200,8 +227,8 @@ class Skirt:
             available = measured[:, 0] | excluded[:, 0]
             before_exclusion = available[:, 0].any(axis=1) & available[:, 1:].any(axis=(1, 2))
             if np.count_nonzero(narrow & before_exclusion) >= 20:
-                return Reading(reason="a reciprocal axis is shorter than 0.5 Å⁻¹: "
-                               "the reading point lies at the next node")
+                return Reading(reason="a neighbouring node is too close: "
+                               "the reading point lies nearer to it")
             return Reading(reason=f"{int(counted.sum())} bright peaks, 20 needed")
         q = np.array([p.q for p in self.samples])[counted]
         lo, hi = np.percentile(q, [10, 90])
@@ -221,5 +248,12 @@ class Skirt:
                if all(b.size for b in far_values) else None)
         if not np.isfinite([steady, total]).all() or (far is not None and not np.isfinite(far)):
             return Reading(reason=FAILURE)
+        # Keep the six sides separate; a strong side cannot stand in for a weak one.
+        near, read = vals[counted][:100, 0], usable[counted][:100, 0]
+        medians = [float(np.median(near[:, k, side][read[:, k, side]])) / scale
+                   for k in range(3) for side in range(2)
+                   if np.count_nonzero(read[:, k, side]) >= 20]
         return Reading(steady, total, far, len(bright), len(data), n,
-                       bool(excluded[counted].any()))
+                       bool(excluded[counted].any()),
+                       weakest=min(medians) if medians else None,
+                       all_sides=len(medians) == 6, reach=self.radius)

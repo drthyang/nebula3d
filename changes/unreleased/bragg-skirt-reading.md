@@ -8,9 +8,14 @@
 
   > hint: a steady skirt in every direction (3 or more × the diffuse scatter). The Tail-following footprint follows it; this hole leaves it as a rim. Nothing was switched: the choice is yours
 
-  Nothing switches: the holes and output files are unchanged. The
-  steady-skirt hint stays silent for halos that grow with |Q|; the reading
-  says not read for wide peaks, coarse grids, or short reciprocal axes that
+  Nothing switches: the holes and output files are unchanged. The hint needs
+  the steady part and the medians of all six sides of the peaks to read 3 or
+  more, each side from at least 20 of the same bright peaks. It stays silent
+  for halos that grow as |Q|² or faster; growth as |Q| can still give it. An
+  even halo just above 3 can give no hint. A skirt still standing beyond
+  0.4 Å⁻¹ reads low, because the peak's own background is taken there at the
+  default reach. If Tail-following would cut the same hole, the log says so
+  instead of giving a hint. Wide peaks, coarse grids or nearby nodes can
   leave too few usable directions. The reading does not appear in Ellipsoid
   runs or search-only runs. The Tail-following footprint also reports its
   learned profile and H guard in the log, and the Footprint tooltip points

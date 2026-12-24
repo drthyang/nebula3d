@@ -90,7 +90,7 @@ def test_growth_split(a):
     ("few", "19 bright peaks, 20 needed"),
     ("coarse", "grid coarser than 0.1 Å⁻¹"),
     ("wide", "the peaks are wider than half the reading distance"),
-    ("short", "a reciprocal axis is shorter than 0.5 Å⁻¹: the reading point lies at the next node"),
+    ("short", "a neighbouring node is too close: the reading point lies nearer to it"),
     ("missing", "0 bright peaks, 20 needed"),
     ("span", "the peaks span too little |Q|"),
     ("scatter", "the diffuse scatter is zero or not finite"),
@@ -116,8 +116,10 @@ def test_invalid_scatter(scatter):
     assert finish(samples(), scatter=scatter).reason == "the diffuse scatter is zero or not finite"
 
 
-def test_exact_log_words_and_unrounded_thresholds():
-    result = skirt.Reading(0.2, 2.2, 0.2, 100, 133, 400)
+def test_exact_log_words_and_printed_thresholds():
+    result = dataclasses.replace(finish(planted_sides(np.full((3, 2), 5.)), scatter=1),
+                                 steady=0.2, total=2.2, far=0.2,
+                                 bright=100, counted=133, stacked=400)
     assert result.lines("own") == (
         "skirt reading, 0.25 Å⁻¹ from the 100 brightest peaks, × the diffuse scatter: "
         "steady 0.2 · all of the halo 2.2 · 0.40 Å⁻¹ out 0.2 (133 of 400 peaks read)",)
@@ -131,22 +133,33 @@ def test_exact_log_words_and_unrounded_thresholds():
     assert lines[2] == (
         "the skirt is still 16 × the diffuse scatter 0.40 Å⁻¹ out; "
         "the Tail-following hole reaches 0.5 Å⁻¹ at most")
-    low = dataclasses.replace(high, steady=2.99999)
+    rounded = dataclasses.replace(high, steady=2.99999)
+    assert rounded.lines("own")[1] == lines[1]
+    assert len(rounded.lines("tail")) == 2
+    low = dataclasses.replace(high, steady=2.94)
     assert low.lines("own")[1] == (
-        "no hint: the halo grows with |Q|. Thermal diffuse does that, and so do "
-        "some instrument tails; this reading cannot tell them apart")
-    assert len(high.lines("tail")) == 2
+        "no hint: the steady part is under 3. The rest may grow with |Q|, "
+        "as thermal diffuse and some instrument tails do; this reading cannot tell them apart")
     assert low.lines("tail")[-1] == (
-        "no steady skirt was read (3.0). On sharp peaks the own-width hole cuts less diffuse")
+        "the steady skirt reads under 3 (2.9). On sharp peaks the own-width hole cuts less diffuse")
     assert len(low.lines("tail")) == 4
     assert dataclasses.replace(result, far=None).lines("own")[0].endswith(
         "0.40 Å⁻¹ out not read (133 of 400 peaks read)")
-    assert len(dataclasses.replace(result, far=9.99999).lines("own")) == 1
-    assert len(dataclasses.replace(result, far=10).lines("own")) == 2
+    assert len(dataclasses.replace(result, far=9.94).lines("own")) == 1
+    assert len(dataclasses.replace(result, far=9.99999).lines("own")) == 2
     assert result.lines("tail")[-1] == (
-        "no steady skirt was read (0.2). On sharp peaks the own-width hole cuts less diffuse")
-    assert dataclasses.replace(result, steady=3).lines("own")[1].startswith("hint:")
-    assert dataclasses.replace(result, total=3).lines("own")[1].startswith("no hint:")
+        "the steady skirt reads under 3 (0.2). On sharp peaks the own-width hole cuts less diffuse")
+    assert dataclasses.replace(result, total=2.99999).lines("own")[1].startswith("no hint:")
+    assert dataclasses.replace(high, weakest=2.99999).lines("own")[1] == lines[1]
+    weak = dataclasses.replace(high, weakest=2.94)
+    assert weak.lines("own")[1] == (
+        "no hint: at least one side of the peaks carries little of it "
+        "(weakest side 2.9 × the diffuse scatter)")
+    missing = dataclasses.replace(high, all_sides=False)
+    assert missing.lines("own")[1] == "no hint: at least one side of the peaks could not be read"
+    assert dataclasses.replace(weak, all_sides=False).lines("own")[1] == weak.lines("own")[1]
+    zero = dataclasses.replace(result, steady=-0.001, total=-0.001, far=-0.001)
+    assert "-0.0" not in " ".join(zero.lines("tail"))
 
 
 def test_far_has_its_own_node_exclusions_and_missing_medians():
@@ -225,7 +238,7 @@ def test_excluding_the_only_measured_side_explains_not_read():
         p.values[0, 0, 1] = np.nan
         p.excluded[0, 0, 0] = True
     assert finish(r).reason == (
-        "a reciprocal axis is shorter than 0.5 Å⁻¹: the reading point lies at the next node")
+        "a neighbouring node is too close: the reading point lies nearer to it")
 
 
 def test_inputs_are_borrowed_read_only_and_failures_are_contained(monkeypatch):
@@ -243,3 +256,112 @@ def test_inputs_are_borrowed_read_only_and_failures_are_contained(monkeypatch):
         "skirt reading: not read (the numerical reading could not be completed)",)
     monkeypatch.setattr(skirt, "nearer_node", fail)
     assert finish(samples()).reason == skirt.FAILURE
+
+
+def planted_sides(values, n=60):
+    reader = skirt.Skirt(np.eye(3), 0.02, 0.5)
+    for q in np.linspace(1.2, 5, n):
+        reader.samples.append(skirt.PeakSides(
+            q, 100.0, np.broadcast_to(values, (2, 3, 2)).copy(),
+            np.zeros((2, 3, 2), bool)))
+    return reader
+
+
+def test_total_uses_the_weaker_group_and_both_transverse_axes():
+    r = planted_sides(np.array([[9., 9.], [2., 2.], [6., 6.]]))
+    result = finish(r, scatter=1)
+    # Radial 9, transverse (2+2+6+6)/4 = 4. No side may be hidden by that mean.
+    assert result.total == pytest.approx(4)
+    assert result.lines("own")[1] == (
+        "no hint: at least one side of the peaks carries little of it "
+        "(weakest side 2.0 × the diffuse scatter)")
+
+
+@pytest.mark.parametrize("count", [0, 19, 20])
+def test_each_side_needs_twenty_of_the_same_bright_peaks(count):
+    r = planted_sides(np.full((3, 2), 5.), n=140)
+    for p in r.samples[count:100]:
+        p.values[0, 2, 1] = np.nan
+    # Forty readable peaks outside the first 100 cannot rescue this side.
+    result = finish(r, scatter=1)
+    lines = result.lines("own")
+    if count < 20:
+        assert lines[1] == "no hint: at least one side of the peaks could not be read"
+    else:
+        assert lines[1].startswith("hint:")
+    assert result.all_sides == (count >= 20)
+    assert result.weakest == 5
+
+
+def test_uneven_exclusion_keeps_values_attached_to_their_sides():
+    ub = np.diag([0.51, 1., 1.])
+    reader = skirt.Skirt(ub, 0.02, 0.5)
+    loc = np.concatenate([np.eye(3) * d * sign for d in (0.25, 0.4) for sign in (1, -1)])
+    # At .25: +rho = 80, -rho = 4, theta = 6, phi = 10.
+    vals = np.tile([80., 6., 10., 4., 6., 10.], 2)
+    for i in range(60):
+        node = np.array([i + 3., 0, 0])
+        center = node + [0.02 / 0.51, 0, 0]
+        reader.sample(center, node, np.eye(3), loc, np.ones(12, bool), vals, 0, 100, 0.03)
+    result = finish(reader, scatter=1)
+    # The +rho point is .27 from its node and .24 from its neighbour.
+    # The -rho point is -.23. Only the latter contributes: min(4, (6+10)/2) = 4.
+    assert result.total == pytest.approx(4)
+    assert reader.samples[0].values[0, 0].tolist() == [80, 4]
+    assert reader.samples[0].excluded[0, 0].tolist() == [True, False]
+    assert result.lines("own")[1] == "no hint: at least one side of the peaks could not be read"
+
+
+def test_narrow_cutoff_is_twice_the_fwhm():
+    # FWHM = .06 * sqrt(8 ln 2) = .1413; .25 is between 1.5 and 2 FWHM.
+    result = finish(planted_sides(np.full((3, 2), 5.)), width=0.06)
+    assert result.reason == "the peaks are wider than half the reading distance"
+
+
+def test_rhombohedral_short_111_names_the_neighbour_not_an_axis():
+    gram = np.full((3, 3), -0.48)
+    np.fill_diagonal(gram, 1.)
+    ub = np.linalg.cholesky(gram).T
+    rho = ub @ np.ones(3) / np.sqrt(0.12)
+    theta = np.cross(rho, [0., 0., 1.]); theta /= np.linalg.norm(theta)
+    frame = np.column_stack((rho, theta, np.cross(rho, theta)))
+    assert np.linalg.norm(ub, axis=0) == pytest.approx(np.ones(3))
+    assert np.linalg.norm(ub @ np.ones(3)) == pytest.approx(np.sqrt(0.12))
+    r = skirt.Skirt(ub, 0.02, 0.5)
+    loc = np.concatenate([np.eye(3) * d * sign for d in (0.25, 0.4) for sign in (1, -1)])
+    for i in range(60):
+        c = np.full(3, i + 3.)
+        r.sample(c, c, frame, loc, np.ones(12, bool), np.full(12, 5.), 0, 100, 0.03)
+    assert finish(r).reason == (
+        "a neighbouring node is too close: the reading point lies nearer to it")
+
+
+def test_far_line_uses_the_profile_reach():
+    r = planted_sides(np.full((3, 2), 12.))
+    r.radius = 0.75
+    result = finish(r, scatter=1)
+    assert result.lines("tail")[-1] == (
+        "the skirt is still 12 × the diffuse scatter 0.40 Å⁻¹ out; "
+        "the Tail-following hole reaches 0.75 Å⁻¹ at most")
+
+
+@pytest.mark.parametrize("field", ["steady", "total", "far"])
+def test_readings_never_print_negative_zero(field):
+    result = dataclasses.replace(skirt.Reading(), **{field: -0.001})
+    assert "-0.0" not in " ".join(result.lines("tail"))
+
+
+@pytest.mark.parametrize("field,value,word", [
+    ("steady", 2.99999, "On sharp peaks"), ("total", 2.99999, "no hint:"),
+    ("far", 9.99999, "the skirt is still"),
+])
+def test_decisions_use_the_printed_decimal(field, value, word):
+    result = dataclasses.replace(skirt.Reading(), **{field: value})
+    present = word in " ".join(result.lines("tail"))
+    assert present == (field != "steady")
+
+
+def test_tail_under_three_says_under_three_not_unread():
+    result = skirt.Reading(steady=2.94)
+    assert result.lines("tail")[-1] == (
+        "the steady skirt reads under 3 (2.9). On sharp peaks the own-width hole cuts less diffuse")
