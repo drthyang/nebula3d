@@ -14,8 +14,11 @@
   - With no modulation declared it cuts the same voxels as *Profile-matched*
     with the H guard set to 0. *Profile-matched* itself is unchanged.
   - NEBULA Pilot can set it (`punchFootprint` `tail`) when you ask; its
-    settings text tells it not to propose it itself. Where the guard does
-    nothing, Pilot's current settings leave `punchHGuard` out.
+    settings text tells it not to propose it itself, in chat as in tuning, and
+    the pre-run Bragg sensing recommends nothing in its place. Where the guard
+    does nothing, Pilot's current settings leave `punchHGuard` out.
   - The Bragg profile page names the footprint (*tail footprint*) and, for
     such a run, no longer says the holes were trimmed to ±0.12 r.l.u.: it
-    says the guard was off unless a modulation was declared.
+    says the guard was off unless a modulation was declared, and says so of a
+    peak that fell back to the ellipsoid without calling its hole
+    Tail-following.
