@@ -7,7 +7,6 @@ import json
 
 import numpy as np
 import pytest
-from scipy.special import erf
 
 import nebula3d
 from nebula3d import pipeline
@@ -133,28 +132,9 @@ def synthetic_lattice(n=121, extent=3.0, halo=0.04, kind="even"):
         shape = np.ones_like(r)
         if kind == "rod":
             shape = np.exp(-0.5 * (grids[0]**2 + grids[1]**2) / 0.03**2)
-        elif kind == "plane":
-            shape = np.exp(-0.5 * grids[2]**2 / 0.03**2)
-        elif kind == "missing-phi":
-            # Azimuth is (-k,h,0), with y at either pole.
-            phi = np.array([-c[1], c[0], 0.], float)
-            if not phi.any():
-                phi[1] = 1
-            phi /= np.linalg.norm(phi)
-            across = sum(g * v for g, v in zip(grids, phi))
-            shape = np.exp(-0.5 * across**2 / 0.03**2)
-        elif kind == "plus-rho":
-            along = sum(g * v for g, v in zip(grids, c)) / np.linalg.norm(c)
-            shape = 0.5 * (1 + erf(along / (np.sqrt(2) * 0.025)))
-        elif kind == "one-bright":
-            shape *= np.array_equal(c, [1, 1, 0])
-            if shape.any():
-                amp = 1000
-        elif kind == "absolute":
-            # Same halo height, very different core amplitudes. One extreme core
-            # drives the amplitude fit down, without any |Q| growth in the halo.
-            amp = 10000 if np.array_equal(c, [2, 2, 2]) else amp
-        skirt_amp = 100 * halo if kind == "absolute" else amp * halo
+        elif kind == "q-squared":
+            shape *= np.linalg.norm(c)**2
+        skirt_amp = amp * halo
         data[sl] += (amp * np.exp(-0.5 * (r / 0.025)**2)
                      + skirt_amp * shape * np.exp(-r / 0.1) * (r <= 0.5))
     return HKLVolume.from_arrays(data, (-extent, extent), (-extent, extent),
@@ -184,13 +164,18 @@ def test_real_stacking_reads_planted_skirt_and_original_scatter(halo, monkeypatc
     pipeline.punch_bragg_output(vol, pipeline.PunchParams(mode="both"))
     assert len(readings) == 1 and readings[0].reason is None
     assert scatters == [original_scatter]
+    result = readings[0]
+    assert result.counted == 118
     if halo == 0:
-        assert abs(readings[0].steady) < 0.2 and abs(readings[0].total) < 0.2
+        assert abs(result.steady) < 0.2 and abs(result.total) < 0.2
+        assert abs(result.far) < 0.2
     else:
         # Independent scale estimate: the first 100 are mostly the brighter
         # planted amplitudes (~104). The exact voxel means have their own test.
         hand = halo * 104 * np.exp(-2.5) / original_scatter
-        assert readings[0].steady == pytest.approx(hand, rel=0.1)
+        assert result.steady == pytest.approx(hand, rel=0.1)
+        assert result.total == pytest.approx(hand, rel=0.1)
+        assert result.far == pytest.approx(halo * 104 * np.exp(-4) / original_scatter, rel=0.2)
 
 
 def test_long_axis_neighbours_are_not_a_skirt_even_when_not_detected():
@@ -262,46 +247,18 @@ def test_numerical_failure_does_not_change_pipeline_output(monkeypatch):
     assert json.dumps(good.profile, sort_keys=True) == json.dumps(failed.profile, sort_keys=True)
 
 
-@pytest.mark.parametrize("kind,halo", [
-    ("rod", 0.4), ("plane", 0.1), ("missing-phi", 0.04),
-    ("missing-phi", 0.10), ("plus-rho", 0.04), ("one-bright", 0.04),
-    ("even", 0.006), ("even", 0.01), ("even", 0.04),
-])
-def test_full_punch_hint_requires_a_skirt_on_every_side(kind, halo):
+@pytest.mark.parametrize("kind", ["even", "rod", "q-squared"])
+@pytest.mark.parametrize("mode", ["integer", "both"])
+@pytest.mark.parametrize("footprint", ["own", "profile", "tail", "ellipsoid"])
+def test_full_punch_logs_only_the_reading(kind, mode, footprint):
     lines = []
     pipeline.punch_bragg_output(
-        synthetic_lattice(halo=halo, kind=kind), pipeline.PunchParams(mode="integer"),
+        synthetic_lattice(kind=kind), pipeline.PunchParams(mode=mode, punch_footprint=footprint),
         progress=lambda *a: lines.append(a[-1]))
-    assert any(line.startswith("skirt reading,") for line in lines)
-    assert any(line.startswith("hint:") for line in lines) == (kind == "even")
-
-
-def test_absolute_halo_does_not_claim_growth():
-    lines = []
-    pipeline.punch_bragg_output(
-        synthetic_lattice(halo=0.04, kind="absolute"), pipeline.PunchParams(mode="integer"),
-        progress=lambda *a: lines.append(a[-1]))
-    assert ("no hint: the steady part is under 3. The rest may grow with |Q|, "
-            "as thermal diffuse and some instrument tails do; this reading cannot "
-            "tell them apart") in lines
-
-
-@pytest.mark.parametrize("guard", [None, 0., -0.1, 0.12, np.inf])
-@pytest.mark.parametrize("declared", [False, True])
-def test_same_hole_message_matches_actual_masks(volume, guard, declared):
-    modulation = Modulation.parse({"k": "1/3, 0, 0", "form": "planes"}) if declared else None
-    lines, outputs = [], []
-    for footprint in ("profile", "tail"):
-        log = []
-        outputs.append(pipeline.punch_bragg_output(
-            volume, pipeline.PunchParams(mode="integer", punch_footprint=footprint,
-                                         integer_h_guard_hkl=guard),
-            modulation=modulation, progress=lambda *a: log.append(a[-1])))
-        lines.append(log)
-    same = declared or guard is None or guard == np.inf
-    assert np.array_equal(outputs[0].punched, outputs[1].punched) == same
-    assert np.array_equal(outputs[0].volume.mask, outputs[1].volume.mask) == same
-    message = ("a steady skirt in every direction (3 or more × the diffuse scatter). "
-               "Tail-following would cut the same hole here")
-    assert (message in lines[0]) == same
-    assert any(line.startswith("hint:") for line in lines[0]) == (not same)
+    readings = [line for line in lines if line.startswith("skirt reading")]
+    assert len(readings) == (0 if footprint == "ellipsoid" else 1)
+    if readings:
+        assert readings[0].startswith("skirt reading, 0.25 Å⁻¹")
+    for line in lines:
+        if line not in readings:
+            assert not any(word in line.lower() for word in ("hint", "steady", "skirt")), line

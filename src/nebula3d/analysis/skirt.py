@@ -7,11 +7,21 @@ only twelve means and their exclusion flags survive that call. ``finish``
 reads the completed raw stack and, lazily, the untouched volume's scatter.
 Failures of this optional reading become log text, never failures of a run.
 
-A hint needs all six side medians from the same bright subset as total.
-Each side needs 20 peaks. Growth as |Q|² or faster gives no steady hint;
-growth as |Q| can. An even halo just above 3 may give no hint.
-A skirt still standing beyond 0.4 Å⁻¹ reads low: the peak's own background
-is taken there (beyond 80% of the profile reach).
+At 0.25 Å⁻¹, steady estimates the part that does not grow with |Q| after
+allowing for peak brightness. All of the halo includes the growing part.
+Both compare radial and transverse readings and take the weaker group.
+The third number reads what remains at 0.40 Å⁻¹. All use diffuse-scatter units.
+Nothing switches or is recommended. The user picks the footprint.
+
+The steady split is approximate. Part of a strong halo growing with |Q|,
+as thermal diffuse does, can count as steady. A halo in one direction,
+on one side, or on a few very strong peaks can raise steady too. Compare
+it with all of the halo: that can be near zero for one direction or a few
+peaks, but larger than steady for growth with |Q|.
+A skirt still standing beyond 0.4 Å⁻¹ reads low. The peak's own background
+is taken there at the default reach (beyond 80% of the profile reach).
+Ellipsoid and search-only runs have no reading. Wide peaks, coarse grids,
+or nearby nodes can prevent it.
 """
 
 from __future__ import annotations
@@ -43,54 +53,22 @@ class Reading:
     excluded: bool = False
     reason: str | None = None
 
-    weakest: float | None = None
-    all_sides: bool = False
-    reach: float = 0.5
-
-    def lines(self, footprint: str, *, same_hole: bool = False) -> tuple[str, ...]:
+    def lines(self) -> tuple[str, ...]:
         if self.reason is not None:
             return (f"skirt reading: not read ({self.reason})",)
-        # Decisions use exactly the displayed decimal, including at a boundary.
+        # Normalize rounded zero so the log never says -0.0.
         def printed(value: float) -> float:
             return float(f"{value:.1f}") or 0.0
 
         steady, total = printed(self.steady), printed(self.total)
-        weakest = None if self.weakest is None else printed(self.weakest)
         far_value = None if self.far is None else printed(self.far)
         far = "not read" if far_value is None else f"{far_value:.1f}"
-        lines = [
+        return (
             f"skirt reading, 0.25 Å⁻¹ from the {self.bright} brightest peaks, "
             f"× the diffuse scatter: steady {steady:.1f} · all of the halo "
             f"{total:.1f} · 0.40 Å⁻¹ out {far} "
             f"({self.counted} of {self.stacked} peaks read)"
-            + (" (sides that reach a neighbouring node left out)" if self.excluded else "")]
-        if steady >= 3 and footprint != "tail":
-            if self.all_sides and weakest is not None and weakest >= 3:
-                lines.append(
-                    "a steady skirt in every direction (3 or more × the diffuse scatter). "
-                    "Tail-following would cut the same hole here" if same_hole else
-                    "hint: a steady skirt in every direction (3 or more × the diffuse scatter). "
-                    "The Tail-following footprint follows it; this hole leaves it as a rim. "
-                    "Nothing was switched: the choice is yours")
-            elif weakest is not None and weakest < 3:
-                lines.append(
-                    "no hint: at least one side of the peaks carries little of it "
-                    f"(weakest side {weakest:.1f} × the diffuse scatter)")
-            else:
-                lines.append("no hint: at least one side of the peaks could not be read")
-        if steady < 3 and total >= 3:
-            lines.append(
-                "no hint: the steady part is under 3. The rest may grow with |Q|, "
-                "as thermal diffuse and some instrument tails do; this reading cannot "
-                "tell them apart")
-        if far_value is not None and far_value >= 10:
-            lines.append(
-                f"the skirt is still {self.far:.0f} × the diffuse scatter 0.40 Å⁻¹ out; "
-                f"the Tail-following hole reaches {self.reach:g} Å⁻¹ at most")
-        if footprint == "tail" and steady < 3:
-            lines.append(f"the steady skirt reads under 3 ({steady:.1f}). "
-                         "On sharp peaks the own-width hole cuts less diffuse")
-        return tuple(lines)
+            + (" (sides that reach a neighbouring node left out)" if self.excluded else ""),)
 
 
 @dataclass(frozen=True)
@@ -248,12 +226,5 @@ class Skirt:
                if all(b.size for b in far_values) else None)
         if not np.isfinite([steady, total]).all() or (far is not None and not np.isfinite(far)):
             return Reading(reason=FAILURE)
-        # Keep the six sides separate; a strong side cannot stand in for a weak one.
-        near, read = vals[counted][:100, 0], usable[counted][:100, 0]
-        medians = [float(np.median(near[:, k, side][read[:, k, side]])) / scale
-                   for k in range(3) for side in range(2)
-                   if np.count_nonzero(read[:, k, side]) >= 20]
         return Reading(steady, total, far, len(bright), len(data), n,
-                       bool(excluded[counted].any()),
-                       weakest=min(medians) if medians else None,
-                       all_sides=len(medians) == 6, reach=self.radius)
+                       bool(excluded[counted].any()))

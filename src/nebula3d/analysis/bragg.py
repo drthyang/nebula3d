@@ -1127,16 +1127,7 @@ class BraggRemover:
                     _, _, scale, count = self._q_shell_stats(vol, self.search_q_step)
                     return self._diffuse_scatter(scale, count)
 
-                same_hole = False
-                if self.punch_footprint == "profile":
-                    guard = self._bind(vol).settings.integer_h_guard_hkl
-                    tail_guard = dataclasses.replace(self, punch_footprint="tail")._bind(
-                        vol).settings.integer_h_guard_hkl
-                    # Zero is a slab here, not off. An infinite slab trims nothing.
-                    same_hole = (guard == tail_guard or
-                                 (guard in (None, np.inf) and tail_guard in (None, np.inf)))
-                skirt_log(skirt.finish(profile, which, scatter).lines(
-                    self.punch_footprint, same_hole=same_hole))
+                skirt_log(skirt.finish(profile, which, scatter).lines())
 
         rmax = max(float(self.profile_max_radius_q), float(qvox.max()))
         half = tuple(int(h) for h in np.ceil(rmax / qvox))

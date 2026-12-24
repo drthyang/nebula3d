@@ -1,22 +1,24 @@
-- **The Bragg punch's run log now shows a skirt reading.** It reports the
-  steady halo around bright peaks, all of their halo, and what remains
-  farther out, in units of the diffuse scatter. For example:
+- **The Bragg punch's run log now shows a skirt reading.** All three numbers
+  are in units of the diffuse scatter. At 0.25 Å⁻¹ from bright peaks,
+  “steady” estimates the part that does not grow with |Q| after allowing
+  for peak brightness. “All of the halo” includes the growing part.
+  Both compare radial and transverse readings and take the weaker group.
+  The third number reads what remains at 0.40 Å⁻¹. For example:
 
   > skirt reading, 0.25 Å⁻¹ from the 100 brightest peaks, × the diffuse scatter: steady 3.2 · all of the halo 4.2 · 0.40 Å⁻¹ out 0.2 (133 of 400 peaks read)
 
-  A steady skirt in every direction can suggest the Tail-following footprint:
+  Nothing switches and nothing is recommended. You pick the footprint.
+  The holes and output files are unchanged.
 
-  > hint: a steady skirt in every direction (3 or more × the diffuse scatter). The Tail-following footprint follows it; this hole leaves it as a rim. Nothing was switched: the choice is yours
+  The split into a steady part is approximate. Part of a strong halo that
+  grows with |Q|, as thermal diffuse does, can count as steady. A halo in
+  one direction only, on one side only, or on a few very strong peaks can
+  raise “steady” too. Compare it with “all of the halo”. That can be much
+  smaller, near zero for one direction or a few peaks. With growth in |Q|,
+  it can be much larger than steady.
 
-  Nothing switches: the holes and output files are unchanged. The hint needs
-  the steady part and the medians of all six sides of the peaks to read 3 or
-  more, each side from at least 20 of the same bright peaks. It stays silent
-  for halos that grow as |Q|² or faster; growth as |Q| can still give it. An
-  even halo just above 3 can give no hint. A skirt still standing beyond
-  0.4 Å⁻¹ reads low, because the peak's own background is taken there at the
-  default reach. If Tail-following would cut the same hole, the log says so
-  instead of giving a hint. Wide peaks, coarse grids or nearby nodes can
-  leave too few usable directions. The reading does not appear in Ellipsoid
-  runs or search-only runs. The Tail-following footprint also reports its
-  learned profile and H guard in the log, and the Footprint tooltip points
-  to the reading.
+  A skirt still standing beyond 0.4 Å⁻¹ reads low. The peak's own background
+  is taken there at the default reach. Ellipsoid and search-only runs have
+  no reading. Wide peaks, coarse grids or nearby nodes can prevent it.
+  The Tail-following footprint also reports its learned profile and H guard.
+  The Footprint tooltip points to the reading.
