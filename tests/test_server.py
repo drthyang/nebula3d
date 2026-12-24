@@ -73,6 +73,7 @@ def test_health(env):
     ("sample_300K", "300K"),
     ("sample_10mK", None),
     ("scan.300K", "300K"),
+    ("sample_300.K", None),
     ("sample_without_temperature", None),
     ("sample_00.30k", "00.30K"),
     ("sample_00300 k", "00300K"),
