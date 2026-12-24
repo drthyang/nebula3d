@@ -190,7 +190,10 @@ def artifact_paths(cfg: ServerConfig, run: Run, trial: str | None = None) -> dic
 
     An artifact the view does not have points into a folder that never exists.
     """
-    from nebula3d.server.datasets import _find_delta_pdf  # noqa: PLC0415 - import cycle
+    from nebula3d.server.datasets import (  # noqa: PLC0415 - import cycle
+        _dataset_stems,
+        _find_delta_pdf,
+    )
 
     # The symmetry average is never tuned: the view takes processed/'s.
     out: dict[str, Path] = {
@@ -201,7 +204,7 @@ def artifact_paths(cfg: ServerConfig, run: Run, trial: str | None = None) -> dic
             folder = run.root / "absent"
         path = getattr(pipeline_paths(run.raw_path, proc_dir=folder), attr)
         if attr == "delta_pdf" and folder == cfg.processed_dir:
-            path = _find_delta_pdf(folder, run.raw_path.stem, path)
+            path = _find_delta_pdf(folder, run.raw_path.stem, path, _dataset_stems(cfg))
         out[attr] = path
     return out
 
