@@ -39,6 +39,16 @@ const body = (p: BraggPeakWidth) =>
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
 describe("the peak card", () => {
+  it("says of a Tail-following run's punch row that the guard was off unless a modulation was declared", () => {
+    const p = peak();
+    const of = (footprint?: string) =>
+      renderToStaticMarkup(createElement(PeakCardBody, { item: { at: 0, peak: p, standing: peakStanding(p, AXES.map((a) => widthTrend([p], a.i))), footprint }, axes: AXES, factor: 2 }));
+    expect(of("tail")).toContain("This run cut the Tail-following hole: the H guard was off unless a modulation was declared (the record does not hold it).");
+    expect(of("tail")).not.toContain("trimmed to ±0.12");
+    expect(of()).toContain("trimmed to ±0.12");
+    expect(of("profile")).toContain("trimmed to ±0.12");
+  });
+
   it("gives the centre, the facts and the widths under their own names", () => {
     const t = text(body(peak()));
     for (const word of ["Centre (H K L)", "0.004 1.998 −2.001", "|Q|", "4.231 Å⁻¹", "Peak I", "41.2", "Background", "0.31", "Significance", "88.4 σ", "Footprint", "own", "Found by", "node test", "Measured", "Measured ÷ trend", "Punch ellipsoid", "before the H guard"]) {

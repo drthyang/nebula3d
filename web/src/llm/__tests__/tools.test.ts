@@ -405,6 +405,30 @@ describe("update_settings", () => {
     expect(r.summary).toBe("no change: Punch min σ already set");
   });
 
+  // The Tail-following footprint (owner, D-159 B and D-160 A): the Pilot can
+  // set it when the user asks, by the name the Configure page's field holds.
+  it("sets the Tail-following footprint as tail, reads it back as tail, and says where the H guard then does nothing", async () => {
+    usePipelineStore.setState({ punchFootprint: "", punchHGuard: "", modulationK: "" });
+    const set = await run("update_settings", { changes: { punchFootprint: "tail" } });
+    expect(set.ok).toBe(true);
+    expect(usePipelineStore.getState().punchFootprint).toBe("tail");
+    expect(JSON.parse(set.text)).toEqual({ changed: [{ setting: "punchFootprint", from: "own", to: "tail" }], rerun_from: "punch" });
+    // Read back as itself, by both tools (a value the catalog did not list read as the default, "own").
+    expect(JSON.parse((await run("configure_settings", {})).text).settings).toMatchObject({ punchFootprint: "tail" });
+    expect(JSON.parse((await run("update_settings", { changes: { punchFootprint: "tail" } })).text)).toEqual({ changed: [], already_set: ["punchFootprint"], rerun_from: null });
+    // With no modulation declared the guard is off: a change to it is noted as having no effect.
+    const guard = JSON.parse((await run("update_settings", { changes: { punchHGuard: 0.2 } })).text);
+    expect(guard.changed).toEqual([{ setting: "punchHGuard", from: 0.12, to: 0.2, note: "no effect with the current model" }]);
+    // With one declared it holds as set: no note.
+    usePipelineStore.setState({ modulationK: "1/3, 0, 0" });
+    const held = JSON.parse((await run("update_settings", { changes: { punchHGuard: 0.15 } })).text);
+    expect(held.changed).toEqual([{ setting: "punchHGuard", from: 0.2, to: 0.15 }]);
+    // Back to the default footprint by its name.
+    expect(JSON.parse((await run("update_settings", { changes: { punchFootprint: "own" } })).text).changed).toEqual([{ setting: "punchFootprint", from: "tail", to: "own" }]);
+    expect(usePipelineStore.getState().punchFootprint).toBe("");
+    usePipelineStore.setState({ punchHGuard: "", modulationK: "" });
+  });
+
   it("tells the Configure page which fields it changed, and only when it changed them (state/agentEdits.ts)", async () => {
     usePipelineStore.setState({ punchHGuard: "", punchFitUnconstrained: false });
     useAgentEdits.setState({ last: null, shown: 0 });

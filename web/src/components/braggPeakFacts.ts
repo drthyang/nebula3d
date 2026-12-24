@@ -65,6 +65,13 @@ export const H_GUARD_DEFAULT = 0.12;
 // (With a declared symmetry the guard holds along every image of H under the
 // group: BraggRemover._h_forms, applied in _punch_one.)
 const H_GUARD_NOTE = `Along H, and along H's symmetry images when a symmetry is declared, the hole of a peak on a node is trimmed to ±${H_GUARD_DEFAULT} r.l.u. about the node (the guard's default; a run can set another value or switch it off, and the record does not hold it).`;
+// A run that cut the Tail-following hole (the record's punch_footprint
+// "tail"): its guard was off unless the run declared a modulation
+// (nebula3d.analysis.bragg, BraggRemover._bind), so the sentence above, that
+// the hole was trimmed to ±0.12, is not true of it.
+const TAIL_GUARD_NOTE = "This run cut the Tail-following hole: the H guard was off unless a modulation was declared (the record does not hold it).";
+/** What the page says of the integer-H guard, by the footprint the record names (`punch_footprint`; none in an older record). */
+const guardNote = (footprint: string | null | undefined): string => (footprint === "tail" ? TAIL_GUARD_NOTE : H_GUARD_NOTE);
 /**
  * What the recorded punch ellipsoid is to the hole as cut depends on how the
  * peak's punch was made (nebula3d.analysis.bragg BraggRemover._final_punch),
@@ -81,7 +88,9 @@ const H_GUARD_NOTE = `Along H, and along H's symmetry images when a symmetry is 
  *              ellipsoid or larger: equal only when all three are off;
  *   unknown  — any other kind (an older record): the page claims neither.
  * The row, the slices' legend and their tooltips are worded by it, so the
- * page never calls the recorded ellipsoid the hole as cut.
+ * page never calls the recorded ellipsoid the hole as cut.  What they say of
+ * the guard follows the run's footprint (the record's `punch_footprint`):
+ * a Tail-following run's guard was off unless a modulation was declared.
  */
 export type PunchRelation = "recorded" | "enlarged" | "unknown";
 export interface PunchWording {
@@ -96,8 +105,9 @@ const ENLARGED_KINDS = new Set(["tilted", "spherical", "axis_aligned"]);
 const ENLARGED_NOTE =
   "For this peak the hole as cut is this ellipsoid enlarged by the intensity scaling, the φ-tail and the margin, as far as the run set them (none of them can shrink it, and the record holds none of them), and then trimmed by the integer-H guard. ";
 
-export function punchWording(fitKind: string | null | undefined): PunchWording {
+export function punchWording(fitKind: string | null | undefined, footprint?: string | null): PunchWording {
   const kind = fitKind ?? "";
+  const guard = guardNote(footprint);
   const relation: PunchRelation = RECORDED_KINDS.has(kind) ? "recorded" : ENLARGED_KINDS.has(kind) ? "enlarged" : "unknown";
   const row = "The punch ellipsoid's half-width along each axis";
   const section = "The punch ellipsoid's section by this plane";
@@ -105,18 +115,18 @@ export function punchWording(fitKind: string | null | undefined): PunchWording {
     return {
       relation,
       note: "before the H guard",
-      rowTitle: `${row}, pad and floor included, as recorded: before the integer-H guard. ${H_GUARD_NOTE}`,
+      rowTitle: `${row}, pad and floor included, as recorded: before the integer-H guard. ${guard}`,
       legend: "punch ellipsoid, before the H guard",
-      legendTitle: `${section}, as recorded: before the integer-H guard. ${H_GUARD_NOTE}`,
+      legendTitle: `${section}, as recorded: before the integer-H guard. ${guard}`,
     };
   }
   if (relation === "enlarged") {
     return {
       relation,
       note: "as recorded: the hole is this or larger",
-      rowTitle: `${row}, as recorded. ${ENLARGED_NOTE}${H_GUARD_NOTE}`,
+      rowTitle: `${row}, as recorded. ${ENLARGED_NOTE}${guard}`,
       legend: "punch ellipsoid, as recorded: the hole is this or larger",
-      legendTitle: `${section}, as recorded. ${ENLARGED_NOTE}${H_GUARD_NOTE}`,
+      legendTitle: `${section}, as recorded. ${ENLARGED_NOTE}${guard}`,
     };
   }
   const unknown = `The record's fit kind for this peak${kind ? ` (${kind})` : ""} does not say how the hole was cut from it.`;
@@ -189,16 +199,18 @@ const cell = (text: string, tone?: WidthCell["tone"]): WidthCell => (tone ? { te
  * The peak's widths per axis (Å⁻¹): `shown` stay in sight, `more` fold behind
  * "More".  `floors` are the half-voxel floors this peak's widths were tested
  * against, per axis (braggFloor.ts): a width at the floor reads "under
- * <floor>" and its ratio to the trend "—".
+ * <floor>" and its ratio to the trend "—".  `footprint` is the run's punch
+ * footprint as the record names it, for what the punch row says of the guard.
  */
 export function widthRows(
   peak: BraggPeakWidth,
   standing: PeakStanding,
   axes: readonly { i: number }[],
   floors?: readonly (number | null)[] | null,
+  footprint?: string | null,
 ): { shown: WidthRow[]; more: WidthRow[] } {
   const measured = measurable(peak);
-  const punch = punchWording(peak.fit_kind);
+  const punch = punchWording(peak.fit_kind, footprint);
   return {
     shown: [
       {

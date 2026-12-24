@@ -8,7 +8,7 @@ import type { Dataset } from "../../api/types";
 import { useAgentEdits } from "../../state/agentEdits";
 import { usePipelineStore, type RunOptions } from "../../state/pipelineStore";
 import { DEFAULT_SETTINGS } from "../settings";
-import { currentStageSettings, proposalToPatch, ProposalError, sampleParam, toFormValue } from "../tune/catalog";
+import { allowedValues, currentStageSettings, describeStageParams, displayValue, proposalToPatch, ProposalError, sampleParam, toFormValue, TUNE_PARAMS } from "../tune/catalog";
 import { parseJsonReply, STAGE_GOALS, STAGE_GOALS_WITHOUT_SKILLS } from "../tune/prompts";
 import { stageTimeLeft, startTuning, stopTuning, useTuneStore } from "../tune/tuner";
 
@@ -60,6 +60,46 @@ describe("catalog", () => {
     // The covariance-fit bounds only shape the ellipsoid footprint's punches.
     expect(currentStageSettings("punch", { ...s, punchFootprint: "" })).not.toHaveProperty("punchFitUnconstrained");
     expect(currentStageSettings("punch", { ...s, punchFootprint: "ellipsoid" })).toHaveProperty("punchFitUnconstrained", false);
+  });
+});
+
+describe("the Tail-following footprint in the catalog (D-159 B, D-160 A)", () => {
+  const footprint = TUNE_PARAMS.find((p) => p.key === "punchFootprint")!;
+  const s = () => usePipelineStore.getInitialState();
+
+  it("is a value the Pilot can name, set and read back", () => {
+    expect(allowedValues(footprint)).toBe("own|tail|profile|ellipsoid");
+    expect(toFormValue("punchFootprint", "tail", "punch")).toBe("tail");
+    expect(proposalToPatch("punch", { punchFootprint: "tail" })).toEqual({ punchFootprint: "tail" });
+    // Shown as itself: a form value the catalog did not list read as the default, "own".
+    expect(displayValue(footprint, "tail")).toBe("tail");
+    for (const name of ["own", "tail", "profile", "ellipsoid"]) expect(displayValue(footprint, toFormValue("punchFootprint", name, "punch"))).toBe(name);
+    expect(currentStageSettings("punch", { ...s(), punchFootprint: "tail" })).toHaveProperty("punchFootprint", "tail");
+    expect(() => toFormValue("punchFootprint", "skirt", "punch")).toThrow(/one of own, tail, profile, ellipsoid/);
+  });
+
+  it("leaves the H guard out of the current settings where it does nothing", () => {
+    expect(currentStageSettings("punch", { ...s(), punchFootprint: "tail" })).not.toHaveProperty("punchHGuard");
+    expect(currentStageSettings("punch", { ...s(), punchFootprint: "tail", modulationK: "none" })).not.toHaveProperty("punchHGuard");
+    // With a modulation declared the guard holds as set: blank is 0.12.
+    expect(currentStageSettings("punch", { ...s(), punchFootprint: "tail", modulationK: "1/3, 0, 0" })).toHaveProperty("punchHGuard", 0.12);
+    expect(currentStageSettings("punch", { ...s(), punchFootprint: "tail", modulationK: "1/3, 0, 0", punchHGuard: "0.2" })).toHaveProperty("punchHGuard", 0.2);
+    for (const punchFootprint of ["", "profile", "ellipsoid"]) expect(currentStageSettings("punch", { ...s(), punchFootprint })).toHaveProperty("punchHGuard", 0.12);
+    // The reach setting applies to it as to own and profile; the fit's constraints do not.
+    const tail = currentStageSettings("punch", { ...s(), punchFootprint: "tail" });
+    expect(tail).toHaveProperty("punchProfileNSigma", 0.5);
+    expect(tail).not.toHaveProperty("punchFitUnconstrained");
+  });
+
+  it("is described to the model in the words the owner approved", () => {
+    const text = describeStageParams("punch");
+    expect(text).toContain("- punchFootprint (one of own | tail | profile | ellipsoid; default own): ");
+    expect(text).toContain(
+      "get wide punches. tail: the profile hole with the H guard off unless a modulation is declared, for peaks with a skirt in every direction; the user's choice: set it only when the user asks. ellipsoid: ",
+    );
+    expect(text).toContain(", a fact about the sample. With punchFootprint tail and no modulation declared the guard is off and this does nothing.\n");
+    expect(text).toContain("default 0.5): own, profile and tail footprints: punch out to where");
+    expect(text).toContain("Acts only with the ellipsoid footprint: with own, profile or tail it changes nothing.");
   });
 });
 

@@ -106,6 +106,40 @@ describe("a peak's width rows", () => {
     expect(row.title).not.toMatch(/half-width of the hole/);
   });
 
+  // A run that cut the Tail-following hole (the record's punch_footprint
+  // "tail"; owner, D-159 B): the guard was off unless a modulation was
+  // declared, so the page no longer says the hole was trimmed to ±0.12.
+  const TAIL_NOTE = "This run cut the Tail-following hole: the H guard was off unless a modulation was declared (the record does not hold it).";
+  const TRIMMED = /trimmed to ±0\.12 r\.l\.u\./;
+
+  it("says of a Tail-following run that the H guard was off unless a modulation was declared", () => {
+    const p = peak({ fit_kind: "profile" });
+    const row = widthRows(p, standingOf(p), AXES, null, "tail").more[0];
+    expect(row.title).toBe(`The punch ellipsoid's half-width along each axis, pad and floor included, as recorded: before the integer-H guard. ${TAIL_NOTE}`);
+    expect(row.title).not.toMatch(TRIMMED);
+    // The legend's tooltip too, and a peak that fell back to the ellipsoid.
+    expect(punchWording("profile", "tail").legendTitle).toBe(`The punch ellipsoid's section by this plane, as recorded: before the integer-H guard. ${TAIL_NOTE}`);
+    for (const kind of ["tilted", "spherical", "axis_aligned"]) {
+      const w = punchWording(kind, "tail");
+      expect(w.rowTitle.endsWith(TAIL_NOTE)).toBe(true);
+      expect(w.legendTitle.endsWith(TAIL_NOTE)).toBe(true);
+      expect(w.rowTitle + w.legendTitle).not.toMatch(TRIMMED);
+    }
+  });
+
+  it("keeps the guard's sentence for every other footprint, and for a record that names none", () => {
+    for (const footprint of ["own", "profile", "ellipsoid", null, undefined]) {
+      for (const kind of ["own", "profile", "tilted"]) {
+        const w = punchWording(kind, footprint);
+        expect(w).toEqual(punchWording(kind));
+        expect(w.rowTitle).toMatch(TRIMMED);
+        expect(w.rowTitle).not.toContain("Tail-following");
+      }
+    }
+    // A kind the page does not know claims neither, whatever the footprint.
+    expect(punchWording("moment", "tail")).toEqual(punchWording("moment"));
+  });
+
   it("names the ellipse drawn on the slices the same way: never the hole as cut", () => {
     const w = punchWording("own");
     expect(w.legend).toBe("punch ellipsoid, before the H guard");
@@ -129,6 +163,27 @@ describe("the two disclosures", () => {
     expect(more(true)).toMatch(/^<details class="bragg-fold bragg-more" open=""><summary>More<\/summary>/);
     for (const word of ["Background", "Footprint", "Found by", "Punch ellipsoid", "before the H guard", "Trend at this |Q|"]) expect(more()).toContain(word);
     expect(more()).not.toContain("Measured ÷ trend");
+  });
+
+  it("More says of a Tail-following run's punch row that the guard was off unless a modulation was declared", () => {
+    const of = (footprint?: string) => renderToStaticMarkup(createElement(PeakMore, { peak: p, standing: standingOf(p), axes: AXES, footprint }));
+    expect(of("tail")).toContain("This run cut the Tail-following hole: the H guard was off unless a modulation was declared (the record does not hold it).");
+    expect(of("tail")).not.toContain("trimmed to ±0.12");
+    for (const footprint of [undefined, "own", "profile"]) {
+      expect(of(footprint)).toContain("trimmed to ±0.12");
+      expect(of(footprint)).not.toContain("Tail-following");
+    }
+  });
+
+  // The Bragg page is not rendered in a test: its source, as text, must hand
+  // the record's footprint to each place that words the punch ellipsoid.
+  it("the Bragg page hands the record's footprint to the row, the legend and the card", () => {
+    const PAGE = Object.values(import.meta.glob<string>("../../pages/BraggProfileViewer.tsx", { query: "?raw", import: "default", eager: true }))[0];
+    expect(PAGE).toContain("footprint={profile?.punch_footprint}");
+    expect(PAGE).toContain("punchWording(peak.fit_kind, footprint)");
+    expect(PAGE).toMatch(/<PeakMore [^>]*footprint=\{footprint\}/);
+    expect(PAGE).toMatch(/floorsExact, extents, footprint \}\)\)\}/);
+    expect(PAGE).not.toMatch(/punchWording\([^,)]*\)/);
   });
 
   it("are closed at first and open on their summary: Run details", () => {

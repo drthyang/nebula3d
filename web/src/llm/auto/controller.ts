@@ -749,9 +749,15 @@ export function sensedChanges(step: AgentStep | undefined): { changes: Record<st
  * method setting it can set, at a value it takes), as the app's own step;
  * each setting logged as auto mode's decision, the sensing's line its
  * evidence, so Undo of auto changes puts it back. Returns the preflight's
- * words for it, or null when the sensing recommends keeping the defaults.
+ * words for it, or null when the sensing recommends keeping the defaults,
+ * or the user picked the Tail-following footprint (nothing is set then).
  */
 async function applySensed(steps: readonly AgentStep[]): Promise<string | null> {
+  // The Tail-following footprint is the user's own choice for a run (owner,
+  // D-159 B and D-160 A): the sensing recommends own or the ellipsoid only
+  // (nebula3d.analysis.bragg_sense), so it leaves a picked one alone, and the
+  // fit's constraints with it (they act only with the ellipsoid).
+  if (usePipelineStore.getState().punchFootprint === "tail") return null;
   const sense = steps.find((x) => x.name === "bragg_sense");
   const want = sensedChanges(sense);
   if (!sense || !want) return null;

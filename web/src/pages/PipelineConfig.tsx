@@ -24,7 +24,7 @@ import { boxQMax, metricFromUb, reciprocalMetric } from "../components/reciproca
 import { Field, HelpTip, RangeSlider, Switch } from "../components/ui";
 import { ubTurnText } from "../components/ubTurn";
 import { useDatasetStore, useInitializeDataset } from "../state/datasetStore";
-import { declaresNone, modulationRequest } from "../state/modulation";
+import { declaresNone, hGuardOff, modulationRequest } from "../state/modulation";
 import { FLATTEN_IONS } from "../state/flattenIons";
 import { pdfQBandPatch } from "../state/pdfBand";
 import { formatOp, gridProblem, LAUE_PRESETS, laueGroup, laueSpecOf, METRIC_TOLERANCE, metricChange, presetNamed, ubUnknown, type LaueGroup } from "../state/laue";
@@ -361,6 +361,9 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
   const changed = (stage: SectionStage) =>
     changedFields(s, usePipelineStore.getInitialState(), advancedFields(stage, s)).length;
   const flattenIsModel = s.flattenEstimator === "" || s.flattenEstimator === "model";
+  // Under the Tail-following footprint with no modulation declared the run
+  // has no integer-H guard (state/modulation.ts): the H guard field is greyed.
+  const guardOff = hGuardOff(s);
   // The agent's changes (state/agentEdits.ts: update_settings, a tuning run's
   // kept settings): the Advanced folds that hold them open, and their fields
   // flash once. The user's own edits and a restored session never come through
@@ -1378,7 +1381,7 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
                       placeholder="0.5"
                       value={s.punchProfileNSigma}
                       disabled={s.punchFootprint === "ellipsoid"}
-                      title="Own-width and profile-matched footprints: each peak is punched out to where its tail falls to this × the local noise. Lower reaches further down the wings of very strong peaks; higher punches tighter."
+                      title="Own-width, tail-following and profile-matched footprints: each peak is punched out to where its tail falls to this × the local noise. Lower reaches further down the wings of very strong peaks; higher punches tighter."
                       onChange={(e) => patch({ punchProfileNSigma: e.target.value })}
                     />
                   </Field>
@@ -1387,9 +1390,13 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
                       type="number"
                       step="0.01"
                       min="0"
-                      placeholder="0.12"
-                      value={s.punchHGuard}
-                      title="Integer punches stop this far from their node's H plane, so satellite planes at fractional H (e.g. H = ±1/3) stay unpunched. 0 turns the guard off."
+                      // Under the Tail-following footprint with no modulation declared the run has
+                      // no guard: the field is greyed and reads "off". What was typed is kept, and
+                      // is back when the footprint changes or a modulation is declared.
+                      placeholder={guardOff ? "off" : "0.12"}
+                      value={guardOff ? "" : s.punchHGuard}
+                      disabled={guardOff}
+                      title="Integer punches stop this far from their node's H plane, so satellite planes at fractional H (e.g. H = ±1/3) stay unpunched. 0 turns the guard off. With the Tail-following footprint and no modulation declared the guard is off."
                       onChange={(e) => patch({ punchHGuard: e.target.value })}
                     />
                   </Field>
@@ -1453,7 +1460,7 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
                       onChange={(v) => patch({ punchFitUnconstrained: v })}
                     />
                     <HelpTip>
-                      Acts only with the ellipsoid footprint: with own or profile it changes nothing. Each integer
+                      Acts only with the ellipsoid footprint: with own, tail-following or profile it changes nothing. Each integer
                       Bragg peak&apos;s ellipsoid, tilt included, is fitted from its measured shape in Q. It always
                       contains the resolution ellipsoid (the Bragg footprint) and is capped at a few times it. This
                       switch drops both limits: useful for profile diagnostics, but it can create unstable punch
@@ -1484,10 +1491,11 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
                   <Field className={flash("punchFootprint")} label={SETTING_LABEL.punchFootprint}>
                     <select
                       value={s.punchFootprint}
-                      title="How far each peak is punched. Own width (default): each peak to its own measured width, as far as that peak stays above the noise, so a sharp spike on a broad maximum takes a small punch. Profile-matched: every peak shares the dataset's learned Bragg profile (a consistent width), punched as far as it stays above the noise. Ellipsoid: the fixed resolution ellipsoid below, scaled with intensity."
+                      title="How far each peak is punched. Own width (default): each peak to its own measured width, as far as that peak stays above the noise, so a sharp spike on a broad maximum takes a small punch. Profile-matched: every peak shares the dataset's learned Bragg profile (a consistent width), punched as far as it stays above the noise. Tail-following: the Profile-matched hole with the H guard off unless a modulation is declared, for peaks with a skirt in every direction (the run log shows the skirt reading). Ellipsoid: the fixed resolution ellipsoid below, scaled with intensity."
                       onChange={(e) => patch({ punchFootprint: e.target.value })}
                     >
                       <option value="">Own width (default)</option>
+                      <option value="tail">Tail-following (shared profile, H guard off)</option>
                       <option value="profile">Profile-matched (shared width)</option>
                       <option value="ellipsoid">Ellipsoid</option>
                     </select>

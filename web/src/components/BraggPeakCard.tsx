@@ -32,13 +32,14 @@ export interface CardPeak {
   floors?: readonly (number | null)[] | null; // the half-voxel floors of this peak's widths (braggFloor.ts)
   floorsExact?: boolean; // from the volume's grid (the default); false: an estimate
   extents?: boolean; // a record on the reciprocal axes: the figures are extents along h, k, l
+  footprint?: string | null; // the run's punch footprint, as the record names it (what the punch row says of the H guard)
 }
 
 /** The card's body for one peak (no frame): exported for the tests. */
 export function PeakCardBody({ item, axes, factor }: { item: CardPeak; axes: readonly PeakAxis[]; factor: number }) {
   const { peak, standing } = item;
   const facts = peakFacts(peak);
-  const rows = widthRows(peak, standing, axes, item.floors);
+  const rows = widthRows(peak, standing, axes, item.floors, item.footprint);
   return (
     <>
       <p className={`bragg-reading${standing.cls === "broad" ? " bragg-reading--broad" : ""}`}>{peakReading(peak, standing, axes, factor, item.floors, item.floorsExact ?? true)}</p>
