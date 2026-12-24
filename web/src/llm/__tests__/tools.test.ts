@@ -407,6 +407,11 @@ describe("update_settings", () => {
 
   // The Tail-following footprint (owner, D-159 B and D-160 A): the Pilot can
   // set it when the user asks, by the name the Configure page's field holds.
+  it("tells the chat's model that tail is set only when the user asks (the rule the tuning prompts carry)", () => {
+    const description = CHAT_TOOLS.find((t) => t.name === "update_settings")!.description;
+    expect(description).toContain("punchFootprint (own|tail|profile|ellipsoid; tail only when the user asks)");
+  });
+
   it("sets the Tail-following footprint as tail, reads it back as tail, and says where the H guard then does nothing", async () => {
     usePipelineStore.setState({ punchFootprint: "", punchHGuard: "", modulationK: "" });
     const set = await run("update_settings", { changes: { punchFootprint: "tail" } });
