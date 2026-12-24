@@ -110,6 +110,32 @@ def test_select_input_runs_the_named_dataset_not_the_last_loaded(tmp_path):
     assert json.loads(webbridge.select_input(demo_id)) is False
 
 
+def test_bridge_returns_and_selects_listed_ids_with_clashing_stems(tmp_path):
+    webbridge.setup(workdir=str(tmp_path / "work"))
+    upload = tmp_path / "upload.nxs"
+    nebula3d.save(nebula3d.HKLVolume.from_arrays(
+        np.ones((3, 3, 3)), (-1, 1), (-1, 1), (-1, 1)), upload)
+    assert webbridge.load_input("demo 10K.nxs", str(upload)) == "demo-10K"
+    assert webbridge.load_input("demo_10K.nxs", str(upload)) == "demo-10K-_0966bb16de"
+    assert webbridge.load_input("demo 10K.nxs", str(upload)) == "demo-10K-_2304a18301"
+    listed = json.loads(webbridge.datasets_json())
+    for ds in listed:
+        assert json.loads(webbridge.select_input(ds["id"])) is True
+        assert webbridge._S.dataset_id == ds["id"]
+        assert webbridge._S.input.name == ds["raw_name"]
+        assert json.loads(webbridge.volume_meta_json(f"{ds['id']}.raw"))["id"] == f"{ds['id']}.raw"
+    assert json.loads(webbridge.select_input("demo-10K")) is False
+
+
+def test_bridge_demo_returns_its_listed_id_with_a_clash(tmp_path):
+    webbridge.setup(workdir=str(tmp_path / "work"))
+    (tmp_path / "work" / "raw" / "synthetic rocksalt.nxs").touch()
+    identity = webbridge.make_demo_input(n=9)
+    listed = {d["raw_name"]: d["id"] for d in json.loads(webbridge.datasets_json())}
+    assert identity == listed["synthetic_rocksalt.nxs"]
+    assert identity != "synthetic-rocksalt"
+
+
 def test_run_streams_progress_for_every_stage(ran_pipeline):
     _id, _datasets, events = ran_pipeline
     stages_seen = {ev[0] for ev in events}

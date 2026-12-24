@@ -548,7 +548,7 @@ def load_input(name: str, tmp_path: str) -> str:
     dest = cfg.raw_dir / f"{stem}.nxs"
     shutil.copyfile(tmp_path, dest)
     _S.input = dest
-    _S.dataset_id = _ds._slug(stem)
+    _S.dataset_id = _ds.dataset_id_for(cfg, stem)
     _clear_caches()
     return _S.dataset_id
 
@@ -599,7 +599,7 @@ def make_demo_input(n: int = 161) -> str:
     dest = cfg.raw_dir / "synthetic_rocksalt.nxs"
     nebula3d.save(demo_volume(n, dtype=np.float32), dest)
     _S.input = dest
-    _S.dataset_id = _ds._slug("synthetic_rocksalt")
+    _S.dataset_id = _ds.dataset_id_for(cfg, dest.stem)
     _clear_caches()
     return _S.dataset_id
 

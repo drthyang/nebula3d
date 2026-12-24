@@ -52,25 +52,27 @@ def regrid_dataset_out(cfg: ServerConfig, dataset_id: str,
         raise FileNotFoundError(f"dataset {dataset_id!r} has no raw volume to regrid "
                                 f"({raw.name} is not in {raw.parent})")
     ops, ops_from = symmetry_ops_for(raw)
-    in_use = {d.id: d for d in _ds.discover_datasets(cfg)}
+    in_use = {_ds._slug(d.stem): d for d in _ds.discover_datasets(cfg)
+              if d.artifacts is None}
 
     def taken(target: Path) -> str | None:
-        other = in_use.get(_ds._slug(target.stem))
+        slug = _ds._slug(target.stem)
+        other = in_use.get(slug)
         if other is None:
             return None
         held = (f"by {other.raw_name}" if other.raw_path.is_file()
                 else "by pipeline outputs whose raw volume is gone")
-        return (f"The new dataset's id {other.id!r} is in use already, {held}: "
+        return (f"The new dataset's id {slug!r} is in use already, {held}: "
                 f"{target.name} would be listed under it and inherit its outputs. "
                 "Nothing was written.")
 
     result = regrid_dataset(raw, data_root=cfg.data_root, ops=ops, ops_from=ops_from,
                             cell=cell, q_max=q_max, symmetrise=symmetrise, dtype=dtype,
                             taken=taken)
-    return regrid_out(dataset_id, result, ops=ops, ops_from=ops_from)
+    return regrid_out(dataset_id, result, cfg=cfg, ops=ops, ops_from=ops_from)
 
 
-def regrid_out(dataset_id: str, r: Regridded, *, ops: Ops | None,
+def regrid_out(dataset_id: str, r: Regridded, *, cfg: ServerConfig, ops: Ops | None,
                ops_from: str | None) -> dict:
     """The JSON fields of a :class:`~nebula3d.analysis.ub_regrid.Regridded`.
 
@@ -96,7 +98,7 @@ def regrid_out(dataset_id: str, r: Regridded, *, ops: Ops | None,
         "written": r.written,
         "refusal": (None if r.refusal is None
                     else {"code": r.refusal.code, "reason": r.refusal.reason}),
-        "dataset_id": _ds._slug(r.target.stem) if present else None,
+        "dataset_id": _ds.dataset_id_for(cfg, r.target.stem) if present else None,
         "file": r.target.name if present else None,
         "source_file": r.source.name,
         "refined_on": None if r.refined_on is None else r.refined_on.name,
