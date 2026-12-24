@@ -412,6 +412,18 @@ describe("update_settings", () => {
     expect(description).toContain("punchFootprint (own|tail|profile|ellipsoid; tail only when the user asks)");
   });
 
+  it("leaves the H guard out of configure_settings where the Tail-following footprint runs without it", async () => {
+    const settings = async (all: boolean) => (JSON.parse((await run("configure_settings", { all })).text) as { settings: Record<string, unknown> }).settings;
+    usePipelineStore.setState({ punchFootprint: "tail", modulationK: "", punchHGuard: "0.2" });
+    for (const all of [false, true]) expect(await settings(all)).not.toHaveProperty("punchHGuard");
+    // With a modulation declared, and under any other footprint, it holds as set.
+    usePipelineStore.setState({ modulationK: "1/3, 0, 0" });
+    for (const all of [false, true]) expect(await settings(all)).toHaveProperty("punchHGuard", "0.2");
+    usePipelineStore.setState({ punchFootprint: "profile", modulationK: "" });
+    for (const all of [false, true]) expect(await settings(all)).toHaveProperty("punchHGuard", "0.2");
+    usePipelineStore.setState({ punchFootprint: "", punchHGuard: "" });
+  });
+
   it("sets the Tail-following footprint as tail, reads it back as tail, and says where the H guard then does nothing", async () => {
     usePipelineStore.setState({ punchFootprint: "", punchHGuard: "", modulationK: "" });
     const set = await run("update_settings", { changes: { punchFootprint: "tail" } });
