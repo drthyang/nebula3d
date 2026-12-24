@@ -654,6 +654,7 @@ READ_ONLY = {
     "memory_budget_json": lambda ds: (),
     "inspect_dataset_json": lambda ds: (ds,),
     "select_input": lambda ds: (ds,),
+    "input_name_json": lambda ds: (ds,),
     "datasets_json": lambda ds: (),
     "dataset_json": lambda ds: (ds,),
     "stale_outputs_json": lambda ds: (ds, "{}", True),
