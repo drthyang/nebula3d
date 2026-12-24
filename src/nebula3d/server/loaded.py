@@ -200,9 +200,11 @@ def _names(cfg: ServerConfig, source: Path) -> Iterator[str]:
 
 
 def _claimed(cfg: ServerConfig, stem: str) -> bool:
-    """Whether a ΔPDF of an older, shorter name in ``processed/`` is taken for
-    every name that begins with *stem* (datasets._find_delta_pdf takes one
-    whose name begins a dataset's): numbering *stem* is no use then."""
+    """Whether a ΔPDF of an older, shorter name in ``processed/`` begins
+    *stem*, and so every name numbered after it (datasets._find_delta_pdf
+    gives one to the only dataset whose name it begins): a numbered name
+    would take it, or take it from the dataset that has it, so none is
+    tried."""
     tail = "_delta_pdf.h5"
     try:
         return any(stem.startswith(p.name[: -len(tail)])

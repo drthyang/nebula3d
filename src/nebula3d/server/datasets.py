@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import functools
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -141,36 +141,40 @@ def _detect_temp(stem: str) -> str | None:
     return f"{m.group(1)}K" if m else None
 
 
-def _find_delta_pdf(proc_dir: Path, stem: str, expected: Path) -> Path:
-    """Return the best delta_pdf path for *stem*, falling back to prefix-match.
+def _find_delta_pdf(proc_dir: Path, stem: str, expected: Path,
+                    stems: Iterable[str]) -> Path:
+    """The ΔPDF of the dataset *stem*: *expected* (the pipeline's full chained
+    name) when it is there, else one under an old short name.
 
-    Files produced by the old example scripts use a shortened name
-    (``{short_stem}_delta_pdf.h5``) instead of the full chained pipeline name.
-    We accept any ``*_delta_pdf.h5`` in *proc_dir* whose base name is a prefix
-    of *stem*, preferring the longest prefix match (most specific file) and then
-    newest mtime among ties.
+    The old example scripts wrote ``{short_stem}_delta_pdf.h5``, where the
+    short stem is the dataset's name or begins it.  Such a file belongs to
+    one dataset: the one of exactly that name when *stems* (every dataset
+    listed) has it, else the only one whose name it begins.  A short name
+    that begins several datasets' names, none of them exactly, is nobody's:
+    which it was made from cannot be told from the names.  Among several
+    short names the longest is taken.
     """
     if expected.exists():
         return expected
     if not proc_dir.is_dir():
         return expected
+    known = set(stems)
     best: Path | None = None
     best_len = -1
     for p in proc_dir.glob("*_delta_pdf.h5"):
         base = p.name[: -len("_delta_pdf.h5")]
-        if stem.startswith(base) and len(base) > best_len:
-            best, best_len = p, len(base)
-        elif stem.startswith(base) and len(base) == best_len:
-            # tie-break by mtime (newest wins)
-            if best is None or p.stat().st_mtime > best.stat().st_mtime:
-                best = p
+        if not stem.startswith(base) or len(base) <= best_len:
+            continue
+        if base != stem and any(o != stem and o.startswith(base) for o in known):
+            continue  # another dataset's, or not to be told whose
+        best, best_len = p, len(base)
     return best if best is not None else expected
 
 
-def discover_datasets(cfg: ServerConfig, *, also: Path | None = None) -> list[Dataset]:
-    """Enumerate datasets and the on-disk status of each pipeline stage.
-    *also*: a file of ``raw/`` that is not there, listed as if it were (what
-    a volume loaded under that name would give, :mod:`nebula3d.server.loaded`)."""
+def _dataset_stems(cfg: ServerConfig, *, also: Path | None = None) -> dict[str, Path]:
+    """Every dataset's name → its raw file (which may not be on disk), from
+    ``raw/`` and from the outputs in ``processed/``.  *also*: as in
+    :func:`discover_datasets`."""
     stems: dict[str, Path] = {}
     if cfg.raw_dir.is_dir():
         for p in sorted(cfg.raw_dir.glob("*.nxs")):
@@ -186,9 +190,10 @@ def discover_datasets(cfg: ServerConfig, *, also: Path | None = None) -> list[Da
             stems.setdefault(base, cfg.raw_dir / f"{base}.nxs")
         # Also seed from standalone *_delta_pdf.h5 files (e.g. short names from
         # old scripts) — but only when no known stem already subsumes them.  Such
-        # a file is attached to its real dataset by _find_delta_pdf (exact path or
-        # prefix match), so seeding it again would create a phantom dataset with
-        # only the ΔPDF stage.  Its base relates to the stem in either direction:
+        # a file is attached to its real dataset by _find_delta_pdf (exact path, or
+        # a short name that is one dataset's), so seeding it again would create a
+        # phantom dataset with only the ΔPDF stage.  Its base relates to the stem in
+        # either direction:
         # a short name is a *prefix* of the stem (``sample_condition_a``), while a full
         # chained name *extends* it (``…_backfilled``); skip both.
         for p in sorted(cfg.processed_dir.glob("*_delta_pdf.h5")):
@@ -196,7 +201,14 @@ def discover_datasets(cfg: ServerConfig, *, also: Path | None = None) -> list[Da
             if any(known.startswith(base) or base.startswith(known) for known in stems):
                 continue
             stems.setdefault(base, cfg.raw_dir / f"{base}.nxs")
+    return stems
 
+
+def discover_datasets(cfg: ServerConfig, *, also: Path | None = None) -> list[Dataset]:
+    """Enumerate datasets and the on-disk status of each pipeline stage.
+    *also*: a file of ``raw/`` that is not there, listed as if it were (what
+    a volume loaded under that name would give, :mod:`nebula3d.server.loaded`)."""
+    stems = _dataset_stems(cfg, also=also)
     datasets: list[Dataset] = []
     for stem in sorted(stems):
         raw = stems[stem]
@@ -205,7 +217,7 @@ def discover_datasets(cfg: ServerConfig, *, also: Path | None = None) -> list[Da
         for name, kind, optional in _LISTED:
             path: Path = getattr(paths, name)
             if kind == "delta_pdf":
-                path = _find_delta_pdf(cfg.processed_dir, stem, path)
+                path = _find_delta_pdf(cfg.processed_dir, stem, path, stems)
             if optional and not path.exists():
                 continue
             stages.append(StageStatus(name, path.exists(), path, kind))

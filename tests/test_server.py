@@ -266,6 +266,57 @@ def test_discovery_no_phantom_from_delta_pdf_names(tmp_path, dpdf_name):
     assert next(s for s in ds.stages if s.name == "delta_pdf").exists is True
 
 
+def _dpdf_of(datasets, stem):
+    """The ΔPDF file the listing gives the dataset *stem*, or None."""
+    ds = next(d for d in datasets if d.stem == stem)
+    return next((s.path.name for s in ds.stages if s.name == "delta_pdf" and s.exists), None)
+
+
+@pytest.mark.parametrize(("stems", "dpdf_base", "owners"), [
+    # The file has one dataset's exact name: it is that dataset's alone.
+    (("foo", "foo_2"), "foo", ("foo",)),
+    (("foo", "foo_2", "foo_300K_b"), "foo", ("foo",)),
+    # An old short name that begins two datasets' names is neither's.
+    (("foo_a", "foo_b"), "foo", ()),
+    # An old short name that begins one dataset's name only is still its own.
+    (("foo_a", "bar"), "foo", ("foo_a",)),
+])
+def test_a_delta_pdf_is_listed_with_its_own_dataset_only(tmp_path, stems, dpdf_base, owners):
+    """A short-named ``{base}_delta_pdf.h5`` was given to every dataset whose
+    name begins with *base*: ``foo_2`` showed, and would have analysed, the
+    ΔPDF of ``foo``."""
+    (tmp_path / "raw").mkdir()
+    proc = tmp_path / "processed"
+    proc.mkdir()
+    for i, stem in enumerate(stems):
+        nebula3d.save(_vol(seed=i), tmp_path / "raw" / f"{stem}.nxs")
+    _write_dpdf(proc / f"{dpdf_base}_delta_pdf.h5")
+
+    datasets = discover_datasets(ServerConfig(data_root=tmp_path))
+
+    assert sorted(d.stem for d in datasets) == sorted(stems)
+    assert {stem: _dpdf_of(datasets, stem) for stem in stems} == {
+        stem: (f"{dpdf_base}_delta_pdf.h5" if stem in owners else None) for stem in stems}
+
+
+def test_a_dataset_keeps_its_own_delta_pdf_beside_a_short_named_one(tmp_path):
+    """``foo_2`` has a ΔPDF under the pipeline's full name, ``foo`` one under
+    the old short name: each is listed with its own."""
+    (tmp_path / "raw").mkdir()
+    proc = tmp_path / "processed"
+    proc.mkdir()
+    for i, stem in enumerate(("foo", "foo_2")):
+        nebula3d.save(_vol(seed=i), tmp_path / "raw" / f"{stem}.nxs")
+    own = pipeline_paths(tmp_path / "raw" / "foo_2.nxs", proc_dir=proc).delta_pdf
+    _write_dpdf(own)
+    _write_dpdf(proc / "foo_delta_pdf.h5")
+
+    datasets = discover_datasets(ServerConfig(data_root=tmp_path))
+
+    assert _dpdf_of(datasets, "foo") == "foo_delta_pdf.h5"
+    assert _dpdf_of(datasets, "foo_2") == own.name
+
+
 def test_volume_meta(env):
     client, vol = env
     m = client.get(f"/api/volumes/{SLUG}.ringremoved/meta").json()

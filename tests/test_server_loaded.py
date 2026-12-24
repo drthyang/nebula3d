@@ -664,9 +664,9 @@ def test_use_demo_gives_the_demo_only(tmp_path, root, client, pick, monkeypatch,
 def test_use_demo_takes_no_results_it_did_not_make(tmp_path, root, client, monkeypatch, held):
     """Outputs under the demo's name with no demo in raw/ (here an earlier
     run's, and a ΔPDF made from another volume), or an older short-named ΔPDF
-    whose name begins the demo's (datasets._find_delta_pdf): the demo would be
-    listed with them, so it is refused, naming them, as Load volume… refuses
-    such a name."""
+    whose name begins the demo's and no other dataset's
+    (datasets._find_delta_pdf): the demo would be listed with them, so it is
+    refused, naming them, as Load volume… refuses such a name."""
     monkeypatch.setattr(loaded, "DEMO_N", 9)
     proc = root / "processed"
     if held == "outputs":
@@ -675,7 +675,6 @@ def test_use_demo_takes_no_results_it_did_not_make(tmp_path, root, client, monke
         _dpdf(paths.delta_pdf)
         names = sorted(f"processed/{p.name}" for p in (paths.delta_pdf, paths.ringremoved))
     else:
-        _file(root / "raw" / "synthetic.nxs", seed=6)
         proc.mkdir()
         _dpdf(proc / "synthetic_delta_pdf.h5")
         names = ["processed/synthetic_delta_pdf.h5"]
@@ -690,6 +689,44 @@ def test_use_demo_takes_no_results_it_did_not_make(tmp_path, root, client, monke
     assert client.get("/api/datasets").json() == listed
     raw_after = sorted(p.name for p in (root / "raw").glob("*")) if (root / "raw").is_dir() else []
     assert raw_after == raw_before
+
+
+def test_use_demo_beside_a_dataset_with_its_own_short_named_delta_pdf(root, client, monkeypatch):
+    """``synthetic`` has its ΔPDF under the old short name, which begins the
+    demo's name too: the ΔPDF stays that dataset's, and the demo is taken
+    with nothing but its volume."""
+    monkeypatch.setattr(loaded, "DEMO_N", 9)
+    _file(root / "raw" / "synthetic.nxs", seed=6)
+    (root / "processed").mkdir()
+    _dpdf(root / "processed" / "synthetic_delta_pdf.h5")
+    listed = client.get("/api/datasets").json()
+    assert [s["name"] for s in listed[0]["stages"] if s["exists"]] == ["raw", "delta_pdf"]
+
+    got = client.post("/api/load/demo", headers=LOCAL)
+    assert got.status_code == 200, got.json()
+    after = {d["id"]: d for d in client.get("/api/datasets").json()}
+    demo = after.pop(got.json()["dataset_id"])
+    assert [s["name"] for s in demo["stages"] if s["exists"]] == ["raw"]
+    assert list(after.values()) == listed
+
+
+def test_use_demo_leaves_a_short_named_delta_pdf_with_its_one_dataset(root, client, monkeypatch):
+    """``synthetic_a`` is the one dataset the short name begins, so the ΔPDF
+    is its own; with the demo there it would begin two names and be listed
+    with neither.  The demo is refused, naming the files."""
+    monkeypatch.setattr(loaded, "DEMO_N", 9)
+    _file(root / "raw" / "synthetic_a.nxs", seed=6)
+    (root / "processed").mkdir()
+    _dpdf(root / "processed" / "synthetic_delta_pdf.h5")
+    listed = client.get("/api/datasets").json()
+    assert [s["name"] for s in listed[0]["stages"] if s["exists"]] == ["raw", "delta_pdf"]
+
+    got = client.post("/api/load/demo", headers=LOCAL)
+    assert got.status_code == 422
+    assert ("it would change what another dataset is listed with "
+            "(processed/synthetic_delta_pdf.h5, raw/synthetic_a.nxs)") in got.json()["detail"]
+    assert client.get("/api/datasets").json() == listed
+    assert [p.name for p in (root / "raw").iterdir()] == ["synthetic_a.nxs"]
 
 
 @pytest.mark.parametrize("held, words, names", [
