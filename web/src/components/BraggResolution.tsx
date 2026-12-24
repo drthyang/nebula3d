@@ -20,7 +20,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { BraggPeakWidth } from "../api/types";
 import { useGlow } from "../llm/highlight";
 import type { ClassId } from "../llm/examine/overlays";
-import { floorVaries, widthText } from "./braggFloor";
+import { floorVaries, widthText, type Extents } from "./braggFloor";
 import { FLOOR_ESTIMATE_TITLE, FLOOR_TITLE, MEASURED_NOTE } from "./braggPeakFacts";
 import {
   BROAD_FACTORS,
@@ -35,7 +35,7 @@ import {
   type Trend,
 } from "./braggPopulation";
 import {
-  AXIS_NOTE,
+  axisNote,
   floorDrawn,
   histogramDrawn,
   isClipped,
@@ -103,6 +103,7 @@ interface Points {
 interface Props {
   peaks: BraggPeakWidth[];
   axes: WidthAxis[];
+  extents: Extents;
   trends: (Trend | null)[];
   standings: PeakStanding[];
   factor: number; // a width over this multiple of the trend is "broader than trend"
@@ -116,7 +117,7 @@ interface Props {
   marks?: ScatterMark[];
 }
 
-export function BraggResolution({ peaks, axes, trends, standings, factor, onFactor, floors, floorsExact = false, peakFloors, shown, selected, onSelect, marks = [] }: Props) {
+export function BraggResolution({ peaks, axes, extents, trends, standings, factor, onFactor, floors, floorsExact = false, peakFloors, shown, selected, onSelect, marks = [] }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [w, setW] = useState(0);
@@ -191,8 +192,8 @@ export function BraggResolution({ peaks, axes, trends, standings, factor, onFact
     cv.height = Math.round(geom.h * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, geom.w, geom.h);
-    draw(ctx, geom, points, { axes, trends, factor, floors, values, shown, qRange });
-  }, [geom, points, axes, trends, factor, floors, values, shown, qRange]);
+    draw(ctx, geom, points, { axes, extents, trends, factor, floors, values, shown, qRange });
+  }, [geom, points, axes, extents, trends, factor, floors, values, shown, qRange]);
 
   const pick = (e: { clientX: number; clientY: number }) => {
     const cv = canvas.current;
@@ -333,7 +334,7 @@ function draw(
   ctx: CanvasRenderingContext2D,
   g: PlotGeom,
   pt: Points,
-  d: Pick<Props, "axes" | "trends" | "factor" | "floors" | "shown"> & { values: number[][]; qRange: [number, number] },
+  d: Pick<Props, "axes" | "extents" | "trends" | "factor" | "floors" | "shown"> & { values: number[][]; qRange: [number, number] },
 ) {
   const on = (peak: number) => !d.shown || d.shown.has(peak);
   const qStep = linTicks(0, g.qMax, 6);
@@ -487,7 +488,7 @@ function draw(
     ctx.font = "700 12px system-ui, sans-serif";
     ctx.fillStyle = ax.color;
     ctx.fillText(ax.label, g.left + 8, p.y0 + 7);
-    const note = AXIS_NOTE[ax.label];
+    const note = axisNote(ax.label, d.extents);
     if (note) {
       const dx = ctx.measureText(ax.label).width;
       ctx.font = "500 10.5px system-ui, sans-serif";

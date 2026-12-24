@@ -15,7 +15,7 @@ ORTHO = np.diag([1., 2., 3.])
 TRICLINIC = np.array([[1., .6, .3], [0., .8, .4], [0., 0., np.sqrt(.75)]])
 
 
-def record(monkeypatch, ub, cov_q, frame="q", steps=(.1, .2, .3)):
+def record(monkeypatch, ub, cov_q, frame="q", steps=(.1, .2, .3), shape=None):
     vol = HKLVolume.from_arrays(
         np.zeros((9, 9, 9)), *[(-4 * s, 4 * s) for s in steps], ub_matrix=ub)
     rem = BraggRemover(punch_frame=frame, punch_q_radius=.25,
@@ -25,7 +25,8 @@ def record(monkeypatch, ub, cov_q, frame="q", steps=(.1, .2, .3)):
     monkeypatch.setattr(BraggRemover, "measure_peak_covariances", lambda *args: [cov])
     # A separate, tilted punch covariance with twice the measured extent.
     fit_q = np.diag([.04, .01, .0225]) if cov_q is None else cov_q * 4 + np.eye(3) * .0025
-    shape = np.linalg.inv(inv @ fit_q @ inv.T)
+    if shape is None:
+        shape = np.linalg.inv(inv @ fit_q @ inv.T)
     peak = SimpleNamespace(center_hkl=(.2, .2, .3), source_node_hkl=None,
                            intensity=10., local_background=1., significance=9.,
                            footprint=SimpleNamespace(shape=shape, kind="tilted"))
@@ -89,6 +90,18 @@ def test_kind_and_unmeasurable(monkeypatch):
     assert out["width_q_kind"] == "extent"
     row = out["peaks"][0]
     assert row["measured_width_q"] is row["measured_width_hkl"] is row["resolution_limited"] is None
+
+
+@pytest.mark.parametrize("frame", ["q", "spherical"])
+def test_singular_punch_shape_is_finite(monkeypatch, frame):
+    out = record(monkeypatch, ORTHO, ellipse(30), frame, shape=np.diag([25., 25., 0.]))
+    row = out["peaks"][0]
+    for name in ("width_hkl", "width_q", "principal_width_hkl", "principal_width_q",
+                 "measured_width_hkl", "measured_width_q"):
+        assert np.isfinite(row[name]).all(), name
+    if frame == "q":
+        np.testing.assert_allclose(row["width_q"], [.2, .4, 0.])
+    json.dumps(out, allow_nan=False)
 
 
 def test_spherical_record_unchanged_key_by_key(monkeypatch):

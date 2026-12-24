@@ -175,7 +175,7 @@ export const EXTENT_NOTE =
 
 /** New reciprocal records use the same projection for the peak and punch. */
 export const FULL_EXTENT_NOTE =
-  "The full extent of the peak along a*, b*, c*, in Å⁻¹, including its tilt. The measured width and punch ellipsoid use the same rule. " +
+  "The full extent of the peak along a*, b*, c*, in Å⁻¹, including its tilt: a half-width from the peak's centre. The measured width and punch ellipsoid use the same rule. " +
   "On an oblique cell, an axis too sharp for the grid can still read above zero: the extent includes part of the other axes.";
 
 /** What "Measured" is: the page's one definition, for the row, the table's columns and the plot. */

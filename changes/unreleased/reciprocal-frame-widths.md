@@ -12,4 +12,5 @@
 
   On a cell whose axes are not at right angles, an axis too sharp for the
   grid can still read a width above zero. Its extent includes part of the
-  other axes.
+  other axes. The mark "limited by the grid" follows the extent, so it can
+  differ from before: an axis too sharp to measure may no longer have it.

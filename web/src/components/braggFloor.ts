@@ -83,11 +83,11 @@ const rangeOf = (perPeak: readonly (number | null)[][], a: number): [number, num
 };
 
 /** Legacy reciprocal figures need a grid; new extents are in the record. */
-export const showsExtents = (spherical: boolean, grid: Grid | null, kind?: "extent" | null): Extents =>
+export const showsExtents = (spherical: boolean, grid: Grid | null, kind: "extent" | null | undefined): Extents =>
   !spherical && (kind === "extent" ? "extent" : grid != null);
 
 /** Keep new extents as recorded. Rebuild only legacy reciprocal figures. */
-export function recordWidths(peaks: readonly BraggPeakWidth[], spherical: boolean, grid: Grid | null, kind?: "extent" | null): BraggPeakWidth[] {
+export function recordWidths(peaks: readonly BraggPeakWidth[], spherical: boolean, grid: Grid | null, kind: "extent" | null | undefined): BraggPeakWidth[] {
   if (spherical || kind === "extent") return peaks as BraggPeakWidth[];
   return peaks.map((p) => {
     const hkl = p.measured_width_hkl, q = p.measured_width_q;
@@ -105,7 +105,7 @@ export function recordWidths(peaks: readonly BraggPeakWidth[], spherical: boolea
  * sound, else the estimate (see the top of this file).  `peaks` are those
  * the page shows (recordWidths).
  */
-export function widthFloors(peaks: readonly BraggPeakWidth[], spherical: boolean, grid: Grid | null, kind?: "extent" | null): Floors {
+export function widthFloors(peaks: readonly BraggPeakWidth[], spherical: boolean, grid: Grid | null, kind: "extent" | null | undefined): Floors {
   const projected = spherical || kind === "extent";
   if (grid) {
     const own = [0, 1, 2].map((a) => 0.5 * grid.steps[a] * axisLength(grid, a));

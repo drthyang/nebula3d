@@ -387,7 +387,7 @@ def bragg_profile_from_records(
                  [ub[:, j] / np.linalg.norm(ub[:, j]) for j in range(3)])
         if frame is not None:
             dirs = list(frame)
-            cov_fit = np.linalg.pinv(shape) if is_spherical else np.linalg.inv(shape)
+            cov_fit = np.linalg.pinv(shape)
             cov_q_fit = ub @ cov_fit @ ub.T
             widths_q = _widths_along_dirs(cov_q_fit, dirs)
             if cov_hkl_meas is not None:

@@ -17,9 +17,10 @@ The split into a steady part is approximate, and comparing the two numbers
 does not show every problem. Part of a strong halo that grows with |Q|, as
 thermal diffuse does, can count as steady; all of the halo is then larger. A
 rod along one crystal axis, or a halo on a few very strong peaks, can raise
-steady while all of the halo stays near zero. A halo that is missing one
-direction, or lies on one side of the peaks only, raises both numbers, so
-the comparison does not show it. Steady can also read somewhat above all of
+steady while all of the halo stays near zero. A halo missing the radial
+direction reads near zero in both. One missing a transverse direction, or
+lying on one side of the peaks only, raises both, so the comparison does
+not show it. Steady can also read somewhat above all of
 the halo for an even halo.
 
 A skirt still standing beyond 0.4 Å⁻¹ reads low. The peak's own background
