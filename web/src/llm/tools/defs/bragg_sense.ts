@@ -43,30 +43,36 @@ function recommended(s: Pick<BraggSense, "prediction">): Record<string, string |
   };
 }
 
-/** The sensing's lines as the model reads them (nebula3d.analysis.bragg_sense.sense_lines), and what to set. */
-function senseResult(s: BraggSense): Record<string, unknown> {
+/**
+ * The sensing's lines as the model reads them (nebula3d.analysis.bragg_sense.sense_lines), and what to set.
+ * `tailPicked`: the user picked the Tail-following footprint, their own choice
+ * for a run (owner, D-159 B and D-160 A). The rule weighs own and the ellipsoid
+ * only, so its choice and the fit's constraints (they act only with the
+ * ellipsoid) are left out, as auto mode leaves them (auto/controller.ts, applySensed).
+ */
+function senseResult(s: BraggSense, tailPicked: boolean): Record<string, unknown> {
   const l = s.lines;
   const set = recommended(s);
   return {
     shape: l.shape,
     ...(l.left ? { left: l.left } : {}),
-    ...(l.footprint ? { footprint: l.footprint } : {}),
-    ...(l.constraints ? { constraints: l.constraints } : {}),
+    ...(l.footprint && !tailPicked ? { footprint: l.footprint } : {}),
+    ...(l.constraints && !tailPicked ? { constraints: l.constraints } : {}),
     ...(l.q ? { q: l.q } : {}),
     ...(l.symmetry ? { symmetry: l.symmetry } : {}),
-    recommend: Object.keys(set).length ? set : "keep the defaults",
+    recommend: tailPicked ? "keep the picked tail" : Object.keys(set).length ? set : "keep the defaults",
   };
 }
 
 /** The transcript's line: what the peaks ask for. */
-function senseSummary(s: BraggSense): string {
+function senseSummary(s: BraggSense, tailPicked: boolean): string {
   if (s.not_judged) return `not judged: ${s.not_judged}`;
   const p = s.prediction;
   const set = recommended(s);
   return [
     `${s.n_nodes} strong nodes`,
     // The settings by their console names (the line is the app's, not the model's: its result keeps the keys).
-    Object.keys(set).length ? Object.entries(set).map(([k, v]) => `${settingTitle(k)} ${String(v)}`).join(", ") : "keep the default footprint",
+    tailPicked ? "keep the Tail-following footprint" : Object.keys(set).length ? Object.entries(set).map(([k, v]) => `${settingTitle(k)} ${String(v)}`).join(", ") : "keep the default footprint",
     p?.q_dependent_reach ? "reach grows with |Q|" : null,
     s.mirrors.declare ? `symmetrised, declares none (${s.mirrors.declare})` : null,
   ]
@@ -94,7 +100,9 @@ export const bragg_sense: ChatTool = {
   run: async (_args, { dataset }) => {
     const rawId = stageVolumeId(dataset, "raw") ?? hklVolumeId(dataset);
     if (!rawId) throw new Error("no raw volume to sense");
-    const sense = await fetchBraggSense(rawId, braggSenseParams(formToParams(usePipelineStore.getState())));
+    const settings = usePipelineStore.getState();
+    const tailPicked = settings.punchFootprint === "tail";
+    const sense = await fetchBraggSense(rawId, braggSenseParams(formToParams(settings)));
     // The peaks show on the sections through the origin: the first the grid holds.
     const meta = await recipMeta(dataset);
     const plane = RECIP_PLANES.find((p) => {
@@ -102,8 +110,8 @@ export const bragg_sense: ChatTool = {
       return r[0] <= 0 && r[1] >= 0;
     });
     return {
-      result: senseResult(sense),
-      summary: senseSummary(sense),
+      result: senseResult(sense, tailPicked),
+      summary: senseSummary(sense, tailPicked),
       ...(plane ? { view: cleanupView(plane, 0) } : {}),
       overlay: { braggSensed: sense.flagged, ...(sense.mirrors.declare ? { braggDeclare: sense.mirrors.declare } : {}) },
     };

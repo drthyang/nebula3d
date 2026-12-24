@@ -271,6 +271,53 @@ describe("the settings the pre-run sensing recommends", () => {
     expect([usePipelineStore.getState().punchFootprint, usePipelineStore.getState().punchFitUnconstrained]).toEqual(["", false]);
   });
 
+  // The Tail-following footprint is the user's own choice for a run (owner,
+  // D-159 B and D-160 A): the sensing, which recommends own or the ellipsoid
+  // only, leaves it alone, and the fit's constraints with it.
+  it("leaves a Tail-following footprint the user picked alone", async () => {
+    sensing();
+    usePipelineStore.getState().patch({ punchFootprint: "tail" });
+    outputs.tweak = (stage, e) => (stage === "rings" ? cleanRings(e) : stage === "punch" ? cleanPunch(e) : e);
+    model.respond = () => say("Done.");
+    await start();
+    expect(run().state).toBe("done");
+    // The sensing ran, recommending nothing in its place (tools/defs/bragg_sense.ts); the app set nothing after it.
+    const names = run().steps.filter(isAppStep).map((x) => x.name);
+    expect(names).toContain("bragg_sense");
+    expect(names).not.toContain("update_settings");
+    expect([usePipelineStore.getState().punchFootprint, usePipelineStore.getState().punchFitUnconstrained]).toEqual(["tail", false]);
+    expect(pipeline.runs).toHaveLength(1);
+    expect([pipeline.runs[0].with.punchFootprint, pipeline.runs[0].with.punchFitUnconstrained]).toEqual(["tail", false]);
+    // No decision of auto mode's on a setting, nothing to judge or to undo, and the preflight's line names no change.
+    expect(decisions().filter((d) => d.kind === "setting")).toEqual([]);
+    expect(run().sensed).toBeUndefined();
+    expect(run().plan.find((r) => r.id === "preflight")!.detail).not.toMatch(/from the sensing/);
+  });
+
+  it("leaves it alone when the user picks it while the sensing runs, which then still recommends the ellipsoid", async () => {
+    sensing();
+    api.fetchBraggSense.mockImplementationOnce(async (id: string) => {
+      usePipelineStore.getState().patch({ punchFootprint: "tail" });
+      return braggSense(id);
+    });
+    outputs.tweak = (stage, e) => (stage === "rings" ? cleanRings(e) : stage === "punch" ? cleanPunch(e) : e);
+    model.respond = () => say("Done.");
+    await start();
+    expect(JSON.parse(run().steps.find((x) => x.name === "bragg_sense")!.result!).recommend).toEqual({ punchFootprint: "ellipsoid", punchFitUnconstrained: true });
+    expect([usePipelineStore.getState().punchFootprint, usePipelineStore.getState().punchFitUnconstrained]).toEqual(["tail", false]);
+    expect(decisions().filter((d) => d.kind === "setting")).toEqual([]);
+  });
+
+  it("still sets them over any other footprint the user picked: only Tail-following is left alone", async () => {
+    sensing();
+    usePipelineStore.getState().patch({ punchFootprint: "profile" });
+    outputs.tweak = (stage, e) => (stage === "rings" ? cleanRings(e) : stage === "punch" ? cleanPunch(e) : e);
+    model.respond = () => say("Done.");
+    await start();
+    expect(sensed(pipeline.runs[0].with)).toBe(true);
+    expect(usePipelineStore.getState().punchFootprint).toBe("ellipsoid");
+  });
+
   it("puts them back when the punch's check is worse with them than with the defaults", async () => {
     sensing();
     // With the sensed settings, more nodes missed than with the defaults (this stand-in).

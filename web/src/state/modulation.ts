@@ -40,6 +40,26 @@ const COMPONENT = /^[-+−]?(?:\d+\/[-+−]?\d+|(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)
 /** Whether k declares no modulation ("none", "off"). */
 export const declaresNone = (k: string): boolean => NONE.test(k.trim());
 
+/**
+ * Whether the fields declare a modulation: a k that is neither blank (the
+ * backend's default, which declares none) nor "none". As modulationRequest
+ * sends one: a declaration goes out exactly then.
+ */
+export const declaresModulation = (f: Pick<ModulationFields, "modulationK">): boolean => {
+  const k = f.modulationK.trim();
+  return k !== "" && !declaresNone(k);
+};
+
+/**
+ * Whether the run's integer-H guard is off whatever the H guard field holds:
+ * under the Tail-following footprint ("tail") with no modulation declared
+ * (nebula3d.analysis.bragg, BraggRemover._bind). With one declared the guard
+ * holds as set. The Configure page greys the field by this, and the Pilot's
+ * current settings leave it out (tune/catalog.ts).
+ */
+export const hGuardOff = (s: { punchFootprint: string } & Pick<ModulationFields, "modulationK">): boolean =>
+  s.punchFootprint === "tail" && !declaresModulation(s);
+
 const componentValue = (c: string): number => {
   const t = c.replace("−", "-");
   if (!t.includes("/")) return Number(t);

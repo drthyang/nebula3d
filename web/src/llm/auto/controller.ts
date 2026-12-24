@@ -749,9 +749,15 @@ export function sensedChanges(step: AgentStep | undefined): { changes: Record<st
  * method setting it can set, at a value it takes), as the app's own step;
  * each setting logged as auto mode's decision, the sensing's line its
  * evidence, so Undo of auto changes puts it back. Returns the preflight's
- * words for it, or null when the sensing recommends keeping the defaults.
+ * words for it, or null when the sensing recommends keeping the defaults,
+ * or the user picked the Tail-following footprint (nothing is set then).
  */
 async function applySensed(steps: readonly AgentStep[]): Promise<string | null> {
+  // The Tail-following footprint is the user's own choice for a run (owner,
+  // D-159 B and D-160 A): the sensing recommends own or the ellipsoid only
+  // (nebula3d.analysis.bragg_sense), so it leaves a picked one alone, and the
+  // fit's constraints with it (they act only with the ellipsoid).
+  if (usePipelineStore.getState().punchFootprint === "tail") return null;
   const sense = steps.find((x) => x.name === "bragg_sense");
   const want = sensedChanges(sense);
   if (!sense || !want) return null;
@@ -778,7 +784,8 @@ async function setSensed(sense: AgentStep, want: { changes: Record<string, unkno
  * worse), they stay put back; else the sensed settings are set again, and
  * their outputs, set aside before the defaults' run, are put back in place of
  * a second run (putBack: the backend's answer and the same checks as before,
- * `checks`), or the pipeline runs when they cannot be.
+ * `checks`), or the pipeline runs when they cannot be. A Tail-following
+ * footprint the user picked meanwhile stays: nothing is set again then.
  * Returns the punch's checks as they then stand.
  */
 async function judgeSensed(checks: AgentStep[]): Promise<AgentStep[]> {
@@ -811,6 +818,11 @@ async function judgeSensed(checks: AgentStep[]): Promise<AgentStep[]> {
     const sense = run().steps.find((x) => x.name === "bragg_sense");
     const want = sensedChanges(sense);
     if (!sense || !want) return defaults;
+    // A Tail-following footprint the user picked meanwhile is left alone, and the fit's constraints with it, as before the run (applySensed).
+    if (usePipelineStore.getState().punchFootprint === "tail") {
+      patchRow("punch", { detail: "the sensed settings not set again: the Tail-following footprint you picked is kept" });
+      return defaults;
+    }
     // The outputs are the defaults' until the sensed settings' are back: a stop meanwhile owes the run.
     patchRun({ pendingRun: "punch" });
     const ds = await setSensed(sense, want);

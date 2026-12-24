@@ -4,6 +4,7 @@
 // the name update_settings takes, where its first field stands.
 
 import { JOB_STATE_KEYS, usePipelineStore } from "../../../state/pipelineStore";
+import { hGuardOff } from "../../../state/modulation";
 import { SAMPLE_PARAMS } from "../../tune/catalog";
 import type { ChatTool } from "../types";
 
@@ -25,6 +26,9 @@ function shown(state: ReturnType<typeof usePipelineStore.getState>): Record<stri
   for (const [k, v] of Object.entries(s)) {
     if (typeof v === "function" || UI_ONLY.test(k)) continue;
     if (JOB_STATE_KEYS.has(k)) continue;
+    // The run has no H guard then, whatever the field holds: left out, as the
+    // tuning prompts' current settings leave it out (tune/catalog.ts, appliesWhen).
+    if (k === "punchHGuard" && hGuardOff(state)) continue;
     if (HELD.has(k)) {
       const p = COMPOSITE.find((q) => q.fields[0] === k);
       // Read as one: "default" (nothing it needs is set) shows as a blank field does.

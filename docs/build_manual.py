@@ -1259,6 +1259,13 @@ def build_manual(output_path: str) -> None:
         "height. A peak whose own width cannot be measured falls back to it."
     ))
     story.append(B(
+        "<b>Tail-following.</b>  <tt>punch_footprint=\"tail\"</tt> is the "
+        "profile-matched hole with the H guard off unless a modulation is "
+        "declared, for peaks with a skirt in every direction. With a modulation "
+        "declared the guard holds as it is set. It is a choice made per run: "
+        "nothing switches to it."
+    ))
+    story.append(B(
         "<b>Ellipsoid.</b>  <tt>punch_footprint=\"ellipsoid\"</tt> punches the "
         "frame's ellipsoid itself."
     ))
@@ -1954,7 +1961,7 @@ def build_manual(output_path: str) -> None:
         ["rings_enabled, punch_enabled, backfill_enabled, flatten_enabled", "bool", "True", "Stage switches; a stage switched off passes its input through"],
         ["rings.ring_model", "str", "pooled", "pooled, patched or parametric"],
         ["punch.punch_frame", "str", "spherical", "spherical, or q for radii along a*, b*, c*"],
-        ["punch.punch_footprint", "str", "own", "own, profile or ellipsoid"],
+        ["punch.punch_footprint", "str", "own", "own, profile, tail or ellipsoid"],
         ["punch.supercell", "tuple", "(1, 1, 1)", "The punch's indexing cell, for a supercell"],
         ["backfill.method", "str", "laplace", "laplace, local or q_shell"],
         ["flatten.ion", "str", "None", "The sample's magnetic ion"],
@@ -2181,7 +2188,8 @@ def build_manual(output_path: str) -> None:
     ))
     story.append(B(
         "<b>Bragg punch.</b>  The <i>Footprint</i>: own width by default, "
-        "profile-matched, or an ellipsoid in the spherical ρ/θ/φ frame or the "
+        "tail-following, profile-matched, or an ellipsoid in the spherical "
+        "ρ/θ/φ frame or the "
         "reciprocal a*/b*/c* frame, whose radii are the punch's reach along each "
         "axis (Section 4.3.4). The preview draws the same footprint."
     ))

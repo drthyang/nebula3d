@@ -506,6 +506,12 @@ class BraggRemover:
         to ``"ellipsoid"`` when too few bright peaks are found.  Every peak
         shares the profile's shape: a sharp spike on a broad maximum gets the
         wide punch of a Bragg peak of its height.
+        ``"tail"``: the Tail-following hole, a choice made per run: the
+        ``"profile"`` hole with the integer-H guard off, so a peak with a
+        skirt in every direction is followed along H too.  With a modulation
+        declared (``search_protect``) the guard holds as it is set
+        (``integer_h_guard_hkl``): the planes it protects stay unpunched.
+        Nothing else differs from ``"profile"``.
         ``"own"``: each peak punched to its own width.  Along H, K and L its
         line-cut FWHM (above a straight baseline, as the search's width test
         measures it; at least the Bragg reference width) defines a Gaussian,
@@ -787,10 +793,10 @@ class BraggRemover:
                 f"punch_frame={self.punch_frame!r}: choose 'spherical' or 'q' (radii "
                 f"in Å⁻¹).  The fractional-HKL frame was removed — HKL radii depend "
                 f"on the cell, not on the resolution.")
-        if self.punch_footprint not in {"ellipsoid", "profile", "own"}:
+        if self.punch_footprint not in {"ellipsoid", "profile", "tail", "own"}:
             raise ValueError(
                 f"punch_footprint={self.punch_footprint!r}: choose 'ellipsoid', "
-                f"'profile' or 'own'")
+                f"'profile', 'tail' or 'own'")
         if self.significance_noise not in {"sigma", "mad"}:
             raise ValueError(
                 f"significance_noise={self.significance_noise!r}: choose 'sigma' "
@@ -861,8 +867,17 @@ class BraggRemover:
         now (:class:`~nebula3d.analysis.footprint.Footprints`): made once by
         :meth:`punch` and :meth:`detect` and handed to their steps.  The H
         forms of the guard (:meth:`_h_forms`) are made when the binding first
-        cuts a guarded hole, once: a caller that only measures makes none."""
-        return Footprints(vol, self, h_forms=lambda: self._h_forms(vol))
+        cuts a guarded hole, once: a caller that only measures makes none.
+
+        The Tail-following footprint (``punch_footprint="tail"``) is resolved
+        here, once: with no modulation declared (``search_protect``) the
+        binding has no integer-H guard, whatever ``integer_h_guard_hkl``
+        holds; with one declared, the guard as set.  The settings themselves
+        are not changed, so a record of them reads the same."""
+        override: dict[str, object] = {}
+        if self.punch_footprint == "tail" and self.search_protect is None:
+            override["integer_h_guard_hkl"] = None
+        return Footprints(vol, self, h_forms=lambda: self._h_forms(vol), **override)
 
     @staticmethod
     def _place(peak: _PeakPunch) -> Place:
@@ -1218,9 +1233,9 @@ class BraggRemover:
         ``"own"``: each peak punched to its own width, its line-cut FWHM along
         H, K and L against *reference*, the Bragg width (a voxel without
         one); a peak whose width cannot be measured on every axis keeps the
-        profile footprint.  Otherwise the profile-matched footprint, when a
-        *profile* was learned.  What is measured is here; the footprint it
-        gives is :meth:`Footprints.size
+        profile footprint.  Otherwise (``"profile"`` and ``"tail"``) the
+        profile-matched footprint, when a *profile* was learned.  What is
+        measured is here; the footprint it gives is :meth:`Footprints.size
         <nebula3d.analysis.footprint.Footprints.size>`'s.
         """
         own = self.punch_footprint == "own"
@@ -1296,7 +1311,8 @@ class BraggRemover:
 
         The reference is the median intensity of every candidate, the ones the
         ``min_significance`` gate rejected included (see
-        :meth:`_scaling_reference`).  With ``punch_footprint="profile"`` the
+        :meth:`_scaling_reference`).  With ``punch_footprint="profile"`` (and
+        ``"tail"``, the same hole without the integer-H guard: :meth:`_bind`) the
         dataset's Bragg profile is learned from the integer peaks (see
         :meth:`_learn_profile`) and every peak carries its profile-matched
         footprint; the profile is ``None`` otherwise, or when too few bright
@@ -1310,7 +1326,7 @@ class BraggRemover:
         rejected: list[float] = []
         # The own-width footprint falls back to the profile for a peak it
         # cannot measure, so it learns the profile too.
-        learn = self.punch_footprint in {"profile", "own"}
+        learn = self.punch_footprint in {"profile", "tail", "own"}
         profile: _BraggProfile | None = None
         fp = fp if fp is not None else self._bind(vol)
         # This detection's reports only: a pass it does not run reports nothing.

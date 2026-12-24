@@ -76,6 +76,21 @@ describe("formToParams", () => {
     expect("symmetry_average_allow_metric_change" in stageOff).toBe(false);
   });
 
+  // The Tail-following footprint goes as "tail"; the H guard as typed beside
+  // it: the backend turns the guard off where it cuts, only with no modulation
+  // declared, so a typed guard is back once one is.
+  it("sends the Tail-following footprint as tail, and the H guard as typed", () => {
+    expect(formToParams(form({ punchFootprint: "" }))).not.toHaveProperty("punch_footprint");
+    const tail = formToParams(form({ punchFootprint: "tail", punchHGuard: "" }));
+    expect(tail.punch_footprint).toBe("tail");
+    expect(tail).not.toHaveProperty("punch_h_guard");
+    expect(formToParams(form({ punchFootprint: "tail", punchHGuard: "0.2", modulationK: "1/3, 0, 0" }))).toMatchObject({
+      punch_footprint: "tail",
+      punch_h_guard: 0.2,
+      modulation: { k: "1/3, 0, 0" },
+    });
+  });
+
   // The sample's modulation goes as `modulation`, never as the legacy H
   // fractions (which the backend still reads from an older console).
   it("sends the sample's modulation as declared, nothing for a blank k, and never the legacy H planes", () => {

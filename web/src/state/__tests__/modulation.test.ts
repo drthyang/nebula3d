@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { BLANK_MODULATION, DeclarationError, kVectors, migratedProtection, modulationFieldsOf, modulationRequest, modulationText } from "../modulation";
+import { BLANK_MODULATION, DeclarationError, declaresModulation, hGuardOff, kVectors, migratedProtection, modulationFieldsOf, modulationRequest, modulationText } from "../modulation";
 
 const fields = (patch: Partial<typeof BLANK_MODULATION>) => ({ ...BLANK_MODULATION, ...patch });
 
@@ -102,5 +102,32 @@ describe("a remembered half width alone, since nothing is declared by default (p
     expect(migratedProtection({ punchProtectH: "thirds", punchProtectHalfWidth: "0.05" })).toEqual(
       fields({ modulationK: "none", modulationHalfWidth: "0.05" }),
     );
+  });
+});
+
+describe("the Tail-following footprint and the H guard", () => {
+  // As the backend reads it (nebula3d: BraggRemover._bind): the guard is off
+  // under "tail" unless the run declares a modulation.
+  it("a modulation is declared by a k that is neither blank nor none", () => {
+    expect(declaresModulation(fields({}))).toBe(false);
+    expect(declaresModulation(fields({ modulationK: "  " }))).toBe(false);
+    expect(declaresModulation(fields({ modulationK: "none" }))).toBe(false);
+    expect(declaresModulation(fields({ modulationK: " Off " }))).toBe(false);
+    expect(declaresModulation(fields({ modulationK: "1/3, 0, 0" }))).toBe(true);
+    // As the request: a declaration goes out exactly when one is declared.
+    for (const modulationK of ["", "none", "off", "1/3, 0, 0", "0.2, 0, 1/2; 0, 0.2, 1/2"]) {
+      const f = fields({ modulationK });
+      expect(declaresModulation(f)).toBe(typeof modulationRequest(f) === "object");
+    }
+  });
+
+  it("the H guard does nothing under tail with no modulation declared, and only then", () => {
+    expect(hGuardOff({ punchFootprint: "tail", modulationK: "" })).toBe(true);
+    expect(hGuardOff({ punchFootprint: "tail", modulationK: "none" })).toBe(true);
+    expect(hGuardOff({ punchFootprint: "tail", modulationK: "1/3, 0, 0" })).toBe(false);
+    for (const punchFootprint of ["", "profile", "ellipsoid"]) {
+      expect(hGuardOff({ punchFootprint, modulationK: "" })).toBe(false);
+      expect(hGuardOff({ punchFootprint, modulationK: "1/3, 0, 0" })).toBe(false);
+    }
   });
 });

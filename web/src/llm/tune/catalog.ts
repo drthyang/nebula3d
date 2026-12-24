@@ -6,7 +6,7 @@
 // entry says what the model may set it to; whatever the model proposes is
 // checked against this before anything runs.
 
-import { DeclarationError, MODULATION_FIELDS, modulationFieldsOf, modulationText } from "../../state/modulation";
+import { DeclarationError, hGuardOff, MODULATION_FIELDS, modulationFieldsOf, modulationText } from "../../state/modulation";
 import type { PipelineConfig } from "../../state/pipelineStore";
 import { evidence, remedy, written, type Tagged, type Value } from "../inference";
 
@@ -395,7 +395,9 @@ export const TUNE_PARAMS: TuneParam[] = [
     min: 0,
     max: 0.3,
     defaultValue: 0.12,
-    help: "Integer-node punches only: each node's punch stops this far (r.l.u.) from the node's H plane, so the H planes between nodes (e.g. satellites at H = n ± 1/3) stay unpunched. 0 turns the guard off and lets every node's punch run along H, discarding the diffuse there. Not what the off-lattice search leaves alone, which the sample's modulation sets, a fact about the sample.",
+    help: "Integer-node punches only: each node's punch stops this far (r.l.u.) from the node's H plane, so the H planes between nodes (e.g. satellites at H = n ± 1/3) stay unpunched. 0 turns the guard off and lets every node's punch run along H, discarding the diffuse there. Not what the off-lattice search leaves alone, which the sample's modulation sets, a fact about the sample. With punchFootprint tail and no modulation declared the guard is off and this does nothing.",
+    // Under the Tail-following footprint with no modulation declared the run has no guard (state/modulation.ts, hGuardOff).
+    appliesWhen: (s) => !hGuardOff(s),
   },
   {
     key: "punchSearchFloor",
@@ -412,11 +414,13 @@ export const TUNE_PARAMS: TuneParam[] = [
     kind: "enum",
     options: [
       { value: "", name: "own" },
+      // Tail-following: the user's own choice for a run (owner, D-159 B); never the default.
+      { value: "tail", name: "tail" },
       { value: "profile", name: "profile" },
       { value: "ellipsoid", name: "ellipsoid" },
     ],
     defaultValue: "own",
-    help: "Punch footprint. own (default): each peak punched to its own measured width, as far as it stays above the noise, so a sharp spike on a broad maximum takes a small punch. profile: every peak shares the dataset's learned Bragg profile (a consistent width), so strong peaks, spikes included, get wide punches. ellipsoid: the fixed resolution ellipsoid scaled with intensity.",
+    help: "Punch footprint. own (default): each peak punched to its own measured width, as far as it stays above the noise, so a sharp spike on a broad maximum takes a small punch. profile: every peak shares the dataset's learned Bragg profile (a consistent width), so strong peaks, spikes included, get wide punches. tail: the profile hole with the H guard off unless a modulation is declared, for peaks with a skirt in every direction; the user's choice: set it only when the user asks. ellipsoid: the fixed resolution ellipsoid scaled with intensity.",
   },
   {
     key: "punchProfileNSigma",
@@ -425,7 +429,7 @@ export const TUNE_PARAMS: TuneParam[] = [
     min: 0.1,
     max: 3,
     defaultValue: 0.5,
-    help: "own and profile footprints: punch out to where each peak's tail falls to this × the local noise. Lower reaches further down the wings of very strong peaks (fewer wing pieces left for the search), at the cost of more punched diffuse; higher punches tighter.",
+    help: "own, profile and tail footprints: punch out to where each peak's tail falls to this × the local noise. Lower reaches further down the wings of very strong peaks (fewer wing pieces left for the search), at the cost of more punched diffuse; higher punches tighter.",
     appliesWhen: (s) => s.punchFootprint !== "ellipsoid",
   },
   {
@@ -453,7 +457,7 @@ export const TUNE_PARAMS: TuneParam[] = [
     stage: "punch",
     kind: "boolean",
     defaultValue: false,
-    help: "Acts only with the ellipsoid footprint: with own or profile it changes nothing. Do not floor/cap the Bragg covariance-fit radii at the resolution limits.",
+    help: "Acts only with the ellipsoid footprint: with own, profile or tail it changes nothing. Do not floor/cap the Bragg covariance-fit radii at the resolution limits.",
     appliesWhen: (s) => s.punchFootprint === "ellipsoid",
   },
   // — backfill —

@@ -161,6 +161,7 @@ function SelectedPeak({
   scale,
   soft,
   sweep,
+  footprint,
   overlay,
   outline,
   legend,
@@ -182,6 +183,7 @@ function SelectedPeak({
   extents: boolean; // a record on the reciprocal axes: the figures are extents along h, k, l
   meta: VolumeMeta | undefined;
   sweep?: TailSweepRecord | null;
+  footprint?: string | null; // the run's punch footprint, as the record names it
   slices: { data?: Slice; isError: boolean; isFetching: boolean }[];
   layout: LayoutState;
   dispatchLayout: LayoutDispatch;
@@ -256,7 +258,7 @@ function SelectedPeak({
   const qColor = axes[0].label === "ρ" ? axes[0].color : undefined;
 
   // What the drawn ellipse is to this peak's hole, by its fit kind.
-  const punch = punchWording(peak.fit_kind);
+  const punch = punchWording(peak.fit_kind, footprint);
   const glow = useGlow("bragg", "punch");
   const panel = useRef<HTMLDivElement>(null);
   return (
@@ -368,11 +370,11 @@ function SelectedPeak({
       </div>
 
       <PeakWidths peak={peak} standing={standing} axes={axes} floors={ownFloors} extents={extents} />
-      <PeakMore peak={peak} standing={standing} axes={axes} extents={extents} />
+      <PeakMore peak={peak} standing={standing} axes={axes} extents={extents} footprint={footprint} />
       {openCard && (
         <BraggPeakCard
           key={`${openCard.ats.join(",")}@${openCard.at.join(",")}`}
-          items={openCard.ats.filter((at) => peaks[at] && standings[at]).map((at) => ({ at, peak: peaks[at], standing: standings[at], floors: floors[at], floorsExact, extents }))}
+          items={openCard.ats.filter((at) => peaks[at] && standings[at]).map((at) => ({ at, peak: peaks[at], standing: standings[at], floors: floors[at], floorsExact, extents, footprint }))}
           axes={axes}
           factor={factor}
           at={openCard.at}
@@ -721,6 +723,7 @@ export function BraggProfileViewer() {
                   scale={scale}
                   soft={lv.soft}
                   sweep={profile?.tail_sweep}
+                  footprint={profile?.punch_footprint}
                   onStep={stepPeak}
                   standings={standings}
                   selectedAt={selected}

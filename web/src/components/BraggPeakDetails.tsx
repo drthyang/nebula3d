@@ -73,12 +73,12 @@ function Fold({ className, summary, defaultOpen, children }: { className: string
 }
 
 /** "More": background, footprint and found by; the punch ellipsoid and the trend per axis. */
-export function PeakMore({ peak, standing, axes, defaultOpen, extents }: { peak: BraggPeakWidth; standing: PeakStanding; axes: readonly PeakAxis[]; defaultOpen?: boolean; extents?: boolean }) {
+export function PeakMore({ peak, standing, axes, defaultOpen, extents, footprint }: { peak: BraggPeakWidth; standing: PeakStanding; axes: readonly PeakAxis[]; defaultOpen?: boolean; extents?: boolean; footprint?: string | null }) {
   return (
     <Fold className="bragg-more" summary="More" defaultOpen={defaultOpen}>
       <div className="bragg-fold-body">
         <FactCells facts={peakFacts(peak).more} />
-        <WidthTable rows={widthRows(peak, standing, axes).more} axes={axes} label="The punch ellipsoid and the trend at the selected peak, Å⁻¹" extents={extents} />
+        <WidthTable rows={widthRows(peak, standing, axes, null, footprint).more} axes={axes} label="The punch ellipsoid and the trend at the selected peak, Å⁻¹" extents={extents} />
       </div>
     </Fold>
   );

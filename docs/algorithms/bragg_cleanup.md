@@ -90,7 +90,9 @@ Useful guards:
   integer-H plane. This prevents strong integer-H Bragg holes from extending into
   fractional-H diffuse planes such as `H=±1/3` or `H=±2/3`. The pipeline's
   0.12 r.l.u. is meant for data with such planes. Turn it off (`None`; web:
-  H guard 0) where no fractional-H plane needs it.
+  H guard 0) where no fractional-H plane needs it. Under the Tail-following
+  footprint with no modulation declared it is off whatever is set (see
+  *Tail-Following Punch*).
 - `integer_fit_max_radius_hkl`: caps fitted per-peak radii.
 
 **A volume indexed on a supercell** (`supercell`; web: Supercell H/K/L). A
@@ -487,6 +489,29 @@ Modes.
 `punch_footprint="ellipsoid"` restores the fitted ellipsoid scaled by the cube
 root of the intensity (driver: `PUNCH_FOOTPRINT=ellipsoid`; run request:
 `punch_footprint`, `punch_profile_n_sigma`).
+
+## Tail-Following Punch
+
+`punch_footprint="tail"` (web: Footprint, *Tail-following (shared profile, H
+guard off)*) is the profile-matched hole with the H guard off unless a
+modulation is declared. It is for peaks with a skirt in every direction: such
+a skirt reaches along H too, where the guard stops the profile-matched hole
+(by default at |ΔH| = 0.12 r.l.u.).
+
+- It is the user's choice for a run: set it only when the user asks. Nothing
+  switches to it: the default stays the own width, and auto mode's pre-run
+  sensing leaves a picked one alone.
+- With no modulation declared the guard is off, whatever `integer_h_guard_hkl`
+  holds. The holes are those of `"profile"` with the H guard set to 0, voxel
+  for voxel.
+- With a modulation declared the guard holds as it is set (blank: 0.12
+  r.l.u.), so the planes it protects stay unpunched. The holes are then those
+  of `"profile"`.
+- Nothing else differs from `"profile"`: the same learned profile, floor,
+  ceiling and margin, and the same fallback to the ellipsoid with fewer than
+  20 calibration peaks. The record's `punch_footprint` is `tail`; a peak cut
+  to the profile keeps the `fit_kind` `profile`. The record does not hold
+  the guard.
 
 ## Direct Beam
 

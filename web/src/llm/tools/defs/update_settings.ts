@@ -98,9 +98,14 @@ const BRIEF: Record<string, string> = {
 };
 const brief = (p: { key: string; allowed: string; help: string }): string => `${p.key} (${p.allowed}; ${BRIEF[p.key] ?? p.help})`;
 
+// What a method choice's values alone do not say: the Tail-following footprint
+// is the user's own choice for a run (owner, D-159 B and D-160 A), the rule its
+// catalog help gives the tuning prompts.
+const METHOD_NOTE: Record<string, string> = { punchFootprint: "; tail only when the user asks" };
+
 /** The settings update_settings changes: the method choices and thresholds, then the facts about the sample. */
 const CATALOGUE =
-  `Method choices and thresholds: ${TUNE_PARAMS.map((p) => `${p.key} (${allowedValues(p)})`).join(", ")}. ` +
+  `${TUNE_PARAMS.map((p) => `${p.key} (${allowedValues(p)}${METHOD_NOTE[p.key] ?? ""})`).join(", ")}. ` +
   `Facts about the sample: ${[...SAMPLE_PARAMS, ...USER_CHOICE_PARAMS].map(brief).join(", ")}.`;
 
 export const update_settings: ChatTool = {

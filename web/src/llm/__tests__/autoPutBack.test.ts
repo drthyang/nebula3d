@@ -539,6 +539,54 @@ describe("the sensed settings judged against the defaults, their outputs set asi
     expect(activityNow()!.rows.find((r) => r.title.startsWith("Set "))!.line).toMatch(/\(it made the punch's check worse: put back\)$/);
   });
 
+  // The Tail-following footprint is the user's own choice for a run (owner, D-159 B
+  // and D-160 A): picked while the judging goes on, it is left alone as before the run (applySensed).
+  describe("a Tail-following footprint the user picks meanwhile is left alone, though the sensed settings did better", () => {
+    /** `tail` picked in the first punch check of a run `when` describes; the punch row's detail as the first fix reply finds it. */
+    async function pickedIn(when: (w: W) => boolean): Promise<string | undefined> {
+      let picked = false;
+      let detail: string | undefined;
+      sensedWin((w) => {
+        if (picked || !when(w)) return;
+        picked = true;
+        usePipelineStore.getState().patch({ punchFootprint: "tail" });
+      });
+      const respond = model.respond;
+      model.respond = (phase, round, request) => {
+        if (phase.kind === "fix") detail ??= run().plan.find((r) => r.id === "punch")!.detail;
+        return respond(phase, round, request);
+      };
+      await start();
+      expect(picked).toBe(true);
+      return detail;
+    }
+    const leftAlone = () => {
+      expect(run().state).toBe("done");
+      expect(form()).toEqual(["tail", false]);
+      // Set once, before the run, and not again; nothing restored, nothing left set aside, no run owed.
+      expect(run().steps.filter((x) => isAppStep(x) && x.name === "update_settings")).toHaveLength(1);
+      expect(backend.calls).toEqual(["discard", "set-aside punch", "discard"]);
+      expect(backend.held).toBeNull();
+      expect(run().pendingRun).toBeNull();
+      expect(run().sensed?.judged).toBe(true);
+    };
+    const KEPT = "the sensed settings not set again: the Tail-following footprint you picked is kept";
+
+    it("picked before the comparison run, in the check of the sensed settings", async () => {
+      const detail = await pickedIn(sensed);
+      leftAlone();
+      expect(pipeline.runs.map((r) => r.with.punchFootprint)).toEqual(["ellipsoid", "tail"]);
+      expect(detail).toBe(KEPT);
+    });
+
+    it("picked during the comparison run's check", async () => {
+      const detail = await pickedIn((w) => !sensed(w));
+      leftAlone();
+      expect(pipeline.runs.map((r) => r.with.punchFootprint)).toEqual(["ellipsoid", ""]);
+      expect(detail).toBe(KEPT);
+    });
+  });
+
   describe("kept, but the restore cannot be trusted: the second run, as before", () => {
     const asBefore = () => {
       expect(run().state).toBe("done");

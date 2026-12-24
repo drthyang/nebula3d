@@ -106,6 +106,53 @@ describe("a peak's width rows", () => {
     expect(row.title).not.toMatch(/half-width of the hole/);
   });
 
+  // A run that cut the Tail-following hole (the record's punch_footprint
+  // "tail"; owner, D-159 B): the guard was off unless a modulation was
+  // declared, so the page no longer says the hole was trimmed to ±0.12.
+  const TAIL_NOTE = "This run cut the Tail-following hole: the H guard was off unless a modulation was declared (the record does not hold it).";
+  // A peak of such a run that fell back to the ellipsoid: no Tail-following hole was cut there.
+  const TAIL_FALLBACK_NOTE =
+    "In this Tail-following run this peak's hole was cut from the ellipsoid, and the H guard was off unless a modulation was declared (the record does not hold it).";
+  const TRIMMED = /trimmed to ±0\.12 r\.l\.u\./;
+
+  it("says of a Tail-following run that the H guard was off unless a modulation was declared", () => {
+    const p = peak({ fit_kind: "profile" });
+    const row = widthRows(p, standingOf(p), AXES, null, "tail").more[0];
+    expect(row.title).toBe(`The punch ellipsoid's half-width along each axis, pad and floor included, as recorded: before any integer-H guard. ${TAIL_NOTE}`);
+    expect(row.note).toBe("before any H guard");
+    // The legend and its tooltip too.
+    const profile = punchWording("profile", "tail");
+    expect(profile.legend).toBe("punch ellipsoid, before any H guard");
+    expect(profile.legendTitle).toBe(`The punch ellipsoid's section by this plane, as recorded: before any integer-H guard. ${TAIL_NOTE}`);
+  });
+
+  it("says of a Tail-following run's peak that fell back to the ellipsoid neither that the guard trimmed its hole nor that the hole is Tail-following", () => {
+    const enlarged =
+      "For this peak the hole as cut is this ellipsoid enlarged by the intensity scaling, the φ-tail and the margin, as far as the run set them (none of them can shrink it, and the record holds none of them). ";
+    for (const kind of ["tilted", "spherical", "axis_aligned"]) {
+      const w = punchWording(kind, "tail");
+      expect(w.rowTitle).toBe(`The punch ellipsoid's half-width along each axis, as recorded. ${enlarged}${TAIL_FALLBACK_NOTE}`);
+      expect(w.legendTitle).toBe(`The punch ellipsoid's section by this plane, as recorded. ${enlarged}${TAIL_FALLBACK_NOTE}`);
+    }
+    // Whatever the kind, no word of a Tail-following run's peak says the guard trimmed the hole or was there to.
+    for (const kind of ["own", "profile", "tilted", "spherical", "axis_aligned", "moment"]) {
+      expect(Object.values(punchWording(kind, "tail")).join(" ")).not.toMatch(/trimmed|before the (integer-)?H guard/);
+    }
+  });
+
+  it("keeps the guard's sentence for every other footprint, and for a record that names none", () => {
+    for (const footprint of ["own", "profile", "ellipsoid", null, undefined]) {
+      for (const kind of ["own", "profile", "tilted"]) {
+        const w = punchWording(kind, footprint);
+        expect(w).toEqual(punchWording(kind));
+        expect(w.rowTitle).toMatch(TRIMMED);
+        expect(w.rowTitle).not.toContain("Tail-following");
+      }
+    }
+    // A kind the page does not know claims neither, whatever the footprint.
+    expect(punchWording("moment", "tail")).toEqual(punchWording("moment"));
+  });
+
   it("names the ellipse drawn on the slices the same way: never the hole as cut", () => {
     const w = punchWording("own");
     expect(w.legend).toBe("punch ellipsoid, before the H guard");
@@ -129,6 +176,27 @@ describe("the two disclosures", () => {
     expect(more(true)).toMatch(/^<details class="bragg-fold bragg-more" open=""><summary>More<\/summary>/);
     for (const word of ["Background", "Footprint", "Found by", "Punch ellipsoid", "before the H guard", "Trend at this |Q|"]) expect(more()).toContain(word);
     expect(more()).not.toContain("Measured ÷ trend");
+  });
+
+  it("More says of a Tail-following run's punch row that the guard was off unless a modulation was declared", () => {
+    const of = (footprint?: string) => renderToStaticMarkup(createElement(PeakMore, { peak: p, standing: standingOf(p), axes: AXES, footprint }));
+    expect(of("tail")).toContain("This run cut the Tail-following hole: the H guard was off unless a modulation was declared (the record does not hold it).");
+    expect(of("tail")).not.toContain("trimmed to ±0.12");
+    for (const footprint of [undefined, "own", "profile"]) {
+      expect(of(footprint)).toContain("trimmed to ±0.12");
+      expect(of(footprint)).not.toContain("Tail-following");
+    }
+  });
+
+  // The Bragg page is not rendered in a test: its source, as text, must hand
+  // the record's footprint to each place that words the punch ellipsoid.
+  it("the Bragg page hands the record's footprint to the row, the legend and the card", () => {
+    const PAGE = Object.values(import.meta.glob<string>("../../pages/BraggProfileViewer.tsx", { query: "?raw", import: "default", eager: true }))[0];
+    expect(PAGE).toContain("footprint={profile?.punch_footprint}");
+    expect(PAGE).toContain("punchWording(peak.fit_kind, footprint)");
+    expect(PAGE).toMatch(/<PeakMore [^>]*footprint=\{footprint\}/);
+    expect(PAGE).toMatch(/floorsExact, extents, footprint \}\)\)\}/);
+    expect(PAGE).not.toMatch(/punchWording\([^,)]*\)/);
   });
 
   it("are closed at first and open on their summary: Run details", () => {
