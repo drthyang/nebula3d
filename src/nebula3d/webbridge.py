@@ -228,6 +228,7 @@ class _State:
     cfg: ServerConfig | None = None
     input: Path | None = None
     dataset_id: str | None = None
+    input_names: tuple[str, ...] = ()
     mobile: bool = False  # phone / tablet: the tab-wide memory budget applies
     # How many times a call that may change the workspace's files started or
     # ended (see :func:`_writes`): the files stand as they were while it stands.
@@ -325,6 +326,7 @@ def setup(workdir: str = "/work", mobile: bool = False) -> str:
     (root / "raw").mkdir(parents=True, exist_ok=True)
     (root / "processed").mkdir(parents=True, exist_ok=True)
     _S.cfg = ServerConfig(data_root=root)
+    _S.input_names = ()
     _vol.set_cache_max(2)
     _dpdf.set_cache_max(1)
     _cons.set_cache_max(1)
@@ -534,8 +536,24 @@ def _gate_report(name: str, path: Path | None) -> dict[str, object]:
     }
 
 
+def _remember_inputs(names_json: str | None) -> None:
+    if names_json is not None:
+        _S.input_names = tuple(json.loads(names_json))
+        _S.cfg = dataclasses.replace(
+            _require_cfg(), reserved_stems=tuple({_safe_stem(n) for n in _S.input_names}))
+
+
+def input_name_json(dataset_id: str) -> str:
+    """Resolve an ID to the source name remembered by the page, even if not loaded."""
+    cfg = _require_cfg()
+    ids = _ds._dataset_ids(set(_ds._dataset_stems(cfg)) | set(cfg.reserved_stems))
+    # The last load of a name (or another extension of the same stem) replaces it.
+    return _json(next((name for name in reversed(_S.input_names)
+                       if ids.get(_safe_stem(name)) == dataset_id), None))
+
+
 @_writes
-def load_input(name: str, tmp_path: str) -> str:
+def load_input(name: str, tmp_path: str, names_json: str | None = None) -> str:
     """Register an uploaded volume (already written to *tmp_path* in the FS).
 
     Copies it to ``raw/<stem>.nxs`` (``nebula3d.load`` content-detects Mantid vs
@@ -543,6 +561,7 @@ def load_input(name: str, tmp_path: str) -> str:
     dataset id the viewers will use.  Clears the slice caches so a re-load does
     not serve a previous volume.
     """
+    _remember_inputs(names_json)
     cfg = _require_cfg()
     stem = _safe_stem(name)
     dest = cfg.raw_dir / f"{stem}.nxs"
@@ -553,7 +572,7 @@ def load_input(name: str, tmp_path: str) -> str:
     return _S.dataset_id
 
 
-def select_input(dataset_id: str) -> str:
+def select_input(dataset_id: str, names_json: str | None = None) -> str:
     """Make *dataset_id*'s raw volume the input the next run reduces.
 
     A run reduces ``_S.input``, which :func:`load_input` points at the most
@@ -564,6 +583,7 @@ def select_input(dataset_id: str) -> str:
     Returns JSON ``true`` when the workspace holds its raw volume, ``false``
     when it does not (the engine then reloads the file and runs).
     """
+    _remember_inputs(names_json)
     cfg = _require_cfg()
     for ds in _ds.discover_datasets(cfg):
         if ds.id == dataset_id and ds.raw_path.is_file():
@@ -574,7 +594,7 @@ def select_input(dataset_id: str) -> str:
 
 
 @_writes
-def make_demo_input(n: int = 161) -> str:
+def make_demo_input(n: int = 161, names_json: str | None = None) -> str:
     """Write the synthetic demo volume to the workspace; return its id.
 
     The demo for when the user has no data: a simulated rock-salt-type crystal
@@ -595,6 +615,7 @@ def make_demo_input(n: int = 161) -> str:
     """
     from nebula3d.demo import demo_volume
 
+    _remember_inputs(names_json)
     cfg = _require_cfg()
     dest = cfg.raw_dir / "synthetic_rocksalt.nxs"
     nebula3d.save(demo_volume(n, dtype=np.float32), dest)
@@ -674,6 +695,10 @@ def _run_target(
     stage, _ = _tune.parse_trial(tuning_trial)
     if set(stages) - set(_tune.TRIAL_PIPELINE_STAGES[stage]):
         raise ValueError(f"a {stage} trial runs only {_tune.TRIAL_PIPELINE_STAGES[stage]}")
+    trial_run = _tune.load_run(cfg, tuning_run)
+    if trial_run is not None:
+        assert _S.input is not None
+        _tune.check_input(trial_run, _S.dataset_id or "", _S.input)
     run, proc_dir, inputs = _tune.trial_target(cfg, tuning_run, tuning_trial)
     reused = params is not None and _tune.reuse_existing_output(
         cfg, run, tuning_trial, params, inputs, pdf_configs=pdf_configs)

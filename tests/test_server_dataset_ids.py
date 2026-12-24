@@ -189,3 +189,42 @@ def test_shared_id_is_404(cfg, endpoint, monkeypatch):
     response = (client.get("/api/volumes/demo-10K.raw/meta") if endpoint == "volume"
                 else client.post(f"/api/pipeline/{endpoint}", json={"dataset_id": "demo-10K"}))
     assert response.status_code == 404
+
+
+@pytest.mark.parametrize("action", ["trial", "promote"])
+def test_tuning_rejects_a_reassigned_plain_id(cfg, monkeypatch, action):
+    from fastapi.testclient import TestClient
+
+    from nebula3d.server.app import create_app
+
+    owner = _raw(cfg, "demo 10K")
+    app = create_app(cfg)
+    client = TestClient(app)
+    start = client.post("/api/tuning/runs", json={
+        "dataset_id": "demo-10K", "first_stage": "punch"}).json()
+    run = tuning.load_run(cfg, start["run_id"])
+    trial = run.trial_dir("punch-1")
+    trial.mkdir()
+    saved = trial / "synthetic-output.h5"
+    saved.write_bytes(b"original trial")
+    _raw(cfg, "demo_10K", 7)
+    owner.unlink()
+    started = []
+    monkeypatch.setattr(app.state.jobs, "start", lambda raw, *a, **k: (
+        started.append(raw) or SimpleNamespace(snapshot=lambda: {
+            "id": "synthetic-job", "input": str(raw), "status": "done", "n_events": 0})))
+    if action == "trial":
+        response = client.post("/api/pipeline/run", json={
+            "dataset_id": "demo-10K", "stages": ["punch"],
+            "tuning": {"run_id": run.id, "trial": "punch-1"}})
+    else:
+        response = client.post(f"/api/tuning/runs/{run.id}/promote", json={"trial": "punch-1"})
+    assert response.status_code == 400
+    assert response.json()["detail"] == f"run {run.id} belongs to 'demo-10K'"
+    assert not started
+    assert saved.read_bytes() == b"original trial"
+    assert not list(run.chain.iterdir())
+    # Starting a new run records the current file; it has no old ownership to inherit.
+    fresh = client.post("/api/tuning/runs", json={
+        "dataset_id": "demo-10K", "first_stage": "punch"}).json()
+    assert tuning.load_run(cfg, fresh["run_id"]).raw_path.name == "demo_10K.nxs"

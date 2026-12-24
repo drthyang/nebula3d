@@ -416,3 +416,81 @@ def test_bridge_sets_nothing_aside_on_a_phone_or_over_its_cap(
     assert out["set_aside"] is False and "phone or tablet" in out["reason"]
     assert not (work / "set-aside").exists()
     assert _state(work / "processed") == before
+
+
+@pytest.mark.parametrize("via", ["api", "bridge"])
+def test_tagged_id_set_aside_restore_and_discard(root, via):
+    # The existing synthetic volume and all its real outputs retain their names.
+    (root / "raw" / "synthetic rocksalt.nxs").touch()
+    cfg = ServerConfig(data_root=root)
+    identity = next(d.id for d in discover_datasets(cfg) if d.raw_name == f"{STEM}.nxs")
+    assert "-_" in identity
+    if via == "api":
+        from nebula3d.server.app import create_app
+
+        client = TestClient(create_app(cfg))
+
+        def call(action):
+            suffix = "" if action == "keep" else f"/{action}"
+            response = client.post(f"/api/pipeline/set-aside{suffix}", json={
+                "dataset_id": identity, **({"from_stage": "punch"} if action == "keep" else {})})
+            assert response.status_code == 200, response.text
+            return response.json()
+    else:
+        webbridge.setup(workdir=str(root))
+        assert json.loads(webbridge.select_input(identity))
+        webbridge.run("", "{}", True, force=True)
+
+        def call(action):
+            if action == "keep":
+                return json.loads(webbridge.set_aside_json(identity, "punch"))
+            if action == "restore":
+                return json.loads(webbridge.set_aside_restore_json(identity, "{}", True))
+            return json.loads(webbridge.set_aside_discard_json(identity))
+
+    before = _state(root / "processed")
+    assert call("keep")["set_aside"]
+    if via == "api":
+        _fix_run(root)
+    else:
+        webbridge.run("", json.dumps(FIX), True, force_from="punch")
+    restored = call("restore")
+    assert restored["restored"], restored
+    assert _state(root / "processed") == before
+    assert call("keep")["set_aside"]
+    assert call("discard")["discarded"]
+    assert not setaside.set_aside_root(cfg).exists()
+
+
+@pytest.mark.parametrize("identity", [
+    "demo-10K-_2304a18301", "_2304a18301", "demo-10K-_" + "a" * 64, "_" + "b" * 64,
+])
+def test_set_aside_accepts_all_generated_id_forms(root, identity):
+    cfg = ServerConfig(data_root=root)
+    assert setaside.set_aside(cfg, identity, _raw(root), "punch").done
+    assert setaside.restore(cfg, identity, _raw(root), PipelineParams()).done
+    assert setaside.set_aside(cfg, identity, _raw(root), "punch").done
+    assert setaside.discard(cfg, identity)
+    folder = setaside.set_aside_root(cfg) / identity
+    folder.mkdir(parents=True)
+    assert setaside.sweep(cfg) == 1
+    assert not folder.exists()
+
+
+def test_set_aside_refuses_unsafe_ids_and_sweep_leaves_them(root):
+    cfg = ServerConfig(data_root=root)
+    for identity in ("demo\n", "", ".", "..", "../demo", "demo/other", "demo\\other",
+                     "demo~tune", "demo.txt", "demo "):
+        for action in (
+            lambda: setaside.set_aside(cfg, identity, _raw(root), "punch"),
+            lambda: setaside.restore(cfg, identity, _raw(root), PipelineParams()),
+            lambda: setaside.discard(cfg, identity),
+        ):
+            with pytest.raises(ValueError, match="bad dataset id"):
+                action()
+    folders = [setaside.set_aside_root(cfg) / name for name in
+               ("demo\n", "demo.txt", "demo~tune", "demo\\other")]
+    for folder in folders:
+        folder.mkdir(parents=True)
+    assert setaside.sweep(cfg) == 0
+    assert all(folder.is_dir() for folder in folders)

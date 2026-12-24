@@ -1289,3 +1289,98 @@ def test_the_bridge_check_reads_the_browser_pins(tmp_path):
     code, report = check(other)
     assert code == 1
     assert report["pins"]["differ"] == {"numpy": {"pinned": "0.0.1", "installed": np.__version__}}
+
+
+@pytest.mark.parametrize("action", ["sync", "async", "promote"])
+def test_bridge_tuning_refuses_a_reassigned_plain_id(tmp_path, monkeypatch, action):
+    import asyncio
+
+    from nebula3d.server import tuning
+
+    webbridge.setup(workdir=str(tmp_path / "work"))
+    upload = tmp_path / "upload.nxs"
+    nebula3d.save(nebula3d.HKLVolume.from_arrays(
+        np.ones((3, 3, 3)), (-1, 1), (-1, 1), (-1, 1)), upload)
+    identity = webbridge.load_input("demo 10K.nxs", str(upload))
+    start = json.loads(webbridge.tuning_start_json(identity, "punch"))
+    cfg = webbridge._require_cfg()
+    run = tuning.load_run(cfg, start["run_id"])
+    trial = run.trial_dir("punch-1")
+    trial.mkdir()
+    saved = trial / "synthetic-output.h5"
+    saved.write_bytes(b"original trial")
+    webbridge.load_input("demo_10K.nxs", str(upload))
+    (cfg.raw_dir / "demo 10K.nxs").unlink()
+    assert json.loads(webbridge.select_input(identity))
+    called = []
+    monkeypatch.setattr(webbridge, "run_pipeline", lambda *a, **k: called.append(a[0]))
+    with pytest.raises(ValueError, match=f"run {run.id} belongs to 'demo-10K'"):
+        if action == "promote":
+            webbridge.tuning_promote_json(run.id, "punch-1")
+        elif action == "sync":
+            webbridge.run("punch", "{}", False, tuning_run=run.id, tuning_trial="punch-1")
+        else:
+            asyncio.run(webbridge.run_async(
+                "punch", "{}", False, tuning_run=run.id, tuning_trial="punch-1"))
+    assert not called
+    assert saved.read_bytes() == b"original trial"
+    assert not list(run.chain.iterdir())
+    fresh = json.loads(webbridge.tuning_start_json(identity, "punch"))
+    assert tuning.load_run(cfg, fresh["run_id"]).raw_path.name == "demo_10K.nxs"
+
+
+@pytest.mark.parametrize("reload_first", [False, True])
+def test_bridge_remembers_clashing_names_across_workers(tmp_path, reload_first):
+    names = ["demo 10K.nxs", "demo_10K.nxs"]
+    ids = ["demo-10K-_2304a18301", "demo-10K-_0966bb16de"]
+    uploads = []
+    for i, value in enumerate((2, 7)):
+        upload = tmp_path / f"upload-{i}.nxs"
+        nebula3d.save(nebula3d.HKLVolume.from_arrays(
+            np.full((3, 3, 3), value, dtype=float), (-1, 1), (-1, 1), (-1, 1)), upload)
+        uploads.append(str(upload))
+    webbridge.setup(workdir=str(tmp_path / "initial"))
+    assert webbridge.load_input(names[0], uploads[0]) == "demo-10K"
+    assert webbridge.load_input(names[1], uploads[1]) == ids[1]
+    assert [d["id"] for d in json.loads(webbridge.datasets_json())] == ids
+    remembered = json.dumps(names)
+    for worker, index in enumerate([0, 1] if reload_first else [1, 0]):
+        webbridge.setup(workdir=str(tmp_path / f"worker-{worker}"))
+        assert json.loads(webbridge.select_input(ids[index], remembered)) is False
+        assert json.loads(webbridge.datasets_json()) == []  # reservations are not datasets
+        assert json.loads(webbridge.input_name_json(ids[index])) == names[index]
+        assert json.loads(webbridge.input_name_json("demo-10K")) is None
+        assert webbridge.load_input(names[index], uploads[index], remembered) == ids[index]
+        listed = json.loads(webbridge.run("symmetry_average", "{}", False))
+        assert [d["id"] for d in listed] == [ids[index]]
+        assert listed[0]["raw_name"] == names[index]
+        assert json.loads(webbridge.select_input("demo-10K", remembered)) is False
+        assert json.loads(webbridge.select_input(ids[index], remembered)) is True
+        np.testing.assert_array_equal(nebula3d.load(webbridge._S.input).data, (2, 7)[index])
+        assert json.loads(webbridge.dataset_json(ids[index]))["id"] == ids[index]
+        volume_id = f"{ids[index]}.raw"
+        assert json.loads(webbridge.volume_meta_json(volume_id))["id"] == volume_id
+    # Replacing a source under the same name keeps its identity, with the new data.
+    assert webbridge.load_input(names[0], uploads[1], remembered) == ids[0]
+    assert json.loads(webbridge.select_input(ids[0], remembered))
+    np.testing.assert_array_equal(nebula3d.load(webbridge._S.input).data, 7)
+    webbridge.setup(workdir=str(tmp_path / "closed"))
+    assert webbridge.load_input(names[1], uploads[1], "[]") == "demo-10K"
+
+
+def test_bridge_demo_keeps_its_id_when_only_it_is_reloaded(tmp_path):
+    webbridge.setup(workdir=str(tmp_path / "initial"))
+    assert webbridge.make_demo_input(n=9) == "synthetic-rocksalt"
+    raw = webbridge._S.input
+    webbridge.load_input("synthetic rocksalt.nxs", str(raw))
+    identity = next(d["id"] for d in json.loads(webbridge.datasets_json())
+                    if d["raw_name"] == "synthetic_rocksalt.nxs")
+    names = json.dumps(["synthetic_rocksalt.nxs", "synthetic rocksalt.nxs"])
+    webbridge.setup(workdir=str(tmp_path / "restarted"))
+    assert json.loads(webbridge.select_input(identity, names)) is False
+    assert json.loads(webbridge.input_name_json(identity)) == "synthetic_rocksalt.nxs"
+    assert webbridge.make_demo_input(9, names) == identity
+    assert [d["id"] for d in json.loads(webbridge.datasets_json())] == [identity]
+    assert json.loads(webbridge.select_input(identity, names))
+    webbridge.setup(workdir=str(tmp_path / "closed"))
+    assert webbridge.make_demo_input(9, "[]") == "synthetic-rocksalt"

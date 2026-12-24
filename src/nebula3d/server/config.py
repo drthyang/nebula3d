@@ -19,6 +19,8 @@ class ServerConfig:
     """
 
     data_root: Path
+    # Browser inputs remembered across worker restarts; never listed by themselves.
+    reserved_stems: tuple[str, ...] = ()
 
     @property
     def raw_dir(self) -> Path:

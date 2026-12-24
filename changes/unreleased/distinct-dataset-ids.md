@@ -4,11 +4,13 @@
   Each file whose name clashes now has an id of its own, with a short fixed
   tag made from its name. Every other dataset keeps the id it had, labels stay
   the same, and no file is renamed or changed.
-  - While two files clash, a link or a tuning run saved under the id they
-    shared no longer opens. A saved tuning run is listed only with the raw
-    file it was made from.
+  - While two files clash, a link, session or tuning run saved under the id they
+    shared no longer reopens the dataset. A saved tuning run is listed only
+    with the raw file it was made from.
   - Settings remembered under the shared id are not taken over by the new
     ids. The form may still carry its current settings to another dataset of
     the same sample, as before.
   - A file whose name has no letter or digit the id can hold, such as
     `!!!.nxs`, now has an id too, and can be opened.
+  - Browser restarts keep these ids; set-aside works with them, and an old
+    tuning run cannot run on a different raw file.

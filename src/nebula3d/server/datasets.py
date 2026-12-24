@@ -164,7 +164,7 @@ def _dataset_ids(stems: Iterable[str]) -> dict[str, str]:
 
 def dataset_id_for(cfg: ServerConfig, stem: str) -> str:
     """The ID under which an existing raw or processed stem is listed."""
-    return _dataset_ids(_dataset_stems(cfg))[stem]
+    return _dataset_ids(set(_dataset_stems(cfg)) | set(cfg.reserved_stems))[stem]
 
 
 def _detect_temp(stem: str) -> str | None:
@@ -240,7 +240,7 @@ def discover_datasets(cfg: ServerConfig, *, also: Path | None = None) -> list[Da
     *also*: a file of ``raw/`` that is not there, listed as if it were (what
     a volume loaded under that name would give, :mod:`nebula3d.server.loaded`)."""
     stems = _dataset_stems(cfg, also=also)
-    ids = _dataset_ids(stems)
+    ids = _dataset_ids(set(stems) | set(cfg.reserved_stems))
     datasets: list[Dataset] = []
     for stem in sorted(stems):
         raw = stems[stem]

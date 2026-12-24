@@ -209,6 +209,12 @@ def artifact_paths(cfg: ServerConfig, run: Run, trial: str | None = None) -> dic
     return out
 
 
+def check_input(run: Run, dataset_id: str, raw_path: Path) -> None:
+    """A reused dataset ID must not attach an old run to a different raw file."""
+    if run.dataset_id != dataset_id.split(VIEW_SEP)[0] or run.raw_path.name != raw_path.name:
+        raise ValueError(f"run {run.id} belongs to {run.dataset_id!r}")
+
+
 def trial_target(cfg: ServerConfig, run_id: str, trial: str) -> tuple[Run, Path, dict[str, Path]]:
     """``(run, proc_dir, inputs)`` for running *trial* with run_pipeline.
 
@@ -350,6 +356,11 @@ def promote(cfg: ServerConfig, run_id: str, trial: str) -> list[str]:
     run = load_run(cfg, run_id)
     if run is None:
         raise ValueError(f"unknown tuning run {run_id!r}")
+    from nebula3d.server.datasets import find_dataset
+
+    current = find_dataset(cfg, run.dataset_id)
+    if current is not None:
+        check_input(run, current.id, current.raw_path)
     stage, _ = parse_trial(trial)
     src = run.trial_dir(trial)
     files = sorted(p for p in src.iterdir() if p.is_file()) if src.is_dir() else []
