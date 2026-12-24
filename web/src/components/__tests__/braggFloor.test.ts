@@ -118,6 +118,21 @@ describe("the page's record-kind choices", () => {
     expect(sliceLegend(slicesDrawn([{ shown: true, measured: true, floor: v.sliceFloor.hkl.every((f) => f != null), q: false, swept: false }]))).not.toContain("floor");
   });
 
+  it("draws no slice outline for a spherical record whose flags agree with the grid", () => {
+    const v = braggWidths({ width_labels: ["ρ", "θ", "φ"], peaks: [peak()] }, CUBIC, false);
+    expect(v.floors.exact).toBe(true); // its floors are along ρ, θ, φ: they say nothing of H, K, L
+    expect(v.sliceFloor.hkl).toEqual([null, null, null]);
+  });
+
+  it("estimates an older record's slice outline from the peaks kept by the integer filter", () => {
+    const legacy = { ...profile, width_q_kind: undefined };
+    const dropped = { ...clean, index: 2, center_hkl: [.3, 0, 0] as [number, number, number], measured_width_hkl: [.1, .1, .1] as [number, number, number] };
+    const all = braggWidths({ ...legacy, peaks: [p, clean, dropped] }, null, false).sliceFloor.hkl;
+    const kept = braggWidths({ ...legacy, peaks: [p, clean, dropped] }, null, true).sliceFloor.hkl;
+    expect(kept).toEqual([.135, .135, .13]);
+    expect(all).not.toEqual(kept);
+  });
+
   it("computes floors from the peaks kept by the integer filter", () => {
     const fractional = { ...p, index: 1, center_hkl: [.3, 0, 0] as [number, number, number], resolution_limited: [false, false, false] as [boolean, boolean, boolean] };
     const all = { ...profile, peaks: [p, fractional] };
