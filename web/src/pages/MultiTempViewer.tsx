@@ -15,6 +15,7 @@ import { keepPreviousData, useQueries } from "@tanstack/react-query";
 
 import { fetchDpdfSlice } from "../api/client";
 import { useDatasets, useDpdfMeta } from "../api/hooks";
+import { tempNum } from "../api/temperature";
 import type { Slice } from "../api/types";
 import { COLORMAPS, DIVERGING_NAMES, DIVERGING_NAME } from "../colormaps/luts";
 import { DPDF_AUTO_PERCENTILE, withoutOrigin } from "../components/dpdfLevels";
@@ -41,11 +42,6 @@ const sliceData = (rs: { data?: Slice }[]) => rs.map((r) => r.data);
 
 /** Half-width (Å) zooming out reaches at least: the old Window slider's widest, 160 Å. */
 const WIDEST_HALF = 80;
-
-function tempNum(t: string | null): number {
-  const m = t?.match(/(\d+)/);
-  return m ? Number(m[1]) : 1e9;
-}
 
 function tempLabel(t: string | null, fallback: string): string {
   return t ? t.replace(/K$/i, " K") : fallback;

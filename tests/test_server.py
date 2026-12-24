@@ -22,7 +22,7 @@ from nebula3d.server import deltapdf as dpdf_mod
 from nebula3d.server import volumes as vol_mod
 from nebula3d.server.app import create_app
 from nebula3d.server.config import ServerConfig
-from nebula3d.server.datasets import discover_datasets
+from nebula3d.server.datasets import _detect_temp, discover_datasets
 from nebula3d.server.routers import datasets as datasets_router
 from nebula3d.utils import ub_from_lattice
 from nebula3d.visualization import extract_slice
@@ -63,6 +63,41 @@ def _parse_envelope(body: bytes):
 def test_health(env):
     client, _ = env
     assert client.get("/api/health").json() == {"status": "ok"}
+
+
+@pytest.mark.parametrize(("name", "temperature"), [
+    ("sample_0.3K", "0.3K"),
+    ("sample_1.5K", "1.5K"),
+    ("x_0.05K", "0.05K"),
+    ("T=2.5 K", "2.5K"),
+    ("sample_300K", "300K"),
+    ("sample_10mK", None),
+    ("scan.300K", "300K"),
+    ("sample_300.K", None),
+    ("sample_without_temperature", None),
+    ("sample_00.30k", "00.30K"),
+    ("sample_00300 k", "00300K"),
+    ("sample_20K_0.3K", "20K"),
+    ("sample_0.3K_20K", "0.3K"),
+    ("sample_0p3K", "3K"),
+    ("sample300Kelvin", "300K"),
+])
+def test_detect_temp_keeps_the_number_as_written(name, temperature):
+    assert _detect_temp(name) == temperature
+
+
+def test_list_datasets_keeps_decimal_temperature(tmp_path):
+    raw = tmp_path / "raw" / "sample_0.3K.nxs"
+    raw.parent.mkdir()
+    nebula3d.save(_vol(), raw)
+    client = TestClient(create_app(ServerConfig(data_root=tmp_path)))
+
+    response = client.get("/api/datasets")
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data) == 1
+    assert data[0]["raw_name"] == raw.name
+    assert data[0]["temperature"] == "0.3K"
 
 
 def test_list_datasets_reflects_disk(env):

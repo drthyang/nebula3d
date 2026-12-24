@@ -42,7 +42,7 @@ _LISTED: tuple[tuple[str, str, bool], ...] = tuple(
 #: HKLVolume-valued stages, in pipeline order (for the reciprocal-space viewer).
 HKL_STAGES: tuple[str, ...] = ("raw", *(name for name, kind, _ in _LISTED if kind == "hkl"))
 
-_TEMP_RE = re.compile(r"(\d+)\s*K", re.IGNORECASE)
+_TEMP_RE = re.compile(r"(\d+(?:\.\d+)?)\s*K", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
