@@ -20,9 +20,9 @@
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { ORIGIN_EXCLUDED } from "../../components/dpdfLevels";
-import { FORMS, kVectors, MAX_ORDER, MODULATION_DEFAULTS } from "../../state/modulation";
+import { FORMS, hGuardOff, kVectors, MAX_ORDER, MODULATION_DEFAULTS } from "../../state/modulation";
 import { LAUE_RULE_DELTA, LAUE_RULE_EXACT, LAUE_RULE_EXACT_ORBITS, LAUE_RULE_EXACT_RHO, LAUE_RULE_Z } from "../../state/laueCompare";
-import { DEFAULT_EDGE_TRIM, EDGE_TRIM_LAYERS, STAGES, usePipelineStore } from "../../state/pipelineStore";
+import { DEFAULT_EDGE_TRIM, EDGE_TRIM_LAYERS, formToParams, STAGES, usePipelineStore } from "../../state/pipelineStore";
 import { bridgeConfig, nodeModules } from "../evals/devData/bridgeWorker";
 import { GRID_TOO_COARSE, isTooCoarse } from "../metrics/coarse";
 import { CLEAR_ENRICHMENT } from "../metrics/bunching";
@@ -149,6 +149,20 @@ def reads_k(text):
     except ValueError:
         return False
 
+def run_guard(params_json):
+    # The integer-H guard a run asked for with these stage parameters cuts its
+    # holes with (None: off), read as the browser build reads them and bound as
+    # the punch stage binds it (pipeline.punch_bragg hands the modulation over).
+    from nebula3d import webbridge
+    from nebula3d.core import HKLVolume
+    from nebula3d.server.params import build_params
+    q = build_params(webbridge._make_request(params_json, True))
+    remover = pipeline.bragg_remover(q.punch)
+    if q.modulation is not None:
+        remover = dataclasses.replace(remover, search_protect=q.modulation)
+    vol = HKLVolume.from_arrays(np.zeros((3, 3, 3)), (-1, 1), (-1, 1), (-1, 1), ub_matrix=np.eye(3))
+    return remover._bind(vol).settings.integer_h_guard_hkl
+
 def too_coarse(reach, n):
     axis = np.linspace(-1.0, 1.0, n)
     blank = {f.name: None for f in dataclasses.fields(ft.HoleTexture)}
@@ -188,6 +202,7 @@ print(json.dumps({
         "reads_k": [reads_k(t) for t in args["k_texts"]],
         "clear_enrichment": modulation.CLEAR_ENRICHMENT,
     },
+    "run_guard": [run_guard(t) for t in args["guard_requests"]],
 }))
 `;
 
@@ -210,6 +225,17 @@ const K_TEXTS = [
   "1/3, 0, 0; 0, 0, 0",
   "1/3, x, 0",
 ];
+
+/**
+ * Forms for the Tail-following footprint's rule: every footprint, with no
+ * modulation, "none" and one declared, the H guard blank, typed and set to 0.
+ */
+const GUARD_FORMS = ["", "tail", "profile", "ellipsoid"].flatMap((punchFootprint) =>
+  ["", "none", "1/3, 0, 0"].flatMap((modulationK) => ["", "0.2", "0"].map((punchHGuard) => ({ punchFootprint, modulationK, punchHGuard }))),
+);
+/** The guard the page says such a run cuts with (r.l.u.; null: off): off under tail with nothing declared, else as typed (0: off), blank the default. */
+const pageGuard = (f: (typeof GUARD_FORMS)[number], blank: number): number | null =>
+  hGuardOff(f) ? null : f.punchHGuard === "" ? blank : Number(f.punchHGuard) > 0 ? Number(f.punchHGuard) : null;
 
 type Py = {
   support_tol: number;
@@ -235,6 +261,7 @@ type Py = {
   edge_trim: number;
   defaults: Record<string, unknown>;
   modulation: { defaults: Record<"order" | "form" | "half_width", unknown>; half_width: number; max_order: number; forms: string[]; reads_k: boolean[]; clear_enrichment: number };
+  run_guard: (number | null)[];
 };
 
 let py: Py;
@@ -243,7 +270,7 @@ beforeAll(async () => {
   const node = await nodeModules();
   const { python, src } = bridgeConfig();
   const env = { ...node.env, PYTHONPATH: [src, node.env.PYTHONPATH].filter(Boolean).join(node.delimiter), MPLBACKEND: "Agg" };
-  const run = node.spawnSync(python, ["-c", SCRIPT, JSON.stringify({ room: ROOM_CASES, defaults: BACKEND_DEFAULT, k_texts: K_TEXTS })], { env, encoding: "utf8" });
+  const run = node.spawnSync(python, ["-c", SCRIPT, JSON.stringify({ room: ROOM_CASES, defaults: BACKEND_DEFAULT, k_texts: K_TEXTS, guard_requests: GUARD_FORMS.map((f) => JSON.stringify(formToParams({ ...usePipelineStore.getInitialState(), ...f }))) })], { env, encoding: "utf8" });
   if (run.error || run.status !== 0) throw new Error(`${python} could not read the package's limits: ${run.error?.message ?? run.stderr}`);
   py = JSON.parse(run.stdout) as Py;
 });
@@ -427,6 +454,16 @@ const PINS: Pin[] = [
     ts: "kVectors, state/modulation.ts (the Pilot's update_settings and the request's syntax)",
     py: "Modulation.parse, nebula3d.modulation",
     values: () => [Object.fromEntries(K_TEXTS.map((t) => [t, kVectors(t) !== null])), Object.fromEntries(K_TEXTS.map((t, i) => [t, py.modulation.reads_k[i]]))],
+  },
+  {
+    name: "where the Tail-following footprint runs without the H guard: the page greys the field, and the Pilot's settings leave it out, exactly where the punch cuts without it",
+    ts: "hGuardOff, state/modulation.ts (the Configure page's H guard field; punchHGuard's appliesWhen, tune/catalog.ts)",
+    py: "BraggRemover._bind, nebula3d.analysis.bragg (the request read by server/params.py)",
+    values: () => {
+      const blank = TUNE_PARAMS.find((p) => p.key === "punchHGuard")!.defaultValue as number;
+      const key = (f: (typeof GUARD_FORMS)[number]) => `footprint "${f.punchFootprint}", k "${f.modulationK}", guard "${f.punchHGuard}"`;
+      return [Object.fromEntries(GUARD_FORMS.map((f) => [key(f), pageGuard(f, blank)])), Object.fromEntries(GUARD_FORMS.map((f, i) => [key(f), py.run_guard[i]]))];
+    },
   },
   {
     name: "each setting's default: what a blank field means",
