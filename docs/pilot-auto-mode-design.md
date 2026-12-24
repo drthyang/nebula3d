@@ -32,8 +32,9 @@ which take precedence where the two differ.
     footprint and its fit's constraints, through `update_settings`, logged
     as auto mode's with the sensing's line as evidence, undoable). The punch's
     row judges those against the defaults when its check needs attention and
-    puts them back if they made it worse. A symmetry the sensing finds still
-    pauses for your click.
+    puts them back if they made it worse. A Tail-following footprint the user
+    picked is left alone: the sensing then sets nothing. A symmetry the
+    sensing finds still pauses for your click.
   - **Pauses and limits.** It pauses at a sample fact with an Apply card. It
     has limits, Stop and Resume, and ends with a report.
 - **Highlights.** Each measuring step maps its whole result to overlays on the

@@ -135,6 +135,21 @@ def test_with_a_declared_modulation_the_guard_is_as_set(lattice):
     assert np.array_equal(off.build_mask(lattice), _remover("tail").build_mask(lattice))
 
 
+def test_too_few_peaks_fall_back_to_the_ellipsoid_as_under_profile():
+    """With too few bright peaks no profile is learned: every peak keeps the
+    ellipsoid, as under "profile", and the guard is off all the same."""
+    few = [(1, 0, 0), (0, 2, 0), (2, 1, 1), (0, 1, 2), (1, 1, 0)]
+    vol = _lattice(few, lambda n: 200.0)
+    tail = _remover("tail")
+    found = tail.detect(vol)
+    assert found.footprint is None
+    assert found.peaks and all(p.footprint is None for p in found.peaks)
+    ellipsoid = _remover("ellipsoid", integer_h_guard_hkl=None)
+    assert np.array_equal(tail.build_mask(vol), ellipsoid.build_mask(vol))
+    declared = _remover("tail", search_protect=THIRDS)
+    assert np.array_equal(declared.build_mask(vol), _remover("ellipsoid").build_mask(vol))
+
+
 def test_the_settings_are_not_changed_by_the_choice():
     """The guard is resolved where the holes are cut: the remover and the
     stage's parameters keep the guard as set, so a record of them reads the

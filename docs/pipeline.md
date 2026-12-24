@@ -325,6 +325,12 @@ Output:
 data/processed/*_braggpunched.h5
 ```
 
+The footprint (`punch_footprint`; web: *Footprint*) says how far each peak is
+punched: `"own"` (the default, each peak's own width), `"tail"`
+(Tail-following: the profile-matched hole with the H guard off unless a
+modulation is declared, a choice made per run), `"profile"` or `"ellipsoid"`.
+See [Bragg cleanup](algorithms/bragg_cleanup.md).
+
 #### Which nodes are Bragg peaks, and the grid that takes
 
 The punch's node test (`integer_detect="significance"`, the default) takes
