@@ -578,10 +578,9 @@ with `NEBULA_HOLDOUT_TESTS=1`:
   records on the demo, from the base and from the head, compared bit for bit;
 - the tests in real Pyodide 0.27.7 under Node, the browser's own 32-bit build
   (["The 32-bit check"](#the-32-bit-check-the-package-in-real-pyodide)), less
-  the tests the environment cannot run (`scripts/wasm32/env-only.txt`). It is
-  not yet required: its test step may fail without failing the job. After a
-  week of green runs, from 2026-12-02, it is made required by removing that
-  step's `continue-on-error`;
+  the tests the environment cannot run (`scripts/wasm32/env-only.txt`). A failing
+  test or a module that does not collect fails the job (since 2026-12-23;
+  until then the test step could fail without failing it);
 - the console's lint, tests and both builds (native and Pages); its replay
   tests run on that same stack, on Python 3.12, the CPython Pyodide 0.27.7
   ships, and a step checks both against `.github/constraints/pyodide-0.27.7.txt`
