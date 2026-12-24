@@ -33,7 +33,7 @@ Punch → backfill (``nebula3d.analysis.backfill_bragg``) → ΔPDF.
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -55,6 +55,7 @@ from nebula3d.analysis.footprint import (
 )
 from nebula3d.analysis.misorientation import Misorientation, diagnose
 from nebula3d.analysis.regrid_noise import ESTIMATED, PROPAGATED, RegridNoise
+from nebula3d.analysis.skirt import Skirt
 from nebula3d.analysis.tail_sweep import (
     SETTINGS as TAIL_SWEEP_SETTINGS,
 )
@@ -334,6 +335,12 @@ class PunchLog:
     """What :meth:`BraggRemover.punch` tells a caller as its steps end, for a
     run log: each method is called at that moment, between the steps. These
     say nothing; a caller's subclass says what it wants."""
+
+    def skirt(self, lines: tuple[str, ...]) -> None:
+        """The first integer stack's reading, for logging after its summary.
+
+        These lines are deliberately separate from Detection and its records.
+        """
 
     def detected(self, found: Detection) -> None:
         """The detection ended; no voxel is punched yet."""
@@ -1086,6 +1093,7 @@ class BraggRemover:
 
     def _learn_profile(
         self, vol: HKLVolume, peaks: list[_PeakPunch],
+        *, skirt_log: Callable[[tuple[str, ...]], None] | None = None,
     ) -> _BraggProfile | None:
         """Stack the brightest peaks' profiles along their (ρ̂, θ̂, φ̂) axes.
 
@@ -1110,6 +1118,17 @@ class BraggRemover:
         ub = vol.ub_matrix
         # Q length of one voxel step along H, K, L: |a*|·ΔH, |b*|·ΔK, |c*|·ΔL (Å⁻¹)
         qvox = np.linalg.norm(ub, axis=0) * np.abs(np.asarray(grid_steps(vol)))
+        skirt = (None if skirt_log is None else
+                 Skirt(ub, float(qvox.max()), float(self.profile_max_radius_q)))
+
+        def read_skirt(profile: _BraggProfile | None, which: NDArray[np.int64]) -> None:
+            if skirt is not None and skirt_log is not None:
+                def scatter() -> float:
+                    _, _, scale, count = self._q_shell_stats(vol, self.search_q_step)
+                    return self._diffuse_scatter(scale, count)
+
+                skirt_log(skirt.finish(profile, which, scatter).lines())
+
         rmax = max(float(self.profile_max_radius_q), float(qvox.max()))
         half = tuple(int(h) for h in np.ceil(rmax / qvox))
         step = 0.5 * float(qvox.min())
@@ -1117,6 +1136,7 @@ class BraggRemover:
         n_d = edges.size - 1
         rc = max(0.03, 0.75 * float(qvox.max()))  # cylinder radius
         if not peaks:
+            read_skirt(None, np.empty(0, dtype=np.int64))
             return None
         centres_q = np.array([ub @ np.asarray(p.center_hkl, dtype=float) for p in peaks])
         tree = cKDTree(centres_q)
@@ -1181,8 +1201,13 @@ class BraggRemover:
             samples.append((float(np.linalg.norm(q0)), np.concatenate(keys),
                             np.concatenate(values)))
             from_search += int(p.found_by == "search" and p.source_node_hkl is not None)
+            if skirt is not None:
+                node = (np.rint(c) if p.source_node_hkl is None else
+                        np.asarray(p.source_node_hkl, dtype=float))
+                skirt.sample(c, node, np.column_stack(frame), loc, own, vals, bg, amp, rc)
         n_bins = min(int(self.profile_q_bins), len(samples) // min_per_bin)
         if n_bins < 1:
+            read_skirt(None, np.empty(0, dtype=np.int64))
             return None
         qs = np.array([s_[0] for s_ in samples])
         cuts = np.quantile(qs, np.linspace(0.0, 1.0, n_bins + 1)[1:-1])
@@ -1208,8 +1233,10 @@ class BraggRemover:
                         med[d] = float(median_1d(seg))
                 raw[b, k] = _monotone_profile(dist, np.concatenate([[1.0], med]))
         profiles = np.stack([_bragg_template(dist, raw[b]) for b in range(n_bins)])
-        return _BraggProfile(q_centers=q_centers, distances=dist, profiles=profiles,
-                             n_peaks=tuple(counts), raw=raw, from_search=from_search)
+        profile = _BraggProfile(q_centers=q_centers, distances=dist, profiles=profiles,
+                                n_peaks=tuple(counts), raw=raw, from_search=from_search)
+        read_skirt(profile, which)
+        return profile
 
     def _bragg_width(self, vol: HKLVolume, integer: list[_PeakPunch]) -> NDArray[np.float64] | None:
         """Median line-cut FWHM (r.l.u., per H/K/L axis) of the strongest
@@ -1306,6 +1333,7 @@ class BraggRemover:
 
     def _detect(
         self, vol: HKLVolume, fp: Footprints | None = None,
+        *, skirt_log: Callable[[tuple[str, ...]], None] | None = None,
     ) -> tuple[list[_PeakPunch], float, _BraggProfile | None]:
         """Detected peaks, the intensity-scaling reference, and the learned profile.
 
@@ -1337,7 +1365,7 @@ class BraggRemover:
             peaks = self._detect_integer(vol, rejected, fp=fp)
             turn = self._diagnose_rotation(vol, peaks)
             if learn:
-                profile = self._learn_profile(vol, peaks)
+                profile = self._learn_profile(vol, peaks, skirt_log=skirt_log)
                 peaks = self._footprints(vol, peaks, profile, self._bragg_width(vol, peaks),
                                          fp=fp)
             peaks = self._stretch(vol, peaks, turn)
@@ -1362,7 +1390,7 @@ class BraggRemover:
             turn = self._diagnose_rotation(vol, found)
             integer = found
             if learn:
-                profile = self._learn_profile(vol, found)
+                profile = self._learn_profile(vol, found, skirt_log=skirt_log)
                 integer = self._footprints(vol, found, profile, reference, fp=fp)
             integer = self._stretch(vol, integer, turn)
             keep = np.ones(vol.shape, dtype=bool)
@@ -2384,11 +2412,12 @@ class BraggRemover:
             out = out | self.search_protect.mask(vol, self._grid_symmetry(vol), self.supercell)
         return out
 
-    def detect(self, vol: HKLVolume, fp: Footprints | None = None) -> Detection:
+    def detect(self, vol: HKLVolume, fp: Footprints | None = None, *,
+               skirt_log: Callable[[tuple[str, ...]], None] | None = None) -> Detection:
         """The punch's first step alone: the peaks it would punch, and what
         the detection reported (see :class:`Detection`).  *fp* are the
         footprints of *vol* under these settings (bound here when not given)."""
-        peaks, reference, footprint = self._detect(vol, fp)
+        peaks, reference, footprint = self._detect(vol, fp, skirt_log=skirt_log)
         rotation = self._rotation_report
         return Detection(
             peaks=peaks, reference=reference, footprint=footprint,
@@ -2407,10 +2436,11 @@ class BraggRemover:
         around each detected peak, so the cost is ``n_peaks × small_window``
         rather than ``n_peaks × whole_volume``.
         """
+        skirt_log = None if log is None else log.skirt
         log = log if log is not None else PunchLog()
         # The footprints of this grid under these settings, bound once.
         fp = self._bind(vol)
-        found = self.detect(vol, fp)
+        found = self.detect(vol, fp, skirt_log=skirt_log)
         log.detected(found)
         # No search peak's footprint takes a voxel its search left alone.
         keep = np.ones(vol.shape, dtype=bool)

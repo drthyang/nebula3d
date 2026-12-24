@@ -1,0 +1,24 @@
+- **The Bragg punch's run log now shows a skirt reading.** All three numbers
+  are in units of the diffuse scatter. At 0.25 Å⁻¹ from bright peaks,
+  “steady” estimates the part that does not grow with |Q| after allowing
+  for peak brightness. “All of the halo” includes the growing part.
+  Both compare radial and transverse readings and take the weaker group.
+  The third number reads what remains at 0.40 Å⁻¹. For example:
+
+  > skirt reading, 0.25 Å⁻¹ from the 100 brightest peaks, × the diffuse scatter: steady 3.2 · all of the halo 4.2 · 0.40 Å⁻¹ out 0.2 (133 of 400 peaks read)
+
+  Nothing switches and nothing is recommended. You pick the footprint.
+  The holes and output files are unchanged.
+
+  The split into a steady part is approximate. Part of a strong halo that
+  grows with |Q|, as thermal diffuse does, can count as steady. A halo in
+  one direction only, on one side only, or on a few very strong peaks can
+  raise “steady” too. Compare it with “all of the halo”. That can be much
+  smaller, near zero for one direction or a few peaks. With growth in |Q|,
+  it can be much larger than steady.
+
+  A skirt still standing beyond 0.4 Å⁻¹ reads low. The peak's own background
+  is taken there at the default reach. Ellipsoid and search-only runs have
+  no reading. Wide peaks, coarse grids or nearby nodes can prevent it.
+  The Tail-following footprint also reports its learned profile and H guard.
+  The Footprint tooltip points to the reading.

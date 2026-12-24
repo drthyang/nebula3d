@@ -239,6 +239,7 @@ def test_both_entry_points_run_the_five_steps_in_order_and_find_the_same(name, s
     assert _heads(events) == [
         ("Bragg punch", 0, 0),
         *[(h, 1, 0) for h in ("integer nodes", "search floors", "own-width punch")],
+        ("skirt reading: not read (grid coarser than 0.1 Å⁻¹)", 1, 0),
         *[(h, round1, 0) for h in (*shared, *aware)],
         *[(h, len(console), 0) for h in swept],
         ("detected", len(console), 1)]
