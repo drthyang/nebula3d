@@ -299,6 +299,34 @@ def test_a_delta_pdf_is_listed_with_its_own_dataset_only(tmp_path, stems, dpdf_b
         stem: (f"{dpdf_base}_delta_pdf.h5" if stem in owners else None) for stem in stems}
 
 
+@pytest.mark.parametrize("reverse", [False, True], ids=["sorted", "reverse-sorted"])
+def test_a_dataset_takes_the_longest_short_named_delta_pdf(tmp_path, monkeypatch, reverse):
+    """The longest short name is taken regardless of directory listing order."""
+    from pathlib import Path
+
+    (tmp_path / "raw").mkdir()
+    proc = tmp_path / "processed"
+    proc.mkdir()
+    nebula3d.save(_vol(), tmp_path / "raw" / "foo_bar_2.nxs")
+    for base in ("foo", "foo_bar"):
+        _write_dpdf(proc / f"{base}_delta_pdf.h5")
+
+    glob = Path.glob
+
+    def ordered_glob(path, pattern):
+        files = glob(path, pattern)
+        if path == proc and pattern == "*_delta_pdf.h5":
+            return iter(sorted(files, reverse=reverse))
+        return files
+
+    monkeypatch.setattr(Path, "glob", ordered_glob)
+
+    datasets = discover_datasets(ServerConfig(data_root=tmp_path))
+
+    assert [d.stem for d in datasets] == ["foo_bar_2"]
+    assert _dpdf_of(datasets, "foo_bar_2") == "foo_bar_delta_pdf.h5"
+
+
 def test_a_dataset_keeps_its_own_delta_pdf_beside_a_short_named_one(tmp_path):
     """``foo_2`` has a ΔPDF under the pipeline's full name, ``foo`` one under
     the old short name: each is listed with its own."""

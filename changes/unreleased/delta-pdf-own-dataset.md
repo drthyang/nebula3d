@@ -8,5 +8,6 @@
   is none of them exactly is listed with none: rename it to the dataset's
   name to show it. A ΔPDF under the pipeline's full name is read as before,
   and no file is changed.
-  - **Use demo** is no longer refused because another dataset's short-named
-    ΔPDF begins the demo's name.
+  - **Use demo** is no longer refused when a short-named ΔPDF that begins the
+    demo's name has another dataset's exact name. When the short name only
+    begins other datasets' names, the demo is still refused, as before.
