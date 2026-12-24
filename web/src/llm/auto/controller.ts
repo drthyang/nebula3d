@@ -784,7 +784,8 @@ async function setSensed(sense: AgentStep, want: { changes: Record<string, unkno
  * worse), they stay put back; else the sensed settings are set again, and
  * their outputs, set aside before the defaults' run, are put back in place of
  * a second run (putBack: the backend's answer and the same checks as before,
- * `checks`), or the pipeline runs when they cannot be.
+ * `checks`), or the pipeline runs when they cannot be. A Tail-following
+ * footprint the user picked meanwhile stays: nothing is set again then.
  * Returns the punch's checks as they then stand.
  */
 async function judgeSensed(checks: AgentStep[]): Promise<AgentStep[]> {
@@ -817,6 +818,11 @@ async function judgeSensed(checks: AgentStep[]): Promise<AgentStep[]> {
     const sense = run().steps.find((x) => x.name === "bragg_sense");
     const want = sensedChanges(sense);
     if (!sense || !want) return defaults;
+    // A Tail-following footprint the user picked meanwhile is left alone, and the fit's constraints with it, as before the run (applySensed).
+    if (usePipelineStore.getState().punchFootprint === "tail") {
+      patchRow("punch", { detail: "the sensed settings not set again: the Tail-following footprint you picked is kept" });
+      return defaults;
+    }
     // The outputs are the defaults' until the sensed settings' are back: a stop meanwhile owes the run.
     patchRun({ pendingRun: "punch" });
     const ds = await setSensed(sense, want);
