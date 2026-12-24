@@ -777,7 +777,7 @@ export interface BraggProfile {
   n_peaks: number;
   fit_covariance: boolean;
   punch_frame: string | null;
-  // The punch footprint the run cut its holes with ("own", "profile",
+  // The punch footprint the run cut its holes with ("own", "tail", "profile",
   // "ellipsoid") and whether its shape fit ran without its constraints;
   // null in a record written before the punch kept them, absent from an older server's.
   punch_footprint?: string | null;
@@ -999,8 +999,10 @@ export interface StageParamsIn {
   // Noise-aware detection gate (standard errors), the whole integer-node test by
   // default; 0 turns it off and the nodes fall back to the intensity floors.
   punch_min_significance?: number;
-  // "profile" (profile-matched punch, default) | "ellipsoid"; and the noise
-  // level (σ) the profile-matched punch stops at.
+  // "own" (each peak's own width, the default) | "tail" (Tail-following: the
+  // profile-matched hole with the H guard off unless a modulation is declared)
+  // | "profile" (profile-matched punch) | "ellipsoid"; and the noise level (σ)
+  // the own-width and profile-matched punches stop at.
   punch_footprint?: string;
   punch_profile_n_sigma?: number;
   punch_search_n_mad?: number;

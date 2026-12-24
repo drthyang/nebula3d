@@ -197,8 +197,8 @@ type Component = (typeof ROWS)[number];
 // update_settings' catalogue of settings, 5 characters, 1.43 est. tokens: the
 // tools offered go 5,588.86 -> 5,590.29 and every definition 6,175 -> 6,176,
 // each one over a ceiling with no room left. Both are raised by 1 for it
-// (tools 5,590 -> 5,591, every definition 6,175 -> 6,176); the user's yes to
-// that is asked in the pull request, with the wording itself.
+// (tools 5,590 -> 5,591, every definition 6,175 -> 6,176). The raise has no
+// yes of the user's yet: it is an open question in its pull request (#255).
 // Arm B's worst local request, before the loop's compaction, by component:
 const MEASURED: Record<Component, number> = { system: 1_363, tools: 5_591, context: 288, skills: 4_737, results: 8_621 };
 // Every tool's definition, as the console sends them (Claude).
@@ -943,9 +943,9 @@ describe("the headroom target (docs/pilot-context-design.md §5.8), enforced sin
 // asked, 2026-11-09): the ΔPDF skill's core, which the worst fix reads,
 // carries the magnetic reading of the signs (201 characters);
 // 10,800 + 6,144 = 16,944, 9,270 under the target.
-// Raised 10,800 -> 10,801 for the Tail-following footprint (owner, D-159 B
-// and D-160 A; the user's yes to the raise is asked in the pull request, 1
-// asked): update_settings' catalogue, which the worst fix is offered, names
+// Raised 10,800 -> 10,801 for the Tail-following footprint (D-159 B and
+// D-160 A; 1 asked, the user's yes still open in its pull request, #255):
+// update_settings' catalogue, which the worst fix is offered, names
 // `tail`; 10,801 + 6,144 = 16,945, 9,269 under the target.
 const AUTO_FIX_CEILING = 10_801;
 // Raised 13,048 -> 13,064 with the user's yes (fix/run3-bugs, about 20 asked):
