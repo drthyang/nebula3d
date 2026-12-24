@@ -834,8 +834,10 @@ class StageParamsIn(BaseModel):
     # Noise-aware detection gate (standard errors), the whole integer-node test
     # by default; 0 or below turns it off and the nodes fall back to the floors.
     punch_min_significance: float | None = None
-    # "profile" (profile-matched punch) | "ellipsoid"; and the noise level (σ)
-    # the profile-matched punch stops at.
+    # "own" (each peak's own width, the default) | "tail" (Tail-following: the
+    # profile-matched hole with the H guard off unless a modulation is
+    # declared) | "profile" (profile-matched punch) | "ellipsoid"; and the
+    # noise level (σ) the own-width and profile-matched punches stop at.
     punch_footprint: str | None = None
     punch_profile_n_sigma: float | None = None
     punch_search_n_mad: float | None = None
@@ -867,7 +869,8 @@ class StageParamsIn(BaseModel):
     punch_supercell_k: int | None = None
     punch_supercell_l: int | None = None
     # Integer punches stop this far (r.l.u.) from their node's H plane; 0 or
-    # below turns the guard off.
+    # below turns the guard off.  With punch_footprint "tail" and no modulation
+    # declared the guard is off whatever this holds.
     punch_h_guard: float | None = None
     punch_margin: float | None = None
     punch_phi_tail_hkl: float | None = None

@@ -643,6 +643,8 @@ class PunchParams:
     # satellite planes at fractional H (e.g. a q = 1/3 modulation) stay
     # unpunched.  None = off, for data without such planes: there the brightest
     # peaks can reach further along H, and the guard would leave their tails.
+    # Under punch_footprint="tail" with no modulation declared it is off
+    # whatever is set here (BraggRemover._bind).
     integer_h_guard_hkl: float | None = 0.12
     # The supercell the volume is indexed on, (n_h, n_k, n_l): integer-mode
     # Bragg nodes are the parent lattice's only (see BraggRemover).
@@ -670,8 +672,10 @@ class PunchParams:
     # on a broad maximum the wide punch of a Bragg peak of its height.
     # "profile": every peak shares the dataset's stacked Bragg profile along
     # (ρ̂, θ̂, φ̂), punched as far as its tail stays above profile_n_sigma × the
-    # local noise (see BraggRemover).  "ellipsoid": the fitted / base ellipsoid
-    # scaled by the cube root of the intensity.
+    # local noise (see BraggRemover).  "tail": the Tail-following hole, picked
+    # per run: the "profile" hole with the integer-H guard off unless a
+    # modulation is declared (then integer_h_guard_hkl as set).  "ellipsoid":
+    # the fitted / base ellipsoid scaled by the cube root of the intensity.
     punch_footprint: str = "own"
     profile_n_sigma: float = 0.5
     profile_max_radius_q: float = 0.5

@@ -1232,6 +1232,26 @@ def test_build_params_punch_supercell_and_h_guard():
     assert punch(punch_h_guard=0).integer_h_guard_hkl is None
 
 
+def test_build_params_punch_tail_footprint():
+    """The Tail-following footprint reaches the punch as "tail", the guard as
+    set beside it: the punch turns the guard off where it cuts, only with no
+    modulation declared (tests/test_punch_tail_footprint.py)."""
+    from nebula3d.pipeline import bragg_remover
+    from nebula3d.server.params import build_params
+    from nebula3d.server.schemas import PipelineRunRequest, StageParamsIn
+
+    def params(**kw):
+        return build_params(PipelineRunRequest(dataset_id="x", params=StageParamsIn(**kw)))
+
+    tail = params(punch_footprint="tail")
+    assert tail.punch.punch_footprint == "tail"
+    assert tail.punch.integer_h_guard_hkl == 0.12 and tail.modulation is None
+    assert bragg_remover(tail.punch).punch_footprint == "tail"  # a valid remover
+    declared = params(punch_footprint="tail", modulation={"k": "1/3, 0, 0"}, punch_h_guard=0.2)
+    assert declared.punch.integer_h_guard_hkl == 0.2 and declared.modulation is not None
+    assert params().punch.punch_footprint == "own"
+
+
 def test_build_params_flatten_model_overrides():
     """The flatten defaults to the model with no ion (a constant only); an ion
     adds its c·F(Q)² term, and "none" keeps the constant only."""
