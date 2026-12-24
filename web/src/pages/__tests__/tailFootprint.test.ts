@@ -66,7 +66,7 @@ describe("the Footprint drop-down", () => {
     const { select, options } = footprint(page({ punchFootprint: "tail" }));
     expect(options.filter((o) => o[2]).map((o) => o[0])).toEqual(["tail"]);
     expect(attr(select, "title")).toContain(
-      "punched as far as it stays above the noise. Tail-following: the Profile-matched hole with the H guard off unless a modulation is declared, for peaks with a skirt in every direction (the run log shows the skirt reading). Ellipsoid: ",
+      "punched as far as it stays above the noise. Tail-following: the Profile-matched hole with the H guard off unless a modulation is declared, for peaks with a skirt in every direction. Ellipsoid: ",
     );
   });
 });
