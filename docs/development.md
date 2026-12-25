@@ -601,10 +601,11 @@ The Pages workflow deploys `main` to GitHub Pages after CI passes on it.
 
 A CI machine runs four pytest processes, each with whole test files
 (`scripts/ci/shards.py`), and an environment's tests can be split over several
-machines: the `machine` line of its job in the workflow. The files go to the processes by their measured times,
-the longest first. A new test file needs nothing: without a time it is planned
-at 20 seconds and runs like the others. When the slowest job has drifted, write
-the times again from a finished run or two and commit the file:
+machines: the `machine` line of its job in the workflow. The files go to the
+processes by their measured times, the longest first. A new test file needs
+nothing: without a time it is planned at 20 seconds and runs like the others.
+When the slowest job has drifted, write the times again from a finished run or
+two and commit the file:
 
 ```bash
 python scripts/ci/shards.py refresh <run id> [<run id> ...]   # needs gh
