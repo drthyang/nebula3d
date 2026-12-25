@@ -14,15 +14,30 @@ on:
 env:
   NEBULA_HOLDOUT_TESTS: "1"
 
+# A newer push to a pull request stops its older run. Every run on main has a
+# group of its own: in a shared one GitHub drops a waiting run when a newer one
+# comes, and that commit would go untested.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# The tests run in four pytest processes a machine, each with its share of the
+# test files (scripts/ci/shards.py). Each process writes down what it ran, and
+# the last job, "CI passed", checks that every file ran once in each environment.
+# An environment's tests are split over as many machines as its job's `machine`
+# line lists: ["1/1"] is one, ["1/2", "2/2"] is two.
 jobs:
   test:
+    name: test (${{ matrix.python-version }}${{ matrix.machine != '1/1' && format(', {0}', matrix.machine) || '' }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       # Report every leg: one red leg used to cancel the others mid-run, hiding
       # whether the failure was version-specific.
       fail-fast: false
       matrix:
         python-version: ["3.10", "3.11", "3.12", "3.13"]
+        machine: ["1/2", "2/2"]
 
     steps:
       - uses: actions/checkout@v4
@@ -36,8 +51,23 @@ jobs:
       - name: Install package with dev + web dependencies
         run: pip install -e ".[dev,web]"
 
+      # Coverage is measured on one version and reported by the last job. sysmon:
+      # Python 3.12+'s own way to trace lines, much faster than coverage's tracer.
       - name: Run tests
-        run: pytest --tb=short --cov=nebula3d --cov-report=term-missing
+        run: >-
+          python scripts/ci/shards.py run ${{ matrix.python-version }}
+          --machine ${{ matrix.machine }} -- --tb=short ${{ matrix.python-version == '3.13' && '--cov=nebula3d --cov-report=' || '' }}
+        env:
+          COVERAGE_CORE: ${{ matrix.python-version == '3.13' && 'sysmon' || '' }}
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: test-report-${{ matrix.python-version }}-${{ strategy.job-index }}
+          path: test-report/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
 
       - name: Lint
         run: ruff check src/ tests/
@@ -62,13 +92,47 @@ jobs:
       - name: Type check
         run: mypy src/nebula3d --ignore-missing-imports --python-version 3.12
 
+      # The console's lint, type check and builds, on this machine because its
+      # tests keep the frontend job's busy.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      # The installed packages, by everything they depend on; only an exact match
+      # is used, and without one npm ci installs them.
+      - id: packages
+        uses: actions/cache@v4
+        with:
+          path: web/node_modules
+          key: web-${{ runner.os }}-${{ runner.arch }}-node20-${{ hashFiles('web/package.json', 'web/package-lock.json') }}
+
+      - name: Install the console's dependencies
+        if: steps.packages.outputs.cache-hit != 'true'
+        working-directory: web
+        run: npm ci
+
+      - name: Lint the console
+        working-directory: web
+        run: npm run lint
+
+      # Both bundles: the native SPA baked into the wheel and the Pages /
+      # Pyodide build (different base path, publicDir and env).
+      - name: Type check and build (native + Pages modes)
+        working-directory: web
+        run: npm run build && npm run build:pages
+
   # The browser runs the pipeline on Pyodide's numeric stack, not on the latest
   # PyPI releases the matrix above resolves.  Run the suite under the exact
   # numpy/scipy/h5py/matplotlib Pyodide ships so an API that only exists in a
   # newer release fails here instead of at runtime in a user's browser.
   test-browser-pins:
-    name: test (Pyodide 0.27.7 pins)
+    name: test (Pyodide 0.27.7 pins${{ matrix.machine != '1/1' && format(', {0}', matrix.machine) || '' }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: ["1/2", "2/2"]
     steps:
       - uses: actions/checkout@v4
 
@@ -81,7 +145,16 @@ jobs:
         run: pip install -e ".[dev,web]" -c .github/constraints/pyodide-0.27.7.txt
 
       - name: Run tests
-        run: pytest --tb=short
+        run: python scripts/ci/shards.py run pins --machine ${{ matrix.machine }} -- --tb=short
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: test-report-pins-${{ strategy.job-index }}
+          path: test-report/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
 
   # The suite in real Pyodide 0.27.7 under Node: the browser's own 32-bit
   # (wasm32) build, where intp and numpy's default integer are int32 and the
@@ -101,12 +174,13 @@ jobs:
   # (#245). No run showed a 32-bit failure. The two modules were dealt with in
   # the change that made the job required.
   test-wasm32:
-    name: test (wasm32, Pyodide 0.27.7)
+    name: test (wasm32, Pyodide 0.27.7, ${{ matrix.machine }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    defaults:
-      run:
-        working-directory: scripts/wasm32
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: ["1/2", "2/2"]
     steps:
       - uses: actions/checkout@v4
 
@@ -114,14 +188,38 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-          cache: npm
-          cache-dependency-path: scripts/wasm32/package-lock.json
 
+      # Pyodide with the packages it fetches from its CDN on the first start
+      # (numpy, scipy, h5py, ...), which it keeps in node_modules. The lock file
+      # fixes the version of all of them.
+      - id: pyodide
+        uses: actions/cache@v4
+        with:
+          path: scripts/wasm32/node_modules
+          key: pyodide-${{ runner.os }}-${{ hashFiles('scripts/wasm32/package-lock.json', 'scripts/wasm32/*.mjs') }}
+
+      # The second line starts Pyodide once, alone: it fetches the packages
+      # before four processes would at the same time.
       - name: Install Pyodide 0.27.7
-        run: npm ci
+        if: steps.pyodide.outputs.cache-hit != 'true'
+        working-directory: scripts/wasm32
+        run: |
+          npm ci
+          node --experimental-wasm-jspi run_pytest.mjs ../.. --version
 
       - name: Run tests on wasm32
-        run: node --experimental-wasm-jspi run_pytest.mjs ../.. --skip-env-only -q -rfE --tb=short
+        run: >-
+          python3 scripts/ci/shards.py run wasm32
+          --machine ${{ matrix.machine }} -- -q -rfE --tb=short
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: test-report-wasm32-${{ strategy.job-index }}
+          path: test-report/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
 
   # The same-bits gate (docs/development.md, "Same-bits gate"): the pipeline
   # and the preflight records on the demo, written from the base and from the
@@ -213,9 +311,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "20"
-          cache: npm
-          cache-dependency-path: web/package-lock.json
 
+      # The installed packages, by everything they depend on; only an exact match
+      # is used, and without one npm ci installs them.
+      - id: packages
+        uses: actions/cache@v4
+        with:
+          path: web/node_modules
+          key: web-${{ runner.os }}-${{ runner.arch }}-node20-${{ hashFiles('web/package.json', 'web/package-lock.json') }}
       # The replay tests (vitest's replay project) run the Pages build's own
       # path, the engine's Worker messages answered by nebula3d.webbridge, with
       # a CPython bridge in place of Pyodide (web/src/llm/evals/devData/). So
@@ -238,17 +341,59 @@ jobs:
         run: '"${{ steps.python.outputs.python-path }}" src/llm/evals/devData/bridge.py check --pins ../.github/constraints/pyodide-0.27.7.txt'
 
       - name: Install dependencies
+        if: steps.packages.outputs.cache-hit != 'true'
         run: npm ci
 
-      - name: Lint
-        run: npm run lint
-
       - name: Test
-        run: npm run test
+        run: >-
+          npm run test -- --reporter=default --reporter=github-actions
+          --reporter=json --outputFile.json=/tmp/vitest.json --maxWorkers=4
         env:
           NEBULA_PYTHON: ${{ steps.python.outputs.python-path }}
 
-      # Both bundles: the native SPA baked into the wheel and the Pages /
-      # Pyodide build (different base path, publicDir and env).
-      - name: Type check and build (native + Pages modes)
-        run: npm run build && npm run build:pages
+      - if: ${{ !cancelled() }}
+        working-directory: .
+        run: node scripts/ci/vitest-report.mjs /tmp/vitest.json test-report/frontend-1-of-1.json
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: test-report-frontend
+          path: test-report/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
+
+  # The one check to read: green only when every job above succeeded and every
+  # test file ran exactly once in each environment. always(): it also runs, and
+  # fails, when a job failed, was cancelled or was skipped.
+  ci:
+    name: CI passed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [test, typecheck, test-browser-pins, test-wasm32, same-bits, frontend]
+    if: always()
+    steps:
+      - name: Every job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$NEEDS"
+      # Also after a failure above, to say which file or process it was.
+      - uses: actions/checkout@v4
+        if: always()
+      - uses: actions/download-artifact@v4
+        if: always()
+        with:
+          pattern: test-report-*
+          path: test-reports
+      - name: Every test file ran exactly once in each environment
+        if: always()
+        run: python3 scripts/ci/shards.py check test-reports
+      # Reported, not judged: 3.13's processes each left their share.
+      - name: Coverage on Python 3.13
+        run: |
+          pip install --quiet "coverage==7.*"
+          coverage combine --keep test-reports/*/coverage.3.13.*
+          coverage report --show-missing

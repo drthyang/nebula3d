@@ -10,6 +10,7 @@ run, kept by nothing but the checks reading it, and read only.  In lean memory
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import gc
 import os
@@ -250,6 +251,13 @@ def test_the_checks_run_together_on_one_copy_and_give_the_records_of_each_alone(
     monkeypatch.setattr(sampling, "trim_coverage_edge", counting_trim)
     monkeypatch.setattr(ub_refine, "refine_ub", noting_refine)
     monkeypatch.setattr(laue, "compare_laue_classes", noting_compare)
+    reading, load = threading.Event(), nebula3d.load
+
+    def noting_load(path, **kwargs):
+        reading.set()
+        return load(path, **kwargs)
+
+    monkeypatch.setattr(nebula3d, "load", noting_load)
     reads = vol_mod.read_count()
     got: dict[str, object] = {}
 
@@ -265,9 +273,10 @@ def test_the_checks_run_together_on_one_copy_and_give_the_records_of_each_alone(
 
     threads = [threading.Thread(target=ub), threading.Thread(target=compare_classes)]
     threads[0].start()
-    deadline = threading.Event()
-    while not (vol_mod._flights.loading() or vol_mod.cached_count()) and not deadline.wait(0.001):
-        pass
+    # The read of the file itself, not any load under way: the UB check is a load
+    # of its own before it reads, and a comparison that looks then finds no volume
+    # and reads the file for itself.
+    assert reading.wait(60)
     threads[1].start()
     for t in threads:
         t.join(120)
@@ -479,6 +488,11 @@ IN_TURN = {
 }
 
 
+#: Each case's records alone: the same whichever check is asked first, so the
+#: two orders are held against one pair.
+_ALONE: dict[str, tuple] = {}
+
+
 @native
 @pytest.mark.parametrize("first", ["ub", "laue"])
 @pytest.mark.parametrize("case", list(IN_TURN))
@@ -487,12 +501,13 @@ def test_checks_that_cannot_share_the_copy_run_in_turn(raw, monkeypatch, case, f
     params = PipelineParams(**settings)
     if policy.precision is not None:  # the browser's runs are float32
         params = PipelineParams(**{**settings, "precision": policy.precision})
-    with use_policy(policy):
-        alone_ub = vol_mod.volume_ub_check(raw)
-        alone_laue = laue.laue_compare(raw, params)
+    if case not in _ALONE:
+        with use_policy(policy):
+            _ALONE[case] = copy.deepcopy((vol_mod.volume_ub_check(raw),
+                                          laue.laue_compare(raw, params)))
     ub, table, most = _run_both(raw, params, policy, first, monkeypatch)
     assert most == 1  # never both at once, whichever was asked first
-    assert ub == alone_ub and table == alone_laue
+    assert (ub, table) == _ALONE[case]
     assert vol_mod._turns[str(raw)].busy() == (0, False)
 
 

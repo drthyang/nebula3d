@@ -21,6 +21,7 @@ started with (:func:`_restore_package_env`).
 import os
 from collections.abc import Iterator
 
+import numpy as np
 import pytest
 
 #: The opt-in: "1" runs the test split's cases too; unset, "" or "0" leaves them out.
@@ -61,6 +62,26 @@ def _restore_package_env() -> Iterator[None]:
     saved = _package_env()
     yield
     _put_back(saved)
+
+
+@pytest.fixture
+def regrid_variance_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """For a test that regrids hundreds of noise draws with the same σ, mask and
+    map: the regrid's own propagated variance, worked out once for each set of
+    inputs (their bytes) and handed back, a copy, when they come again. The
+    data of every draw go through the regrid as they always do."""
+    from nebula3d.analysis import ub_refine
+
+    real = ub_refine._propagated_variance
+    known: dict[tuple, np.ndarray] = {}
+
+    def once(variance, matrix, offset, out_shape):
+        key = (variance.shape, variance.tobytes(), matrix.tobytes(), offset.tobytes(), out_shape)
+        if key not in known:
+            known[key] = real(variance, matrix, offset, out_shape)
+        return known[key].copy()
+
+    monkeypatch.setattr(ub_refine, "_propagated_variance", once)
 
 
 def holdout_on() -> bool:

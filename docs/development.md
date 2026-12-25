@@ -569,9 +569,12 @@ that folder and nowhere else in the docs, `docs/evals.md` included.
 GitHub Actions (`.github/workflows/ci.yml`) runs on every push and pull request,
 with `NEBULA_HOLDOUT_TESTS=1`:
 
-- the tests (with coverage) and ruff on Python 3.10, 3.11, 3.12 and 3.13;
+- the tests and ruff on Python 3.10, 3.11, 3.12 and 3.13, with coverage
+  reported on 3.13 alone, by the last job;
 - mypy once, against the pinned numpy stubs in
-  `.github/constraints/typecheck.txt` (mypy's verdict depends on them);
+  `.github/constraints/typecheck.txt` (mypy's verdict depends on them), and on
+  the same machine the console's lint, type check and both builds (native and
+  Pages);
 - the tests again under the numpy, scipy, h5py and matplotlib that Pyodide
   0.27.7 ships, the stack the browser build runs on;
 - the [same-bits gate](#same-bits-gate): the pipeline and the preflight
@@ -581,12 +584,51 @@ with `NEBULA_HOLDOUT_TESTS=1`:
   the tests the environment cannot run (`scripts/wasm32/env-only.txt`). A failing
   test or a module that does not collect fails the job (since 2026-12-23;
   until then the test step could fail without failing it);
-- the console's lint, tests and both builds (native and Pages); its replay
-  tests run on that same stack, on Python 3.12, the CPython Pyodide 0.27.7
-  ships, and a step checks both against `.github/constraints/pyodide-0.27.7.txt`
-  first.
+- the console's tests; the replay tests among them run on that same stack, on
+  Python 3.12, the CPython Pyodide 0.27.7 ships, and a step checks both against
+  `.github/constraints/pyodide-0.27.7.txt` first;
+- `CI passed`, the last job and the one check to read: green only when every
+  other job succeeded and [every test file ran exactly
+  once](#how-ci-shares-out-the-tests) in each environment. It appears only when
+  the others have ended, so before that a list of green checks is not a pass.
+
+A newer push to a pull request cancels its older run. Runs on `main` are never
+cancelled.
 
 The Pages workflow deploys `main` to GitHub Pages after CI passes on it.
+
+### How CI shares out the tests
+
+A CI machine runs four pytest processes, each with whole test files
+(`scripts/ci/shards.py`), and an environment's tests can be split over several
+machines: the `machine` line of its job in the workflow. The files go to the
+processes by their measured times, the longest first. A new test file needs
+nothing: without a time it is planned at 20 seconds and runs like the others.
+When the slowest job has drifted, write the times again from a finished run or
+two and commit the file:
+
+```bash
+python scripts/ci/shards.py refresh <run id> [<run id> ...]   # needs gh
+```
+
+Each process writes a report of the tests it ran (`scripts/ci/pytest_report.py`;
+the console's tests, `scripts/ci/vitest-report.mjs`), and `CI passed` compares the
+reports with the test files in the commit. It fails, and names the file or the
+process, when a file ran nowhere, ran twice in one environment, had tests left out
+that `scripts/wasm32/env-only.txt` does not list, or when a report is missing,
+came twice, or was written by another Python than its name says (for the Pyodide
+pins, with other package versions). It counts files, not tests: a test that
+vanishes inside a file is not noticed, as before.
+To compare two runs test by test, download their `test-report-*` artifacts and
+compare what `shards.py list <folder>` prints for each.
+
+The reports and the times are public. They name held-out cases only as pytest
+does (`test-split-case-0`), without a time for a single case.
+
+Each process gets one BLAS thread (`OPENBLAS_NUM_THREADS=1`), since four with
+one for every processor slow each other down. The package's own threads
+([run policy](../src/nebula3d/run_policy.py)) are not limited by it, and the
+same-bits gate runs without it.
 
 ### The 32-bit check: the package in real Pyodide
 
