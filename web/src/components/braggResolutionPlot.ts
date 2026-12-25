@@ -5,6 +5,7 @@
 // a peak is.
 
 import { quantile } from "./braggPopulation";
+import type { Extents } from "./braggFloor";
 
 /** Margins and gaps (CSS px): tick labels left, the histogram right, the |Q| axis under the last panel. */
 export const PLOT = { left: 60, right: 76, top: 4, bottom: 34, gap: 10, histGap: 9, histPad: 5 } as const;
@@ -177,15 +178,27 @@ export const floorDrawn = (g: PlotGeom, a: number, floor: number | null | undefi
 // tangent of the circle about c* (perpendicular to both c* and Q); θ̂ = φ̂ × ρ̂,
 // in the plane of Q and c*.  For a peak on c* itself the two are any pair
 // across Q.
-// h, k, l: a record on the reciprocal axes, shown as extents (braggFloor recordWidths).
-export const AXIS_NOTE: Record<string, string> = {
+// h, k, l: legacy grid figures. a*, b*, c*: recorded full extents.
+const SPHERICAL_NOTE: Record<string, string> = {
   ρ: "along Q",
   θ: "across Q, toward c*",
   φ: "across Q, around c*",
+};
+const FULL_EXTENT_NOTE: Record<string, string> = {
+  "a*": "full extent along a*",
+  "b*": "full extent along b*",
+  "c*": "full extent along c*",
+};
+const GRID_NOTE: Record<string, string> = {
   h: "extent along a*",
   k: "extent along b*",
   l: "extent along c*",
 };
+
+/** Reciprocal labels alone cannot tell old Cartesian figures from new extents. */
+export function axisNote(label: string, extents: Extents): string | undefined {
+  return (extents === "extent" ? FULL_EXTENT_NOTE : extents === true ? GRID_NOTE : SPHERICAL_NOTE)[label];
+}
 
 /**
  * The three width axes' colours, the axes' alone on the Bragg page: pale

@@ -291,8 +291,8 @@ def _widths_along_dirs(cov_q: np.ndarray, dirs: Sequence[np.ndarray]) -> list[fl
     """RMS half-widths of a Q-space covariance projected onto unit directions.
 
     The width along unit vector ``û`` is ``sqrt(ûᵀ Σ_Q û)`` — used to express the
-    fitted/measured peak shape along the local spherical frame (ρ̂, θ̂, φ̂) instead
-    of the Cartesian a*/b*/c* axes.
+    fitted/measured peak shape along the local spherical frame (ρ̂, θ̂, φ̂)
+    or the unit reciprocal vectors (a*, b*, c*).
     """
     return [float(np.sqrt(max(float(u @ cov_q @ u), 0.0))) for u in dirs]
 
@@ -321,7 +321,7 @@ def bragg_profile_from_records(
     pad_hkl = tuple(0.5 * s for s in steps)  # half-voxel: the punch-width pad floor
     is_spherical = str(remover.punch_frame).lower() == "spherical"
     ub = vol.ub_matrix
-    # Per-axis voxel Q-vectors (for the spherical-frame half-voxel pad along û).
+    # Per-axis voxel Q-vectors for the half-voxel pad along û in either frame.
     voxel_q = [ub[:, j] * steps[j] for j in range(3)]
     # Every peak's core measured once, all at once: measure_peak_covariance at
     # each centre, bit for bit.
@@ -360,52 +360,53 @@ def bragg_profile_from_records(
         sigmas = axis_sigmas(cov_hkl_meas)
         if sigmas is not None:
             measured_width_hkl = [n_sigma * s for s in sigmas]
-            measured_radii: tuple[float, float, float] = (
-                max(measured_width_hkl[0], 1e-9),
-                max(measured_width_hkl[1], 1e-9),
-                max(measured_width_hkl[2], 1e-9),
-            )
-            _, measured_width_q = _axis_widths_from_shape(
-                vol, _shape_from_radii(measured_radii))
-            # An axis is resolution-limited when its measured width falls below
-            # the half-voxel pad — i.e. the punch radius there is set by the pad,
-            # not the data.  Those are exactly the peaks that form the spike.
-            resolution_limited = [
-                bool(mw < pad) for mw, pad in zip(measured_width_hkl, pad_hkl)
-            ]
+            measured_width_q = None
+            resolution_limited = None
+            if is_spherical:
+                measured_radii: tuple[float, float, float] = (
+                    max(measured_width_hkl[0], 1e-9),
+                    max(measured_width_hkl[1], 1e-9),
+                    max(measured_width_hkl[2], 1e-9),
+                )
+                _, measured_width_q = _axis_widths_from_shape(
+                    vol, _shape_from_radii(measured_radii))
+                # An axis is resolution-limited when its measured width falls below
+                # the half-voxel pad — i.e. the punch radius there is set by the pad,
+                # not the data.  Those are exactly the peaks that form the spike.
+                resolution_limited = [
+                    bool(mw < pad) for mw, pad in zip(measured_width_hkl, pad_hkl)
+                ]
         else:
             measured_width_hkl = None
             measured_width_q = None
             resolution_limited = None
 
-        # Spherical frame: report the fitted/measured Q-widths *along the local
-        # (ρ̂, θ̂, φ̂) unit vectors* of this peak instead of the Cartesian axes, so
-        # the readouts match the spherical punch axes (rρ radial, rθ polar, rφ
-        # azimuth).  width_hkl / principal_* stay as-is (the slice ellipses are on
-        # hkl planes); only the per-axis Q-widths are reframed.
-        if is_spherical:
-            frame = fp.frame(tuple(peak.center_hkl))
-            if frame is not None:
-                dirs = list(frame)  # ρ̂, θ̂, φ̂
-                cov_q_fit = ub @ np.linalg.pinv(shape) @ ub.T
-                widths_q = _widths_along_dirs(cov_q_fit, dirs)
-                if cov_hkl_meas is not None:
-                    cov_q_meas = ub @ cov_hkl_meas @ ub.T
-                    measured_width_q = [
-                        n_sigma * w for w in _widths_along_dirs(cov_q_meas, dirs)
-                    ]
-                    # half-voxel pad along û: ½ · √(Σⱼ (û·vⱼ)²), with vⱼ one voxel step along grid
-                    # axis j as a Q vector (Å⁻¹)
-                    pad_q = [
-                        0.5 * float(np.sqrt(sum((u @ vq) ** 2 for vq in voxel_q)))
-                        for u in dirs
-                    ]
-                    resolution_limited = [
-                        bool(mw < pad) for mw, pad in zip(measured_width_q, pad_q)
-                    ]
-                else:
-                    measured_width_q = None
-                    resolution_limited = None
+        # Report full extents in the requested directions, retaining covariance
+        # tilt. HKL and principal fields above keep their existing definitions.
+        frame = (fp.frame(tuple(peak.center_hkl)) if is_spherical else
+                 [ub[:, j] / np.linalg.norm(ub[:, j]) for j in range(3)])
+        if frame is not None:
+            dirs = list(frame)
+            cov_fit = np.linalg.pinv(shape)
+            cov_q_fit = ub @ cov_fit @ ub.T
+            widths_q = _widths_along_dirs(cov_q_fit, dirs)
+            if cov_hkl_meas is not None:
+                cov_q_meas = ub @ cov_hkl_meas @ ub.T
+                measured_width_q = [
+                    n_sigma * w for w in _widths_along_dirs(cov_q_meas, dirs)
+                ]
+                # half-voxel pad along û: ½ · √(Σⱼ (û·vⱼ)²), with vⱼ one voxel step along grid
+                # axis j as a Q vector (Å⁻¹)
+                pad_q = [
+                    0.5 * float(np.sqrt(sum((u @ vq) ** 2 for vq in voxel_q)))
+                    for u in dirs
+                ]
+                resolution_limited = [
+                    bool(mw < pad) for mw, pad in zip(measured_width_q, pad_q)
+                ]
+            else:
+                measured_width_q = None
+                resolution_limited = None
         rows.append({
             "index": idx,
             "source_node_hkl": (
@@ -440,6 +441,7 @@ def bragg_profile_from_records(
         })
     return {
         "schema_version": 1,
+        **({"width_q_kind": "extent"} if not is_spherical else {}),
         # Per-axis Q-width frame: spherical (ρ, θ, φ) for the spherical punch, else
         # the reciprocal axes.  The web page colour-codes and labels from this.
         "width_labels": ["ρ", "θ", "φ"] if is_spherical else ["a*", "b*", "c*"],

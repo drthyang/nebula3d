@@ -264,6 +264,7 @@ def bragg_profile_payload(cfg: ServerConfig, dataset_id: str) -> dict[str, Any] 
         "has_profile": True,
         "schema_version": int(data.get("schema_version", 1)),
         "width_labels": list(data.get("width_labels", [])),
+        **({"width_q_kind": data["width_q_kind"]} if "width_q_kind" in data else {}),
         "hkl_width_labels": list(data.get("hkl_width_labels", [])),
         "width_units": dict(data.get("width_units", {})),
         "n_peaks": int(data.get("n_peaks", 0)),

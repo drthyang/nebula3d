@@ -15,8 +15,7 @@ import { fetchSlice } from "../api/client";
 import { useBraggProfile, useDatasets, useMeta } from "../api/hooks";
 import type { BraggPeakWidth, Slice, TailSweepRecord, VolumeMeta } from "../api/types";
 import { PeakFacts, PeakMore, PeakWidths, RunDetails } from "../components/BraggPeakDetails";
-import { gridOf, recordWidths, showsExtents, widthFloors } from "../components/braggFloor";
-import { BRAGG_AXIS_COLORS } from "../components/braggResolutionPlot";
+import { gridOf, type Extents } from "../components/braggFloor";
 import { FLOOR_ESTIMATE_TITLE, FLOOR_TITLE, floorText, fmtWidth as fmt, MEASURED_NOTE, peakReading, punchWording, sliceLegend, slicesDrawn } from "../components/braggPeakFacts";
 import { BraggPeakCard } from "../components/BraggPeakCard";
 import { cardReducer, peaksOnPlane } from "../components/braggHit";
@@ -32,7 +31,6 @@ import {
   measurable,
   measuredHkl,
   measuredQ,
-  floorEstimate,
   median,
   orderPeaks,
   PEAK_CLASSES,
@@ -83,29 +81,7 @@ import { ExamineBar, ViewLegend } from "../llm/components/ExamineBar";
 import { legend, viewDraw, type ViewDraw } from "../llm/examine/draw";
 import { BRAGG, type ClassId } from "../llm/examine/overlays";
 import { usePageHighlights } from "../llm/examine/store";
-
-// Axis colour-coding shared across the whole page.
-// These three colours mean the axes and nothing else on this page
-// (braggResolutionPlot BRAGG_AXIS_COLORS: chosen to stay apart from every
-// other mark here, also for colour-blind viewers).  Every other colour is
-// taken: red is "broader than trend", amber a warning (the UB turn's line)
-// and NEBULA Pilot's "broadened" and "UB turn" highlights, blue the selection
-// and the Pilot's "resolution-limited", magenta the tail sweep, grey and
-// white the neutral marks (a peak's class: index.css .bragg-g--*).
-// Labels are profile-driven: the spherical punch reports widths along (ρ, θ, φ);
-// a record on the reciprocal axes is shown as extents along h, k, l where the
-// volume's grid is known (braggFloor recordWidths), else under the record's
-// own names (a*, b*, c*).
-const AXIS_COLORS = BRAGG_AXIS_COLORS;
-const EXTENT_LABELS = ["h", "k", "l"];
-const DEFAULT_AXIS_LABELS = ["a*", "b*", "c*"] as const;
-function buildAxes(labels?: string[]): WidthAxis[] {
-  return [0, 1, 2].map((i) => ({
-    i: i as 0 | 1 | 2,
-    label: labels?.[i] ?? DEFAULT_AXIS_LABELS[i],
-    color: AXIS_COLORS[i],
-  }));
-}
+import { braggWidths } from "./braggWidths";
 
 // The peaks' classes a Pilot check lists (examine/overlays.ts): counted on the plot.
 const FOOTPRINTS: ClassId[] = ["fpRes", "fpBroad", "fpNone"];
@@ -152,6 +128,7 @@ function SelectedPeak({
   floors,
   floorsExact,
   extents,
+  sliceFloor,
   meta,
   slices,
   layout,
@@ -180,7 +157,8 @@ function SelectedPeak({
   axes: WidthAxis[];
   floors: (number | null)[][]; // per listed peak, per axis: the half-voxel floor (braggFloor.ts)
   floorsExact: boolean; // from the volume's grid; false: an estimate
-  extents: boolean; // a record on the reciprocal axes: the figures are extents along h, k, l
+  extents: Extents; // legacy grid figures or recorded reciprocal extents
+  sliceFloor: ReturnType<typeof braggWidths>["sliceFloor"];
   meta: VolumeMeta | undefined;
   sweep?: TailSweepRecord | null;
   footprint?: string | null; // the run's punch footprint, as the record names it
@@ -234,12 +212,7 @@ function SelectedPeak({
   const openCard = card && card.view === viewKey ? card : null; // (not shown in the render before that effect)
   const onPlane = (t: Tile) => peaksOnPlane(peaks, t, fixedValue(centre, t), steps ? steps[3 - t.xa - t.ya] : 0);
 
-  // The record's width axes are ρ, θ, φ for the spherical punch (the page's axes are labelled from it).
-  const spherical = axes[0].label === "ρ";
-  // The floor along H, K and L, for a record on the reciprocal axes: half a
-  // voxel where the grid gave the floors (braggFloor.ts), else the estimate.
-  // None from a spherical record, whose flags are ρ, θ and φ's.
-  const floorHkl = spherical ? [null, null, null] : floorsExact && steps ? steps.map((x) => x / 2) : axes.map((a) => floorEstimate(peaks, a.i, "hkl", spherical));
+  const floorHkl = sliceFloor.hkl;
   // The measured-width ellipse on a slice: drawn only where both of the
   // slice's widths are above zero (a zero width has no outline to draw; the
   // record gives one as 0 or as rounding dust, 1e-15 r.l.u.).
@@ -352,7 +325,7 @@ function SelectedPeak({
           ) : k === "measured" ? (
             <span key={k} className="bragg-leg" title={`The measured widths along the slice's two axes (${MEASURED_NOTE}, r.l.u.), as an ellipse about the peak`}><i className="bragg-ell-leg-meas" />measured ({MEASURED_NOTE})</span>
           ) : k === "floor" ? (
-            <span key={k} className="bragg-leg" title={floorsExact ? FLOOR_TITLE : FLOOR_ESTIMATE_TITLE}><i className="bragg-ell-leg-floor" />{floorsExact ? "half-voxel floor" : "half-voxel floor (estimate)"}</span>
+            <span key={k} className="bragg-leg" title={sliceFloor.title}><i className="bragg-ell-leg-floor" />{sliceFloor.label}</span>
           ) : k === "q" ? (
             <span key={k} className="bragg-leg" title="The direction of Q at this peak, on the slice's two axes: the ρ width is measured along it">
               <i className="bragg-q-leg" style={{ color: qColor }}>→</i>Q
@@ -431,24 +404,9 @@ export function BraggProfileViewer() {
     dataset?.stages.find((s) => s.name === "raw" && s.exists)?.volume_id;
   const meta = useMeta(sliceVolumeId);
   const volumeGrid = useMemo(() => gridOf(meta.data), [meta.data]);
-  const sphericalFrame = profile?.width_labels?.[0] === "ρ";
-  // A record on the reciprocal axes, with the grid known: its figures are extents along h, k, l.
-  const extents = showsExtents(sphericalFrame, volumeGrid);
-
-  // Per-axis width frame: spherical (ρ, θ, φ), extents (h, k, l), or the record's own names.
-  const axes = useMemo(() => buildAxes(extents ? EXTENT_LABELS : profile?.width_labels), [extents, profile?.width_labels]);
-
-  // The record's peaks with the Å⁻¹ widths the page shows (braggFloor.recordWidths:
-  // a record on the reciprocal axes has them from its r.l.u. widths).
-  // Optionally keep only near-integer-hkl peaks (the actual Bragg reflections),
-  // hiding fractional satellite / diffuse entries.
-  const rawPeaks = useMemo(() => recordWidths(profile?.peaks ?? [], sphericalFrame, volumeGrid), [profile, sphericalFrame, volumeGrid]);
-  const peaks = useMemo(
-    () =>
-      integerHklOnly
-        ? rawPeaks.filter((p) => p.center_hkl.every((x) => Math.abs(x - Math.round(x)) < 0.15))
-        : rawPeaks,
-    [rawPeaks, integerHklOnly],
+  const { axes, extents, rawPeaks, peaks, floors, sliceFloor } = useMemo(
+    () => braggWidths(profile, volumeGrid, integerHklOnly),
+    [profile, volumeGrid, integerHklOnly],
   );
 
   // The widths' trend with |Q| per axis, each peak's standing against it, and
@@ -496,7 +454,6 @@ export function BraggProfileViewer() {
   }, [peaks, axes]);
   // The half-voxel floor of every listed peak's widths: from the volume's grid
   // where that holds for the record, else an estimate (braggFloor.ts).
-  const floors = useMemo(() => widthFloors(peaks, sphericalFrame, volumeGrid), [peaks, sphericalFrame, volumeGrid]);
   const floorQ = floors.range;
 
   const lat = meta.data?.lattice;
@@ -690,6 +647,7 @@ export function BraggProfileViewer() {
             {/* the population on the left (the plot, then the table); the selected peak on the right, in view while the left scrolls */}
             <div className="bragg-main">
               <BraggResolution
+                extents={extents}
                 peaks={peaks}
                 axes={axes}
                 trends={trends}
@@ -714,6 +672,7 @@ export function BraggProfileViewer() {
                   floors={floors.perPeak}
                   floorsExact={floors.exact}
                   extents={extents}
+                  sliceFloor={sliceFloor}
                   meta={meta.data}
                   slices={slices}
                   layout={layout}

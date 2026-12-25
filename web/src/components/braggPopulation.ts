@@ -57,10 +57,9 @@ export const measurable = (p: BraggPeakWidth): boolean => p.measured_width_q !==
  *
  * Each flag is paired with the width on the axis it was set on.  The flags
  * are per width axis of the record (nebula3d.pipeline
- * bragg_profile_from_records): H, K, L in a record on the reciprocal axes,
- * whose Å⁻¹ widths are along the same axes; ρ, θ, φ in a `spherical` record,
- * where they say nothing of a width along H, K or L, so that record gives no
- * H, K, L estimate.
+ * bragg_profile_from_records): H, K, L only in legacy reciprocal records.
+ * New reciprocal extents and spherical widths have projected Q flags;
+ * callers must not use those flags to estimate an H, K, L floor.
  */
 export function floorEstimate(peaks: readonly BraggPeakWidth[], axis: number, frame: "q" | "hkl", spherical: boolean): number | null {
   const hkl = frame === "hkl";

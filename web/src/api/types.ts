@@ -771,6 +771,7 @@ export interface BraggProfile {
   profile_path: string | null;
   has_profile: boolean;
   schema_version: number;
+  width_q_kind?: "extent" | null;
   width_labels: string[];
   hkl_width_labels?: string[];
   width_units: Record<string, string>;

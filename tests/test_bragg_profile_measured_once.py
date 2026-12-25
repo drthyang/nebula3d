@@ -8,10 +8,11 @@
 covariance from ``measure_peak_covariance``: the same core measured twice
 (``_measure_core``). It now measures the covariance once and takes the widths
 from it by ``bragg.axis_sigmas``, which is what ``measure_peak_sigmas`` returns.
-Held here: one measurement per peak, and every row's measured widths, Q widths
-and resolution flags bit for bit what the two calls give (the widths by
-``measure_peak_sigmas``' body as main wrote it, copied into the test), in the
-spherical and the Q frame, on the demo and on the dev case with a turned UB.
+Held here: one measurement per peak and unchanged measured HKL widths in both
+frames. Spherical Q widths and resolution flags remain bit for bit what the
+two calls gave. Reciprocal Q extents have separate hand-calculated tests in
+``test_reciprocal_frame_widths.py``. The volumes are the synthetic demo and
+the synthetic dev case with a turned UB.
 
 The record now measures every peak's core at once
 (``BraggRemover.measure_peak_covariances``, ``analysis.bragg_batch``), each
@@ -132,6 +133,8 @@ def test_each_peak_is_measured_once_and_the_record_is_the_two_calls(
         want = _as_it_was(vol, remover, center,
                           spherical_frame(vol.ub_matrix, center) if spherical else None)
         for name, value in want.items():
+            if not spherical and name != "measured_width_hkl":
+                continue  # Q extents and flags have independent hand-calculated tests.
             assert _bits(row[name]) == _bits(value), (center, name)
         some_measured += row["measured_width_hkl"] is not None
     assert some_measured > 10
