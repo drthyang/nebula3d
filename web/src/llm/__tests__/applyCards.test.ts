@@ -12,9 +12,10 @@ import { useAgentEdits } from "../../state/agentEdits";
 import { usePipelineStore } from "../../state/pipelineStore";
 import type { AgentStep } from "../agent";
 import { applyCard, cardState, decisionLine, dismissCard, HELD_NOTE, offerRun, reportDecisions, undoAll, undoDecision } from "../apply/actions";
-import { addProposals, clearDecisions, readDecisions, useDecisionStore } from "../apply/decisions";
+import { addProposals, clearDecisions, logDecision, readDecisions, useDecisionStore } from "../apply/decisions";
 import { buildProposals, type Proposal } from "../apply/proposals";
 import { useChatStore } from "../chatStore";
+import { writeAutoSettings } from "../auto/settingsWrites";
 import { CHAT_TOOLS, type ToolContext } from "../tools";
 
 const DATASET = { id: "demo", stem: "demo", stages: [] } as unknown as Dataset;
@@ -193,6 +194,26 @@ describe("Dismiss and Undo", () => {
     expect(undoDecision(d)).toBe(false);
     expect(usePipelineStore.getState().punchMinSig).toBe("8");
     expect(state().notes[d.id]).toBe("Changed since: undo on Configure.");
+  });
+
+  it("Undo of an auto setting with several fields restores only fields still owned by auto", () => {
+    usePipelineStore.getState().patch({ modulationK: "1/3, 0, 0", modulationHalfWidth: "0.03" });
+    const d = logDecision({ proposal: "P1", kind: "setting", title: "Modulation", shown: { from: "none", to: "thirds, width 0.03" }, action: "apply", by: "auto", at: 1, before: { modulationK: "", modulationHalfWidth: "" }, after: { modulationK: "1/3, 0, 0", modulationHalfWidth: "0.03" } });
+    usePipelineStore.getState().patch({ modulationHalfWidth: "0.04" });
+    expect(undoDecision(d)).toBe(true);
+    expect(usePipelineStore.getState()).toMatchObject({ modulationK: "", modulationHalfWidth: "0.04" });
+    expect(state().decisions[1]).toMatchObject({ before: { modulationK: "1/3, 0, 0" }, after: { modulationK: "" } });
+    expect(state().decisions[1].shown).toEqual({ from: "modulationK 1/3, 0, 0", to: "modulationK " });
+  });
+
+  it("a user Undo owns the restored value, so an older auto change cannot undo it again", () => {
+    const changes = [["", "6"], ["6", "7"]].map(([from, to]) => {
+      writeAutoSettings({ punchMinSig: to });
+      return logDecision({ proposal: "P1", kind: "setting", title: "Punch min σ", shown: { from, to }, action: "apply", by: "auto", at: 1, before: { punchMinSig: from }, after: { punchMinSig: to } });
+    });
+    expect(undoDecision(changes[1])).toBe(true);
+    expect(undoDecision(changes[0], undefined, "auto")).toBe(false);
+    expect(usePipelineStore.getState().punchMinSig).toBe("6");
   });
 
   it("Undo all puts back every change still standing, newest first", async () => {

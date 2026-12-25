@@ -16,6 +16,8 @@
 
 import { create } from "zustand";
 
+import { watchSettings } from "../auto/settingsWrites";
+
 import { resetsWithVolume } from "../../state/volumeReset";
 import type { PipelineConfig, RunRecord } from "../../state/pipelineStore";
 import type { RingOutputMark } from "../../state/ringOutput";
@@ -36,6 +38,7 @@ export interface Decision {
   at: number; // ms
   before: Partial<PipelineConfig>;
   after: Partial<PipelineConfig>;
+  superseded?: string[]; // fields written by the user after this auto change; kept over reloads
   runFrom?: RunStage;
   undoes?: string; // an undo: the decision it put back
   undoneBy?: string; // put back by this undo
@@ -88,6 +91,17 @@ const restore = (): Pick<DecisionState, "proposals" | "decisions" | "told"> => {
 const FRESH = { working: null, checking: null, notes: {}, ringChecks: {} };
 
 export const useDecisionStore = create<DecisionState>(() => ({ ...restore(), ...FRESH }));
+
+// A later user write owns its fields, even if the user eventually types the
+// auto value again. Keep this on the decision so reloads preserve ownership.
+watchSettings((write) => {
+  if (write.auto) return;
+  useDecisionStore.setState((s) => ({ decisions: s.decisions.map((d) => {
+    if (d.by !== "auto" || d.action !== "apply") return d;
+    const fields = write.fields.filter((k) => k in d.after);
+    return fields.length ? { ...d, superseded: [...new Set([...(d.superseded ?? []), ...fields])] } : d;
+  }) }));
+});
 
 useDecisionStore.subscribe((s, prev) => {
   if (s.proposals === prev.proposals && s.decisions === prev.decisions && s.told === prev.told) return;
@@ -262,6 +276,7 @@ function readDecision(v: unknown): Decision | null {
     at: v.at,
     before,
     after,
+    ...(Array.isArray(v.superseded) ? { superseded: v.superseded.filter(isStr) } : {}),
     ...(oneOf(v.runFrom, RUN_STAGES) ? { runFrom: v.runFrom } : {}),
     ...(isStr(v.undoes) ? { undoes: v.undoes } : {}),
     ...(isStr(v.undoneBy) ? { undoneBy: v.undoneBy } : {}),

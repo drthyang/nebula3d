@@ -83,6 +83,7 @@ import { startLaueComparison } from "../tools/shared/laueRequest";
 import { openView } from "../tools/openView";
 import { BRAGG, DPDF, examining } from "../examine/overlays";
 import { useNavStore } from "../../state/navStore";
+import { USER_SETTINGS } from "../tune/userSettings";
 import { useTuneStore, type TuneBudget } from "../tune/tuner";
 import { RUN_STAGES, type ParamValue, type RunStage } from "../tune/catalog";
 import { addUsage, measured, notCounted, type Usage } from "../usage";
@@ -114,6 +115,7 @@ import {
 import { problemsFound } from "./problems";
 import { autoMessages, digest, fixLabel, fixPrompt, REPORT_LABEL, REPORT_PROMPT } from "./prompts";
 import { keptStep, newRun, patchRow, patchRun, rowOf, useAutoStore, type AutoFact, type AutoRun } from "./store";
+import { userWrite, watchSettings, type SettingsWrite } from "./settingsWrites";
 import { seedFormFor } from "./transport";
 
 /** What a run starts from. */
@@ -145,6 +147,7 @@ interface Session {
   loadContext: (dataset: Dataset) => Promise<PipelineContext>;
   now: () => number;
   work: { dataset: Dataset; datasets: Dataset[] }; // the dataset as the run's last call left it
+  ranWith: Partial<PipelineConfig> | null;
   dearestReply: number; // the most one reply has cost so far, US dollars
   unwatch: (() => void) | null; // the pause's watch of the fact's card
   tuneBudget: (TuneBudget & { run: string }) | null; // the run's cap on its tunings (AUTO_TUNING)
@@ -345,7 +348,7 @@ export function undoAutoRun(event?: ClickEvent): number {
   let n = 0;
   for (const id of [...r.decisions].reverse()) {
     const d = useDecisionStore.getState().decisions.find((x) => x.id === id);
-    if (d && undoable(d) && undoDecision(d, event)) n += 1;
+    if (d && undoable(d) && undoDecision(d, event, "you", true)) n += 1;
   }
   return n;
 }
@@ -381,6 +384,7 @@ function openSession(start: AutoStart): Session {
     loadContext: start.loadContext ?? (async (d) => (await loadPipelineContext(d)).context),
     now: start.now ?? Date.now,
     work: { dataset: start.ctx.dataset, datasets: start.ctx.datasets },
+    ranWith: null,
     dearestReply: 0,
     unwatch: null,
     tuneBudget: null,
@@ -642,7 +646,7 @@ let stepNumber = 0;
 async function appStep(call: Call): Promise<AgentStep> {
   const s = session!;
   // The app's own call: no reply's steps, no user words naming anything.
-  const ctx: ToolContext = { dataset: s.work.dataset, datasets: s.work.datasets, userMessage: "" };
+  const ctx: ToolContext = { auto: true, dataset: s.work.dataset, datasets: s.work.datasets, userMessage: "" };
   stepNumber += 1;
   const id = `auto:${run().id}:${stepNumber}`;
   patchRun({ now: `${factsOf(call.name).runningLabel}…` });
@@ -769,11 +773,18 @@ async function applySensed(steps: readonly AgentStep[]): Promise<string | null> 
 
 /** The sensed changes, made and logged: the decisions, none when nothing changed. */
 async function setSensed(sense: AgentStep, want: { changes: Record<string, unknown>; why: string }): Promise<Decision[]> {
-  const before = settingsNow();
-  const step = await appStep({ name: "update_settings", args: { changes: want.changes } });
-  if (step.status !== "done") return [];
-  const n = run().steps.findIndex((x) => x.id === sense.id) + 1;
-  return logChanges(before, 0, { step: step.id, evidence: [{ step: sense.id, n, label: factsOf("bragg_sense").label, text: want.why }] });
+  const writes: SettingsWrite[] = [];
+  const unwatch = watchSettings((w) => { if (w.auto) writes.push(w); });
+  let step: AgentStep | undefined;
+  let decisions: Decision[] = [];
+  try {
+    step = await appStep({ name: "update_settings", args: { changes: want.changes } });
+  } finally {
+    unwatch();
+    const n = run().steps.findIndex((x) => x.id === sense.id) + 1;
+    decisions = writes.flatMap((w) => logChanges(w, 0, { step: step?.id ?? `auto:${run().id}:${stepNumber}`, evidence: [{ step: sense.id, n, label: factsOf("bragg_sense").label, text: want.why }] }));
+  }
+  return decisions;
 }
 
 /**
@@ -811,6 +822,7 @@ async function judgeSensed(checks: AgentStep[]): Promise<AgentStep[]> {
     await appRun("punch");
     const defaults = await checkStage("punch");
     if (madeWorse("punch", defaults, checks)) {
+      patchRun({ sensed: { ...run().sensed!, worse: true } });
       patchRow("punch", { detail: "the sensed settings made its check worse: put back" });
       return defaults;
     }
@@ -820,12 +832,18 @@ async function judgeSensed(checks: AgentStep[]): Promise<AgentStep[]> {
     if (!sense || !want) return defaults;
     // A Tail-following footprint the user picked meanwhile is left alone, and the fit's constraints with it, as before the run (applySensed).
     if (usePipelineStore.getState().punchFootprint === "tail") {
+      patchRun({ sensed: { ...run().sensed!, tail: true } });
       patchRow("punch", { detail: "the sensed settings not set again: the Tail-following footprint you picked is kept" });
       return defaults;
     }
     // The outputs are the defaults' until the sensed settings' are back: a stop meanwhile owes the run.
     patchRun({ pendingRun: "punch" });
-    const ds = await setSensed(sense, want);
+    const changes = Object.fromEntries(Object.entries(want.changes).filter(([key]) => {
+      const c = cardSetting(key);
+      const fields = c ? Object.keys(c.write(want.changes[key])) : [key];
+      return fields.every((field) => mine.some((d) => field in d.after && !useDecisionStore.getState().decisions.find((x) => x.id === d.id)?.superseded?.includes(field)));
+    }));
+    const ds = Object.keys(changes).length ? await setSensed(sense, { ...want, changes }) : [];
     patchRun({ sensed: { decisions: ds.map((d) => d.id), judged: true } });
     // Only with every setting as it was before the undo, and no Run card open that the run would have made its own.
     const dataset = session!.work.dataset.id;
@@ -916,7 +934,7 @@ async function putBack(stage: Stage, from: RunStage, undone: readonly Decision[]
     useAutoStore.setState({ work: fresh });
   }
   if (stopped()) halt();
-  if (!out?.restored) return null;
+  if (!out?.restored || JSON.stringify(settingsNow()) !== JSON.stringify(configOf(form))) return null;
   // The outputs changed, as a run from the fix's stage would have changed them: marked in the run's steps
   // before the check that follows, so a check made before it is no evidence of them (putBackMark.ts).
   // The record's alone: no row, no decision, nothing a model reads.
@@ -926,7 +944,8 @@ async function putBack(stage: Stage, from: RunStage, undone: readonly Decision[]
   const mark = putBackMark(putBackMarkId(run().id, stepNumber), changed);
   patchRun((x) => ({ steps: [...x.steps, mark] }));
   const again = await checkStage(stage);
-  if (!sameChecks(stage, before, again)) return null;
+  if (!sameChecks(stage, before, again) || JSON.stringify(settingsNow()) !== JSON.stringify(configOf(form))) return null;
+  s.ranWith = configOf(form);
   patchRun({ pendingRun: null });
   // The Run card each undo offered (apply/actions.ts, undoDecision) has no run left to make.
   withdrawRunReasons(dataset, undone.map((d) => `undid ${changeText(d.title, d.shown)}`));
@@ -935,14 +954,39 @@ async function putBack(stage: Stage, from: RunStage, undone: readonly Decision[]
 
 /** A run of the pipeline by the app: from `from`, or (null) what is missing or stale; logged as auto mode's. */
 async function appRun(from: RunStage | null): Promise<AgentStep> {
+  if (from) from = runFromForm(from);
+  const ranWith = settingsNow();
   if (from) patchRun({ pendingRun: from });
   // From the symmetry average, which run_pipeline does not name: a run of everything missing or stale, which recomputes it.
   const step = await appStep({ name: "run_pipeline", args: from && from !== "symmetry_average" ? { from_stage: from } : {} });
   if (step.status !== "done") fail("run", step.summary ?? "the run did not finish");
   patchRun({ pendingRun: null });
+  session!.ranWith = ranWith;
   logRun(from);
   cardsFrom([step]);
   return step;
+}
+
+// A run adopted by auto must also cover user edits since the outputs were made.
+function runFromForm(from: RunStage): RunStage {
+  const form = settingsNow();
+  const baseline = session!.ranWith ?? run().snapshot;
+  const keys = Object.keys(form).filter((k) => form[k as keyof PipelineConfig] !== baseline[k as keyof PipelineConfig]);
+  const candidates: RunStage[] = [from];
+  for (const key of [...SETTING_KEYS, ...USER_SETTINGS.map((s) => s.key)]) {
+    const c = cardSetting(key)!;
+    try {
+      if (c.stage && Object.keys(c.write(c.read(form as PipelineConfig))).some((k) => keys.includes(k))) candidates.push(c.stage);
+    } catch { /* An incomplete declaration still reaches the conservative fallback below. */ }
+  }
+  // Switches and settings outside the method catalog may change earlier inputs.
+  if (keys.some((k) => k.startsWith("ring") || k === "edgeTrim")) candidates.push("rings");
+  if (keys.some((k) => k.startsWith("punch") || k.startsWith("modulation") || k.startsWith("incidentBeam"))) candidates.push("punch");
+  if (keys.some((k) => k.startsWith("backfill"))) candidates.push("backfill");
+  if (keys.some((k) => k.startsWith("flatten"))) candidates.push("flatten");
+  if (keys.some((k) => k.startsWith("pdf"))) candidates.push("pdf");
+  const earliest = candidates.sort((a, b) => RUN_STAGES.indexOf(a) - RUN_STAGES.indexOf(b))[0];
+  return runStageFor(keys, earliest, form as PipelineConfig) ?? earliest;
 }
 
 function logRun(from: RunStage | null): void {
@@ -1007,7 +1051,12 @@ async function stageRow(stage: Stage): Promise<void> {
     if (hit) return endFixes(hit, stage);
     const tries = rowOf(run(), stage).tries + 1;
     patchRow(stage, { status: "fixing", tries });
-    const before = settingsNow();
+    const before = session!.ranWith ?? settingsNow();
+    const writes: SettingsWrite[] = [];
+    const unwatch = watchSettings((w) => writes.push(w));
+    const turnAt = run().steps.length;
+    const previousTurn = lastTurn();
+    let fixTurn = previousTurn;
     let reply: ReplyOutcome | null = null;
     let changes: Decision[] = [];
     let from: RunStage = stage;
@@ -1016,11 +1065,22 @@ async function stageRow(stage: Stage): Promise<void> {
     } finally {
       // What the reply changed is logged however it ended (a stop, a failure,
       // the spend limit), and its run is owed: Resume, or the report, runs it first.
-      changes = logChanges(before, reply?.turn ?? lastTurn());
-      if (changes.length) {
-        from = runStageFor(changes.flatMap((d) => Object.keys(d.after)), stage, usePipelineStore.getState() as PipelineConfig) ?? stage;
-        patchRun((x) => ({ pendingRun: x.pendingRun && RUN_STAGES.indexOf(x.pendingRun) < RUN_STAGES.indexOf(from) ? x.pendingRun : from }));
+      unwatch();
+      fixTurn = reply?.turn ?? lastTurn();
+      if (fixTurn !== previousTurn && !run().turns.includes(fixTurn)) {
+        patchRun((r) => ({ turns: [...r.turns, fixTurn], turnAt: [...r.turnAt, turnAt] }));
       }
+      changes = writes.filter((w) => w.auto).flatMap((w) => logChanges(w, fixTurn));
+      const userChanges = writes.filter((w) => !w.auto).flatMap((w) => describeWrite({ ...w, fields: w.fields.filter((k) => w.users[k] === userWrite(k) && w.after[k as keyof PipelineConfig] === settingsNow()[k as keyof PipelineConfig]) }).map((g) => ({ title: g.title, ...g.shown })));
+      if (userChanges.length) patchRun((r) => ({ fixEdits: [...(r.fixEdits ?? []), { turn: fixTurn, changes: userChanges, judged: false }] }));
+      // Historical writes stay in the log; a value the user already replaced is no adopted fix.
+      const form = settingsNow();
+      const adopted = changes.some((d) => Object.keys(d.after).some((k) => !d.superseded?.includes(k) && d.after[k as keyof PipelineConfig] === form[k as keyof PipelineConfig]));
+      if (adopted) {
+        from = runStageFor(changes.flatMap((d) => Object.keys(d.after)), stage, usePipelineStore.getState() as PipelineConfig) ?? stage;
+        from = runFromForm(from);
+        patchRun((x) => ({ pendingRun: x.pendingRun && RUN_STAGES.indexOf(x.pendingRun) < RUN_STAGES.indexOf(from) ? x.pendingRun : from }));
+      } else changes = [];
     }
     if (!reply) return endFixes("cost", stage);
     if (!changes.length) unchanged += 1;
@@ -1031,6 +1091,7 @@ async function stageRow(stage: Stage): Promise<void> {
         const held = await setAside(from);
         await appRun(from);
         const after = await checkStage(stage);
+        patchRun((r) => ({ fixEdits: r.fixEdits?.map((f) => f.turn === fixTurn ? { ...f, judged: stageKind(stage, after) !== "info" } : f) }));
         if (madeWorse(stage, checks, after)) {
           // Put back exactly what the fix changed, while it stands (§8, question 3).
           const undone: Decision[] = [];
@@ -1044,7 +1105,7 @@ async function stageRow(stage: Stage): Promise<void> {
           }
           // Only when every change went back: the outputs set aside are those of the settings before the fix.
           let back: AgentStep[] | null = null;
-          if (held && undone.length === changes.length) {
+          if (held && undone.length === changes.length && JSON.stringify(settingsNow()) === JSON.stringify(before)) {
             // The outputs are the fix's until they are put back: a stop meanwhile owes the run.
             patchRun({ pendingRun: from });
             back = await putBack(stage, from, undone, checks);
@@ -1103,36 +1164,41 @@ function limitBeforeFix(): LimitHit | null {
 }
 
 /** The settings a fix reply (or the app's own step, `by`) changed, logged as auto mode's decisions, one a setting. */
-function logChanges(before: Partial<PipelineConfig>, turn: number, by: { step?: string; evidence?: Proposal["evidence"] } = {}): Decision[] {
-  const after = settingsNow();
-  const changed = new Set(Object.keys(after).filter((k) => before[k as keyof PipelineConfig] !== after[k as keyof PipelineConfig]));
-  if (!changed.size) return [];
-  const s = session!;
-  const text = (v: unknown): string => (typeof v === "string" ? v : JSON.stringify(v));
-  const pick = (from: Partial<PipelineConfig>, keys: readonly string[]) => Object.fromEntries(keys.map((k) => [k, from[k as keyof PipelineConfig]])) as Partial<PipelineConfig>;
+function describeWrite(write: SettingsWrite): { key: string | null; fields: string[]; title: string; shown: { from: string; to: string } }[] {
+  const { before, after } = write;
+  const changed = new Set(write.fields);
+  const text = (v: unknown): string => typeof v === "string" ? v : JSON.stringify(v);
   const covered = new Set<string>();
   const groups: { key: string | null; fields: string[] }[] = [];
-  for (const key of SETTING_KEYS) {
+  for (const key of [...SETTING_KEYS, ...USER_SETTINGS.map((s) => s.key)]) {
     const c = cardSetting(key)!;
     let fields: string[];
-    try {
-      fields = Object.keys(c.write(c.read(after as PipelineConfig)));
-    } catch {
-      continue;
-    }
+    try { fields = Object.keys(c.write(c.read(after as PipelineConfig))); }
+    catch { continue; }
     const mine = fields.filter((f) => changed.has(f) && !covered.has(f));
     if (!mine.length) continue;
     mine.forEach((f) => covered.add(f));
-    groups.push({ key, fields });
+    groups.push({ key, fields: mine });
   }
   const rest = [...changed].filter((f) => !covered.has(f));
   if (rest.length) groups.push({ key: null, fields: rest });
+  return groups.map((g) => {
+    const c = g.key ? cardSetting(g.key) : undefined;
+    const shown = c ? { from: text(c.read(before as PipelineConfig)), to: text(c.read(after as PipelineConfig)) }
+      : { from: g.fields.map((f) => `${f} ${text(before[f as keyof PipelineConfig])}`).join(", "), to: g.fields.map((f) => `${f} ${text(after[f as keyof PipelineConfig])}`).join(", ") };
+    return { ...g, title: c?.title ?? "Settings", shown };
+  });
+}
+
+function logChanges(write: SettingsWrite, turn: number, by: { step?: string; evidence?: Proposal["evidence"] } = {}): Decision[] {
+  const { before, after } = write;
+  const s = session!;
+  const pick = (from: Partial<PipelineConfig>, keys: readonly string[]) => Object.fromEntries(keys.map((k) => [k, from[k as keyof PipelineConfig]])) as Partial<PipelineConfig>;
+  const groups = describeWrite(write);
   const out: Decision[] = [];
   for (const g of groups) {
     const c = g.key ? cardSetting(g.key) : undefined;
-    const shown = c
-      ? { from: text(c.read({ ...after, ...before } as PipelineConfig)), to: text(c.read(after as PipelineConfig)) }
-      : { from: g.fields.map((f) => `${f} ${text(before[f as keyof PipelineConfig])}`).join(", "), to: g.fields.map((f) => `${f} ${text(after[f as keyof PipelineConfig])}`).join(", ") };
+    const shown = g.shown;
     const runFrom = runStageFor(g.key ? [g.key] : g.fields, c?.stage ?? null, after as PipelineConfig);
     const p: Proposal = {
       id: `P${nextProposalNumber()}`,
@@ -1150,7 +1216,7 @@ function logChanges(before: Partial<PipelineConfig>, turn: number, by: { step?: 
       status: "applied",
     };
     addProposals([p]);
-    const d = logDecision({ proposal: p.id, kind: "setting", title: p.title, shown, action: "apply", by: "auto", at: now(), before: p.from, after: p.fields, ...(runFrom ? { runFrom } : {}) });
+    const d = logDecision({ proposal: p.id, kind: "setting", title: p.title, shown, action: "apply", by: "auto", at: now(), before: p.from, after: p.fields, superseded: g.fields.filter((k) => write.users[k] !== userWrite(k)), ...(runFrom ? { runFrom } : {}) });
     out.push(d);
   }
   patchRun((x) => ({ decisions: [...x.decisions, ...out.map((d) => d.id)] }));
@@ -1217,6 +1283,7 @@ async function modelReply({ label, prompt, seed, rounds }: { label: string; prom
   }
   const tuneBudget = s.tuneBudget;
   const ctx: ToolContext = {
+    auto: true,
     tuneBudget,
     dataset: s.work.dataset,
     datasets: s.work.datasets,

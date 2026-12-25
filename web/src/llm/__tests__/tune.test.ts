@@ -158,6 +158,61 @@ describe("startTuning", () => {
 
   const promoted = () => api.promoteTrial.mock.calls.map(([, trial]) => trial);
 
+  it.each([1, 2])("auto tuning writes only the adopted trial (best %s), preserving concurrent edits", async (best) => {
+    const seen: { form: string; params: unknown }[] = [];
+    usePipelineStore.setState({ runStages: vi.fn(async (_stages, opts?: RunOptions) => {
+      seen.push({ form: usePipelineStore.getState().punchMinSig, params: opts?.params });
+      return "done";
+    }) });
+    llm.completeChat.mockImplementationOnce(async () => {
+      usePipelineStore.getState().patch({ punchMargin: "0.3", punchMinSig: "7" });
+      return '{"candidates": [{"changes": {"punchMinSig": 4}}]}';
+    }).mockResolvedValueOnce(JSON.stringify({ best, why: "synthetic" }));
+    await startTuning({ dataset, stages: ["punch"], trialsPerStage: 2, llm: DEFAULT_SETTINGS, ...{ auto: true } });
+    expect(usePipelineStore.getState().punchMargin).toBe("0.3");
+    expect(usePipelineStore.getState().punchMinSig).toBe(best === 1 ? "7" : "4");
+    expect(seen[1].form).toBe("7");
+    expect(seen[1].params).toBeDefined();
+  });
+
+  it.each(["before", "proposing", "judging"])("auto tuning never tries or adopts a different footprint after tail is picked %s", async (when) => {
+    const seen: unknown[] = [];
+    if (when === "before") usePipelineStore.getState().patch({ punchFootprint: "tail" });
+    usePipelineStore.setState({ runStages: vi.fn(async (_stages, opts?: RunOptions) => {
+      seen.push(opts?.params);
+      return "done";
+    }) });
+    llm.completeChat.mockImplementationOnce(async () => {
+      if (when === "proposing") usePipelineStore.getState().patch({ punchFootprint: "tail" });
+      return '{"candidates": [{"changes": {"punchFootprint": "ellipsoid", "punchMinSig": 4}}]}';
+    }).mockImplementationOnce(async () => {
+      if (when === "judging") usePipelineStore.getState().patch({ punchFootprint: "tail" });
+      return '{"best": 2, "why": "synthetic"}';
+    });
+    await startTuning({ dataset, stages: ["punch"], trialsPerStage: 2, llm: DEFAULT_SETTINGS, ...{ auto: true } });
+    expect(usePipelineStore.getState().punchFootprint).toBe("tail");
+    expect(usePipelineStore.getState().punchMinSig).toBe("4");
+    if (when !== "judging") {
+      expect(JSON.stringify(seen)).not.toContain("ellipsoid");
+      expect(useTuneStore.getState().stages[0].trials[1].settings.punchFootprint).toBe("tail");
+    }
+    expect(useTuneStore.getState().stages[0]).toHaveProperty("adopted", { punchMinSig: 4 });
+    expect(useTuneStore.getState().stages[0].why).toContain("punchFootprint stays at tail: the user picked it, and auto mode leaves it alone.");
+  });
+
+  it("auto tuning stopped during a trial leaves no temporary settings on the form", async () => {
+    llm.completeChat.mockResolvedValueOnce('{"candidates": [{"changes": {"punchMinSig": 4}}]}');
+    usePipelineStore.setState({ runStages: vi.fn(async (_stages, opts?: RunOptions) => {
+      if (opts?.tuning?.trial === "punch-2") {
+        usePipelineStore.getState().patch({ punchMargin: "0.3" });
+        stopTuning();
+      }
+      return "done";
+    }) });
+    await startTuning({ dataset, stages: ["punch"], trialsPerStage: 2, llm: DEFAULT_SETTINGS, ...{ auto: true } });
+    expect(usePipelineStore.getState()).toMatchObject({ punchMinSig: "", punchMargin: "0.3" });
+  });
+
   it("tries each stage in its own trial folder and keeps the best", async () => {
     llm.completeChat
       // punch: propose two, one of them invalid, then pick trial 2

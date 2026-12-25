@@ -22,6 +22,7 @@
 // (proposals.ts, runStageFor): the symmetry average, while it is on, for a
 // change to what it reads (the edge trim, the Laue class).
 
+import { writeAutoSettings } from "../auto/settingsWrites";
 import { queryClient } from "../../api/queryClient";
 import type { Dataset } from "../../api/types";
 import { noteAgentEdit } from "../../state/agentEdits";
@@ -489,7 +490,7 @@ export function dismissCard(p: Proposal): void {
 // --------------------------------------------------------------- undo
 
 /** Whether a decision can be undone: a change applied, not undone yet. */
-export const undoable = (d: Decision): boolean => (d.action === "apply" || d.action === "edit-apply") && d.kind !== "run" && !d.undoneBy && Object.keys(d.after).length > 0;
+export const undoable = (d: Decision): boolean => (d.action === "apply" || d.action === "edit-apply") && d.kind !== "run" && !d.undoneBy && Object.keys(d.after).some((k) => !d.superseded?.includes(k));
 
 /**
  * Undo a decision: put back `before` for exactly its fields, while they still
@@ -498,31 +499,41 @@ export const undoable = (d: Decision): boolean => (d.action === "apply" || d.act
  * DOM's); a change auto mode made is not one. A Run card follows, as after
  * any change. `by`: who undoes it, the user unless auto mode puts back a fix
  * that made a check worse (auto/controller.ts), which it never does to a
- * change a click made.
+ * change a click made. `autoWrite`: a batch Undo deliberately unwinds older
+ * auto writes too; an individual user Undo owns the value it restores.
  */
-export function undoDecision(d: Decision, event?: ClickEvent, by: Decision["by"] = "you"): boolean {
+export function undoDecision(d: Decision, event?: ClickEvent, by: Decision["by"] = "you", autoWrite = by === "auto"): boolean {
+  d = useDecisionStore.getState().decisions.find((x) => x.id === d.id) ?? d;
   if (!undoable(d)) return false;
   if (d.byClick && (by !== "you" || !isTrustedClick(event))) {
     setNote(d.id, "Undo needs your own click.");
     return false;
   }
-  if (!holds(d.after)) {
+  const fields = Object.keys(d.after).filter((k) => !d.superseded?.includes(k));
+  const pick = (values: Partial<PipelineConfig>) => Object.fromEntries(fields.map((k) => [k, values[k as keyof PipelineConfig]])) as Partial<PipelineConfig>;
+  const before = pick(d.before);
+  const after = pick(d.after);
+  if (!fields.length || !holds(after)) {
     setNote(d.id, "Changed since: undo on Configure.");
     return false;
   }
   const pipe = usePipelineStore.getState();
-  pipe.patch(d.before);
-  noteAgentEdit(Object.keys(d.before) as (keyof PipelineConfig)[]);
+  if (d.by === "auto" && autoWrite) writeAutoSettings(before);
+  else pipe.patch(before);
+  noteAgentEdit(Object.keys(before) as (keyof PipelineConfig)[]);
+  const shown = fields.length === Object.keys(d.after).length
+    ? { from: d.shown.to, to: d.shown.from || "before" }
+    : { from: fields.map((k) => `${k} ${after[k as keyof PipelineConfig]}`).join(", "), to: fields.map((k) => `${k} ${before[k as keyof PipelineConfig]}`).join(", ") };
   const undo = logDecision({
     proposal: d.proposal,
     kind: d.kind,
     title: d.title,
-    shown: { from: d.shown.to, to: d.shown.from || "before" },
+    shown,
     action: "undo",
     by,
     at: Date.now(),
-    before: d.after,
-    after: d.before,
+    before: after,
+    after: before,
     ...(d.runFrom ? { runFrom: d.runFrom } : {}),
     undoes: d.id,
     ...(d.byClick ? { byClick: true as const } : {}),
@@ -550,7 +561,7 @@ export function undoDecision(d: Decision, event?: ClickEvent, by: Decision["by"]
 /** Undo every change still standing, newest first (those a click made on the user's own click, `event`). */
 export function undoAll(event?: ClickEvent): void {
   const ds = [...useDecisionStore.getState().decisions].reverse();
-  for (const d of ds) if (undoable(d)) undoDecision(useDecisionStore.getState().decisions.find((x) => x.id === d.id)!, event);
+  for (const d of ds) if (undoable(d)) undoDecision(useDecisionStore.getState().decisions.find((x) => x.id === d.id)!, event, "you", true);
 }
 
 // --------------------------------------------------------------- the report
