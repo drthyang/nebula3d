@@ -4,6 +4,7 @@ import { rememberConfig } from "../../state/configMemory";
 import { useDatasetStore } from "../../state/datasetStore";
 import { usePipelineStore } from "../../state/pipelineStore";
 import { captureSession, parseSession, restoreSession } from "../../state/session";
+import { resetVolumeState } from "../../state/volumeReset";
 import { undoDecision } from "../apply/actions";
 import { addProposals, clearDecisions, logDecision, useDecisionStore } from "../apply/decisions";
 import { buildProposals } from "../apply/proposals";
@@ -119,4 +120,37 @@ it("remembers only matching auto footprint provenance, and a session still clear
   storage.set("nebula3d.configByDataset.v1", JSON.stringify(changed));
   useDatasetStore.getState().setDataset(A);
   expect(tailHeld(true, { punchFootprint: "own" })).toBe(true);
+});
+
+it("keeps the form's writer across temperatures and no selection, until replaced or closed", () => {
+  const { setDataset, resetDataset, closeDataset } = useDatasetStore.getState();
+  const held = () => {
+    expect(usePipelineStore.getState().punchFootprint).toBe("tail");
+    return tailHeld(true, { punchFootprint: "own" });
+  };
+  cleanup.push(rememberConfig());
+  writeAutoSettings({ punchFootprint: "tail" });
+  setDataset("S-150K-a");
+  expect(held()).toBe(false);
+  resetDataset();
+  expect(held()).toBe(false);
+  setDataset("S-200K-a");
+  expect(held()).toBe(false);
+  setDataset(B);
+  expect(usePipelineStore.getState().punchFootprint).toBe("");
+  usePipelineStore.getState().patch({ punchFootprint: "tail" });
+  setDataset("Other-20K-a");
+  expect(held()).toBe(true);
+  setDataset("S-150K-a");
+  expect(held()).toBe(false);
+  setDataset(B);
+  expect(held()).toBe(true);
+  setDataset(A);
+  expect(held()).toBe(false);
+  closeDataset();
+  resetVolumeState();
+  expect(usePipelineStore.getState().punchFootprint).toBe("");
+  setDataset(A);
+  expect(usePipelineStore.getState().punchFootprint).toBe("tail");
+  expect(held()).toBe(true);
 });

@@ -165,7 +165,14 @@ const run = (): AutoRun => {
   return r;
 };
 
-const settingsNow = (): Partial<PipelineConfig> => configOf(usePipelineStore.getState());
+// Preview planes belong to Configure's memory, never to a run or its changes.
+const previewCuts = new Set(["punchCutH", "punchCutK", "punchCutL"]);
+function runSettings(form: PipelineConfig): Partial<PipelineConfig> {
+  const settings = configOf(form);
+  for (const key of previewCuts) delete settings[key as keyof PipelineConfig];
+  return settings;
+}
+const settingsNow = () => runSettings(usePipelineStore.getState());
 
 // The tools a fix reply holds: all but the run (the app runs from the change)
 // and the regrid (only the user asks for one). The report's: the reading
@@ -197,7 +204,7 @@ export function finalChecks(dataset: Dataset): Call[] {
 export async function startAuto(start: AutoStart): Promise<void> {
   const blocked = startBlocked();
   if (blocked) throw new Error(blocked);
-  beginAutoSettings();
+  beginAutoSettings(start.ctx.dataset.id);
   const s = openSession(start);
   // Nothing an earlier run set aside outlives it.
   void dropAside(start.ctx.dataset.id);
@@ -817,10 +824,14 @@ async function judgeSensed(checks: AgentStep[]): Promise<AgentStep[]> {
   if (!mine.length) return checks;
   // The settings the outputs now in place were made with: only these get them back.
   const withSensed = JSON.stringify(settingsNow());
+  const undone: Decision[] = [];
   for (const d of [...mine].reverse()) {
     if (undoDecision(d, undefined, "auto")) {
       const undo = useDecisionStore.getState().decisions.find((x) => x.undoes === d.id);
-      if (undo) patchRun((x) => ({ decisions: [...x.decisions, undo.id] }));
+      if (undo) {
+        undone.push(undo);
+        patchRun((x) => ({ decisions: [...x.decisions, undo.id] }));
+      }
     }
   }
   // The defaults' run is owed from here: a stop while the outputs are set aside leaves it so.
@@ -847,11 +858,14 @@ async function judgeSensed(checks: AgentStep[]): Promise<AgentStep[]> {
     }
     // The outputs are the defaults' until the sensed settings' are back: a stop meanwhile owes the run.
     patchRun({ pendingRun: "punch" });
-    const changes = Object.fromEntries(Object.entries(want.changes).filter(([key]) => {
-      const c = cardSetting(key);
-      const fields = c ? Object.keys(c.write(want.changes[key])) : [key];
-      return fields.every((field) => mine.some((d) => field in d.after && !useDecisionStore.getState().decisions.find((x) => x.id === d.id)?.superseded?.includes(field)));
-    }));
+    const form = usePipelineStore.getState();
+    const { decisions: current } = useDecisionStore.getState();
+    const changes = Object.fromEntries(Object.entries(want.changes).filter(([key]) =>
+      cardSetting(key)?.fields.every((field) => undone.some((undo) =>
+        field in undo.after && form[field] === undo.after[field] &&
+        !current.find((d) => d.id === undo.undoes)?.superseded?.includes(field),
+      )),
+    ));
     const ds = Object.keys(changes).length ? await setSensed(sense, { ...want, changes }) : [];
     patchRun({ sensed: { decisions: ds.map((d) => d.id), judged: true } });
     // Only with every setting as it was before the undo, and no Run card open that the run would have made its own.
@@ -943,7 +957,7 @@ async function putBack(stage: Stage, from: RunStage, undone: readonly Decision[]
     useAutoStore.setState({ work: fresh });
   }
   if (stopped()) halt();
-  if (!out?.restored || JSON.stringify(settingsNow()) !== JSON.stringify(configOf(form))) return null;
+  if (!out?.restored || JSON.stringify(settingsNow()) !== JSON.stringify(runSettings(form))) return null;
   // The outputs changed, as a run from the fix's stage would have changed them: marked in the run's steps
   // before the check that follows, so a check made before it is no evidence of them (putBackMark.ts).
   // The record's alone: no row, no decision, nothing a model reads.
@@ -953,8 +967,8 @@ async function putBack(stage: Stage, from: RunStage, undone: readonly Decision[]
   const mark = putBackMark(putBackMarkId(run().id, stepNumber), changed);
   patchRun((x) => ({ steps: [...x.steps, mark] }));
   const again = await checkStage(stage);
-  if (!sameChecks(stage, before, again) || JSON.stringify(settingsNow()) !== JSON.stringify(configOf(form))) return null;
-  s.ranWith = configOf(form);
+  if (!sameChecks(stage, before, again) || JSON.stringify(settingsNow()) !== JSON.stringify(runSettings(form))) return null;
+  s.ranWith = runSettings(form);
   patchRun({ pendingRun: null });
   // The Run card each undo offered (apply/actions.ts, undoDecision) has no run left to make.
   withdrawRunReasons(dataset, undone.map((d) => `undid ${changeText(d.title, d.shown)}`));
@@ -984,9 +998,7 @@ function runFromForm(from: RunStage): RunStage {
   const candidates: RunStage[] = [from];
   for (const key of [...SETTING_KEYS, ...USER_SETTINGS.map((s) => s.key)]) {
     const c = cardSetting(key)!;
-    try {
-      if (c.stage && Object.keys(c.write(c.read(form as PipelineConfig))).some((k) => keys.includes(k))) candidates.push(c.stage);
-    } catch { /* An incomplete declaration still reaches the conservative fallback below. */ }
+    if (c.stage && c.fields.some((k) => keys.includes(k))) candidates.push(c.stage);
   }
   // Switches and settings outside the method catalog may change earlier inputs.
   if (keys.some((k) => k.startsWith("ring") || k === "edgeTrim")) candidates.push("rings");
@@ -1080,7 +1092,7 @@ async function stageRow(stage: Stage): Promise<void> {
         patchRun((r) => ({ turns: [...r.turns, fixTurn], turnAt: [...r.turnAt, turnAt] }));
       }
       changes = writes.filter((w) => w.auto).flatMap((w) => logChanges(w, fixTurn));
-      const userChanges = writes.filter((w) => !w.auto).flatMap((w) => describeWrite({ ...w, fields: w.fields.filter((k) => w.users[k] === userWrite(k, w.dataset) && w.after[k as keyof PipelineConfig] === settingsNow()[k as keyof PipelineConfig]) }).map((g) => ({ title: g.title, ...g.shown })));
+      const userChanges = fixTurn !== previousTurn ? standingEdits(writes) : [];
       if (userChanges.length) patchRun((r) => ({ fixEdits: [...(r.fixEdits ?? []), { turn: fixTurn, changes: userChanges, judged: false }] }));
       // Historical writes stay in the log; a value the user already replaced is no adopted fix.
       const form = settingsNow();
@@ -1172,19 +1184,41 @@ function limitBeforeFix(): LimitHit | null {
   return null;
 }
 
-/** The settings a fix reply (or the app's own step, `by`) changed, logged as auto mode's decisions, one a setting. */
-function describeWrite(write: SettingsWrite): { key: string | null; fields: string[]; title: string; shown: { from: string; to: string } }[] {
+// Collapse typing into one change per field. The first user write supplies
+// its starting value, and only a final user write that still stands counts.
+function standingEdits(writes: SettingsWrite[]) {
+  const after = settingsNow();
+  const before = { ...after };
+  const first = new Map<string, SettingsWrite>();
+  const last = new Map<string, SettingsWrite>();
+  for (const w of writes) {
+    for (const k of w.fields) {
+      if (!w.auto && !first.has(k)) first.set(k, w);
+      last.set(k, w);
+    }
+  }
+  const fields: string[] = [];
+  for (const [k, start] of first) {
+    const end = last.get(k)!;
+    const key = k as keyof PipelineConfig;
+    if (end.auto || previewCuts.has(k) || end.after[key] !== after[key] || start.before[key] === after[key]) continue;
+    Object.assign(before, { [k]: start.before[key] });
+    fields.push(k);
+  }
+  return describeWrite({ before, after, fields })
+    .filter((g) => g.shown.from !== g.shown.to)
+    .map((g) => ({ title: g.title, ...g.shown }));
+}
+
+function describeWrite(write: Pick<SettingsWrite, "before" | "after" | "fields">): { key: string | null; fields: string[]; title: string; shown: { from: string; to: string } }[] {
   const { before, after } = write;
-  const changed = new Set(write.fields);
+  const changed = new Set(write.fields.filter((k) => !previewCuts.has(k)));
   const text = (v: unknown): string => typeof v === "string" ? v : JSON.stringify(v);
   const covered = new Set<string>();
   const groups: { key: string | null; fields: string[] }[] = [];
   for (const key of [...SETTING_KEYS, ...USER_SETTINGS.map((s) => s.key)]) {
     const c = cardSetting(key)!;
-    let fields: string[];
-    try { fields = Object.keys(c.write(c.read(after as PipelineConfig))); }
-    catch { continue; }
-    const mine = fields.filter((f) => changed.has(f) && !covered.has(f));
+    const mine = c.fields.filter((f) => changed.has(f) && !covered.has(f));
     if (!mine.length) continue;
     mine.forEach((f) => covered.add(f));
     groups.push({ key, fields: mine });

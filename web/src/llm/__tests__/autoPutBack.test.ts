@@ -13,19 +13,20 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { configOf, rememberConfig } from "../../state/configMemory";
-import { usePipelineStore } from "../../state/pipelineStore";
+import { rememberConfig } from "../../state/configMemory";
+import { formToParams, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
 import type { AgentStep } from "../agent";
 import { reportDecisions } from "../apply/actions";
 import { addProposals, readDecisions, restoreDecisions, useDecisionStore } from "../apply/decisions";
 import { runProposal } from "../apply/proposals";
 import { sinceLine } from "../apply/since";
 import { autoLoop, endAuto, resumeAuto, startAuto, stopAuto, undoAutoRun } from "../auto/controller";
-import { writeAutoSettings } from "../auto/settingsWrites";
+import { userOwnsTail, writeAutoSettings } from "../auto/settingsWrites";
 import { useDatasetStore } from "../../state/datasetStore";
 import { sameChecks } from "../auto/plan";
 import { useAutoStore, type AutoRun } from "../auto/store";
 import { isAppStep } from "../auto/transcript";
+import { loadPipelineContext } from "../context/loadContext";
 import { recomputedAt } from "../evidence";
 import { isPutBackMark } from "../putBackMark";
 import { activityNow } from "../auto/activity";
@@ -108,8 +109,8 @@ function installSetAside(): void {
     if (!held || backend.refuse === "restore") return { restored: false, reason: "nothing was set aside", files: [] };
     if (backend.restoreWrong) return { restored: true, reason: null, files: [] };
     // Restored only when a run with the settings now in place would compute nothing: they are the ones set aside.
-    const now = configOf(usePipelineStore.getState());
-    if (JSON.stringify(now) !== JSON.stringify(held.ranWith)) return { restored: false, reason: "a run would still compute punch", files: [] };
+    const inputs = (s: Partial<PipelineConfig>) => JSON.stringify([s.flatten, formToParams(s as PipelineConfig)]);
+    if (inputs(usePipelineStore.getState()) !== inputs(held.ranWith)) return { restored: false, reason: "a run would still compute punch", files: [] };
     outputs.ranWith = held.ranWith;
     return { restored: true, reason: null, files: ["x_braggpunched.h5"] };
   });
@@ -476,7 +477,7 @@ describe("the sensed settings judged against the defaults, their outputs set asi
   /** The sensed settings no worse than the defaults: kept. */
   const sensedWin = (onPunchCheck?: (w: W) => void) => judged(1, 3, onPunchCheck);
 
-  it.each(["before sensing", "during comparison"])("sensed settings replace auto's tail %s", async (when) => {
+  it.each(["before sensing", "during comparison"])("sensing replaces auto's tail only before comparison: written %s", async (when) => {
     let written = false;
     sensedWin((w) => {
       if (when === "during comparison" && !sensed(w) && !written) {
@@ -489,8 +490,24 @@ describe("the sensed settings judged against the defaults, their outputs set asi
       return braggSense(id);
     });
     await start();
-    expect(form()).toEqual(["ellipsoid", true]);
+    expect(form()).toEqual([when === "before sensing" ? "ellipsoid" : "tail", true]);
     expect(run().sensed?.tail).not.toBe(true);
+  });
+
+  it.each(["before undo", "after undo"])("respects a changed footprint %s even without superseded in the record", async (when) => {
+    const footprint = when === "before undo" ? "" : "profile";
+    let changed = false;
+    sensedWin((w) => {
+      if (changed || sensed(w) !== (when === "before undo")) return;
+      changed = true;
+      usePipelineStore.getState().patch({ punchFootprint: footprint });
+      const record = useDecisionStore.getState();
+      restoreDecisions(readDecisions(JSON.parse(JSON.stringify(record, (key, v) => key === "superseded" ? undefined : v))));
+    });
+    await start();
+    expect(changed).toBe(true);
+    expect(form()).toEqual([footprint, true]);
+    expect(decisions().filter((d) => d.action === "undo" && "punchFootprint" in d.after)).toHaveLength(when === "before undo" ? 0 : 1);
   });
 
   it("kept: their outputs are restored in place of the second run, the checks as before the defaults' run", async () => {
@@ -875,6 +892,82 @@ describe("the user owns edits made during a fix", () => {
   const fixRow = () => activityNow()!.rows.find((r) => r.title.startsWith("Fix the Bragg punch, first of "))!;
   const settings = () => decisions().filter((d) => d.kind === "setting" && d.action === "apply");
 
+  const editDuringFix = async (edit: (round: number) => void) => {
+    outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+    model.respond = (phase, round) => {
+      if (phase.kind !== "fix" || phase.stage !== "punch") return say("Done.");
+      edit(round);
+      return fixWith("bragg-node-audit", { punchMinSig: 6 })(round);
+    };
+    await start({ fixesPerStage: 1 });
+    expect(runsWith()).toEqual(["", "6"]);
+    return fixRow().line;
+  };
+
+  it.each(["", "0.3"])("reports only the net margin edit ending at %j", async (end) => {
+    const line = await editDuringFix((round) => {
+      if (round === 0) usePipelineStore.getState().patch({ punchMargin: "0.1" });
+      if (round === 2) usePipelineStore.getState().patch({ punchMargin: end });
+    });
+    if (end) expect(line).toContain("You changed Punch margin 0.02 → 0.3 meanwhile: it stands");
+    else {
+      expect(line).not.toContain("meanwhile: it stands");
+      expect(line).not.toContain("judged with your change in place");
+    }
+  });
+
+  it("omits an unused modulation width with no wave vector", async () => {
+    const line = await editDuringFix((round) => {
+      if (round === 1) usePipelineStore.getState().patch({ modulationHalfWidth: "0.04" });
+    });
+    expect(line).not.toContain("You changed");
+    expect(line).not.toContain("judged with your change in place");
+  });
+
+  it.each(["user", "auto"])("uses the settings' displayed defaults when cleared by %s", async (who) => {
+    usePipelineStore.getState().patch({ pdfQMax: "4.1", flattenIon: "Mn2+", punchFootprint: "profile", punchSearchMaxWidth: "2", edgeTrim: "2", modulationK: "none" });
+    const clear = who === "auto" ? writeAutoSettings : usePipelineStore.getState().patch;
+    await editDuringFix((round) => {
+      if (round === 1) clear({ pdfQMax: "", pdfQMin: "", symmetryLaue: "", flattenIon: "", punchFootprint: "", punchSearchMaxWidth: "", edgeTrim: "", modulationK: "" });
+    });
+    const changes = who === "auto" ? settings().map((d) => ({ title: d.title, ...d.shown })) : run().fixEdits![0].changes;
+    expect(Object.fromEntries(changes.map((c) => [c.title, [c.from, c.to]]))).toMatchObject({
+      pdfQMax: ["4.1", "full"], pdfQMin: ["0.25", "0"], "Laue class": ["4/mmm", "none"],
+      "Magnetic ion": ["Mn2+", "none"], "Punch footprint": ["profile", "own"],
+      "Edge trim": ["2", "1"], Modulation: ["none", "default"], "Punch search width ×Bragg": ["2", "0"],
+    });
+  });
+
+  it("attributes only the last writer even when auto returns to the user's value", async () => {
+    const line = await editDuringFix((round) => {
+      if (round === 0) usePipelineStore.getState().patch({ punchMargin: "0.3" });
+      if (round === 1) writeAutoSettings({ punchMargin: "0.1", punchSearchFloor: "30" });
+      if (round === 2) {
+        writeAutoSettings({ punchMargin: "0.3" });
+        usePipelineStore.getState().patch({ punchSearchFloor: "31" });
+      }
+    });
+    expect(line).not.toContain("You changed Punch margin");
+    expect(run().fixEdits![0].changes.map((c) => [c.from, c.to])).toEqual([["30", "31"]]);
+  });
+
+  it("does not attach edits from a stopped context load to the preceding fix", async () => {
+    outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+    model.respond = (phase, round) => phase.kind === "fix" ? fixWith("bragg-node-audit", { punchMinSig: 6 })(round) : say("Done.");
+    await startAuto({ ctx: CTX, settings: SCRIPTED, now: clock.now, loadContext: async (dataset) => {
+      if (run().plan.find((r) => r.id === "punch")?.tries === 2) {
+        usePipelineStore.getState().patch({ punchMargin: "0.3" });
+        stopAuto();
+      }
+      return (await loadPipelineContext(dataset)).context;
+    } });
+    await autoLoop();
+    expect(run().state).toBe("stopped");
+    expect(usePipelineStore.getState().punchMargin).toBe("0.3");
+    expect(fixRow().line).not.toContain("meanwhile");
+    expect(run().fixEdits ?? []).toEqual([]);
+  });
+
   it.each([{ punchFootprint: "tail" }, { punchMargin: "0.3" }, { pdfQMax: "4.1" }])("puts back only the worse fix beside %j, and runs matching outputs", async (edit) => {
     worseFix();
     const respond = model.respond;
@@ -960,8 +1053,10 @@ describe("the user owns edits made during a fix", () => {
     outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
     let ended = false;
     model.respond = (phase, round) => {
-      if (phase.kind !== "fix" || ended) return say("Done.");
-      if (round === 2) {
+      if (phase.kind !== "fix") return say("Done.");
+      if (ending === "limited" && round === 2) return call("update_settings", { changes: { punchMinSig: 8 } });
+      if (ended) return say("Done.");
+      if (round === (ending === "limited" ? 1 : 2)) {
         usePipelineStore.getState().patch({ punchMargin: "0.3" });
         ended = true;
         if (ending === "stopped") stopAuto();
@@ -969,16 +1064,21 @@ describe("the user owns edits made during a fix", () => {
       }
       return fixWith("bragg-node-audit", { punchMinSig: 6 })(round);
     };
-    await start(ending === "limited" ? { fixRounds: 2 } : {});
+    await start(ending === "limited" ? { fixRounds: 2, fixesPerStage: 1 } : {});
+    if (ending === "limited") {
+      expect(fixRow().detail.join(" ")).toContain("Stopped after 2 rounds of tool calls");
+      expect(usePipelineStore.getState().punchMinSig).toBe("6");
+    }
+    expect(ended).toBe(true);
+    expect(fixRow().line).toContain("meanwhile: it stands");
     expect(settings().map((d) => Object.keys(d.after))).toEqual([["punchMinSig"]]);
     if (ending !== "limited") {
-      expect(fixRow()?.line).toContain("meanwhile: it stands");
       await resumeAuto();
       await (autoLoop() ?? Promise.resolve());
       expect(outputs.ranWith.punchMargin).toBe("0.3");
     }
     undoAutoRun();
-    if (ending !== "limited") expect(usePipelineStore.getState().punchMargin).toBe("0.3");
+    expect(usePipelineStore.getState().punchMargin).toBe("0.3");
   });
 
   it("runs from the user's earlier changed stage when a fix adopts a change", async () => {
@@ -1200,7 +1300,7 @@ describe("auto writes while viewing another dataset", () => {
   });
 });
 
-it("the next fix can replace auto's remembered tail after a dataset round trip", async () => {
+it.each(["round trip", "first visit"])("the next fix can replace auto's tail after a dataset %s", async (visit) => {
   const saved = new Map<string, string>();
   vi.stubGlobal("localStorage", { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => saved.set(k, v) });
   useDatasetStore.getState().setDataset(CTX.dataset.id);
@@ -1212,8 +1312,11 @@ it("the next fix can replace auto's remembered tail after a dataset round trip",
     if (round === 0) { fixes += 1; return call("read_skill", { name: "bragg-node-audit" }); }
     if (round === 1) return call("update_settings", { changes: { punchFootprint: fixes === 1 ? "tail" : "own" } });
     if (round === 2 && fixes === 1) {
-      useDatasetStore.getState().setDataset("Other-150K-hex");
-      useDatasetStore.getState().setDataset(CTX.dataset.id);
+      if (visit === "first visit") useDatasetStore.getState().setDataset(CTX.dataset.id + "-150K-a");
+      else {
+        useDatasetStore.getState().setDataset("Other-150K-hex");
+        useDatasetStore.getState().setDataset(CTX.dataset.id);
+      }
     }
     return say("Done.");
   };
@@ -1223,4 +1326,58 @@ it("the next fix can replace auto's remembered tail after a dataset round trip",
     expect(usePipelineStore.getState().punchFootprint).toBe("");
     expect(JSON.stringify(model.sent)).not.toContain("punchFootprint stays at tail: the user picked it, and auto mode leaves it alone.");
   } finally { off(); useDatasetStore.getState().resetDataset(); vi.unstubAllGlobals(); }
+});
+
+it("starts with user-owned tail on both the viewed and run datasets", async () => {
+  const memory = new Map<string, string>();
+  vi.stubGlobal("localStorage", { getItem: (k: string) => memory.get(k) ?? null, setItem: (k: string, v: string) => memory.set(k, v) });
+  const { setDataset, resetDataset } = useDatasetStore.getState();
+  setDataset(CTX.dataset.id);
+  const stop = rememberConfig();
+  try {
+    writeAutoSettings({ punchFootprint: "tail" });
+    setDataset("Other-60K-a");
+    writeAutoSettings({ punchFootprint: "tail" });
+    outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+    model.respond = (phase, round) => {
+      if (phase.kind !== "fix") return say("Done.");
+      if (round === 0) setDataset(CTX.dataset.id);
+      return fixWith("bragg-node-audit", { punchFootprint: "own" })(round);
+    };
+    await start({ fixesPerStage: 1 });
+    expect(run().steps.find((s) => s.name === "update_settings")?.status).toBe("error");
+    expect(usePipelineStore.getState().punchFootprint).toBe("tail");
+    setDataset("Other-60K-a");
+    expect(userOwnsTail()).toBe(true);
+  } finally { stop(); resetDataset(); vi.unstubAllGlobals(); }
+});
+
+it("preview cuts do not move a PDF fix earlier or appear as edits", async () => {
+  outputs.tweak = (stage, e) => {
+    if (stage === "rings") return cleanRings(e);
+    if (stage === "punch") return cleanPunch(e);
+    return stage === "pdf" ? { ...e, window_weight_on_unmeasured: 0.05, back_fft_pearson_r_even: 0.5 } : e;
+  };
+  model.respond = (phase, round) => {
+    if (phase.kind !== "fix" || phase.stage !== "pdf") return say("Done.");
+    if (round === 1) usePipelineStore.getState().patch({ punchCutH: 1, punchCutK: 2, punchCutL: 3 });
+    return fixWith("delta-pdf-interpretation", { pdfApod: "hann" })(round);
+  };
+  await start({ fixesPerStage: 1 });
+  expect(run().steps.filter((s) => s.name === "run_pipeline")[1]?.args).toEqual({ from_stage: "pdf" });
+  expect(run().fixEdits ?? []).toEqual([]);
+});
+
+it("preview cuts before and during restoration still allow a worse fix to be put back", async () => {
+  worseFix();
+  const respond = model.respond;
+  model.respond = (phase, round, request) => {
+    if (phase.kind === "fix" && round === 1) usePipelineStore.getState().patch({ punchCutK: 2 });
+    return respond(phase, round, request);
+  };
+  backend.onRestore = () => usePipelineStore.getState().patch({ punchCutL: 3 });
+  await start({ fixesPerStage: 1 });
+  expect(backend.calls).toContain("restore");
+  expect(runsWith()).toEqual(["", "4"]);
+  expect(usePipelineStore.getState()).toMatchObject({ punchCutK: 2, punchCutL: 3 });
 });

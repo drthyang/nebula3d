@@ -10,7 +10,7 @@
 
 import { useEffect } from "react";
 
-import { restoreSettings } from "./configWrites";
+import { rememberFootprint, restoreSettings } from "./configWrites";
 import { DATASET_KEY, useDatasetStore } from "./datasetStore";
 import { LEGACY_PROTECTION_KEYS, migratedProtection } from "./modulation";
 import { configOf, usePipelineStore, type PipelineConfig } from "./pipelineStore";
@@ -78,6 +78,7 @@ export function rememberConfig(): () => void {
   const save = () => {
     if (!current || applying) return;
     const saved = readSaved();
+    rememberFootprint(current);
     saved[current] = configOf(usePipelineStore.getState());
     writeSaved(saved);
   };
