@@ -37,8 +37,14 @@ if (!repo) {
 }
 const py = await loadNebula(repo, {
   packages: ["pytest", "matplotlib", "pydantic", "micropip"],
-  env: { NEBULA_HOLDOUT_TESTS: "1", MPLBACKEND: "Agg" },
+  env: {
+    NEBULA_HOLDOUT_TESTS: "1",
+    MPLBACKEND: "Agg",
+    // CI's report of what ran (scripts/ci/pytest_report.py); a path from the repository root.
+    ...(process.env.NEBULA_CI_REPORT ? { NEBULA_CI_REPORT: process.env.NEBULA_CI_REPORT } : {}),
+  },
 });
+py.runPython("import sys; sys.path.append('/repo/scripts/ci')");
 // The server tests import fastapi; these versions fit Pyodide 0.27.7's
 // pydantic and typing-extensions (the native server itself still cannot run).
 await py.runPythonAsync(`
