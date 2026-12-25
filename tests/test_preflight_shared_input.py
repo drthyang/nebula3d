@@ -251,6 +251,13 @@ def test_the_checks_run_together_on_one_copy_and_give_the_records_of_each_alone(
     monkeypatch.setattr(sampling, "trim_coverage_edge", counting_trim)
     monkeypatch.setattr(ub_refine, "refine_ub", noting_refine)
     monkeypatch.setattr(laue, "compare_laue_classes", noting_compare)
+    reading, load = threading.Event(), nebula3d.load
+
+    def noting_load(path, **kwargs):
+        reading.set()
+        return load(path, **kwargs)
+
+    monkeypatch.setattr(nebula3d, "load", noting_load)
     reads = vol_mod.read_count()
     got: dict[str, object] = {}
 
@@ -266,9 +273,10 @@ def test_the_checks_run_together_on_one_copy_and_give_the_records_of_each_alone(
 
     threads = [threading.Thread(target=ub), threading.Thread(target=compare_classes)]
     threads[0].start()
-    deadline = threading.Event()
-    while not (vol_mod._flights.loading() or vol_mod.cached_count()) and not deadline.wait(0.001):
-        pass
+    # The read of the file itself, not any load under way: the UB check is a load
+    # of its own before it reads, and a comparison that looks then finds no volume
+    # and reads the file for itself.
+    assert reading.wait(60)
     threads[1].start()
     for t in threads:
         t.join(120)
