@@ -146,7 +146,10 @@ def cached_volume(path: Path, mtime: float) -> HKLVolume | None:
     None.  Nothing is read for the caller's sake."""
     key = (str(path), mtime)
     vol = _cached_volume(key)
-    return vol if vol is not None else _flights.wait(("volume", key), HKLVolume)
+    if vol is None:
+        vol = _flights.wait(("volume", key), HKLVolume)
+    # A read that ended between the look and the wait left the volume in the cache.
+    return vol if vol is not None else _cached_volume(key)
 
 
 # The trimmed volumes in use now, by (path, mtime, precision, edge trim): each

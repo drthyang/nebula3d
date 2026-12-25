@@ -309,6 +309,59 @@ def test_a_read_under_way_is_waited_for_and_nothing_else_is_read(raw, monkeypatc
     assert len(got) == 2 and got[0] is got[1] and vol_mod.read_count() == reads + 1
 
 
+@native
+def test_a_read_that_ends_between_the_look_and_the_wait_is_found(raw, monkeypatch):
+    """The volume is not cached when the comparison looks, and by the time it
+    would wait the UB check's read has ended: it is in the cache by then, and
+    the comparison takes its trimmed copy instead of reading the file again."""
+    params = PipelineParams()
+    mtime = raw.stat().st_mtime
+    look, wait = vol_mod._cached_volume, vol_mod._flights.wait
+    read: list = []
+    waits: list = []
+
+    def look_then_the_read_ends(key):
+        found = look(key)
+        if not read:
+            assert found is None  # the first look, before the read ends
+            read.append(None)     # load_volume looks too
+            read[0] = vol_mod.load_volume(raw)
+        return found
+
+    def noting_wait(key, kind):
+        waits.append(wait(key, kind))
+        return waits[-1]
+
+    monkeypatch.setattr(vol_mod, "_cached_volume", look_then_the_read_ends)
+    monkeypatch.setattr(vol_mod._flights, "wait", noting_wait)
+    reads = vol_mod.read_count()
+    got = laue.comparison_input(raw, params)
+    assert waits == [None]  # no read was under way any more: the gap was met
+    assert got is vol_mod.trimmed_volume(raw, read[0], mtime, params.edge_trim)[0]
+    assert vol_mod.read_count() == reads + 1  # that one read, none for the comparison
+
+
+@native
+def test_nothing_is_read_where_no_volume_is_cached_or_being_read(raw, monkeypatch):
+    monkeypatch.setattr(nebula3d, "load", lambda *a, **k: pytest.fail("the file was read"))
+    reads = vol_mod.read_count()
+    assert vol_mod.cached_volume(raw, raw.stat().st_mtime) is None
+    assert vol_mod.read_count() == reads and vol_mod.cached_count() == 0
+
+
+@native
+def test_the_comparisons_own_read_gives_the_record_of_the_shared_copy(raw):
+    """What the comparison answered when it missed the cached volume."""
+    params = PipelineParams()
+    own = laue.laue_compare(raw, params)
+    assert vol_mod.cached_count() == 0  # it read the file itself
+    laue.clear_cache()
+    vol_mod.load_volume(raw)
+    assert laue.comparison_input(raw, params) is not None and vol_mod.cached_count() == 1
+    shared = laue.laue_compare(raw, params)
+    assert repr(own) == repr(shared)  # a float's repr gives its bits
+
+
 # ---------------------------------------------------------------------------
 # Side by side only on the one copy; else in turn, as before
 # ---------------------------------------------------------------------------
