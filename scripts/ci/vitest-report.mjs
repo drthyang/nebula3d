@@ -14,7 +14,7 @@ const OUTCOME = { passed: "passed", failed: "failed", pending: "skipped", skippe
 
 const [from, to] = process.argv.slice(2);
 const vitest = JSON.parse(readFileSync(from, "utf8"));
-const report = { exit: vitest.success ? 0 : 1, files: {}, tests: {}, deselected: [], skipped_files: [], collection_errors: [] };
+const report = { runtime: "Node", exit: vitest.success ? 0 : 1, files: {}, tests: {}, deselected: [], skipped_files: [], collection_errors: [] };
 for (const file of vitest.testResults) {
   const path = file.name.slice(file.name.lastIndexOf("/web/src/") + 1);
   report.files[path] = (report.files[path] ?? 0) + Math.round(Math.max(0, file.endTime - file.startTime) / 100) / 10;

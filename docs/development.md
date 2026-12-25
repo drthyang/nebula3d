@@ -615,7 +615,10 @@ Each process writes a report of the tests it ran (`scripts/ci/pytest_report.py`;
 the console's tests, `scripts/ci/vitest-report.mjs`), and `CI passed` compares the
 reports with the test files in the commit. It fails, and names the file or the
 process, when a file ran nowhere, ran twice in one environment, had tests left out
-that `scripts/wasm32/env-only.txt` does not list, or when a report is missing.
+that `scripts/wasm32/env-only.txt` does not list, or when a report is missing,
+came twice, or was written by another Python than its name says (for the Pyodide
+pins, with other package versions). It counts files, not tests: a test that
+vanishes inside a file is not noticed, as before.
 To compare two runs test by test, download their `test-report-*` artifacts and
 compare what `shards.py list <folder>` prints for each.
 

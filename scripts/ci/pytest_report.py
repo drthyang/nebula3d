@@ -5,21 +5,31 @@
 ``python -m pytest -p pytest_report`` with this folder on ``PYTHONPATH`` and
 ``NEBULA_CI_REPORT`` naming the file. Without the variable it does nothing.
 
-The report holds the exit code, each test's outcome and seconds, each file's
-seconds, the tests deselected and the modules skipped whole. It holds no
-message, value or reason, and a case of the held-out test split, which runs
-under a masked name (tests/conftest.py), has no time of its own.
+The report holds the Python that wrote it, the exit code, each test's outcome
+and seconds, each file's seconds, the tests deselected and the modules skipped
+whole. It holds no message, value or reason, and a case of the held-out test
+split, which runs under a masked name (tests/conftest.py), has no time of its own.
 """
 
 import json
 import os
+import sys
 from collections import defaultdict
+from importlib import metadata
 from pathlib import Path
 
 import pytest
 
 #: The masked name tests/conftest.py gives a held-out case.
 MASKED = "test-split-case"
+#: The packages whose versions tell the Pyodide-pinned environment from plain 3.12.
+PINNED = ("numpy", "scipy", "h5py", "matplotlib")
+
+
+def runtime() -> str:
+    """The Python that runs this, as shards.py names it: "CPython 3.12"."""
+    where = "wasm32" if sys.platform == "emscripten" else "CPython"
+    return f"{where} {sys.version_info[0]}.{sys.version_info[1]}"
 
 
 class Report:
@@ -59,6 +69,8 @@ class Report:
             for test in sorted(self.seconds)
         }
         report = {
+            "runtime": runtime(),
+            "packages": {p: metadata.version(p) for p in PINNED},
             "exit": int(exitstatus),
             "files": {f: round(s, 1) for f, s in sorted(files.items())},
             "tests": tests,

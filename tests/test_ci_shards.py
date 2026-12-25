@@ -7,21 +7,31 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import re
 from pathlib import Path
 
 import pytest
 
-_SPEC = importlib.util.spec_from_file_location(
-    "ci_shards", Path(__file__).resolve().parents[1] / "scripts/ci/shards.py")
-shards = importlib.util.module_from_spec(_SPEC)
-_SPEC.loader.exec_module(shards)
+REPO = Path(__file__).resolve().parents[1]
+
+
+def _script(name: str):
+    spec = importlib.util.spec_from_file_location(f"ci_{name}", REPO / f"scripts/ci/{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+shards = _script("shards")
 
 FILES = ["tests/test_a.py", "tests/test_b.py", "tests/test_c.py"]
 
 
 def _report(*files: str, exit: int = 0, outcome: str = "passed", **over) -> dict:
     tests = {f"{f}::test_it": {"outcome": outcome, "seconds": 1.0} for f in files}
-    return {"exit": exit, "files": dict.fromkeys(files, 1.0), "tests": tests, "deselected": [],
+    return {"runtime": "CPython 3.12", "packages": {"numpy": "2.3.5"}, "exit": exit,
+            "files": dict.fromkeys(files, 1.0), "tests": tests, "deselected": [],
             "skipped_files": [], "collection_errors": []} | over
 
 
@@ -72,7 +82,64 @@ def test_a_complete_run_has_no_problem():
     ({"3.12-2-of-2.json": _report(FILES[2], deselected=["x::y"])}, "x::y was left out"),
     ({"3.12-2-of-2.json": _report(FILES[2], "tests/test_d.py")}, "test_d.py ran, but"),
     ({"3.14-1-of-1.json": _report(*FILES)}, "not a report of a known environment"),
+    ({"3.12-2-of-2.json": _report(FILES[2], runtime="CPython 3.11")}, "by CPython 3.11, not"),
+    ({"3.12-2-of-2.json": _report(FILES[2], runtime="wasm32 3.12")}, "by wasm32 3.12, not"),
+    ({"3.12-2-of-2.json": _report(FILES[2], runtime=None)}, "by None, not CPython 3.12"),
+    ({"3.12-2-of-2.json": _report(FILES[2], packages=shards.pins())}, "by the pins environment"),
 ])
 def test_what_is_missing_or_wrong_is_named(change, said):
     reports = {n: r for n, r in (_good() | change).items() if r is not None}
     assert any(said in p for p in _problems(reports)), _problems(reports)
+
+
+def test_the_pins_are_told_from_plain_3_12():
+    reports = {"pins-1-of-1.json": _report(*FILES, packages=shards.pins())}
+    assert shards.problems_of(reports, {"pins": FILES}) == []
+    reports = {"pins-1-of-1.json": _report(*FILES)}
+    assert any("not the pinned versions" in p for p in shards.problems_of(reports, {"pins": FILES}))
+
+
+def test_two_machines_with_the_same_share_are_seen(tmp_path):
+    for machine, name in (("0", "3.12-1-of-2"), ("1", "3.12-1-of-2"), ("2", "3.12-2-of-2")):
+        (tmp_path / machine).mkdir()
+        files = FILES[2:] if name.endswith("2-of-2") else FILES[:2]
+        (tmp_path / machine / f"{name}.json").write_text(json.dumps(_report(*files)))
+    problems = _problems(shards.read_reports(tmp_path))
+    assert "3.12: process 1 reported more than once" in problems
+    # Without the second machine's copy nothing is wrong.
+    (tmp_path / "1/3.12-1-of-2.json").unlink()
+    assert _problems(shards.read_reports(tmp_path)) == []
+
+
+@pytest.mark.parametrize("text", ["", '{"exit": 0, "tests": {'])
+def test_an_empty_or_cut_off_report_is_named(tmp_path, text):
+    (tmp_path / "3.12-1-of-2.json").write_text(text)
+    with pytest.raises(SystemExit, match=r"3\.12-1-of-2\.json: empty or cut off"):
+        shards.read_reports(tmp_path)
+
+
+def test_a_report_says_which_python_wrote_it():
+    report = _script("pytest_report")
+    assert re.fullmatch(r"(CPython|wasm32) 3\.\d+", report.runtime())
+    assert set(report.PINNED) == set(shards.pins())
+
+
+def _not_waited_for(workflow: str) -> set[str]:
+    """The jobs of ci.yml that its last job, "CI passed", does not need."""
+    text = workflow.split("\njobs:\n")[1]
+    jobs = re.split(r"^  (?=[^\s#])", text, flags=re.M)[1:]
+    names = {job.split(":")[0].strip("\"'") for job in jobs}
+    last = [job for job in jobs if "\n    name: CI passed\n" in job]
+    assert len(last) == 1
+    needs = re.search(r"^    needs: \[(.*)\]$", last[0], re.M)[1].split(", ")
+    assert set(needs) <= names
+    return names - set(needs) - {last[0].split(":")[0]}
+
+
+def test_the_last_job_waits_for_every_other_job():
+    workflow = (REPO / ".github/workflows/ci.yml").read_text()
+    assert _not_waited_for(workflow) == set()
+    # A job added and forgotten, before or after the last one.
+    job = "  extra:\n    runs-on: ubuntu-latest\n"
+    assert _not_waited_for(workflow.replace("\njobs:\n", f"\njobs:\n{job}")) == {"extra"}
+    assert _not_waited_for(f"{workflow.rstrip()}\n{job}") == {"extra"}
