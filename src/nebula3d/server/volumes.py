@@ -148,7 +148,8 @@ def cached_volume(path: Path, mtime: float) -> HKLVolume | None:
     vol = _cached_volume(key)
     if vol is None:
         vol = _flights.wait(("volume", key), HKLVolume)
-    # A read that ended between the look and the wait left the volume in the cache.
+    # A read may have ended between the look and the wait: its volume is then in the
+    # cache. None still when it failed, the file changed or the volume was dropped.
     return vol if vol is not None else _cached_volume(key)
 
 
