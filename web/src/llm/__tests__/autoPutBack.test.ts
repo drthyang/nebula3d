@@ -21,6 +21,8 @@ import { addProposals, readDecisions, restoreDecisions, useDecisionStore } from 
 import { runProposal } from "../apply/proposals";
 import { sinceLine } from "../apply/since";
 import { autoLoop, endAuto, resumeAuto, startAuto, stopAuto, undoAutoRun } from "../auto/controller";
+import { writeAutoSettings } from "../auto/settingsWrites";
+import { useDatasetStore } from "../../state/datasetStore";
 import { sameChecks } from "../auto/plan";
 import { useAutoStore, type AutoRun } from "../auto/store";
 import { isAppStep } from "../auto/transcript";
@@ -473,6 +475,23 @@ describe("the sensed settings judged against the defaults, their outputs set asi
   }
   /** The sensed settings no worse than the defaults: kept. */
   const sensedWin = (onPunchCheck?: (w: W) => void) => judged(1, 3, onPunchCheck);
+
+  it.each(["before sensing", "during comparison"])("sensed settings replace auto's tail %s", async (when) => {
+    let written = false;
+    sensedWin((w) => {
+      if (when === "during comparison" && !sensed(w) && !written) {
+        written = true;
+        writeAutoSettings({ punchFootprint: "tail" });
+      }
+    });
+    if (when === "before sensing") api.fetchBraggSense.mockImplementation(async (id: string) => {
+      writeAutoSettings({ punchFootprint: "tail" });
+      return braggSense(id);
+    });
+    await start();
+    expect(form()).toEqual(["ellipsoid", true]);
+    expect(run().sensed?.tail).not.toBe(true);
+  });
 
   it("kept: their outputs are restored in place of the second run, the checks as before the defaults' run", async () => {
     sensedWin();
@@ -1056,4 +1075,62 @@ describe("the user owns edits made during a fix", () => {
     const step = run().steps.find((s) => s.name === "update_settings")!;
     expect(step.status).toBe(mixed ? "done" : "error");
   });
+});
+
+
+describe("auto's own tail can be replaced", () => {
+  it.each(["one reply", "next fix", "Stop and Resume"])("update_settings replaces auto's tail in %s", async (when) => {
+    outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+    let fixes = 0, stoppedOnce = false;
+    model.respond = (phase, round) => {
+      if (phase.kind !== "fix" || phase.stage !== "punch") return say("Done.");
+      if (round === 0) { fixes += 1; return call("read_skill", { name: "bragg-node-audit" }); }
+      if (round === 1) return call("update_settings", { changes: { punchFootprint: fixes === 1 ? "tail" : "own" } });
+      if (round === 2 && fixes === 1) {
+        if (when === "one reply") return call("update_settings", { changes: { punchFootprint: "own" } });
+        if (when === "Stop and Resume" && !stoppedOnce) { stoppedOnce = true; stopAuto(); }
+      }
+      return say("Done.");
+    };
+    await start({ fixesPerStage: when === "one reply" ? 1 : 2 });
+    if (when === "Stop and Resume") { await resumeAuto(); await (autoLoop() ?? Promise.resolve()); }
+    const steps = run().steps.filter((s) => s.name === "update_settings");
+    expect(steps.map((s) => s.status)).toEqual(when === "Stop and Resume" ? ["done"] : ["done", "done"]);
+    expect(usePipelineStore.getState().punchFootprint).toBe("");
+    expect(JSON.stringify(model.sent)).not.toContain("punchFootprint stays at tail: the user picked it, and auto mode leaves it alone.");
+    if (when === "one reply") {
+      // An earlier run's auto provenance cannot override this run's starting form.
+      writeAutoSettings({ punchFootprint: "tail" });
+      await start({ fixesPerStage: 1 });
+      expect(usePipelineStore.getState().punchFootprint).toBe("tail");
+      expect(run().steps.find((s) => s.name === "update_settings")?.status).toBe("error");
+    }
+
+  });
+});
+
+
+it("another dataset's edit during a reply neither supersedes nor reports this fix", async () => {
+  useDatasetStore.getState().setDataset(CTX.dataset.id);
+  outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+  model.respond = (phase, round) => {
+    if (phase.kind !== "fix") return say("Done.");
+    if (round === 0) return call("read_skill", { name: "bragg-node-audit" });
+    if (round === 1) return call("update_settings", { changes: { punchMinSig: 6 } });
+    if (round === 2) {
+      useDatasetStore.getState().setDataset("another-synthetic-dataset");
+      usePipelineStore.getState().patch({ punchMinSig: "7" });
+      usePipelineStore.getState().patch({ punchMinSig: "6" });
+      useDatasetStore.getState().setDataset(CTX.dataset.id);
+    }
+    return say("Done.");
+  };
+  try {
+    await start({ fixesPerStage: 1 });
+    const d = decisions().find((d) => d.after.punchMinSig === "6")!;
+    expect(d.superseded).toEqual([]);
+    expect(run().fixEdits ?? []).toEqual([]);
+    expect(undoAutoRun()).toBe(1);
+    expect(usePipelineStore.getState().punchMinSig).toBe("");
+  } finally { useDatasetStore.getState().resetDataset(); }
 });

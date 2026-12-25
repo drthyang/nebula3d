@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Dataset } from "../../api/types";
 import { useAgentEdits } from "../../state/agentEdits";
 import { usePipelineStore, type RunOptions } from "../../state/pipelineStore";
+import { writeAutoSettings } from "../auto/settingsWrites";
 import { DEFAULT_SETTINGS } from "../settings";
 import { allowedValues, currentStageSettings, describeStageParams, displayValue, proposalToPatch, ProposalError, sampleParam, toFormValue, TUNE_PARAMS } from "../tune/catalog";
 import { parseJsonReply, STAGE_GOALS, STAGE_GOALS_WITHOUT_SKILLS } from "../tune/prompts";
@@ -154,6 +155,20 @@ describe("startTuning", () => {
       }
       return { mean_median_seam_sigma: s.backfillMethod === "local" ? 0.6 : 0.9 };
     });
+  });
+
+  it("auto tuning tries and adopts a replacement for its own tail", async () => {
+    writeAutoSettings({ punchFootprint: "tail" });
+    const params: unknown[] = [];
+    usePipelineStore.setState({ runStages: vi.fn(async (_stages, opts?: RunOptions) => { params.push(opts?.params); return "done"; }) });
+    llm.completeChat.mockResolvedValueOnce('{"candidates": [{"changes": {"punchFootprint": "own"}}]}').mockResolvedValueOnce('{"best": 2, "why": "synthetic"}');
+    await startTuning({ dataset, stages: ["punch"], trialsPerStage: 2, llm: DEFAULT_SETTINGS, auto: true });
+    expect(usePipelineStore.getState().punchFootprint).toBe("");
+    expect(params[1]).not.toHaveProperty("punch_footprint", "tail");
+    const stage = useTuneStore.getState().stages[0];
+    expect(stage.trials[1].settings.punchFootprint).toBe("own");
+    expect(stage.adopted).toEqual({ punchFootprint: "own" });
+    expect(stage.why).not.toContain("punchFootprint stays at tail: the user picked it, and auto mode leaves it alone.");
   });
 
   const promoted = () => api.promoteTrial.mock.calls.map(([, trial]) => trial);

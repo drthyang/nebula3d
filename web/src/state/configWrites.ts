@@ -1,0 +1,69 @@
+// Synchronous form provenance. Restoring a form is neutral; untagged changes
+// belong to the user. Keep this below llm/ so state restoration has no cycle.
+import { useDatasetStore } from "./datasetStore";
+import { configOf, usePipelineStore, type PipelineConfig } from "./pipelineStore";
+import { clearsWithVolume } from "./volumeReset";
+
+export type Fields = Partial<PipelineConfig>;
+export interface SettingsWrite {
+  auto: boolean;
+  dataset: string | undefined;
+  before: Fields;
+  after: Fields;
+  fields: string[];
+  users: Record<string, number>;
+}
+let serial = 0;
+const users = new Map<string | undefined, Record<string, number>>();
+const autoFootprints = new Set<string | undefined>();
+const listeners = new Set<(write: SettingsWrite) => void>();
+let observed = configOf(usePipelineStore.getState());
+const selected = () => useDatasetStore.getState().datasetId;
+
+export const userWrite = (field: string, dataset = selected()): number => users.get(dataset)?.[field] ?? 0;
+export const watchSettings = (listen: (write: SettingsWrite) => void): (() => void) => {
+  listeners.add(listen);
+  return () => { listeners.delete(listen); };
+};
+
+function record(auto: boolean, before: Fields, after: Fields): void {
+  const fields = Object.keys(after).filter((k) => after[k as keyof PipelineConfig] !== before[k as keyof PipelineConfig]);
+  if (!fields.length) return;
+  const dataset = selected();
+  if (fields.includes("punchFootprint")) {
+    if (auto) autoFootprints.add(dataset);
+    else autoFootprints.delete(dataset);
+  }
+  if (!auto) {
+    const counts = users.get(dataset) ?? {};
+    for (const k of fields) counts[k] = ++serial;
+    users.set(dataset, counts);
+  }
+  const write = { auto, dataset, before, after, fields, users: Object.fromEntries(fields.map((k) => [k, userWrite(k, dataset)])) };
+  for (const listen of listeners) listen(write);
+}
+
+usePipelineStore.subscribe(() => {
+  const before = observed;
+  observed = configOf(usePipelineStore.getState());
+  record(false, before, observed);
+});
+
+function writeSettings(patch: Fields, auto: boolean): void {
+  const before = configOf(usePipelineStore.getState());
+  const after = { ...before, ...patch };
+  // Account for precisely this patch before notifying store subscribers. Any
+  // nested edit they make is then observed as the user's, in either order.
+  observed = after;
+  if (auto) record(true, before, after);
+  else if ("punchFootprint" in patch) autoFootprints.delete(selected());
+  usePipelineStore.getState().patch(patch);
+}
+
+export const writeAutoSettings = (patch: Fields): void => writeSettings(patch, true);
+// A restored form says nothing about its last writer, even if its value matches.
+export const restoreSettings = (patch: Fields): void => writeSettings(patch, false);
+// At a new run, the starting form is the user's. Resume does not reset this.
+export const beginAutoSettings = (): void => { autoFootprints.delete(selected()); };
+export const userOwnsTail = (): boolean => usePipelineStore.getState().punchFootprint === "tail" && !autoFootprints.has(selected());
+clearsWithVolume(() => { users.clear(); autoFootprints.clear(); });

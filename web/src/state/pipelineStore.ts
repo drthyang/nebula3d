@@ -731,3 +731,10 @@ async function runInBrowser(
 // Closing the volume: the form back to its defaults and no run (a run in
 // progress is cancelled first, state/closeVolume.ts).
 resetsWithVolume(usePipelineStore);
+
+/** The settings in the pipeline store's state (no job state, no actions). */
+export function configOf(state: object): Partial<PipelineConfig> {
+  return Object.fromEntries(
+    Object.entries(state).filter(([k, v]) => typeof v !== "function" && !JOB_STATE_KEYS.has(k)),
+  ) as Partial<PipelineConfig>;
+}

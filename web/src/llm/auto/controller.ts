@@ -115,7 +115,7 @@ import {
 import { problemsFound } from "./problems";
 import { autoMessages, digest, fixLabel, fixPrompt, REPORT_LABEL, REPORT_PROMPT } from "./prompts";
 import { keptStep, newRun, patchRow, patchRun, rowOf, useAutoStore, type AutoFact, type AutoRun } from "./store";
-import { userWrite, watchSettings, type SettingsWrite } from "./settingsWrites";
+import { beginAutoSettings, userOwnsTail, userWrite, watchSettings, type SettingsWrite } from "./settingsWrites";
 import { seedFormFor } from "./transport";
 
 /** What a run starts from. */
@@ -197,6 +197,7 @@ export function finalChecks(dataset: Dataset): Call[] {
 export async function startAuto(start: AutoStart): Promise<void> {
   const blocked = startBlocked();
   if (blocked) throw new Error(blocked);
+  beginAutoSettings();
   const s = openSession(start);
   // Nothing an earlier run set aside outlives it.
   void dropAside(start.ctx.dataset.id);
@@ -761,7 +762,7 @@ async function applySensed(steps: readonly AgentStep[]): Promise<string | null> 
   // D-159 B and D-160 A): the sensing recommends own or the ellipsoid only
   // (nebula3d.analysis.bragg_sense), so it leaves a picked one alone, and the
   // fit's constraints with it (they act only with the ellipsoid).
-  if (usePipelineStore.getState().punchFootprint === "tail") return null;
+  if (userOwnsTail()) return null;
   const sense = steps.find((x) => x.name === "bragg_sense");
   const want = sensedChanges(sense);
   if (!sense || !want) return null;
@@ -831,7 +832,7 @@ async function judgeSensed(checks: AgentStep[]): Promise<AgentStep[]> {
     const want = sensedChanges(sense);
     if (!sense || !want) return defaults;
     // A Tail-following footprint the user picked meanwhile is left alone, and the fit's constraints with it, as before the run (applySensed).
-    if (usePipelineStore.getState().punchFootprint === "tail") {
+    if (userOwnsTail()) {
       patchRun({ sensed: { ...run().sensed!, tail: true } });
       patchRow("punch", { detail: "the sensed settings not set again: the Tail-following footprint you picked is kept" });
       return defaults;
@@ -1053,7 +1054,7 @@ async function stageRow(stage: Stage): Promise<void> {
     patchRow(stage, { status: "fixing", tries });
     const before = session!.ranWith ?? settingsNow();
     const writes: SettingsWrite[] = [];
-    const unwatch = watchSettings((w) => writes.push(w));
+    const unwatch = watchSettings((w) => { if (w.dataset === undefined || w.dataset === session!.work.dataset.id) writes.push(w); });
     const turnAt = run().steps.length;
     const previousTurn = lastTurn();
     let fixTurn = previousTurn;
@@ -1071,7 +1072,7 @@ async function stageRow(stage: Stage): Promise<void> {
         patchRun((r) => ({ turns: [...r.turns, fixTurn], turnAt: [...r.turnAt, turnAt] }));
       }
       changes = writes.filter((w) => w.auto).flatMap((w) => logChanges(w, fixTurn));
-      const userChanges = writes.filter((w) => !w.auto).flatMap((w) => describeWrite({ ...w, fields: w.fields.filter((k) => w.users[k] === userWrite(k) && w.after[k as keyof PipelineConfig] === settingsNow()[k as keyof PipelineConfig]) }).map((g) => ({ title: g.title, ...g.shown })));
+      const userChanges = writes.filter((w) => !w.auto).flatMap((w) => describeWrite({ ...w, fields: w.fields.filter((k) => w.users[k] === userWrite(k, w.dataset) && w.after[k as keyof PipelineConfig] === settingsNow()[k as keyof PipelineConfig]) }).map((g) => ({ title: g.title, ...g.shown })));
       if (userChanges.length) patchRun((r) => ({ fixEdits: [...(r.fixEdits ?? []), { turn: fixTurn, changes: userChanges, judged: false }] }));
       // Historical writes stay in the log; a value the user already replaced is no adopted fix.
       const form = settingsNow();
@@ -1216,7 +1217,7 @@ function logChanges(write: SettingsWrite, turn: number, by: { step?: string; evi
       status: "applied",
     };
     addProposals([p]);
-    const d = logDecision({ proposal: p.id, kind: "setting", title: p.title, shown, action: "apply", by: "auto", at: now(), before: p.from, after: p.fields, superseded: g.fields.filter((k) => write.users[k] !== userWrite(k)), ...(runFrom ? { runFrom } : {}) });
+    const d = logDecision({ proposal: p.id, kind: "setting", title: p.title, shown, action: "apply", by: "auto", at: now(), before: p.from, after: p.fields, superseded: g.fields.filter((k) => write.users[k] !== userWrite(k, write.dataset)), ...(runFrom ? { runFrom } : {}) });
     out.push(d);
   }
   patchRun((x) => ({ decisions: [...x.decisions, ...out.map((d) => d.id)] }));

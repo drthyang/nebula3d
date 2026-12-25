@@ -10,14 +10,14 @@
 
 import { useEffect } from "react";
 
+import { restoreSettings } from "./configWrites";
 import { DATASET_KEY, useDatasetStore } from "./datasetStore";
 import { LEGACY_PROTECTION_KEYS, migratedProtection } from "./modulation";
-import { JOB_STATE_KEYS, usePipelineStore, type PipelineConfig } from "./pipelineStore";
+import { configOf, usePipelineStore, type PipelineConfig } from "./pipelineStore";
+
+export { configOf } from "./pipelineStore";
 
 const CONFIG_KEY = "nebula3d.configByDataset.v1";
-
-// The store's job state, not settings.
-const NOT_CONFIG = JOB_STATE_KEYS;
 
 type Saved = Record<string, Partial<PipelineConfig>>;
 
@@ -69,13 +69,6 @@ export function sampleOf(id: string): string {
   return m ? m[1] : id.split("-")[0];
 }
 
-/** The settings in the pipeline store's state (no job state, no actions). */
-export function configOf(state: object): Partial<PipelineConfig> {
-  return Object.fromEntries(
-    Object.entries(state).filter(([k, v]) => typeof v !== "function" && !NOT_CONFIG.has(k)),
-  ) as Partial<PipelineConfig>;
-}
-
 /** Starts remembering the form per dataset; returns the stop function. */
 export function rememberConfig(): () => void {
   const remembered = readSaved();
@@ -103,7 +96,7 @@ export function rememberConfig(): () => void {
       applying = true;
       // Only the settings the form still has: a key a newer build retired
       // (e.g. punchMethod) is dropped, and the next save forgets it.
-      usePipelineStore.getState().patch(
+      restoreSettings(
         Object.fromEntries(Object.entries(known).filter(([k]) => k in defaults)) as Partial<PipelineConfig>,
       );
       applying = false;

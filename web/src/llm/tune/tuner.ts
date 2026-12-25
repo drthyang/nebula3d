@@ -19,7 +19,7 @@ import { queryClient } from "../../api/queryClient";
 import type { Dataset, TuningRun } from "../../api/types";
 import { stageInfo, stageMs } from "../../pages/executionLog";
 import { noteAgentEdit } from "../../state/agentEdits";
-import { tailHeld, TAIL_REFUSAL, writeAutoSettings } from "../auto/settingsWrites";
+import { userOwnsTail, tailHeld, TAIL_REFUSAL, writeAutoSettings } from "../auto/settingsWrites";
 import { formToParams, pipelineBusy, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
 import { completeChat, type ChatMessage, type TokenUsage, type UsageReport } from "../provider/client";
 import { baseTokens, estimateTokens, PROSE_CHARS_PER_TOKEN } from "../provider/tokens";
@@ -364,7 +364,7 @@ async function tuneStageTrials(
         try {
           const patch = proposalToPatch(stage, changes as Record<string, unknown>);
           const form = { ...pipeline(), ...base, ...patch };
-          if (model.auto && pipeline().punchFootprint === "tail") form.punchFootprint = "tail";
+          if (model.auto && userOwnsTail()) form.punchFootprint = "tail";
           const settings = currentStageSettings(stage, form);
           const seen = [baseSettings, ...accepted.map((a) => a.settings)];
           if (seen.some((s) => sameSettings(s, settings))) {
@@ -406,7 +406,7 @@ async function tuneStageTrials(
       if (model.auto) {
         const patch = allowed(cand.patch) as Partial<PipelineConfig>;
         const form = { ...pipeline(), ...base, ...patch };
-        if (pipeline().punchFootprint === "tail") form.punchFootprint = "tail";
+        if (userOwnsTail()) form.punchFootprint = "tail";
         if (!Object.keys(patch).length) {
           setTrial(stage, i + 2, { status: "skipped", error: TAIL_REFUSAL });
           continue;
