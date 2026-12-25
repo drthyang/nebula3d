@@ -173,6 +173,45 @@ describe("startTuning", () => {
 
   const promoted = () => api.promoteTrial.mock.calls.map(([, trial]) => trial);
 
+  it.each([false, true])("keeps the winner when the user matches its threshold (another edit: %s)", async (more) => {
+    const patch = vi.fn(initial.patch);
+    usePipelineStore.setState({ patch });
+    useAgentEdits.setState({ last: null });
+    const changes = { punchMinSig: 4, ...(more && { punchMargin: 0.1 }) };
+    llm.completeChat.mockResolvedValueOnce(JSON.stringify({ candidates: [{ changes }] })).mockImplementationOnce(async () => {
+      initial.patch({ punchMinSig: "4" });
+      return '{"best":2,"why":"fewer peaks"}';
+    }).mockResolvedValueOnce('{"candidates":[]}');
+    await startTuning({ dataset, stages: ["punch", "backfill"], trialsPerStage: 2, llm: DEFAULT_SETTINGS, auto: true });
+    const punch = useTuneStore.getState().stages[0];
+    expect(promoted()).toEqual(["punch-2", "backfill-1"]);
+    expect(punch).toMatchObject({ best: 2, why: "fewer peaks" });
+    expect(punch.adopted).toEqual(more ? { punchMargin: 0.1 } : {});
+    expect(llm.completeChat.mock.calls[2][0].messages[1].content).toContain(JSON.stringify({ punch: punch.trials[1].settings }));
+    expect(useAgentEdits.getState().last?.fields ?? []).toEqual(more ? ["punchMargin"] : []);
+    expect(patch.mock.calls).toEqual(more ? [[{ punchMargin: "0.1" }]] : []);
+  });
+
+  it("skips the whole ellipsoid trial when the user picks tail during trial 2", async () => {
+    usePipelineStore.setState({ runStages: vi.fn(async (_stages, opts?: RunOptions) => {
+      if (opts?.tuning?.trial === "punch-2") initial.patch({ punchFootprint: "tail" });
+      return "done";
+    }) });
+    llm.completeChat.mockResolvedValueOnce('{"candidates":[{"changes":{"punchMinSig":4}},{"changes":{"punchFootprint":"ellipsoid","punchFitUnconstrained":true}}]}')
+      .mockResolvedValueOnce('{"best":1}');
+    await startTuning({ dataset, stages: ["punch"], trialsPerStage: 3, llm: DEFAULT_SETTINGS, auto: true });
+    expect(trialOptions().map((o) => o.tuning?.trial)).toEqual(["punch-1", "punch-2"]);
+    expect(useTuneStore.getState().stages[0].trials[2]).toMatchObject({
+      status: "skipped", error: "punchFootprint stays at tail: the user picked it, and auto mode leaves it alone.",
+    });
+    expect(llm.completeChat.mock.calls[1][0].messages[1].content).not.toContain('"trial":3');
+  });
+
+  it("records no adopted changes for a single auto trial", async () => {
+    await startTuning({ dataset, stages: ["punch"], trialsPerStage: 1, llm: DEFAULT_SETTINGS, auto: true });
+    expect(useTuneStore.getState().stages[0].adopted).toEqual({});
+  });
+
   it("explains a footprint-only refusal in the proposal retry", async () => {
     usePipelineStore.getState().patch({ punchFootprint: "tail" });
     llm.completeChat.mockResolvedValueOnce('{"candidates":[{"changes":{"punchFootprint":"own"}}]}')

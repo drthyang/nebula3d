@@ -408,14 +408,13 @@ async function tuneStageTrials(
         continue;
       }
       if (model.auto) {
-        const patch = allowed(cand.patch) as Partial<PipelineConfig>;
-        const form = { ...pipeline(), ...base, ...patch };
-        if (userOwnsTail()) form.punchFootprint = "tail";
-        if (!Object.keys(patch).length) {
+        if (tailHeld(true, cand.settings)) {
           setTrial(stage, i + 2, { status: "skipped", error: TAIL_REFUSAL });
           continue;
         }
-        setTrial(stage, i + 2, { settings: currentStageSettings(stage, form), changes: allowed(cand.changes) as Record<string, ParamValue> });
+        const form = { ...pipeline(), ...base, ...cand.patch };
+        if (userOwnsTail()) form.punchFootprint = "tail";
+        setTrial(stage, i + 2, { settings: currentStageSettings(stage, form) });
         await runTrial(stage, i + 2, dataset, run, signal, form);
       } else {
         pipeline().patch({ ...base, ...cand.patch });
@@ -459,32 +458,30 @@ async function tuneStageTrials(
     for (const [n, reason] of barred) why += ` Trial ${n} was not a candidate: ${reason}.`;
 
     // Keep the best trial's output in the run's chain and its settings in Configure.
-    let chosen = best === 1 ? {} : accepted[best - 2].patch;
+    if (model.auto && best !== 1 && tailHeld(true, getStage(stage).trials[best - 1].settings)) {
+      best = 1;
+      why = "Your settings are kept.";
+      refusedTail = true;
+    }
+    const chosen = best === 1 ? {} : accepted[best - 2].patch;
+    const before = model.auto ? pipeline() : base;
+    const fields = (Object.keys(chosen) as (keyof PipelineConfig)[]).filter((k) => chosen[k] !== before[k]);
     let adopted: StageRun["adopted"];
     if (model.auto) {
-      const winner = getStage(stage).trials[best - 1];
-      // A trial judged with a different footprint cannot be adopted in part.
-      if (best !== 1 && tailHeld(true, winner.settings)) {
-        best = 1;
-        why = "Your settings are kept.";
-        refusedTail = true;
-      }
-      const changes = best === 1 ? {} : winner.changes;
-      chosen = proposalToPatch(stage, changes);
-      adopted = Object.fromEntries(Object.entries(changes).filter(([k]) => chosen[k as keyof PipelineConfig] !== pipeline()[k as keyof PipelineConfig]));
-      if (Object.keys(adopted).length) writeAutoSettings(chosen);
-      else best = 1;
+      const changes = getStage(stage).trials[best - 1].changes;
+      adopted = Object.fromEntries(fields.map((k) => [k, changes[k]]));
+      if (fields.length) writeAutoSettings(Object.fromEntries(fields.map((k) => [k, chosen[k]])));
     } else pipeline().patch({ ...base, ...chosen });
     if (refusedTail) why += ` ${TAIL_REFUSAL}`;
     // The page shows the settings the tuning kept (state/agentEdits.ts): UI only.
-    noteAgentEdit((Object.keys(chosen) as (keyof PipelineConfig)[]).filter((k) => chosen[k] !== base[k]));
+    noteAgentEdit(fields);
     setStage(stage, { status: "applying", best, why, ...(model.auto ? { adopted } : {}) });
     await keep(stage, best, run, signal);
     setStage(stage, { status: "done", best, why });
     return;
   }
   await keep(stage, 1, run, signal);
-  setStage(stage, { status: "done", best: 1, why: "One trial per stage: your settings were run and kept." });
+  setStage(stage, { status: "done", best: 1, ...(model.auto && { adopted: {} }), why: "One trial per stage: your settings were run and kept." });
 }
 
 export interface TuneOptions {
