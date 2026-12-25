@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import dataclasses
 import gc
+import os
 import sys
 import threading
 
@@ -69,7 +70,7 @@ def _same_volume(a, b) -> None:
 def test_the_comparison_reads_the_bytes_it_read_from_the_file(raw, edge_trim):
     params = PipelineParams(edge_trim=edge_trim)
     before = load_input(raw, params, stage="symmetry_average")
-    assert laue.comparison_input(raw, params) is not None
+    assert laue._cached_input(raw, params) is None  # nothing to share yet
     cached = vol_mod.load_volume(raw)
     held = cached.data.tobytes(), cached.sigma.tobytes(), cached.mask.tobytes()
     shared = laue.comparison_input(raw, params)
@@ -334,11 +335,50 @@ def test_a_read_that_ends_between_the_look_and_the_wait_is_found(raw, monkeypatc
 
     monkeypatch.setattr(vol_mod, "_cached_volume", look_then_the_read_ends)
     monkeypatch.setattr(vol_mod._flights, "wait", noting_wait)
+    monkeypatch.setattr(laue, "load_input",
+                        lambda *a, **k: pytest.fail("the comparison read the file itself"))
     reads = vol_mod.read_count()
     got = laue.comparison_input(raw, params)
     assert waits == [None]  # no read was under way any more: the gap was met
     assert got is vol_mod.trimmed_volume(raw, read[0], mtime, params.edge_trim)[0]
-    assert vol_mod.read_count() == reads + 1  # that one read, none for the comparison
+    assert vol_mod.read_count() == reads + 1  # the UB check's
+
+
+@native
+def test_a_waiter_gets_the_volume_of_a_read_that_was_not_kept(raw, monkeypatch):
+    """The file changes while it is read, so the volume is not cached: whoever
+    waits for that read gets its volume from the read, not from the cache."""
+    reading, waiting, go = threading.Event(), threading.Event(), threading.Event()
+    load = nebula3d.load
+    mtime = raw.stat().st_mtime
+
+    def load_a_file_that_changes(path, **kwargs):
+        reading.set()
+        assert go.wait(30)
+        vol = load(path, **kwargs)
+        os.utime(path, (mtime + 10, mtime + 10))
+        return vol
+
+    class Noted(threading.Event):
+        def wait(self, timeout=None):
+            waiting.set()
+            return super().wait(timeout)
+
+    monkeypatch.setattr(nebula3d, "load", load_a_file_that_changes)
+    read, waited = [], []
+    reader = threading.Thread(target=lambda: read.append(vol_mod.load_volume(raw)))
+    reader.start()
+    assert reading.wait(30)
+    (call,) = vol_mod._flights._calls.values()  # the read under way
+    call.done = Noted()
+    waiter = threading.Thread(target=lambda: waited.append(vol_mod.cached_volume(raw, mtime)))
+    waiter.start()
+    assert waiting.wait(30)  # it has looked in the cache, and waits
+    go.set()
+    reader.join(30)
+    waiter.join(30)
+    assert vol_mod.cached_count() == 0
+    assert len(read) == len(waited) == 1 and waited[0] is read[0]
 
 
 @native
@@ -350,14 +390,16 @@ def test_nothing_is_read_where_no_volume_is_cached_or_being_read(raw, monkeypatc
 
 
 @native
-def test_the_comparisons_own_read_gives_the_record_of_the_shared_copy(raw):
+def test_the_comparisons_own_read_gives_the_record_of_the_shared_copy(raw, monkeypatch):
     """What the comparison answered when it missed the cached volume."""
     params = PipelineParams()
     own = laue.laue_compare(raw, params)
     assert vol_mod.cached_count() == 0  # it read the file itself
     laue.clear_cache()
     vol_mod.load_volume(raw)
-    assert laue.comparison_input(raw, params) is not None and vol_mod.cached_count() == 1
+    assert laue._cached_input(raw, params) is not None
+    monkeypatch.setattr(laue, "load_input",
+                        lambda *a, **k: pytest.fail("the comparison read the file itself"))
     shared = laue.laue_compare(raw, params)
     assert repr(own) == repr(shared)  # a float's repr gives its bits
 
