@@ -10,6 +10,7 @@ run, kept by nothing but the checks reading it, and read only.  In lean memory
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import gc
 import sys
@@ -384,6 +385,11 @@ IN_TURN = {
 }
 
 
+#: Each case's records alone: the same whichever check is asked first, so the
+#: two orders are held against one pair.
+_ALONE: dict[str, tuple] = {}
+
+
 @native
 @pytest.mark.parametrize("first", ["ub", "laue"])
 @pytest.mark.parametrize("case", list(IN_TURN))
@@ -392,12 +398,13 @@ def test_checks_that_cannot_share_the_copy_run_in_turn(raw, monkeypatch, case, f
     params = PipelineParams(**settings)
     if policy.precision is not None:  # the browser's runs are float32
         params = PipelineParams(**{**settings, "precision": policy.precision})
-    with use_policy(policy):
-        alone_ub = vol_mod.volume_ub_check(raw)
-        alone_laue = laue.laue_compare(raw, params)
+    if case not in _ALONE:
+        with use_policy(policy):
+            _ALONE[case] = copy.deepcopy((vol_mod.volume_ub_check(raw),
+                                          laue.laue_compare(raw, params)))
     ub, table, most = _run_both(raw, params, policy, first, monkeypatch)
     assert most == 1  # never both at once, whichever was asked first
-    assert ub == alone_ub and table == alone_laue
+    assert (ub, table) == _ALONE[case]
     assert vol_mod._turns[str(raw)].busy() == (0, False)
 
 

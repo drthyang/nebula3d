@@ -125,24 +125,30 @@ def _pass_inputs(case: str):
     return vol, candidates, masks, place, slab_voxels
 
 
+def _passes(inputs, policy: RunPolicy):
+    """What each of the comparison's passes gives on *inputs*, and its ticks."""
+    vol, candidates, masks, place, slab_voxels = inputs
+    ticks: list[float] = []
+    with use_policy(policy):
+        iso, width = lc._isotropic_sums(vol, masks[:2], place=place, slab_voxels=slab_voxels)
+        per_class = [lc._class_sums(vol, c.sym, masks, place=place,
+                                    slab_voxels=slab_voxels // 2, progress=ticks.append)
+                     for c in candidates]
+    return ([_sums_bits(iso), repr(width)], [_sums_bits(s) for s in per_class], ticks)
+
+
+@pytest.fixture(scope="module")
+def serial_passes():
+    """The serial loop's passes of each case, on inputs of their own."""
+    return {case: _passes(_pass_inputs(case), RunPolicy(threads=1)) for case in CASES}
+
+
 @pytest.mark.parametrize("threads", _THREAD_PARAMS)
 @pytest.mark.parametrize("case", list(CASES))
-def test_each_pass_gives_the_serial_sums(case, threads):
-    vol, candidates, masks, place, slab_voxels = _pass_inputs(case)
-
-    def passes(policy: RunPolicy):
-        ticks: list[float] = []
-        with use_policy(policy):
-            iso, width = lc._isotropic_sums(vol, masks[:2], place=place,
-                                            slab_voxels=slab_voxels)
-            per_class = [lc._class_sums(vol, c.sym, masks, place=place,
-                                        slab_voxels=slab_voxels // 2, progress=ticks.append)
-                         for c in candidates]
-        return ([_sums_bits(iso), repr(width)], [_sums_bits(s) for s in per_class], ticks)
-
-    want = passes(RunPolicy(threads=1))
-    got = passes(RunPolicy(threads=threads))
-    assert got == want
+def test_each_pass_gives_the_serial_sums(serial_passes, case, threads):
+    inputs = _pass_inputs(case)
+    assert _passes(inputs, RunPolicy(threads=threads)) == serial_passes[case]
+    vol, candidates, masks, place, _slab_voxels = inputs
     assert any(s.orbits > 0 for s in lc._class_sums(vol, candidates[-1].sym, masks, place=place))
 
 

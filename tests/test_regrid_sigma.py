@@ -77,6 +77,7 @@ def _signal() -> np.ndarray:
     return 10.0 + 3.0 * np.sin(i / 3.0) * np.cos(j / 4.0) + 0.1 * k
 
 
+@pytest.mark.usefixtures("regrid_variance_once")
 @pytest.mark.parametrize("deg", TURNS)
 @pytest.mark.parametrize("cell", sorted(CELLS))
 def test_the_scatter_over_noise_draws_is_the_stated_sigma_voxel_by_voxel(cell, deg):

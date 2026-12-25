@@ -59,6 +59,7 @@ def _sets():
     }
 
 
+@pytest.mark.usefixtures("regrid_variance_once")
 @pytest.mark.parametrize("deg", [0.2, 0.5])
 @pytest.mark.parametrize("cell", ["cubic", "hexagonal"])
 def test_the_factor_is_the_variance_of_the_sum_over_noise_draws(cell, deg):
@@ -114,6 +115,7 @@ def test_no_voxels_and_one_voxel():
     assert old.sum_factor(np.array([[3, 3, 3]])) < 1.0
 
 
+@pytest.mark.usefixtures("regrid_variance_once")
 def test_symmetrised_after_the_regrid_the_factor_is_the_mean_over_the_images():
     """Regridded, then averaged over 4/mmm (the symmetry average): a sum over a
     sphere off every symmetry element varies as the mean of its images'
