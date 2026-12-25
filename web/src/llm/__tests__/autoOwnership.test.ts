@@ -93,16 +93,20 @@ describe("restoration and dataset ownership", () => {
 });
 
 
-it("remembers only matching auto footprint provenance, and a session still clears it", () => {
+it.each(["with", "without"])("remembers only matching auto provenance until a session %s a footprint loads", (file) => {
   cleanup.push(rememberConfig());
   writeAutoSettings({ punchFootprint: "tail" });
   useDatasetStore.getState().setDataset(B);
   useDatasetStore.getState().setDataset(A);
   expect(tailHeld(true, { punchFootprint: "own" })).toBe(false);
   const writes = watch();
-  const saved = JSON.stringify(captureSession(dataset));
-  restoreSession(parseSession(saved), [dataset]);
+  const saved = captureSession(dataset);
+  if (file === "without") delete saved.settings.punchFootprint;
+  restoreSession(parseSession(JSON.stringify(saved)), [dataset]);
   expect(writes).toEqual([]);
+  expect(tailHeld(true, { punchFootprint: "own" })).toBe(true);
+  useDatasetStore.getState().setDataset(B);
+  useDatasetStore.getState().setDataset(A);
   expect(tailHeld(true, { punchFootprint: "own" })).toBe(true);
 
   // The remembered value disagrees with the last auto write: provenance is unknown.

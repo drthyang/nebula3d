@@ -165,11 +165,11 @@ const run = (): AutoRun => {
   return r;
 };
 
-// Preview planes belong to Configure's memory, never to a run or its changes.
-const previewCuts = new Set(["punchCutH", "punchCutK", "punchCutL"]);
+// Preview planes and the whole-run Force switch do not affect a fix from a stage.
+const formOnly = new Set(["punchCutH", "punchCutK", "punchCutL", "force"]);
 function runSettings(form: PipelineConfig): Partial<PipelineConfig> {
   const settings = configOf(form);
-  for (const key of previewCuts) delete settings[key as keyof PipelineConfig];
+  for (const key of formOnly) delete settings[key as keyof PipelineConfig];
   return settings;
 }
 const settingsNow = () => runSettings(usePipelineStore.getState());
@@ -204,7 +204,7 @@ export function finalChecks(dataset: Dataset): Call[] {
 export async function startAuto(start: AutoStart): Promise<void> {
   const blocked = startBlocked();
   if (blocked) throw new Error(blocked);
-  beginAutoSettings(start.ctx.dataset.id);
+  beginAutoSettings();
   const s = openSession(start);
   // Nothing an earlier run set aside outlives it.
   void dropAside(start.ctx.dataset.id);
@@ -1184,52 +1184,54 @@ function limitBeforeFix(): LimitHit | null {
   return null;
 }
 
-// Collapse typing into one change per field. The first user write supplies
-// its starting value, and only a final user write that still stands counts.
+// Only the user's uninterrupted edits after the last auto write to each field stand.
 function standingEdits(writes: SettingsWrite[]) {
   const after = settingsNow();
   const before = { ...after };
-  const first = new Map<string, SettingsWrite>();
-  const last = new Map<string, SettingsWrite>();
+  const edits = new Map<string, { from: unknown; to: unknown }>();
   for (const w of writes) {
     for (const k of w.fields) {
-      if (!w.auto && !first.has(k)) first.set(k, w);
-      last.set(k, w);
+      const key = k as keyof PipelineConfig;
+      if (w.auto) edits.delete(k);
+      else edits.set(k, { from: edits.get(k)?.from ?? w.before[key], to: w.after[key] });
     }
   }
   const fields: string[] = [];
-  for (const [k, start] of first) {
-    const end = last.get(k)!;
-    const key = k as keyof PipelineConfig;
-    if (end.auto || previewCuts.has(k) || end.after[key] !== after[key] || start.before[key] === after[key]) continue;
-    Object.assign(before, { [k]: start.before[key] });
+  for (const [k, { from, to }] of edits) {
+    if (from === to || to !== after[k as keyof PipelineConfig]) continue;
+    Object.assign(before, { [k]: from });
     fields.push(k);
   }
-  return describeWrite({ before, after, fields })
+  return describeWrite({ auto: false, before, after, fields })
     .filter((g) => g.shown.from !== g.shown.to)
     .map((g) => ({ title: g.title, ...g.shown }));
 }
 
-function describeWrite(write: Pick<SettingsWrite, "before" | "after" | "fields">): { key: string | null; fields: string[]; title: string; shown: { from: string; to: string } }[] {
+function describeWrite(write: Pick<SettingsWrite, "auto" | "before" | "after" | "fields">) {
   const { before, after } = write;
-  const changed = new Set(write.fields.filter((k) => !previewCuts.has(k)));
-  const text = (v: unknown): string => typeof v === "string" ? v : JSON.stringify(v);
-  const covered = new Set<string>();
+  const changed = new Set(write.fields.filter((k) => !formOnly.has(k)));
   const groups: { key: string | null; fields: string[] }[] = [];
   for (const key of [...SETTING_KEYS, ...USER_SETTINGS.map((s) => s.key)]) {
     const c = cardSetting(key)!;
-    const mine = c.fields.filter((f) => changed.has(f) && !covered.has(f));
-    if (!mine.length) continue;
-    mine.forEach((f) => covered.add(f));
-    groups.push({ key, fields: mine });
+    const mine = c.fields.filter((f) => changed.delete(f));
+    if (mine.length) groups.push({ key, fields: mine });
   }
-  const rest = [...changed].filter((f) => !covered.has(f));
-  if (rest.length) groups.push({ key: null, fields: rest });
+  if (changed.size) groups.push({ key: null, fields: [...changed] });
   return groups.map((g) => {
     const c = g.key ? cardSetting(g.key) : undefined;
-    const shown = c ? { from: text(c.read(before as PipelineConfig)), to: text(c.read(after as PipelineConfig)) }
-      : { from: g.fields.map((f) => `${f} ${text(before[f as keyof PipelineConfig])}`).join(", "), to: g.fields.map((f) => `${f} ${text(after[f as keyof PipelineConfig])}`).join(", ") };
-    return { ...g, title: c?.title ?? "Settings", shown };
+    const show = (form: Partial<PipelineConfig>): string => {
+      if (!c) return g.fields.map((f) => `${f} ${form[f as keyof PipelineConfig]}`).join(", ");
+      const [field] = c.fields;
+      const raw = form[field];
+      // User edits are UI only. Auto decisions also feed the model's digest.
+      if (!write.auto && c.fields.length === 1 && typeof raw === "string") {
+        if (raw.trim()) return raw;
+        form = { ...form, [field]: "" };
+      }
+      const value = c.read(form as PipelineConfig);
+      return typeof value === "string" ? value : JSON.stringify(value);
+    };
+    return { ...g, title: c?.title ?? "Settings", shown: { from: show(before), to: show(after) } };
   });
 }
 

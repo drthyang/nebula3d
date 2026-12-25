@@ -56,7 +56,7 @@ function writeSettings(patch: Fields, auto: boolean, remembered = false): void {
   // nested edit they make is then observed as the user's, in either order.
   observed = after;
   if (auto) record(true, before, after);
-  else if ("punchFootprint" in patch) {
+  else if (!remembered || "punchFootprint" in patch) {
     const id = selected();
     autoTail = remembered && patch.punchFootprint === "tail" && id !== undefined && rememberedTails.has(id);
     if (id && !autoTail) rememberedTails.delete(id);
@@ -73,11 +73,9 @@ export function rememberFootprint(id: string): void {
 }
 
 // At a new run, the starting form is the user's. Resume does not reset this.
-export function beginAutoSettings(dataset: string): void {
+export function beginAutoSettings(): void {
   autoTail = false;
-  const viewed = selected();
-  if (viewed) rememberedTails.delete(viewed);
-  rememberedTails.delete(dataset);
+  rememberedTails.clear();
 }
 export const userOwnsTail = (): boolean => usePipelineStore.getState().punchFootprint === "tail" && !autoTail;
-clearsWithVolume(() => { users.clear(); rememberedTails.clear(); autoTail = false; });
+clearsWithVolume(() => { users.clear(); beginAutoSettings(); });

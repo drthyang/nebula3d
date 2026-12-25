@@ -288,8 +288,7 @@ async function tuneStage(
 ): Promise<void> {
   const t0 = performance.now();
   try {
-    const deadline = budget && (t0 + budget.stageMs - (budget.spentMs[stage] ?? 0));
-    await tuneStageTrials(stage, dataset, run, trialsPerStage, earlier, model, skills, signal, deadline, budget?.trials);
+    await tuneStageTrials(stage, dataset, run, trialsPerStage, earlier, model, skills, signal, budget && (t0 + budget.stageMs - (budget.spentMs[stage] ?? 0)));
   } finally {
     if (budget) {
       budget.spentMs[stage] = (budget.spentMs[stage] ?? 0) + (performance.now() - t0);
@@ -308,7 +307,6 @@ async function tuneStageTrials(
   skills: boolean,
   signal: AbortSignal,
   deadline: number | undefined,
-  trialLimit = Infinity,
 ): Promise<void> {
   const base = snapshot(stage);
   let refusedTail = false;
@@ -362,14 +360,14 @@ async function tuneStageTrials(
           continue;
         }
         const changes = allowed(candidate as Record<string, unknown>);
-        if (!Object.keys(changes).length) {
-          if ("punchFootprint" in candidate && !problems.includes(TAIL_REFUSAL)) problems.push(TAIL_REFUSAL);
+        if ("punchFootprint" in candidate && !Object.keys(changes).length) {
+          if (!problems.includes(TAIL_REFUSAL)) problems.push(TAIL_REFUSAL);
           continue;
         }
         try {
           const patch = proposalToPatch(stage, changes);
           const form = { ...pipeline(), ...base, ...patch };
-          if (model.auto && userOwnsTail()) form.punchFootprint = "tail";
+          if (model.auto && userOwnsTail() && Object.keys(changes).length) form.punchFootprint = "tail";
           const settings = currentStageSettings(stage, form);
           const seen = [baseSettings, ...accepted.map((a) => a.settings)];
           if (seen.some((s) => sameSettings(s, settings))) {
@@ -385,7 +383,7 @@ async function tuneStageTrials(
       }
       if (!accepted.length && problems.length && attempt === 0) {
         const reasons = problems.join("; ");
-        messages = [...messages, { role: "user", content: `None of those can run: ${reasons}${reasons.endsWith(TAIL_REFUSAL) ? "" : "."} Propose again.` }];
+        messages = [...messages, { role: "user", content: `None of those can run: ${reasons}${model.auto && reasons.endsWith(TAIL_REFUSAL) ? "" : "."} Propose again.` }];
       }
     }
 
@@ -461,33 +459,21 @@ async function tuneStageTrials(
     for (const [n, reason] of barred) why += ` Trial ${n} was not a candidate: ${reason}.`;
 
     // Keep the best trial's output in the run's chain and its settings in Configure.
-    const winner = getStage(stage).trials.find((t) => t.n === best)!;
-    const changes = allowed(winner.changes) as Record<string, ParamValue>;
-    let chosen = proposalToPatch(stage, changes);
-    let adopted = Object.fromEntries(Object.entries(changes).filter(([k]) => chosen[k as keyof PipelineConfig] !== pipeline()[k as keyof PipelineConfig]));
+    let chosen = best === 1 ? {} : accepted[best - 2].patch;
+    let adopted: StageRun["adopted"];
     if (model.auto) {
-      if (!Object.keys(adopted).length) best = 1;
-      // A footprint held back during judging invalidates the measured output.
-      // Recompute in the same trial folder and replace its metrics before promotion.
-      const form = { ...pipeline(), ...chosen };
-      const settings = currentStageSettings(stage, form);
-      if (best !== 1 && stage === "punch" && settings.punchFootprint !== winner.settings.punchFootprint) {
-        const attempted = getStage(stage).trials.filter((t) => t.status === "done" || t.status === "error").length;
-        if (attempted >= trialLimit || (deadline !== undefined && performance.now() + trialMs(stage, dataset.id) > deadline)) {
-          best = 1;
-        } else {
-          const before = pipeline();
-          setTrial(stage, best, { settings, changes: adopted, evaluation: undefined, why: undefined });
-          const ran = await runTrial(stage, best, dataset, run, signal, form);
-          // A second edit while recomputing must not be overwritten by this late adoption.
-          if (!ran || !sameSettings(currentStageSettings(stage, before), currentStageSettings(stage, pipeline()))) best = 1;
-        }
+      const winner = getStage(stage).trials[best - 1];
+      // A trial judged with a different footprint cannot be adopted in part.
+      if (best !== 1 && tailHeld(true, winner.settings)) {
+        best = 1;
+        why = "Your settings are kept.";
+        refusedTail = true;
       }
-      if (best === 1) {
-        chosen = {};
-        adopted = {};
-      }
-      writeAutoSettings(chosen);
+      const changes = best === 1 ? {} : winner.changes;
+      chosen = proposalToPatch(stage, changes);
+      adopted = Object.fromEntries(Object.entries(changes).filter(([k]) => chosen[k as keyof PipelineConfig] !== pipeline()[k as keyof PipelineConfig]));
+      if (Object.keys(adopted).length) writeAutoSettings(chosen);
+      else best = 1;
     } else pipeline().patch({ ...base, ...chosen });
     if (refusedTail) why += ` ${TAIL_REFUSAL}`;
     // The page shows the settings the tuning kept (state/agentEdits.ts): UI only.
@@ -570,8 +556,6 @@ export async function startTuning({ dataset, stages, trialsPerStage, llm, onUsag
       }
       if (stages.includes(stage)) {
         await tuneStage(stage, dataset, run, trialsPerStage, earlier, { llm, onUsage, maxTokens, auto }, skills, abort.signal, budget);
-        const kept = useTuneStore.getState().stages.find((r) => r.stage === stage)?.best ?? 1;
-        if (kept !== 1) changed = true;
       } else {
         setStage(stage, {
           status: "running",
@@ -584,7 +568,10 @@ export async function startTuning({ dataset, stages, trialsPerStage, llm, onUsag
         await keep(stage, 1, run, abort.signal);
         setStage(stage, { status: "done", best: 1 });
       }
-      earlier[stage] = currentStageSettings(stage, pipeline());
+      const kept = useTuneStore.getState().stages.find((r) => r.stage === stage);
+      const best = kept?.best ?? 1;
+      if (best !== 1) changed = true;
+      earlier[stage] = auto && kept ? kept.trials[best - 1].settings : currentStageSettings(stage, pipeline());
     }
     useTuneStore.setState({
       finishedNote: changed
