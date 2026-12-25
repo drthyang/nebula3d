@@ -14,7 +14,6 @@ env/
 # testing
 .pytest_cache/
 .coverage
-.coverage.*
 htmlcov/
 # CI's reports of what ran (scripts/ci)
 test-report/

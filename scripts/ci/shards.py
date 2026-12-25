@@ -126,7 +126,7 @@ def run(env: str, machine: int, machines: int, args: Sequence[str]) -> int:
         if env != WASM:
             path = [str(REPO / "scripts/ci"), os.environ.get("PYTHONPATH", "")]
             extra["PYTHONPATH"] = os.pathsep.join(p for p in path if p)
-            extra["COVERAGE_FILE"] = str(REPO / f".coverage.{env}.{i}")
+            extra["COVERAGE_FILE"] = str(REPORTS / f"coverage.{env}.{i}")
             # Every process's numpy would start a BLAS thread for each processor, and
             # four of them wait on each other: a fifth of the machine's time. The
             # package's own threads (nebula3d.run_policy) are not these.

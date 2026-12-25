@@ -24,8 +24,11 @@ concurrency:
 # The tests run in four pytest processes a machine, each with its share of the
 # test files (scripts/ci/shards.py). Each process writes down what it ran, and
 # the last job, "CI passed", checks that every file ran once in each environment.
+# An environment's tests are split over as many machines as its job's `machine`
+# line lists: ["1/1"] is one, ["1/2", "2/2"] is two.
 jobs:
   test:
+    name: test (${{ matrix.python-version }}${{ matrix.machine != '1/1' && format(', {0}', matrix.machine) || '' }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -34,6 +37,7 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.10", "3.11", "3.12", "3.13"]
+        machine: ["1/2", "2/2"]
 
     steps:
       - uses: actions/checkout@v4
@@ -47,23 +51,19 @@ jobs:
       - name: Install package with dev + web dependencies
         run: pip install -e ".[dev,web]"
 
-      # Coverage is measured on one version; it is reported, not judged. sysmon:
+      # Coverage is measured on one version and reported by the last job. sysmon:
       # Python 3.12+'s own way to trace lines, much faster than coverage's tracer.
       - name: Run tests
         run: >-
-          python scripts/ci/shards.py run ${{ matrix.python-version }} --
-          --tb=short ${{ matrix.python-version == '3.13' && '--cov=nebula3d --cov-report=' || '' }}
+          python scripts/ci/shards.py run ${{ matrix.python-version }}
+          --machine ${{ matrix.machine }} -- --tb=short ${{ matrix.python-version == '3.13' && '--cov=nebula3d --cov-report=' || '' }}
         env:
           COVERAGE_CORE: ${{ matrix.python-version == '3.13' && 'sysmon' || '' }}
-
-      - name: Coverage
-        if: matrix.python-version == '3.13'
-        run: coverage combine .coverage.3.13.* && coverage report --show-missing
 
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: test-report-${{ matrix.python-version }}
+          name: test-report-${{ matrix.python-version }}-${{ strategy.job-index }}
           path: test-report/
           if-no-files-found: error
           overwrite: true
@@ -126,8 +126,13 @@ jobs:
   # numpy/scipy/h5py/matplotlib Pyodide ships so an API that only exists in a
   # newer release fails here instead of at runtime in a user's browser.
   test-browser-pins:
-    name: test (Pyodide 0.27.7 pins)
+    name: test (Pyodide 0.27.7 pins${{ matrix.machine != '1/1' && format(', {0}', matrix.machine) || '' }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: ["1/2", "2/2"]
     steps:
       - uses: actions/checkout@v4
 
@@ -140,12 +145,12 @@ jobs:
         run: pip install -e ".[dev,web]" -c .github/constraints/pyodide-0.27.7.txt
 
       - name: Run tests
-        run: python scripts/ci/shards.py run pins -- --tb=short
+        run: python scripts/ci/shards.py run pins --machine ${{ matrix.machine }} -- --tb=short
 
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: test-report-pins
+          name: test-report-pins-${{ strategy.job-index }}
           path: test-report/
           if-no-files-found: error
           overwrite: true
@@ -169,13 +174,13 @@ jobs:
   # (#245). No run showed a 32-bit failure. The two modules were dealt with in
   # the change that made the job required.
   test-wasm32:
-    name: test (wasm32, Pyodide 0.27.7, ${{ matrix.machine }}/${{ strategy.job-total }})
+    name: test (wasm32, Pyodide 0.27.7, ${{ matrix.machine }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        machine: [1, 2]
+        machine: ["1/2", "2/2"]
     steps:
       - uses: actions/checkout@v4
 
@@ -205,12 +210,12 @@ jobs:
       - name: Run tests on wasm32
         run: >-
           python3 scripts/ci/shards.py run wasm32
-          --machine ${{ matrix.machine }}/${{ strategy.job-total }} -- -q -rfE --tb=short
+          --machine ${{ matrix.machine }} -- -q -rfE --tb=short
 
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: test-report-wasm32-${{ matrix.machine }}
+          name: test-report-wasm32-${{ strategy.job-index }}
           path: test-report/
           if-no-files-found: error
           overwrite: true
@@ -386,3 +391,9 @@ jobs:
       - name: Every test file ran exactly once in each environment
         if: always()
         run: python3 scripts/ci/shards.py check test-reports
+      # Reported, not judged: 3.13's processes each left their share.
+      - name: Coverage on Python 3.13
+        run: |
+          pip install --quiet "coverage==7.*"
+          coverage combine --keep test-reports/*/coverage.3.13.*
+          coverage report --show-missing
