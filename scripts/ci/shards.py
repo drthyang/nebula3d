@@ -249,7 +249,8 @@ def refresh(runs: Sequence[str]) -> int:
                 group = seen[WASM if m["env"] == WASM else "cpython"]
                 for file, s in report["files"].items():
                     group.setdefault(file, []).append(s)
-    seconds = {group: {f: round(statistics.median(v), 1) for f, v in sorted(files.items())}
+    seconds = {group: {f: round(statistics.median(v), 1) for f, v in sorted(files.items())
+                       if (REPO / f).exists()}
                for group, files in seen.items()}
     TIMES.write_text(json.dumps({"runs": list(runs), "seconds": seconds}, indent=1) + "\n")
     return 0
