@@ -13,7 +13,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { configOf } from "../../state/configMemory";
+import { configOf, rememberConfig } from "../../state/configMemory";
 import { usePipelineStore } from "../../state/pipelineStore";
 import type { AgentStep } from "../agent";
 import { reportDecisions } from "../apply/actions";
@@ -1133,4 +1133,94 @@ it("another dataset's edit during a reply neither supersedes nor reports this fi
     expect(undoAutoRun()).toBe(1);
     expect(usePipelineStore.getState().punchMinSig).toBe("");
   } finally { useDatasetStore.getState().resetDataset(); }
+});
+
+
+describe("auto writes while viewing another dataset", () => {
+  it.each(["undo", "before logging", "after logging", "other dataset"])("keeps the run's decision and ownership: %s", async (edit) => {
+    useDatasetStore.getState().setDataset(CTX.dataset.id);
+    // Unequal counters make sampling the selected dataset's history detectable.
+    usePipelineStore.getState().patch({ punchMinSig: "7" });
+    usePipelineStore.getState().patch({ punchMinSig: "" });
+    outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+    const takeOver = () => {
+      usePipelineStore.getState().patch({ punchMinSig: "7" });
+      usePipelineStore.getState().patch({ punchMinSig: "6" });
+    };
+    model.respond = (phase, round) => {
+      if (phase.kind !== "fix" || phase.stage !== "punch") return say("Done.");
+      if (round === 0) {
+        useDatasetStore.getState().setDataset("demo~viewed");
+        return call("read_skill", { name: "bragg-node-audit" });
+      }
+      if (round === 1) return call("update_settings", { changes: { punchMinSig: 6 } });
+      if (round === 2 && edit === "before logging") useDatasetStore.getState().setDataset(CTX.dataset.id);
+      if (round === 2 && (edit === "before logging" || edit === "other dataset")) takeOver();
+      return say("Done.");
+    };
+    try {
+      await start({ fixesPerStage: 1 });
+      const d = decisions().find((d) => d.kind === "setting" && d.after.punchMinSig === "6");
+      expect(d).toBeDefined();
+      expect(useDecisionStore.getState().proposals.find((p) => p.id === d!.proposal)?.dataset).toBe(CTX.dataset.id);
+      expect(pipeline.runs).toHaveLength(edit === "before logging" ? 1 : 2);
+      useDatasetStore.getState().setDataset(CTX.dataset.id);
+      if (edit === "after logging") takeOver();
+      const taken = edit === "before logging" || edit === "after logging";
+      expect(decisions().find((x) => x.id === d!.id)?.superseded).toEqual(taken ? ["punchMinSig"] : []);
+      expect(undoAutoRun()).toBe(taken ? 0 : 1);
+      expect(usePipelineStore.getState().punchMinSig).toBe(taken ? "6" : "");
+      if (edit === "other dataset") expect(run().fixEdits ?? []).toEqual([]);
+    } finally { useDatasetStore.getState().resetDataset(); }
+  });
+
+  it("sensed writes use the run's user history before they are logged", async () => {
+    useDatasetStore.getState().setDataset(CTX.dataset.id);
+    outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : stage === "punch" ? cleanPunch(e) : e;
+    api.fetchBraggSense.mockImplementation(async (id: string) => {
+      useDatasetStore.getState().setDataset("demo~viewed");
+      return braggSense(id);
+    });
+    let edited = false;
+    const off = usePipelineStore.subscribe((s) => {
+      if (edited || s.punchFootprint !== "ellipsoid") return;
+      edited = true;
+      useDatasetStore.getState().setDataset(CTX.dataset.id);
+      s.patch({ punchFootprint: "profile" });
+      s.patch({ punchFootprint: "ellipsoid" });
+    });
+    try {
+      await start({ fixesPerStage: 1 });
+      const d = decisions().find((d) => d.action === "apply" && d.after.punchFootprint === "ellipsoid")!;
+      expect(d.superseded).toEqual(["punchFootprint"]);
+      expect(useDecisionStore.getState().proposals.find((p) => p.id === d.proposal)?.dataset).toBe(CTX.dataset.id);
+      expect(undoAutoRun()).toBe(1); // Only the fit constraints remain auto's.
+      expect(usePipelineStore.getState()).toMatchObject({ punchFootprint: "ellipsoid", punchFitUnconstrained: false });
+    } finally { off(); useDatasetStore.getState().resetDataset(); }
+  });
+});
+
+it("the next fix can replace auto's remembered tail after a dataset round trip", async () => {
+  const saved = new Map<string, string>();
+  vi.stubGlobal("localStorage", { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => saved.set(k, v) });
+  useDatasetStore.getState().setDataset(CTX.dataset.id);
+  const off = rememberConfig();
+  outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+  let fixes = 0;
+  model.respond = (phase, round) => {
+    if (phase.kind !== "fix" || phase.stage !== "punch") return say("Done.");
+    if (round === 0) { fixes += 1; return call("read_skill", { name: "bragg-node-audit" }); }
+    if (round === 1) return call("update_settings", { changes: { punchFootprint: fixes === 1 ? "tail" : "own" } });
+    if (round === 2 && fixes === 1) {
+      useDatasetStore.getState().setDataset("Other-150K-hex");
+      useDatasetStore.getState().setDataset(CTX.dataset.id);
+    }
+    return say("Done.");
+  };
+  try {
+    await start({ fixesPerStage: 2 });
+    expect(run().steps.filter((s) => s.name === "update_settings").map((s) => s.status)).toEqual(["done", "done"]);
+    expect(usePipelineStore.getState().punchFootprint).toBe("");
+    expect(JSON.stringify(model.sent)).not.toContain("punchFootprint stays at tail: the user picked it, and auto mode leaves it alone.");
+  } finally { off(); useDatasetStore.getState().resetDataset(); vi.unstubAllGlobals(); }
 });

@@ -15,7 +15,7 @@ export interface SettingsWrite {
 }
 let serial = 0;
 const users = new Map<string | undefined, Record<string, number>>();
-const autoFootprints = new Set<string | undefined>();
+const autoFootprints = new Map<string | undefined, string>();
 const listeners = new Set<(write: SettingsWrite) => void>();
 let observed = configOf(usePipelineStore.getState());
 const selected = () => useDatasetStore.getState().datasetId;
@@ -31,7 +31,7 @@ function record(auto: boolean, before: Fields, after: Fields): void {
   if (!fields.length) return;
   const dataset = selected();
   if (fields.includes("punchFootprint")) {
-    if (auto) autoFootprints.add(dataset);
+    if (auto) autoFootprints.set(dataset, after.punchFootprint!);
     else autoFootprints.delete(dataset);
   }
   if (!auto) {
@@ -49,21 +49,21 @@ usePipelineStore.subscribe(() => {
   record(false, before, observed);
 });
 
-function writeSettings(patch: Fields, auto: boolean): void {
+function writeSettings(patch: Fields, auto: boolean, remembered = false): void {
   const before = configOf(usePipelineStore.getState());
   const after = { ...before, ...patch };
   // Account for precisely this patch before notifying store subscribers. Any
   // nested edit they make is then observed as the user's, in either order.
   observed = after;
   if (auto) record(true, before, after);
-  else if ("punchFootprint" in patch) autoFootprints.delete(selected());
+  else if ("punchFootprint" in patch && (!remembered || autoFootprints.get(selected()) !== patch.punchFootprint)) autoFootprints.delete(selected());
   usePipelineStore.getState().patch(patch);
 }
 
 export const writeAutoSettings = (patch: Fields): void => writeSettings(patch, true);
-// A restored form says nothing about its last writer, even if its value matches.
-export const restoreSettings = (patch: Fields): void => writeSettings(patch, false);
+// Same-page memory can retain a matching known writer; a session file cannot.
+export const restoreSettings = (patch: Fields, { remembered = false }: { remembered?: boolean } = {}): void => writeSettings(patch, false, remembered);
 // At a new run, the starting form is the user's. Resume does not reset this.
 export const beginAutoSettings = (): void => { autoFootprints.delete(selected()); };
-export const userOwnsTail = (): boolean => usePipelineStore.getState().punchFootprint === "tail" && !autoFootprints.has(selected());
+export const userOwnsTail = (): boolean => usePipelineStore.getState().punchFootprint === "tail" && autoFootprints.get(selected()) !== "tail";
 clearsWithVolume(() => { users.clear(); autoFootprints.clear(); });

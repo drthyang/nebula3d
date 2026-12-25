@@ -772,10 +772,18 @@ async function applySensed(steps: readonly AgentStep[]): Promise<string | null> 
   return `set ${ds.map((d) => `${lowerFirst(d.title)} to ${d.shown.to}`).join(", ")} from the sensing`;
 }
 
+// Auto changes are logged on the run's dataset even while another is viewed.
+// Sample its user history at the write, before a later edit can take ownership.
+function writeForRun(write: SettingsWrite): SettingsWrite {
+  const dataset = session!.work.dataset.id;
+  if (!write.auto || write.dataset === undefined || write.dataset === dataset) return write;
+  return { ...write, dataset, users: Object.fromEntries(write.fields.map((k) => [k, userWrite(k, dataset)])) };
+}
+
 /** The sensed changes, made and logged: the decisions, none when nothing changed. */
 async function setSensed(sense: AgentStep, want: { changes: Record<string, unknown>; why: string }): Promise<Decision[]> {
   const writes: SettingsWrite[] = [];
-  const unwatch = watchSettings((w) => { if (w.auto) writes.push(w); });
+  const unwatch = watchSettings((w) => { if (w.auto) writes.push(writeForRun(w)); });
   let step: AgentStep | undefined;
   let decisions: Decision[] = [];
   try {
@@ -1054,7 +1062,7 @@ async function stageRow(stage: Stage): Promise<void> {
     patchRow(stage, { status: "fixing", tries });
     const before = session!.ranWith ?? settingsNow();
     const writes: SettingsWrite[] = [];
-    const unwatch = watchSettings((w) => { if (w.dataset === undefined || w.dataset === session!.work.dataset.id) writes.push(w); });
+    const unwatch = watchSettings((w) => { if (w.auto || w.dataset === undefined || w.dataset === session!.work.dataset.id) writes.push(writeForRun(w)); });
     const turnAt = run().steps.length;
     const previousTurn = lastTurn();
     let fixTurn = previousTurn;

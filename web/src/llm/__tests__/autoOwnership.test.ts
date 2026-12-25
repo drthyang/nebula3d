@@ -90,3 +90,33 @@ describe("restoration and dataset ownership", () => {
     expect(tailHeld(true, { punchFootprint: "own" })).toBe(true);
   });
 });
+
+
+it("remembers only matching auto footprint provenance, and a session still clears it", () => {
+  cleanup.push(rememberConfig());
+  writeAutoSettings({ punchFootprint: "tail" });
+  useDatasetStore.getState().setDataset(B);
+  useDatasetStore.getState().setDataset(A);
+  expect(tailHeld(true, { punchFootprint: "own" })).toBe(false);
+  const writes = watch();
+  const saved = JSON.stringify(captureSession(dataset));
+  restoreSession(parseSession(saved), [dataset]);
+  expect(writes).toEqual([]);
+  expect(tailHeld(true, { punchFootprint: "own" })).toBe(true);
+
+  // The remembered value disagrees with the last auto write: provenance is unknown.
+  writeAutoSettings({ punchFootprint: "profile" });
+  writeAutoSettings({ punchFootprint: "tail" });
+  useDatasetStore.getState().setDataset(B);
+  const memory = JSON.parse(storage.get("nebula3d.configByDataset.v1")!);
+  memory[A].punchFootprint = "profile";
+  storage.set("nebula3d.configByDataset.v1", JSON.stringify(memory));
+  useDatasetStore.getState().setDataset(A);
+  expect(usePipelineStore.getState().punchFootprint).toBe("profile");
+  useDatasetStore.getState().setDataset(B);
+  const changed = JSON.parse(storage.get("nebula3d.configByDataset.v1")!);
+  changed[A].punchFootprint = "tail";
+  storage.set("nebula3d.configByDataset.v1", JSON.stringify(changed));
+  useDatasetStore.getState().setDataset(A);
+  expect(tailHeld(true, { punchFootprint: "own" })).toBe(true);
+});

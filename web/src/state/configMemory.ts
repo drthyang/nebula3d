@@ -98,6 +98,7 @@ export function rememberConfig(): () => void {
       // (e.g. punchMethod) is dropped, and the next save forgets it.
       restoreSettings(
         Object.fromEntries(Object.entries(known).filter(([k]) => k in defaults)) as Partial<PipelineConfig>,
+        { remembered: true },
       );
       applying = false;
     }
