@@ -114,6 +114,12 @@ def run(env: str, machine: int, machines: int, args: Sequence[str]) -> int:
     count = machines * PROCESSES
     shards = plan(files_of(env), times_of(env), count)
     REPORTS.mkdir(exist_ok=True)
+    # DELIBERATE BREAK, reverted by the next commit.
+    lost = "tests/test_symmetry.py"
+    if env == "3.10":  # runs nowhere
+        shards = [[f for f in s if f != lost] for s in shards]
+    if env == "3.11":  # runs twice
+        shards[next(i for i, s in enumerate(shards) if lost not in s)].append(lost)
     lock = threading.Lock()
     codes: dict[int, int] = {}
 
@@ -149,6 +155,8 @@ def run(env: str, machine: int, machines: int, args: Sequence[str]) -> int:
     for i in mine:
         # A process that broke off, or a thread that never started one, has no code of 0.
         print(f"process {i} of {count}: {len(shards[i - 1])} files, exit code {codes.get(i)}")
+    if env == "pins":  # DELIBERATE BREAK: one report is lost
+        (REPORTS / f"pins-3-of-{count}.json").unlink(missing_ok=True)
     return 0 if mine and all(codes.get(i) == 0 for i in mine) else 1
 
 
