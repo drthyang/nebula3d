@@ -78,7 +78,6 @@ jobs:
   # pair (.github/constraints/typecheck.txt) that is bumped deliberately.
   typecheck:
     runs-on: ubuntu-latest
-    if: false  # DELIBERATE BREAK, reverted by the next commit: skipped
     steps:
       - uses: actions/checkout@v4
 
@@ -236,7 +235,7 @@ jobs:
   same-bits:
     name: same bits (head against base, demo)
     runs-on: ubuntu-latest
-    timeout-minutes: 1  # DELIBERATE BREAK: stopped
+    timeout-minutes: 20
     steps:
       # The pull request's own head, not its merge with the base, with the
       # history the merge base is found in.
