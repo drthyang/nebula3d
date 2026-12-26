@@ -154,8 +154,8 @@ export const stageTimeLeft = (budget: TuneBudget | undefined, stage: TuneStage):
 // (pages/executionLog.ts stageMs: from the end of the stage before, or the
 // job's start, to its done line).
 function jobOf(stage: TuneStage): { reused: boolean; ms?: number } {
-  const s = pipeline();
-  const info = stageInfo(s.events, s.times, s.startedAt);
+  const { events, times, startedAt } = pipeline();
+  const info = stageInfo(events, times, startedAt);
   const ran = TRIAL_STAGES[stage].flatMap((st) => (info[st] ? [info[st]] : []));
   const computed = ran.filter((i) => i.endedAs === "done");
   return {

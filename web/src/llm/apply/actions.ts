@@ -216,8 +216,8 @@ export function ringHeldNow(p: Proposal, ctx: ToolContext | null): boolean {
  */
 export function currentRingCheck(p: Proposal, dataset?: ToolContext["dataset"]): RingCheck | undefined {
   const check = useDecisionStore.getState().ringChecks[p.id];
-  const pipe = usePipelineStore.getState();
-  if (!check || check.dataset !== p.dataset || pipe.running || pipe.lastRun !== check.lastRun) return undefined;
+  const { running, lastRun } = usePipelineStore.getState();
+  if (!check || check.dataset !== p.dataset || running || lastRun !== check.lastRun) return undefined;
   return ringOutputChanged(check.ringOutput, dataset) ? undefined : check;
 }
 
