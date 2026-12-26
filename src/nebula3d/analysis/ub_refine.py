@@ -58,6 +58,7 @@ from nebula3d.analysis._ub_nodes import Frame, measure_node
 from nebula3d.analysis._ub_nodes import windowed_centre as _windowed_centre  # noqa: F401
 from nebula3d.core import HKLVolume
 from nebula3d.symmetry import GridSymmetry, _group_closure
+from nebula3d.utils.reciprocal_space import no_cell
 
 if TYPE_CHECKING:
     from nebula3d.worker_pool import WorkerPool
@@ -80,6 +81,11 @@ WINDOW_VOXELS = 1.5
 #: under any fit but the symmetric one, on a volume not symmetrised).
 #: Regridding onto a turn below it would only resample the data.
 UB_TURN = 0.05
+
+#: The same rule without a unit cell, where a turn has no angle: the fit moves
+#: no peak by this share of its index (h, k, l) or more (:attr:`UBFit.moved`).
+#: It is what a turn by :data:`UB_TURN` comes to where a = b = c.
+UB_MOVED = float(np.radians(UB_TURN))
 
 #: Distances from the nodes below this (Å⁻¹) are never rejected as outliers.
 _RESIDUAL_FLOOR = 1e-4
@@ -150,6 +156,14 @@ class UBFit:
     def n_rejected(self) -> int:
         return int((~self.used).sum())
 
+    @property
+    def moved(self) -> float:
+        """How far the fit moves a peak at most, over the length of its index
+        (h, k, l): the largest ``|transform·h − h| / |h|``.  It needs no unit
+        cell; a turn of a cube by θ has 2·sin(θ/2), θ for a small one."""
+        # ‖T − I‖₂, the spectral norm, T = UB_start⁻¹·UB.
+        return float(np.linalg.norm(self.transform - np.eye(3), 2))
+
 
 @dataclass(frozen=True)
 class RefinePass:
@@ -197,6 +211,17 @@ class UBCheck:
     symmetry_break: float | None  # None without operations, or where they miss the grid
     trimmed: int
     refinement: Refinement
+    # The volume records no unit cell: the fit is a map of the indices alone, and
+    # its angle, axis and cells (UBFit's) mean nothing.
+    no_cell: bool = False
+
+    @property
+    def off_nodes(self) -> bool:
+        """Whether the fit changes the UB by more than its own noise: a turn of
+        :data:`UB_TURN` or more, or, without a unit cell, peaks moved by
+        :data:`UB_MOVED` of their index or more."""
+        f = self.refinement.fit
+        return f.moved >= UB_MOVED if self.no_cell else f.angle_deg >= UB_TURN
 
 
 def cell_parameters(ub: NDArray[np.floating]) -> Cell:
@@ -557,6 +582,11 @@ def fit_ub(
     left out and the fit repeated, up to five times: a peak taken for the
     wrong node, or ring residue.  (*keep_within* keeps a model that misses
     some directions by a little from dropping them as outliers.)
+
+    Where *ub* records no unit cell (:func:`~nebula3d.utils.reciprocal_space.
+    no_cell`) and nothing constrains the ``"both"`` fit, it is a free map of
+    the indices, nine numbers: ``ValueError`` when one peak alone, or none,
+    holds one of the three directions (:func:`_require_span`).
     """
     if fit not in FITS:
         raise ValueError(f"fit must be one of {FITS}, not {fit!r}")
@@ -572,6 +602,9 @@ def fit_ub(
     need = max(3, n_params)
     if len(h) < need:
         raise ValueError(f"{len(h)} peak centres: the {fit} fit needs at least {need}")
+    free = fit == "both" and ops is None and no_cell(ub0)
+    if free:
+        _require_span(h)
 
     def solve(sel: NDArray[np.bool_]) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
         new = _solve(fit, q[sel], h[sel], w[sel], ub0, group, basis)
@@ -588,6 +621,8 @@ def fit_ub(
         used = kept
     else:
         ub_fit, residual = solve(used)
+    if free:
+        _require_span(h[used])
 
     # Change of orientation R = U′·U₀ᵀ (U from UB = U·B).  Its axis n (unit vector in Q) as
     # a real-space direction [uvw]: n = u·a + v·b + w·c with a_i·a*_j = 2π·δ_ij, so
@@ -606,6 +641,21 @@ def fit_ub(
         rms_start=float(np.sqrt(np.mean(start_residual[used] ** 2))),
         rms=float(np.sqrt(np.mean(residual[used] ** 2))),
     )
+
+
+def _require_span(nodes: NDArray[np.float64]) -> None:
+    """``ValueError`` unless *nodes* still span three directions when any one of
+    them is left out: a direction no node has leaves the map there open, and
+    one a single node has is fitted to that peak's own error."""
+    if np.linalg.matrix_rank(nodes) == 3:
+        # Leverage h·(HᵀH)⁻¹·hᵀ: 1 for a node that alone holds a direction.
+        leverage = np.einsum("ij,ij->i", nodes @ np.linalg.inv(nodes.T @ nodes), nodes)
+        if leverage.max() < 1.0 - 1e-9:
+            return
+    raise ValueError(
+        f"the {len(nodes)} Bragg peaks found do not hold all three directions of h, k, l by "
+        "two peaks or more: the volume records no unit cell, and without one the fit is free "
+        "in every direction and needs peaks in each")
 
 
 #: |Q| bands (Å⁻¹) for :func:`radial_offsets`.
@@ -798,7 +848,13 @@ def check_ub(vol: HKLVolume, ops: Ops | None, *, cell: tuple[int, int, int] = (1
     ``edge_trim`` default is one), **in place**, shared across the orbits on a
     symmetrised volume: its voxels can sit orders of magnitude above the
     interior and pass for peaks (see
-    :func:`nebula3d.preprocessing.sampling.trim_coverage_edge`).  *cell* and
+    :func:`nebula3d.preprocessing.sampling.trim_coverage_edge`).
+
+    On a volume that records no unit cell *ops* never constrain that second
+    fit: they constrain a cell's metric, and the identity UB's, a cube's, is
+    not the crystal's.  The fit is then the free linear map of the indices.
+
+    *cell* and
     *q_max* are :func:`refine_ub`'s, which raises ``ValueError`` when too few
     peaks are found to fit.
 
@@ -818,8 +874,11 @@ def check_ub(vol: HKLVolume, ops: Ops | None, *, cell: tuple[int, int, int] = (1
         n_trimmed = trim_coverage_edge(vol, edge_trim, symmetry=sym)
     else:
         vol, n_trimmed = trimmed(sym)
-    r = refine_ub(vol, fit=fit, ops=ops, cell=cell, q_max=q_max)
-    return UBCheck(fit=fit, symmetry_break=broken, trimmed=n_trimmed, refinement=r)
+    bare = no_cell(vol.ub_matrix)
+    r = refine_ub(vol, fit=fit, ops=None if bare and fit != "symmetric" else ops, cell=cell,
+                  q_max=q_max)
+    return UBCheck(fit=fit, symmetry_break=broken, trimmed=n_trimmed, refinement=r,
+                   no_cell=bare)
 
 
 def _index_map(vol: HKLVolume, ub: NDArray[np.floating]

@@ -38,6 +38,7 @@ import numpy as np
 import nebula3d
 from nebula3d.analysis.regrid_noise import ESTIMATED, PROPAGATED, SIGMA_ATTR, RegridNoise
 from nebula3d.analysis.ub_refine import (
+    UB_MOVED,
     UB_TURN,
     Ops,
     UBCheck,
@@ -210,7 +211,9 @@ def regrid_dataset(
       Refused when there is no such volume, or it is symmetrised too;
     - ``turn_below_noise``: the fit turns the UB by less than
       :data:`~nebula3d.analysis.ub_refine.UB_TURN` (0.05°), the UB check's
-      rule: within the fit's own noise, a regrid would only resample;
+      rule: within the fit's own noise, a regrid would only resample (without
+      a unit cell: it moves the peaks by less than
+      :data:`~nebula3d.analysis.ub_refine.UB_MOVED` of their index);
     - ``cannot_symmetrise``: *symmetrise* without operations, or with
       operations that do not map the grid onto itself;
     - ``regridded_without_source``: the volume refined on (*source*, or the
@@ -225,6 +228,12 @@ def regrid_dataset(
     voxel's propagated σ; ``"estimated"`` when no σ came with the data: the
     file has none, and the loader estimates √|I| again); files regridded by
     earlier versions do not, and hold the interpolated Σ w·σ.
+
+    A volume that records no unit cell (UB = 1) is fitted as a free linear map
+    of its indices, with no turn in degrees and no cell; *ops* do not constrain
+    it (:func:`~nebula3d.analysis.ub_refine.check_ub`).  The new file records
+    no cell either: the map is in ``regrid_ub`` alone, from the volume its data
+    came from.
 
     ``ValueError`` (from the fit) when too few peaks are found.
     """
@@ -304,14 +313,20 @@ def regrid_dataset(
 
     check = check_ub(vol, ops, cell=cell, q_max=q_max, edge_trim=edge_trim)
     f = check.refinement.fit
-    if f.angle_deg < UB_TURN:
+    if not check.off_nodes:
+        small = (f"The {check.fit} fit moves the peaks by at most {100 * f.moved:.2g} % of "
+                 f"their h, k, l, under {100 * UB_MOVED:.2g} %, which is the UB check's "
+                 f"{UB_TURN:g}° rule (UB_TURN) for a file without a unit cell: a change"
+                 if check.no_cell else
+                 f"The {check.fit} fit turns the UB by {f.angle_deg:.3f}°, under the "
+                 f"UB check's {UB_TURN:g}° rule (UB_TURN): a turn")
         return refuse(TURN_BELOW_NOISE,
-                      f"The {check.fit} fit turns the UB by {f.angle_deg:.3f}°, under the "
-                      f"UB check's {UB_TURN:g}° rule (UB_TURN): a turn that small is within "
+                      f"{small} that small is within "
                       "the fit's own noise, and regridding onto it would only resample the "
                       "data. Nothing was written.",
                       fit=check.fit, refined_on=refined_on, check=check)
 
+    ub_new = f.ub
     if data_from is not None:
         # Refined on the regridded file; its data come from the volume it was
         # regridded from, onto the new UB, interpolated once.
@@ -320,13 +335,20 @@ def regrid_dataset(
         del vol
         vol = nebula3d.load(data_from, dtype=dtype)
         trim_coverage_edge(vol, edge_trim)
+        if check.no_cell:
+            # Both files' UB is the identity: the turn already made is only in the
+            # map the file records, h_data = D₁·h_file, and h_file = D₂·h_new.
+            ub_new = RegridNoise.recorded_ub(refined_on) @ f.ub
     measured_before = int(np.count_nonzero(vol.mask))
     # No σ came with the data: the new file holds none (the loader estimates
     # √|I′| again) and says so.  The regridded volume in hand carries the
     # propagated σ of the estimate, and is not flagged.
     sigma_estimated = bool(vol.sigma_estimated)
-    new = regrid(vol, f.ub)
-    lost = outside_grid(vol, f.ub)
+    new = regrid(vol, ub_new)
+    lost = outside_grid(vol, ub_new)
+    if check.no_cell:
+        # Still a volume that records none: the map of the indices is no UB.
+        new.ub_matrix = np.eye(3)
     lost &= vol.mask
     instrument = vol.instrument
     ub_start = np.asarray(vol.ub_matrix, dtype=np.float64)
@@ -341,7 +363,7 @@ def regrid_dataset(
     attrs = _provenance(source, refined_on, check, cell=cell, q_max=q_max,
                         edge_trim=edge_trim, ops=ops, ops_from=ops_from, ops_text=ops_text,
                         label=label, instrument=instrument, data_from=data_from,
-                        ub_start=ub_start, sigma_estimated=sigma_estimated)
+                        ub_start=ub_start, ub_new=ub_new, sigma_estimated=sigma_estimated)
     if not _write_new(target, new, attrs, sigma_estimated=sigma_estimated):
         return refuse(TARGET_EXISTS,
                       f"{target.name} appeared beside {source.name} while the regrid ran: "
@@ -435,11 +457,11 @@ def _provenance(source: Path, refined_on: Path, check: UBCheck, *,
                 cell: tuple[int, int, int], q_max: float | None, edge_trim: int,
                 ops: Ops | None, ops_from: str | None, ops_text: str | None,
                 label: str | None, instrument: str, data_from: Path | None = None,
-                ub_start: np.ndarray | None = None,
+                ub_start: np.ndarray | None = None, ub_new: np.ndarray | None = None,
                 sigma_estimated: bool = False) -> dict[str, object]:
     """The new file's ``/entry`` attributes: what was done, and from what.
     ``regrid_ub_start`` is the UB of the data regridded (*ub_start*): with
-    ``regrid_ub`` it gives the regrid's weights back
+    ``regrid_ub`` (*ub_new*) it gives the regrid's weights back
     (:class:`~nebula3d.analysis.regrid_noise.RegridNoise`).  *sigma_estimated*:
     no σ came with the data, so the file holds none and says so."""
     from nebula3d import __version__
@@ -450,13 +472,15 @@ def _provenance(source: Path, refined_on: Path, check: UBCheck, *,
         "source_file": (data_from or refined_on).name,
         "regrid_dataset_file": source.name,
         "regrid_fit": f.fit,
-        "regrid_turn_deg": float(f.angle_deg),
-        "regrid_turn_axis_uvw": np.asarray(f.axis_uvw, dtype=np.float64),
+        **({} if check.no_cell else {  # else neither a turn nor a cell is known
+            "regrid_turn_deg": float(f.angle_deg),
+            "regrid_turn_axis_uvw": np.asarray(f.axis_uvw, dtype=np.float64)}),
         "regrid_ub_start": np.asarray(f.ub_start if ub_start is None else ub_start,
                                       dtype=np.float64),
-        "regrid_ub": np.asarray(f.ub, dtype=np.float64),
-        "regrid_cell_start": np.asarray(f.cell_start, dtype=np.float64),
-        "regrid_cell": np.asarray(f.cell, dtype=np.float64),
+        "regrid_ub": np.asarray(f.ub if ub_new is None else ub_new, dtype=np.float64),
+        **({} if check.no_cell else {
+            "regrid_cell_start": np.asarray(f.cell_start, dtype=np.float64),
+            "regrid_cell": np.asarray(f.cell, dtype=np.float64)}),
         "regrid_rms_start": float(f.rms_start),
         "regrid_rms": float(f.rms),
         "regrid_n_peaks": int(f.n_used),
@@ -465,8 +489,10 @@ def _provenance(source: Path, refined_on: Path, check: UBCheck, *,
         "regrid_symmetrised": int(ops_text is not None),
         "ub_refinement": (
             f"regrid_dataset fit={f.fit} cell={tuple(cell)} from {refined_on.name}: RMS "
-            f"{f.rms_start:.4f} -> {f.rms:.4f} 1/A over {f.n_used} peaks, turned "
-            f"{f.angle_deg:.4f} deg; regridded"
+            + (f"{f.rms_start:.4f} -> {f.rms:.4f} r.l.u. over {f.n_used} peaks, no unit cell "
+               "recorded; regridded" if check.no_cell else
+               f"{f.rms_start:.4f} -> {f.rms:.4f} 1/A over {f.n_used} peaks, turned "
+               f"{f.angle_deg:.4f} deg; regridded")
             + (f" from {data_from.name}" if data_from is not None else "")
             + (" and symmetrised" if ops_text else "")),
         "nebula3d_version": __version__,
@@ -479,7 +505,7 @@ def _provenance(source: Path, refined_on: Path, check: UBCheck, *,
         attrs["regrid_refined_on"] = refined_on.name
     if q_max is not None:
         attrs["regrid_q_max"] = float(q_max)
-    if ops is not None:  # what constrained the cell, under a name the pipeline does not read
+    if ops is not None:  # the declared ones, under a name the pipeline does not read
         attrs["regrid_operations"] = "; ".join(_triplet(m) for m in ops)
         if ops_from:
             attrs["regrid_operations_from"] = ops_from

@@ -83,10 +83,14 @@ def regrid_out(dataset_id: str, r: Regridded, *, cfg: ServerConfig, ops: Ops | N
     ``ub`` the UB before and after; ``symmetrised`` whether the new file is;
     ``voxels_outside`` the voxels measured before whose Q fell outside the
     old grid, unmeasured now, and ``voxels_outside_share`` their share of
-    ``measured_before``.  Fields a refusal came before are ``None``.
+    ``measured_before``.  Fields a refusal came before are ``None``, and so are
+    the turn, its axis and the cells of a volume that records no unit cell
+    (``no_cell``): there ``rms`` is in r.l.u., and the operations were not used
+    in the fit.
     """
     check = r.check
     f = None if check is None else check.refinement.fit
+    metric = None if check is None or check.no_cell else f  # what a cell gives a meaning
     present = r.written or (r.refusal is not None and r.refusal.code == TARGET_EXISTS
                             and os.path.lexists(r.target))
 
@@ -96,6 +100,7 @@ def regrid_out(dataset_id: str, r: Regridded, *, cfg: ServerConfig, ops: Ops | N
     return {
         "id": dataset_id,
         "written": r.written,
+        "no_cell": None if check is None else check.no_cell,
         "refusal": (None if r.refusal is None
                     else {"code": r.refusal.code, "reason": r.refusal.reason}),
         "dataset_id": _ds.dataset_id_for(cfg, r.target.stem) if present else None,
@@ -107,13 +112,13 @@ def regrid_out(dataset_id: str, r: Regridded, *, cfg: ServerConfig, ops: Ops | N
         "operations_from": ops_from,
         "source_symmetrised": r.source_symmetrised,
         "symmetrised": r.symmetrised,
-        "turn_deg": None if f is None else float(f.angle_deg),
+        "turn_deg": None if metric is None else float(metric.angle_deg),
         "turn_threshold_deg": UB_TURN,
-        "axis_uvw": None if f is None else rounded(f.axis_uvw),
+        "axis_uvw": None if metric is None else rounded(metric.axis_uvw),
         "ub_start": None if f is None else rounded(f.ub_start),
         "ub": None if f is None else rounded(f.ub),
-        "cell_start": None if f is None else [float(x) for x in f.cell_start],
-        "cell": None if f is None else [float(x) for x in f.cell],
+        "cell_start": None if metric is None else [float(x) for x in metric.cell_start],
+        "cell": None if metric is None else [float(x) for x in metric.cell],
         "rms_start": None if f is None else float(f.rms_start),
         "rms": None if f is None else float(f.rms),
         "n_used": None if f is None else f.n_used,
