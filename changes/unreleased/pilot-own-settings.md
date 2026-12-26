@@ -20,6 +20,9 @@
   - A report's "Settings used" are now those the outputs were made with, by
     the record in each output file. Where they match neither the form nor the
     last run in this window, the report says that they are not known.
+  - The report of an auto run is of the sample it ran on. Opened with another
+    sample in view, it showed that sample's title, numbers and figures beside
+    the run's own log.
   - Another temperature of the same sample still starts with the settings of
     the one you came from. Opened for the first time while the Pilot tries a
     change there, it starts with the settings from before that change.
