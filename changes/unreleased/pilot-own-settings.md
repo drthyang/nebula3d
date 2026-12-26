@@ -5,21 +5,30 @@
   their outputs were stored as the first sample's. The Pilot now reads and
   writes the settings of its own dataset, whichever one is open, and leaves
   the form of the open one alone. An edit you make on the Pilot's own dataset
-  still reaches its next run.
+  still reaches its next run, except an edit of the very setting that a tuning
+  is trying.
   - **Who is affected:** anyone who opened another sample while the Pilot
     worked: runs and tunings asked for in the chat since 0.4.0, auto mode
     since 0.5.0. A tuning, and auto mode's own changes, could also write their
     values into the other sample's settings. A run started with **Run
     pipeline** was right, and so was the Pilot's work with no other sample
     opened.
-  - **How to recognise it:** open the first sample on Configure. Its outputs
+  - **How to recognise it:** open the first sample on Configure. If its outputs
     are marked stale, made with other settings, though you changed nothing
-    since. Check its settings, and those of the other sample, and run again.
+    since, this may be why. The mark is not a sure test: it is missing when the
+    settings were changed to the other sample's as well. If you opened another
+    sample while the Pilot worked, check the settings of both and run again.
     An old report does not show it: its "Settings used" listed the form as it
     stood when the report was opened.
-  - A report's "Settings used" are now those the outputs were made with, by
-    the record in each output file. Where that cannot be told, the report says
-    "Not known."
+  - **Resume** of an auto run after the page was reloaded goes on with the
+    run's own dataset, not the one that is open. When that dataset is not in
+    the folder, Resume is off.
+  - A tuning asked for in the chat writes only the settings it changed. An edit
+    of another setting made meanwhile, also in another browser tab, is kept.
+  - A report's "Settings used" are now those the outputs were made with, as the
+    server compares them with the record in each output file. Where that cannot
+    be told, the report says "Not known." An output of an older version whose
+    record lacks a setting can still pass as matching.
   - The report of the latest auto run is of the sample it ran on. Opened with another
     sample in view, it showed that sample's title, numbers and figures beside
     the run's own log.
@@ -29,5 +38,7 @@
   - A sample whose stored settings come from an older version, and a new sample
     opened after a change of the data folder, start with the defaults for what
     was never set, not with the last sample's values.
+  - Settings you typed are kept when you switch datasets even if the browser's
+    storage is off or full, until the page is closed or reloaded.
   - Undo of a change on a dataset that is not open now puts back that
     dataset's settings.
