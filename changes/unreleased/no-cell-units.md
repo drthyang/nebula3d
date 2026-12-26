@@ -48,7 +48,7 @@
   positions at 6.283 Å to a cell whatever was typed. The lengths typed are now
   kept, the ΔPDF is read in that cell with right angles, and the panel says so.
   On a constructed ΔPDF of a cell of 8, 10 and 12 Å with ξ = 16.00 Å planted,
-  the fit in that cell gave 4.46, 3.74 and 3.54 Å along a, b and c; it now
+  the fit in that cell gave 4.46, 3.73 and 3.55 Å along a, b and c; it now
   gives 16.00 Å along each. (Gaussian features of σ = 0.09 cells at every
   lattice vector within ±4 cells, exp(−r/ξ) high; grid step 0.125 cells, two
   points past ±4 at each end; noise of σ = 0.0001, seed 1.) *Who is affected.* Correlation lengths fitted on a
@@ -63,7 +63,7 @@
     resolution takes in Å⁻¹, are turned into Å⁻¹.
 - **Fix: a file without a unit cell is no longer regridded, and its UB check
   says that it was not done.** Both started their fit from a cube of 6.283 Å
-  that nobody gave, which goes wrong with symmetry operations declared. On a
+  that nobody gave, which can go wrong with symmetry operations declared. On a
   constructed hexagonal crystal (a = 4 Å, c = 12 Å, turned by 0.5°, 6/mmm
   declared) the regridded file had peaks up to 2.70 r.l.u. off their nodes,
   where the raw file had 0.077.

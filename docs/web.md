@@ -717,9 +717,9 @@ The fields describe the sample and the measurement:
   does not have the declared symmetry, and no single number corrects for it.
   Different widths are taken as typed, with no warning, and the error can grow as
   they differ more. The Bragg profile page's extents along a*, b*, c* are not these
-  widths: they are half-widths of 2.5 σ by default, so twice one is about twice
-  the FWHM (2.12 times), and the full extent of a tilted peak is its
-  projection on the axis, not a cut. The fit corrects for the resolution;
+  widths: they are half-widths of 2.5 σ by default, so twice one is 2.12 times the
+  FWHM of the peak's projection on the axis. For a tilted peak the straight cut
+  can be much narrower than that projection. The fit corrects for the resolution;
   without it the lengths read short. On rhombohedral, monoclinic and triclinic
   cells, or if the peak breaks the cell's symmetry, three widths do not fix its
   shape and the fit assumes one; if the real peak is far from it, the lengths

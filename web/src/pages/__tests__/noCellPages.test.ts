@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ConsistencyMeta, Dataset, DeltaPdfMeta, Lattice } from "../../api/types";
 import { MarksList } from "../../llm/components/MarksList";
+import { useCorrelationStore } from "../../state/correlationStore";
 import { useDatasetStore } from "../../state/datasetStore";
 import { useFigureStore } from "../../state/figureStore";
 import { readMark, useMarkStore } from "../../state/markStore";
@@ -42,17 +43,17 @@ const consMeta = (cell: boolean): ConsistencyMeta => ({
 });
 
 // A static render reads a store's initial state.
-const stores = [useDatasetStore, useFigureStore, useMarkStore].map((s) => {
+const stores = [useCorrelationStore, useDatasetStore, useFigureStore, useMarkStore].map((s) => {
   const state = s.getInitialState() as object;
   return { state, was: { ...state } };
 });
 beforeEach(() => void Object.assign(useDatasetStore.getInitialState(), { datasetId: "ds1" }));
 afterEach(() => stores.forEach(({ state, was }) => Object.assign(state, was)));
 
-function html<P extends object>(page: ComponentType<P>, cell: boolean, props?: P): string {
+function html<P extends object>(page: ComponentType<P>, cell: boolean, props?: P, dataset = DATASET): string {
   const client = new QueryClient();
   const meta = consMeta(cell);
-  client.setQueryData(["datasets"], [DATASET]);
+  client.setQueryData(["datasets"], [dataset]);
   client.setQueryData(["dpdfMeta", "ds1:delta_pdf"], dpdfMeta(cell));
   client.setQueryData(["consSettings", "ds1"], meta.settings);
   client.setQueryData(["consMeta", "ds1", undefined, undefined, undefined, undefined], meta);
@@ -85,6 +86,23 @@ describe("a page with distances says the file has no cell, and only then", () =>
         expect(without).not.toContain(t);
       }
     });
+});
+
+describe("the cell typed in Correlation lengths…", () => {
+  it("is the ΔPDF's it was typed for, and not that of one written later", () => {
+    Object.assign(useCorrelationStore.getInitialState(), {
+      open: true,
+      typed: { file: JSON.stringify(["ds1:delta_pdf", 1700]), cell: [8.25, 10.25, 12.25] },
+    });
+    const at = (mtime: number) => {
+      const stages = DATASET.stages.map((s) => (s.name === "delta_pdf" ? { ...s, mtime } : s));
+      const out = html(DeltaPdfViewer, false, undefined, { ...DATASET, stages });
+      expect(words(out)).toContain("Correlation lengths");
+      return [8.25, 10.25, 12.25].map((v) => out.includes(`value="${v}"`));
+    };
+    expect(at(1700)).toEqual([true, true, true]);
+    expect(at(1800)).toEqual([false, false, false]);
+  });
 });
 
 describe("the list of marks", () => {
