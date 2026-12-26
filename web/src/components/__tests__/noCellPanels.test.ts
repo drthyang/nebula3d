@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { Lattice } from "../../api/types";
 import { correlationQuery } from "../../api/hooks";
-import { typedCell, typedLength } from "../../correlation/fit";
-import { cellKey, useCorrelationStore } from "../../state/correlationStore";
+import { typedCell, typedLength, type TypedCell } from "../../correlation/fit";
+import { useCorrelationStore } from "../../state/correlationStore";
 import { buildModel, useStructureModel, type StructureModel } from "../../structure/useStructure";
 import { useStructureStore } from "../../state/structureStore";
 import { CorrelationPanel } from "../CorrelationPanel";
@@ -19,11 +19,11 @@ const page = (el: ReactElement) =>
 
 describe("the correlation panel on a file without a cell", () => {
   const panel = (lattice: Lattice, noCell: boolean) =>
-    page(createElement(CorrelationPanel, { volumeId: "v", datasetId: undefined, lattice, noCell, structureCentering: null, onClose: () => {} }));
+    page(createElement(CorrelationPanel, { volumeId: "v", written: 1, datasetId: undefined, lattice, noCell, structureCentering: null, onClose: () => {} }));
   const said = "This file has no cell: the lengths come from the cell you type here, with right angles between a, b and c.";
 
   const initial = useCorrelationStore.getInitialState();
-  afterEach(() => void Object.assign(initial, { cells: {} }));
+  afterEach(() => void Object.assign(initial, { typed: null }));
 
   it("says where its lengths come from; with a cell it does not", () => {
     expect(panel(NONE, true)).toContain(said);
@@ -58,51 +58,39 @@ describe("the correlation panel on a file without a cell", () => {
     expect(typedLength([8, 5, 6], [4, 5, 6], false, 0, "-1")).toBeUndefined();
   });
 
-  /** The boxes and the fit asked for, with cells typed and a data folder open (none: not known yet). */
-  const shown = (folder: string | undefined, volumeId: string, lattice: Lattice, noCell: boolean, cells: Record<string, (number | null)[]>) => {
-    Object.assign(initial, { cells });
+  /** The boxes and the fit asked for on one file, with this cell typed for that one. */
+  const shown = (volumeId: string, written: number | null, lattice: Lattice, noCell: boolean, typed: { file: string; cell: TypedCell } | null) => {
+    Object.assign(initial, { typed });
     const client = new QueryClient();
-    if (folder !== undefined) client.setQueryData(["dataRoot"], { data_root: folder });
     const html = renderToStaticMarkup(
       createElement(QueryClientProvider, { client },
-        createElement(CorrelationPanel, { volumeId, datasetId: undefined, lattice, noCell, structureCentering: null, onClose: () => {} })),
+        createElement(CorrelationPanel, { volumeId, written, datasetId: undefined, lattice, noCell, structureCentering: null, onClose: () => {} })),
     );
     const boxes = [...html.matchAll(/aria-label="Cell length [abc]"[^>]*value="([^"]*)"/g)].map((m) => m[1]);
     const query = client.getQueryCache().getAll().find((q) => q.queryKey[0] === "dpdfCorrelation")!;
-    const [, inFolder, volume, body] = query.queryKey;
-    return { boxes, folder: inFolder, volume, lat: JSON.parse(body as string).lat };
+    const [, volume, time, body] = query.queryKey;
+    expect([volume, time]).toEqual([volumeId, written]);
+    return { boxes, lat: JSON.parse(body as string).lat };
   };
 
-  it("keeps the lengths typed for one volume away from the next one's cell", () => {
+  it("shows and fits a typed cell on its own file only: no other volume's, no namesake's, not on the ΔPDF made anew", () => {
     for (const cell of [[4, 5, null], [4, 5, 6]]) {
+      const typed = { file: JSON.stringify(["sample", 10]), cell };
       const lat = cell[2] === null ? undefined : cell;
-      const text = cell.map((c) => (c === null ? "" : String(c)));
-      const cells = { [cellKey("/one", "v1", null)]: cell };
-      expect(shown("/one", "v1", NONE, true, cells)).toEqual({ boxes: text, folder: "/one", volume: "v1", lat });
-      expect(shown("/one", "v2", NONE, true, cells)).toEqual({ boxes: ["", "", ""], folder: "/one", volume: "v2", lat: undefined });
-      // a volume with a cell of its own shows and fits that one
-      expect(shown("/one", "v2", { ...CELL, a: 9 }, false, cells)).toEqual({ boxes: ["9", "5", "6"], folder: "/one", volume: "v2", lat: undefined });
+      expect(shown("sample", 10, NONE, true, typed)).toEqual({ boxes: cell.map((c) => String(c ?? "")), lat });
+      for (const [id, written] of [["other", 10], ["sample", 11], ["sample", null]] as const) {
+        expect(shown(id, written, NONE, true, typed)).toEqual({ boxes: ["", "", ""], lat: undefined });
+        // a file with a cell of its own shows and fits that one
+        expect(shown(id, written, { ...CELL, a: 9 }, false, typed)).toEqual({ boxes: ["9", "5", "6"], lat: undefined });
+      }
     }
+    // in place of a file's own, while it is open
+    expect(shown("sample", 10, CELL, false, { file: JSON.stringify(["sample", 10]), cell: [8, 5, 6] })).toEqual({ boxes: ["8", "5", "6"], lat: [8, 5, 6] });
   });
 
-  it("keeps them away from a file of the same name in another data folder, and from one with a cell of its own", () => {
-    const blank = { boxes: ["", "", ""], volume: "sample", lat: undefined };
-    const cells = { [cellKey("/one", "sample", null)]: [4, 5, 6] };
-    expect(shown("/one", "sample", NONE, true, cells).lat).toEqual([4, 5, 6]);
-    expect(shown("/two", "sample", NONE, true, cells)).toEqual({ ...blank, folder: "/two" });
-    expect(shown(undefined, "sample", NONE, true, cells)).toEqual({ ...blank, folder: undefined });
-    for (const folder of ["/one", "/two"]) {
-      expect(shown(folder, "sample", { ...CELL, a: 9 }, false, cells)).toEqual({ boxes: ["9", "5", "6"], folder, volume: "sample", lat: undefined });
-    }
-    // lengths typed in place of a file's own stay that file's
-    const over = { [cellKey("/one", "sample", [4, 5, 6])]: [8, 5, 6] };
-    expect(shown("/one", "sample", CELL, false, over).boxes).toEqual(["8", "5", "6"]);
-    expect(shown("/one", "sample", { ...CELL, a: 9 }, false, over).boxes).toEqual(["9", "5", "6"]);
-  });
-
-  it("shows no fit of another volume, or of its namesake in another data folder, while its own is made; of the same volume it does", () => {
+  it("shows no fit of another volume, or of the ΔPDF before it was made anew, while its own is made; of the same file it does", () => {
     const client = new QueryClient();
-    const ask = (id: string, k?: number, folder = "/one") => ({ ...correlationQuery(folder, id, { n_boot: 200, ...(k ? { r_max: k } : {}) }), queryFn: () => new Promise<never>(() => {}) });
+    const ask = (id: string, rMax?: number, written = 10) => ({ ...correlationQuery(id, written, { n_boot: 200, ...(rMax ? { r_max: rMax } : {}) }), queryFn: () => new Promise<never>(() => {}) });
     const answer = { lat: [8, 8, 8], fit: null, refused: "v1's" };
     client.setQueryData(ask("v1").queryKey, answer as never);
     const observer = new QueryObserver(client, ask("v1"));
@@ -113,9 +101,8 @@ describe("the correlation panel on a file without a cell", () => {
     expect(observer.getCurrentResult().data).toBeUndefined();
     observer.setOptions(ask("v1"));
     expect(observer.getCurrentResult().data).toEqual(answer);
-    observer.setOptions(ask("v1", undefined, "/two"));
+    observer.setOptions(ask("v1", undefined, 11));
     expect(observer.getCurrentResult().data).toBeUndefined();
-    expect(correlationQuery(undefined, "v1", { n_boot: 200 }).enabled).toBe(false); // the folder not known yet
     stop();
     client.clear();
   });

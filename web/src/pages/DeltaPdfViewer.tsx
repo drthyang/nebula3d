@@ -117,7 +117,8 @@ export function DeltaPdfViewer() {
   });
 
   const dataset = datasets.find((d) => d.id === datasetId);
-  const volumeId = dataset?.stages.find((s) => s.name === "delta_pdf")?.volume_id;
+  const pdfStage = dataset?.stages.find((s) => s.name === "delta_pdf");
+  const volumeId = pdfStage?.volume_id;
   const meta = useDpdfMeta(volumeId).data;
   const noCell = pdfHasNoCell(meta);
 
@@ -352,6 +353,7 @@ export function DeltaPdfViewer() {
       {correlationPanel && volumeId && (
         <CorrelationPanel
           volumeId={volumeId}
+          written={pdfStage?.mtime ?? null}
           datasetId={datasetId ?? undefined}
           lattice={meta?.lattice}
           noCell={noCell}

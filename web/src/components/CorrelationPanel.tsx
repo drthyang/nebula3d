@@ -7,7 +7,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 
-import { useBraggProfile, useCorrelationLengths, useDataRoot } from "../api/hooks";
+import { useBraggProfile, useCorrelationLengths } from "../api/hooks";
 import type { CorrelationFit, Lattice } from "../api/types";
 import {
   alongAxes,
@@ -29,7 +29,7 @@ import {
   type DecayPoint,
   type TypedCell,
 } from "../correlation/fit";
-import { cellKey, useCorrelationStore } from "../state/correlationStore";
+import { useCorrelationStore } from "../state/correlationStore";
 import { LAUE_PRESETS } from "../state/laue";
 import { CENTERINGS, type Centering } from "../structure/symops";
 import { CommitInput } from "./CommitInput";
@@ -50,6 +50,7 @@ const fmtCell = (v: number) => Number(v.toFixed(4)).toString();
 
 export function CorrelationPanel({
   volumeId,
+  written,
   datasetId,
   lattice,
   noCell,
@@ -57,6 +58,7 @@ export function CorrelationPanel({
   onClose,
 }: {
   volumeId: string | undefined;
+  written: number | null; // when the ΔPDF was last written (StageStatus.mtime)
   datasetId: string | undefined;
   lattice: Lattice | undefined;
   noCell: boolean; // the ΔPDF is in units of a, b, c
@@ -68,24 +70,19 @@ export function CorrelationPanel({
   const rMax = useCorrelationStore((s) => s.rMax);
   const centering = useCorrelationStore((s) => s.centering);
   const symmetry = useCorrelationStore((s) => s.symmetry);
-  // The file the lengths are typed for; not known until the data folder is.
-  const root = useDataRoot();
-  const folder = root.data?.data_root ?? (root.isError ? "" : undefined);
-  const own: TypedCell = [lattice?.a ?? null, lattice?.b ?? null, lattice?.c ?? null];
-  const key = volumeId && folder !== undefined ? cellKey(folder, volumeId, noCell ? null : own) : undefined;
-  const typed = useCorrelationStore((s) => (key ? s.cells[key] : undefined));
+  // A typed cell is this file's only: not a namesake's, nor the ΔPDF's once made anew.
+  const file = JSON.stringify([volumeId, written]);
+  const typed = useCorrelationStore((s) => (s.typed?.file === file ? s.typed.cell : undefined));
   const lat = wholeCell(typed);
   const form = useCorrelationStore((s) => s.form);
   const isotropic = useCorrelationStore((s) => s.isotropic);
   const edit = useCorrelationStore((s) => s.edit);
-  const cellOf = useCorrelationStore((s) => s.cellOf);
-  const setCell = useCorrelationStore((s) => s.setCell);
 
   const { request, errors } = useMemo(
     () => correlationRequest({ k, resolution, rMax, centering, symmetry, lat, form, isotropic }, structureCentering),
     [k, resolution, rMax, centering, symmetry, lat, form, isotropic, structureCentering],
   );
-  const q = useCorrelationLengths(folder, volumeId, request);
+  const q = useCorrelationLengths(volumeId, written, request);
   const answer = q.data;
   const fit = answer?.fit ?? null;
 
@@ -96,11 +93,11 @@ export function CorrelationPanel({
     [declared],
   );
 
+  const own: TypedCell = [lattice?.a ?? null, lattice?.b ?? null, lattice?.c ?? null];
   const cell = shownCell(typed, own, noCell);
   const setLength = (i: number, text: string) => {
-    if (!key) return;
-    const next = typedLength(cellOf(key), own, noCell, i, text);
-    if (next !== undefined) setCell(key, next);
+    const next = typedLength(typed, own, noCell, i, text);
+    if (next !== undefined) edit({ typed: next && { file, cell: next } });
   };
 
   return (
@@ -202,7 +199,7 @@ export function CorrelationPanel({
                 />
               ))}
               {(lat || (noCell && cell.some((c) => c !== null))) && (
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => key && setCell(key, null)}>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => edit({ typed: null })}>
                   {noCell ? "Clear" : "ΔPDF's cell"}
                 </button>
               )}

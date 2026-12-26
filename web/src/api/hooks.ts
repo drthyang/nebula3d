@@ -82,20 +82,20 @@ export function usePairSignal(
 /**
  * The correlation-length fit of a ΔPDF under one request (null: nothing is
  * asked, as while a field of the panel cannot be read). The fit before stays
- * on screen while the next one runs.
+ * on screen while the next one runs, if it is of the same file: `written` is
+ * when the ΔPDF was last written, another for a namesake or once made anew.
  */
-/** The panel's query: the last fit stays while the next is made, of the same volume in the same data folder only. */
-export const correlationQuery = (folder: string | undefined, volumeId: string | undefined, request: CorrelationRequest | null) =>
+export const correlationQuery = (volumeId: string | undefined, written: number | null, request: CorrelationRequest | null) =>
   queryOptions({
-    queryKey: ["dpdfCorrelation", folder, volumeId, request ? JSON.stringify(request) : ""],
+    queryKey: ["dpdfCorrelation", volumeId, written, request ? JSON.stringify(request) : ""],
     queryFn: () => fetchCorrelationLengths(volumeId as string, request!),
-    enabled: Boolean(folder !== undefined && volumeId && request),
-    placeholderData: (last, query) => (query?.queryKey[1] === folder && query?.queryKey[2] === volumeId ? last : undefined),
+    enabled: Boolean(volumeId && request),
+    placeholderData: (last, query) => (query?.queryKey[1] === volumeId && query?.queryKey[2] === written ? last : undefined),
     retry: false,
   });
 
-export function useCorrelationLengths(folder: string | undefined, volumeId: string | undefined, request: CorrelationRequest | null) {
-  return useQuery(correlationQuery(folder, volumeId, request));
+export function useCorrelationLengths(volumeId: string | undefined, written: number | null, request: CorrelationRequest | null) {
+  return useQuery(correlationQuery(volumeId, written, request));
 }
 
 export function useDpdfSlice(

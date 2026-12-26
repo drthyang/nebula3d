@@ -4,7 +4,9 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { BLANK_FIELDS, CELLS_KEY, savedCells, savedInputs, useCorrelationStore } from "../correlationStore";
+import { BLANK_INPUTS } from "../../correlation/fit";
+import { savedInputs, useCorrelationStore } from "../correlationStore";
+import { useDatasetStore } from "../datasetStore";
 import { resetVolumeState } from "../volumeReset";
 
 beforeEach(() => resetVolumeState());
@@ -20,109 +22,111 @@ function fakeStorage(): Map<string, string> {
   return kept;
 }
 
-/** What storage holds for the fields; the cells have an entry of their own. */
-const BLANK_SAVED = Object.fromEntries(Object.entries(BLANK_FIELDS).filter(([k]) => k !== "cells"));
+/** Every field but the cell, which is not saved. */
+const BLANK = Object.fromEntries(Object.entries(BLANK_INPUTS).filter(([k]) => k !== "lat"));
 
 const fields = () => {
-  const { open, k, resolution, rMax, centering, symmetry, cells, form, isotropic } = useCorrelationStore.getState();
-  return { open, k, resolution, rMax, centering, symmetry, cells, form, isotropic };
+  const { open, k, resolution, rMax, centering, symmetry, typed, form, isotropic } = useCorrelationStore.getState();
+  return { open, k, resolution, rMax, centering, symmetry, typed, form, isotropic };
 };
 
 describe("the panel's fields", () => {
   it("start blank, with the panel closed", () => {
-    expect(fields()).toEqual({ ...BLANK_FIELDS, open: false });
+    expect(fields()).toEqual({ ...BLANK, open: false, typed: null });
   });
 
   it("are written to storage as they change", () => {
     const kept = fakeStorage();
     useCorrelationStore.getState().edit({ k: "1/3 0 0", form: "oz" });
-    useCorrelationStore.getState().setCell("v1", [4, 5, 6.3]);
     useCorrelationStore.getState().setOpen(true);
     expect(savedInputs(JSON.parse(kept.get("nebula3d.correlation")!))).toEqual({
-      ...BLANK_SAVED, open: true, k: "1/3 0 0", form: "oz",
+      ...BLANK, open: true, k: "1/3 0 0", form: "oz",
     });
-    expect(JSON.parse(kept.get(CELLS_KEY)!)).toEqual({ v1: [4, 5, 6.3] });
   });
 
   it("go when the volume is closed, in storage too", () => {
     const kept = fakeStorage();
     useCorrelationStore.getState().edit({ k: "1/2 0 0", resolution: "0.05", isotropic: true });
-    useCorrelationStore.getState().setCell("v1", [4, 5, 6]);
     useCorrelationStore.getState().setOpen(true);
     resetVolumeState();
-    expect(fields()).toEqual({ ...BLANK_FIELDS, open: false });
-    expect(savedInputs(JSON.parse(kept.get("nebula3d.correlation")!))).toEqual({ ...BLANK_SAVED, open: false });
-    expect(kept.has(CELLS_KEY)).toBe(false);
+    expect(fields()).toEqual({ ...BLANK, open: false, typed: null });
+    expect(savedInputs(JSON.parse(kept.get("nebula3d.correlation")!))).toEqual({ ...BLANK, open: false });
   });
 });
 
 describe("a typed cell", () => {
-  it("belongs to its volume, and clearing one leaves the other", () => {
-    const { setCell } = useCorrelationStore.getState();
-    setCell("v1", [4, 5, 6]);
-    setCell("v2", [8, null, null]);
-    expect(fields().cells).toEqual({ v1: [4, 5, 6], v2: [8, null, null] });
-    setCell("v2", null);
-    expect(fields().cells).toEqual({ v1: [4, 5, 6] });
-  });
-});
+  const typed = { file: "v1", cell: [4.25, 5, null] };
+  const type = () => useCorrelationStore.getState().edit({ typed });
+  const { setDataset, resetDataset } = useDatasetStore.getState();
 
-describe("two tabs with one storage", () => {
-  /** A tab: the store loaded afresh, and the listener it adds for the other tabs' changes. */
+  it("lasts while its volume is open, whatever else changes in the panel", () => {
+    setDataset("v1");
+    type();
+    useCorrelationStore.getState().edit({ k: "1/2 0 0" });
+    useCorrelationStore.getState().setOpen(false);
+    expect(fields().typed).toEqual(typed);
+  });
+
+  it.each([
+    ["another volume, and back", () => (setDataset("v2"), setDataset("v1"))],
+    ["a file loaded over the one of its name", () => setDataset("v1")],
+    ["another data folder", resetDataset],
+    ["closing the volume", resetVolumeState],
+  ])("goes with %s", (_, happen) => {
+    setDataset("v1");
+    type();
+    happen();
+    expect(fields().typed).toBeNull();
+  });
+
+  /** A tab: the stores loaded afresh. */
   async function tab() {
-    let hear: (e: { key: string | null }) => void = () => {};
-    vi.stubGlobal("window", { addEventListener: (type: string, on: typeof hear) => void (type === "storage" && (hear = on)) });
     vi.resetModules();
-    const { useCorrelationStore: store } = await import("../correlationStore");
-    return { store, hear: () => hear({ key: CELLS_KEY }) };
+    return (await import("../correlationStore")).useCorrelationStore;
   }
-  const kept = (storage: Map<string, string>) => JSON.parse(storage.get(CELLS_KEY) ?? "{}");
 
-  it("a stale one writes back no older cell and brings no cleared one back", async () => {
-    const storage = fakeStorage();
+  it("is not saved: nothing of it in storage, none after a reload or in another tab", async () => {
+    const kept = fakeStorage();
     const first = await tab();
-    first.store.getState().setCell("v1", [4, 5, 6]);
-    first.store.getState().setCell("v2", [7, 7, 7]);
-    const stale = await tab();
-    expect(stale.store.getState().cells).toEqual({ v1: [4, 5, 6], v2: [7, 7, 7] });
-
-    first.store.getState().setCell("v1", [8, 5, 6]);
-    first.store.getState().setCell("v2", null);
-    stale.store.getState().edit({ k: "1/2 0 0" });
-    stale.store.getState().setOpen(true);
-    expect(kept(storage)).toEqual({ v1: [8, 5, 6] });
-    expect(stale.store.getState().cellOf("v1")).toEqual([8, 5, 6]); // what the next length is put into
-    expect(stale.store.getState().cellOf("v2")).toBeUndefined();
-    stale.store.getState().setCell("v3", [9, 9, 9]);
-    expect(kept(storage)).toEqual({ v1: [8, 5, 6], v3: [9, 9, 9] });
-    expect(stale.store.getState().cells).toEqual(kept(storage));
+    first.getState().edit({ typed, k: "1/2 0 0" });
+    expect([...kept.values()].join()).not.toMatch(/4\.25|typed|lat/);
+    const again = await tab();
+    expect([again.getState().k, again.getState().typed]).toEqual(["1/2 0 0", null]);
+    again.getState().edit({ typed: { file: "v2", cell: [7, 7, 7] } });
+    expect(first.getState().typed).toEqual(typed);
   });
 
-  it("each shows what the other typed or cleared", async () => {
-    fakeStorage();
-    const first = await tab();
-    const other = await tab();
-    first.store.getState().setCell("v1", [4, 5, 6]);
-    other.hear();
-    expect(other.store.getState().cells).toEqual({ v1: [4, 5, 6] });
-    first.store.getState().setCell("v1", null);
-    other.hear();
-    expect(other.store.getState().cells).toEqual({});
+  it("an earlier version stored is not read, and dropped at the first change", async () => {
+    const kept = fakeStorage();
+    kept.set("nebula3d.correlation", JSON.stringify({ k: "1/2 0 0", lat: [4, 5, 6] }));
+    const store = await tab();
+    expect([store.getState().k, store.getState().typed]).toEqual(["1/2 0 0", null]);
+    expect("lat" in store.getState()).toBe(false);
+    store.getState().setOpen(true);
+    expect(kept.get("nebula3d.correlation")).not.toContain("lat");
+  });
+
+  it("does not depend on storage: full, or off", async () => {
+    const refuse = () => { throw new Error("storage"); };
+    for (const getItem of [() => null, refuse]) {
+      vi.stubGlobal("localStorage", { getItem, setItem: refuse, removeItem: refuse });
+      const store = await tab();
+      store.getState().edit({ typed });
+      expect(store.getState().typed).toEqual(typed);
+    }
   });
 });
 
 describe("what storage held", () => {
   it("is taken field by field, a bad one as its blank", () => {
-    expect(savedInputs(null)).toEqual({ ...BLANK_SAVED, open: false });
-    expect(savedInputs("nonsense")).toEqual({ ...BLANK_SAVED, open: false });
+    expect(savedInputs(null)).toEqual({ ...BLANK, open: false });
+    expect(savedInputs("nonsense")).toEqual({ ...BLANK, open: false });
     expect(
       savedInputs({ open: "yes", k: 3, resolution: "0.05", rMax: "40", centering: "Q", symmetry: "p6mm", form: "gaussian", isotropic: 1 }),
-    ).toEqual({ ...BLANK_SAVED, open: false, resolution: "0.05", rMax: "40" });
-    expect(savedCells({ v1: [5, 0, 7], v2: "5", v3: [5, 6], v4: [null, 6, 7] })).toEqual({ v4: [null, 6, 7] });
-    expect(savedCells("nonsense")).toEqual({});
-    // an earlier version's cell does not say which volume it was typed for
+    ).toEqual({ ...BLANK, open: false, resolution: "0.05", rMax: "40" });
+    // an earlier version's cell is not read
     expect(savedInputs({ centering: "F", symmetry: "MMM", lat: [5, 6, 7], form: "oz", isotropic: true, open: true })).toEqual({
-      ...BLANK_SAVED, open: true, centering: "F", symmetry: "mmm", form: "oz", isotropic: true,
+      ...BLANK, open: true, centering: "F", symmetry: "mmm", form: "oz", isotropic: true,
     });
   });
 });

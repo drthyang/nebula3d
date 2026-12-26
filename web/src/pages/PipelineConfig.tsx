@@ -658,7 +658,6 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
       setLoadNote(null); // of a load into the folder left
       setLoadError(null);
       resetDataset();
-      queryClient.setQueryData(["dataRoot"], next); // before the new folder's datasets are listed
       await queryClient.invalidateQueries();
       setRootNote(folderText(next));
     } catch (e) {
@@ -675,7 +674,6 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
       setLoadNote(null); // of a load into the folder left
       setLoadError(null);
       resetDataset();
-      queryClient.setQueryData(["dataRoot"], next); // before the new folder's datasets are listed
       await queryClient.invalidateQueries();
       setRootNote(folderText(next));
     } catch (e) {

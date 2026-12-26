@@ -157,11 +157,3 @@ it("names a file loaded again last, after another file of the same stem", async 
   await run("not-an-id").catch(() => undefined); // tells the new worker the names
   expect(FakeWorker.last.names).toEqual([DEMO, upload]);
 });
-
-it("forgets the cell typed for a file once another is loaded under its name, and no other cell", async () => {
-  const { cellKey, IN_BROWSER, useCorrelationStore: store } = await import("../../state/correlationStore");
-  const of = (volume: string, folder = IN_BROWSER) => cellKey(folder, volume, null);
-  for (const key of [of("demo-10K.delta_pdf"), of("demo-10K-b.delta_pdf"), of("demo-10K.delta_pdf", "/data")]) store.getState().setCell(key, [4, 5, 6]);
-  await mod.engine.loadFile(file("demo 10K.nxs"));
-  expect(Object.keys(store.getState().cells)).toEqual([of("demo-10K-b.delta_pdf"), of("demo-10K.delta_pdf", "/data")]);
-});
