@@ -22,7 +22,8 @@
 // (proposals.ts, runStageFor): the symmetry average, while it is on, for a
 // change to what it reads (the edge trim, the Laue class).
 
-import { writeAutoSettings } from "../auto/settingsWrites";
+import { userOwnsTail, writeDecisionSettings } from "../../state/configWrites";
+import { useDatasetStore } from "../../state/datasetStore";
 import { queryClient } from "../../api/queryClient";
 import type { Dataset } from "../../api/types";
 import { noteAgentEdit } from "../../state/agentEdits";
@@ -303,9 +304,10 @@ async function applyChange(p: Proposal, ctx: ToolContext, edited: Record<string,
   useDecisionStore.setState({ working: p.id });
   try {
     const before = pick(keys);
+    const autoTail = before.punchFootprint === "tail" && !userOwnsTail();
     let out: { result: unknown };
     // The app's own call: the card's context, and the click's grant where there is one.
-    const call: AppCallContext = { ...ringContext(p, ctx), ...(grant ? { grant } : {}) };
+    const call: AppCallContext = { ...ringContext(p, ctx), card: true, ...(grant ? { grant } : {}) };
     try {
       out = await tool("update_settings").run({ changes }, call, {});
     } catch (e) {
@@ -334,6 +336,7 @@ async function applyChange(p: Proposal, ctx: ToolContext, edited: Record<string,
       at: Date.now(),
       before: b,
       after: a,
+      ...(autoTail ? { autoTail: true as const } : {}),
       ...(runAt ? { runFrom: runAt } : {}),
       ...(grant ? { byClick: true as const } : {}),
     });
@@ -499,12 +502,16 @@ export const undoable = (d: Decision): boolean => (d.action === "apply" || d.act
  * DOM's); a change auto mode made is not one. A Run card follows, as after
  * any change. `by`: who undoes it, the user unless auto mode puts back a fix
  * that made a check worse (auto/controller.ts), which it never does to a
- * change a click made. `autoWrite`: a batch Undo deliberately unwinds older
- * auto writes too; an individual user Undo owns the value it restores.
+ * change a click made. Undo exposes the preceding decision on each field.
  */
-export function undoDecision(d: Decision, event?: ClickEvent, by: Decision["by"] = "you", autoWrite = by === "auto"): boolean {
-  d = useDecisionStore.getState().decisions.find((x) => x.id === d.id) ?? d;
-  if (!undoable(d)) return false;
+export function undoDecision(d: Decision, event?: ClickEvent, by: Decision["by"] = "you"): boolean {
+  const history = useDecisionStore.getState();
+  const index = history.decisions.findIndex((x) => x.id === d.id);
+  d = history.decisions[index] ?? d;
+  if (!undoable(d) || (d.page && d.superseded?.length)) {
+    if (!d.undoneBy && d.superseded?.length) setNote(d.id, "Changed since: undo on Configure.");
+    return false;
+  }
   if (d.byClick && (by !== "you" || !isTrustedClick(event))) {
     setNote(d.id, "Undo needs your own click.");
     return false;
@@ -513,13 +520,18 @@ export function undoDecision(d: Decision, event?: ClickEvent, by: Decision["by"]
   const pick = (values: Partial<PipelineConfig>) => Object.fromEntries(fields.map((k) => [k, values[k as keyof PipelineConfig]])) as Partial<PipelineConfig>;
   const before = pick(d.before);
   const after = pick(d.after);
-  if (!fields.length || !holds(after)) {
+  // Equal values can have different owners. A newer decision blocks Undo only while it stands.
+  const datasetOf = (x: Decision) => history.proposals.find((p) => p.id === x.proposal)?.dataset;
+  const dataset = datasetOf(d);
+  const selected = useDatasetStore.getState().datasetId;
+  const covered = history.decisions.slice(index + 1).some((x) =>
+    undoable(x) && datasetOf(x) === dataset && fields.some((k) => k in x.after && !x.superseded?.includes(k)));
+  if ((selected && dataset && selected !== dataset) || covered || !holds(after)) {
     setNote(d.id, "Changed since: undo on Configure.");
     return false;
   }
-  const pipe = usePipelineStore.getState();
-  if (d.by === "auto" && autoWrite) writeAutoSettings(before);
-  else pipe.patch(before);
+  // Auto can only replace its own tail. A card can replace either owner's.
+  writeDecisionSettings(before, d.by === "auto" || d.autoTail);
   noteAgentEdit(Object.keys(before) as (keyof PipelineConfig)[]);
   const shown = fields.length === Object.keys(d.after).length
     ? { from: d.shown.to, to: d.shown.from || "before" }
@@ -561,7 +573,7 @@ export function undoDecision(d: Decision, event?: ClickEvent, by: Decision["by"]
 /** Undo every change still standing, newest first (those a click made on the user's own click, `event`). */
 export function undoAll(event?: ClickEvent): void {
   const ds = [...useDecisionStore.getState().decisions].reverse();
-  for (const d of ds) if (undoable(d)) undoDecision(useDecisionStore.getState().decisions.find((x) => x.id === d.id)!, event, "you", true);
+  for (const d of ds) if (undoable(d)) undoDecision(d, event);
 }
 
 // --------------------------------------------------------------- the report

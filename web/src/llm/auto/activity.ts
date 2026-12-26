@@ -154,7 +154,7 @@ function stepRow(s: AgentStep, i: number, a: ActivityInput): ActivityRow {
         key: s.id,
         status: "done",
         title: `Set ${ps.map((p) => `${lower(p.title)} to ${p.shown.to}`).join(", ")}`,
-        line: `${why || (s.summary ?? "")}${putBack && a.run.sensed?.worse ? " (it made the punch's check worse: put back)" : a.run.sensed?.tail ? " (not set again: you picked the Tail-following footprint)" : ""}`,
+        line: `${why || (s.summary ?? "")}${putBack && !a.run.sensed?.tail && (a.run.sensed?.worse || ds.some((d) => a.run.sensed?.decisions.includes(d.id))) ? " (it made the punch's check worse: put back)" : a.run.sensed?.tail ? " (not set again: you picked the Tail-following footprint)" : ""}`,
         detail: [...ps.map((p) => `${p.title}: ${p.shown.from} → ${p.shown.to}`), ...ps.flatMap((p) => p.evidence.map((e) => `${e.label}, step ${e.n}: ${e.text}`)), `Step ${i + 1} of the run, by the app; Undo auto changes puts it back`],
         step: s.id,
       };

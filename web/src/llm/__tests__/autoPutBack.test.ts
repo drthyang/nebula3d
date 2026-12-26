@@ -16,7 +16,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { rememberConfig } from "../../state/configMemory";
 import { formToParams, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
 import type { AgentStep } from "../agent";
-import { reportDecisions } from "../apply/actions";
+import { reportDecisions, undoDecision } from "../apply/actions";
 import { addProposals, readDecisions, restoreDecisions, useDecisionStore } from "../apply/decisions";
 import { runProposal } from "../apply/proposals";
 import { sinceLine } from "../apply/since";
@@ -24,7 +24,7 @@ import { autoLoop, endAuto, resumeAuto, startAuto, stopAuto, undoAutoRun } from 
 import { userOwnsTail, writeAutoSettings } from "../auto/settingsWrites";
 import { useDatasetStore } from "../../state/datasetStore";
 import { sameChecks } from "../auto/plan";
-import { useAutoStore, type AutoRun } from "../auto/store";
+import { readAutoRun, useAutoStore, type AutoRun } from "../auto/store";
 import { isAppStep } from "../auto/transcript";
 import { loadPipelineContext } from "../context/loadContext";
 import { recomputedAt } from "../evidence";
@@ -564,6 +564,15 @@ describe("the sensed settings judged against the defaults, their outputs set asi
     expect(steps.indexOf(onDefaults)).toBeLessThan(at);
     expect(steps.indexOf(back)).toBeGreaterThan(at);
     expect(JSON.stringify(model.sent)).not.toContain("outputs_put_back");
+  });
+
+  it("a saved comparison without the worse flag still explains the put-back", async () => {
+    judged(4, 2);
+    await start();
+    const saved = JSON.parse(JSON.stringify(run()));
+    delete saved.sensed.worse;
+    useAutoStore.setState({ run: readAutoRun(saved, { fromFile: true }) });
+    expect(activityNow()!.rows.find((r) => r.title.startsWith("Set "))!.line).toContain("(it made the punch's check worse: put back)");
   });
 
   it("the defaults better: what was set aside is deleted, never restored, and the run goes as before", async () => {
@@ -1157,6 +1166,40 @@ describe("the user owns edits made during a fix", () => {
     expect(result.stages[0].changes).toEqual({});
     expect(result.stages[0].why).toContain("punchFootprint stays at tail: the user picked it, and auto mode leaves it alone.");
     expect(usePipelineStore.getState().punchFootprint).toBe("tail");
+  });
+
+  it("Undo auto changes unwinds both fixes, or the first after an individual Undo", async () => {
+    outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+    let fixes = 0;
+    model.respond = (phase, round) => {
+      if (phase.kind !== "fix" || phase.stage !== "punch") return say("Done.");
+      if (!round) fixes++;
+      return fixWith("bragg-node-audit", { punchMinSig: fixes === 1 ? 6 : 8 })(round);
+    };
+    await start({ fixesPerStage: 2 });
+    expect(runsWith()).toEqual(["", "6", "8"]);
+    const saved = readDecisions(JSON.parse(JSON.stringify(useDecisionStore.getState())));
+    expect(undoAutoRun()).toBe(2);
+    expect(usePipelineStore.getState().punchMinSig).toBe("");
+    writeAutoSettings({ punchMinSig: "8" });
+    restoreDecisions(saved);
+    expect(undoDecision(settings()[1])).toBe(true);
+    expect(undoAutoRun()).toBe(1);
+    expect(usePipelineStore.getState().punchMinSig).toBe("");
+  });
+
+  it.each(["", "5"])("does not run for a fix returning to the initial threshold %j", async (initial) => {
+    usePipelineStore.getState().patch({ punchMinSig: initial });
+    outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+    model.respond = (phase, round) => {
+      if (phase.kind !== "fix" || phase.stage !== "punch") return say("Done.");
+      if (round === 2) return call("update_settings", { changes: { punchMinSig: 5 } });
+      return fixWith("bragg-node-audit", { punchMinSig: 6 })(round);
+    };
+    await start({ fixesPerStage: 1 });
+    expect(settings().map((d) => d.after.punchMinSig)).toEqual(["6", "5"]);
+    expect(runsWith()).toEqual([initial]);
+    expect(run().pendingRun).toBeNull();
   });
 
   it("keeps ownership after saving and restoring decisions", async () => {

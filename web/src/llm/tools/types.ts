@@ -34,6 +34,7 @@ export interface RunModel {
 // The dataset the tools read.  run_pipeline replaces `dataset` with its fresh
 // listing after a run, so the tools called after it see the new outputs.
 export interface ToolContext {
+  readonly card?: boolean; // an Apply call logged in the decision history
   readonly auto?: boolean; // explicit writer identity, never inferred from a running session
   dataset: Dataset;
   datasets: Dataset[];

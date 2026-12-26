@@ -19,7 +19,7 @@ import { queryClient } from "../../api/queryClient";
 import type { Dataset, TuningRun } from "../../api/types";
 import { stageInfo, stageMs } from "../../pages/executionLog";
 import { noteAgentEdit } from "../../state/agentEdits";
-import { userOwnsTail, tailHeld, TAIL_REFUSAL, writeAutoSettings } from "../auto/settingsWrites";
+import { userOwnsTail, userWrite, tailHeld, TAIL_REFUSAL, writeAutoSettings } from "../auto/settingsWrites";
 import { formToParams, pipelineBusy, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
 import { completeChat, type ChatMessage, type TokenUsage, type UsageReport } from "../provider/client";
 import { baseTokens, estimateTokens, PROSE_CHARS_PER_TOKEN } from "../provider/tokens";
@@ -309,7 +309,9 @@ async function tuneStageTrials(
   deadline: number | undefined,
 ): Promise<void> {
   const base = snapshot(stage);
+  const edits = model.auto ? new Map(Object.keys(base).map((k) => [k, userWrite(k)])) : null;
   let refusedTail = false;
+  let proposed = false;
   const allowed = (changes: Record<string, unknown>): Record<string, unknown> => {
     if (!tailHeld(model.auto, changes)) return changes;
     refusedTail = true;
@@ -352,6 +354,7 @@ async function tuneStageTrials(
         break;
       }
       if (!candidates.length) break; // the model is content with the current settings
+      proposed = true;
       const problems: string[] = [];
       for (const c of candidates.slice(0, trialsPerStage - 1)) {
         const candidate = (c as { changes?: unknown })?.changes;
@@ -450,7 +453,7 @@ async function tuneStageTrials(
       } else {
         why = "The model's choice could not be read, so your settings are kept.";
       }
-    } else if (barred.size) {
+    } else if (barred.size || (model.auto && proposed && !accepted.length)) {
       why = "Your settings are kept.";
     } else if (!accepted.length) {
       why = "The model proposed nothing it judged better, so your settings are kept.";
@@ -458,21 +461,25 @@ async function tuneStageTrials(
     for (const [n, reason] of barred) why += ` Trial ${n} was not a candidate: ${reason}.`;
 
     // Keep the best trial's output in the run's chain and its settings in Configure.
-    if (model.auto && best !== 1 && tailHeld(true, getStage(stage).trials[best - 1].settings)) {
-      best = 1;
-      why = "Your settings are kept.";
-      refusedTail = true;
-    }
     const chosen = best === 1 ? {} : accepted[best - 2].patch;
     const before = model.auto ? pipeline() : base;
-    const fields = (Object.keys(chosen) as (keyof PipelineConfig)[]).filter((k) => chosen[k] !== before[k]);
+    let fields = (Object.keys(chosen) as (keyof PipelineConfig)[]).filter((k) => chosen[k] !== before[k]);
+    if (model.auto && best !== 1) {
+      const tail = tailHeld(true, getStage(stage).trials[best - 1].settings);
+      if (tail || fields.some((k) => userWrite(k) !== edits?.get(k))) {
+        best = 1;
+        fields = [];
+        why = "Your settings are kept.";
+        refusedTail = tail;
+      }
+    }
     let adopted: StageRun["adopted"];
     if (model.auto) {
       const changes = getStage(stage).trials[best - 1].changes;
       adopted = Object.fromEntries(fields.map((k) => [k, changes[k]]));
       if (fields.length) writeAutoSettings(Object.fromEntries(fields.map((k) => [k, chosen[k]])));
     } else pipeline().patch({ ...base, ...chosen });
-    if (refusedTail) why += ` ${TAIL_REFUSAL}`;
+    if (refusedTail && userOwnsTail()) why += ` ${TAIL_REFUSAL}`;
     // The page shows the settings the tuning kept (state/agentEdits.ts): UI only.
     noteAgentEdit(fields);
     setStage(stage, { status: "applying", best, why, ...(model.auto ? { adopted } : {}) });

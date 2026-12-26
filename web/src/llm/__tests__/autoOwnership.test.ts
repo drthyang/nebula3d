@@ -5,8 +5,8 @@ import { useDatasetStore } from "../../state/datasetStore";
 import { usePipelineStore } from "../../state/pipelineStore";
 import { captureSession, parseSession, restoreSession } from "../../state/session";
 import { resetVolumeState } from "../../state/volumeReset";
-import { undoDecision } from "../apply/actions";
-import { addProposals, clearDecisions, logDecision, useDecisionStore } from "../apply/decisions";
+import { applyCard, undoAll, undoDecision } from "../apply/actions";
+import { addProposals, clearDecisions, logDecision, readDecisions, restoreDecisions, useDecisionStore } from "../apply/decisions";
 import { buildProposals } from "../apply/proposals";
 import { tailHeld, watchSettings, writeAutoSettings, type SettingsWrite } from "../auto/settingsWrites";
 
@@ -72,6 +72,39 @@ describe("restoration and dataset ownership", () => {
     expect(ds.find((d) => d.id === (selected === A ? b.id : a.id))?.superseded ?? []).toEqual([]);
     expect(ds.find((d) => d.id === (selected === A ? a.id : b.id))?.superseded).toEqual(["punchMinSig"]);
   });
+  it("Undo all on A leaves an equal change on B available there", async () => {
+    cleanup.push(rememberConfig());
+    decide();
+    useDatasetStore.getState().setDataset(B);
+    const b = decide();
+    useDatasetStore.getState().setDataset(A);
+    const [card] = buildProposals({ turn: 2, steps: [], answer: "Try punchMinSig 8.", config: usePipelineStore.getState(), dataset: A, firstId: 3 });
+    addProposals([card]);
+    await applyCard(card, { dataset, datasets: [dataset] });
+    undoAll();
+    expect(usePipelineStore.getState().punchMinSig).toBe("");
+    useDatasetStore.getState().setDataset(B);
+    expect(undoDecision(b)).toBe(true);
+    expect(usePipelineStore.getState().punchMinSig).toBe("");
+  });
+
+  it.each([A, "S-150K-a"])("undoing a card gives an auto-owned tail back to auto on %s", async (id) => {
+    cleanup.push(rememberConfig());
+    const [p] = buildProposals({ turn: 1, steps: [], answer: "Try punchFootprint tail.", config: usePipelineStore.getState(), dataset: A, firstId: 1 });
+    addProposals([p]);
+    writeAutoSettings({ punchFootprint: "tail" });
+    logDecision({ proposal: p.id, kind: "setting", title: p.title, shown: p.shown, action: "apply", by: "auto", at: 1, before: { punchFootprint: "" }, after: { punchFootprint: "tail" } });
+    useDatasetStore.getState().setDataset(id);
+    const here = { ...dataset, id };
+    const [card] = buildProposals({ turn: 2, steps: [], answer: "Try punchFootprint profile.", config: usePipelineStore.getState(), dataset: id, firstId: 2 });
+    addProposals([card]);
+    await applyCard(card, { dataset: here, datasets: [here] });
+    restoreDecisions(readDecisions(JSON.parse(JSON.stringify(useDecisionStore.getState()))));
+    expect(undoDecision(useDecisionStore.getState().decisions[1])).toBe(true);
+    expect(usePipelineStore.getState().punchFootprint).toBe("tail");
+    expect(tailHeld(true, { punchFootprint: "own" })).toBe(false);
+  });
+
   it("restoration is neutral but a synchronous subscriber's edit is the user's", () => {
     storage.set("nebula3d.configByDataset.v1", JSON.stringify({ [A]: { punchMinSig: "6" } }));
     cleanup.push(usePipelineStore.subscribe((s, prev) => { if (s.punchMinSig !== prev.punchMinSig) s.patch({ punchMargin: "0.3" }); }));

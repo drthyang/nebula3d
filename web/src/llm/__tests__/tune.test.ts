@@ -220,6 +220,23 @@ describe("startTuning", () => {
     const [first, retry] = llm.completeChat.mock.calls.map(([request]) => request.messages);
     expect(retry).toEqual([...first, { role: "user", content: "None of those can run: punchFootprint stays at tail: the user picked it, and auto mode leaves it alone. Propose again." }]);
     expect(promoted()).toEqual(["punch-1"]);
+    expect(useTuneStore.getState().stages[0].why).toBe("Your settings are kept. punchFootprint stays at tail: the user picked it, and auto mode leaves it alone.");
+  });
+
+  it("gives the kept reason when the catalog refused the proposals", async () => {
+    llm.completeChat.mockResolvedValueOnce('{"candidates":[{"changes":{"punchMinSig":1}}]}').mockResolvedValueOnce('{"candidates":[]}');
+    await startTuning({ dataset, stages: ["punch"], trialsPerStage: 2, llm: DEFAULT_SETTINGS, auto: true });
+    expect(useTuneStore.getState().stages[0].why).toBe("Your settings are kept.");
+  });
+
+  it("drops the refusal once the user has left tail during the retry", async () => {
+    initial.patch({ punchFootprint: "tail" });
+    llm.completeChat.mockResolvedValueOnce('{"candidates":[{"changes":{"punchFootprint":"own"}}]}').mockImplementationOnce(async () => {
+      initial.patch({ punchFootprint: "profile" });
+      return '{"candidates":[]}';
+    });
+    await startTuning({ dataset, stages: ["punch"], trialsPerStage: 2, llm: DEFAULT_SETTINGS, auto: true });
+    expect(useTuneStore.getState().stages[0].why).toBe("Your settings are kept.");
   });
 
   it.each([undefined, false, true])("explains an empty candidate as a repeat (auto %s)", async (auto) => {
@@ -265,10 +282,29 @@ describe("startTuning", () => {
     }).mockResolvedValueOnce(JSON.stringify({ best, why: "synthetic" }));
     await startTuning({ dataset, stages: ["punch"], trialsPerStage: 2, llm: DEFAULT_SETTINGS, auto: true });
     expect(usePipelineStore.getState().punchMargin).toBe("0.3");
-    expect(usePipelineStore.getState().punchMinSig).toBe(best === 1 ? "7" : "4");
+    expect(usePipelineStore.getState().punchMinSig).toBe("7");
     expect(runs[1].minSig).toBe("7");
     expect(trialOptions()[1].params).toEqual(expected);
     expect(trialOptions()[1].flattenEnabled).toBe(flatten);
+  });
+
+  it.each(["running", "judging", "back at the starting value"])("rejects the entire winner after a conflicting edit while %s", async (when) => {
+    const edit = () => {
+      initial.patch({ punchMinSig: "7" });
+      if (when === "back at the starting value") initial.patch({ punchMinSig: "" });
+    };
+    usePipelineStore.setState({ runStages: vi.fn(async (_stages, opts?: RunOptions) => {
+      if (when === "running" && opts?.tuning?.trial === "punch-2") edit();
+      return "done";
+    }) });
+    llm.completeChat.mockResolvedValueOnce('{"candidates":[{"changes":{"punchMinSig":4,"punchMargin":0.1}}]}').mockImplementationOnce(async () => {
+      if (when !== "running") edit();
+      return '{"best":2,"why":"fewer peaks"}';
+    });
+    await startTuning({ dataset, stages: ["punch"], trialsPerStage: 2, llm: DEFAULT_SETTINGS, auto: true });
+    expect(promoted()).toEqual(["punch-1"]);
+    expect(useTuneStore.getState().stages[0]).toMatchObject({ best: 1, adopted: {}, why: "Your settings are kept." });
+    expect(usePipelineStore.getState()).toMatchObject({ punchMinSig: when === "back at the starting value" ? "" : "7", punchMargin: "" });
   });
 
   it.each(["before", "proposing"])("auto tuning never tries or adopts a different footprint after tail is picked %s", async (when) => {

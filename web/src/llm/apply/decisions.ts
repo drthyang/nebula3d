@@ -38,7 +38,8 @@ export interface Decision {
   at: number; // ms
   before: Partial<PipelineConfig>;
   after: Partial<PipelineConfig>;
-  superseded?: string[]; // fields written by the user after this auto change; kept in session files
+  autoTail?: true; // a card replaced an auto-owned Tail-following footprint
+  superseded?: string[]; // fields edited by hand after this change; kept in session files
   runFrom?: RunStage;
   undoes?: string; // an undo: the decision it put back
   undoneBy?: string; // put back by this undo
@@ -92,12 +93,11 @@ const FRESH = { working: null, checking: null, notes: {}, ringChecks: {} };
 
 export const useDecisionStore = create<DecisionState>(() => ({ ...restore(), ...FRESH }));
 
-// A later user write owns its fields, even if the user eventually types the
-// auto value again. Keep this on the decision so session files preserve ownership.
+// A hand edit owns its fields permanently, even after typing the same value again.
 watchSettings((write) => {
   if (write.auto) return;
   useDecisionStore.setState((s) => ({ decisions: s.decisions.map((d) => {
-    if (d.by !== "auto" || d.action !== "apply") return d;
+    if (d.action !== "apply" && d.action !== "edit-apply") return d;
     const dataset = s.proposals.find((p) => p.id === d.proposal)?.dataset;
     if (dataset !== undefined && write.dataset !== undefined && dataset !== write.dataset) return d;
     const fields = write.fields.filter((k) => k in d.after);
@@ -278,6 +278,7 @@ function readDecision(v: unknown): Decision | null {
     at: v.at,
     before,
     after,
+    ...(v.autoTail === true ? { autoTail: true as const } : {}),
     ...(Array.isArray(v.superseded) ? { superseded: v.superseded.filter(isStr) } : {}),
     ...(oneOf(v.runFrom, RUN_STAGES) ? { runFrom: v.runFrom } : {}),
     ...(isStr(v.undoes) ? { undoes: v.undoes } : {}),

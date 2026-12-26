@@ -49,24 +49,26 @@ usePipelineStore.subscribe(() => {
   record(false, before, observed);
 });
 
-function writeSettings(patch: Fields, auto: boolean, remembered = false): void {
+function writeSettings(patch: Fields, source: "auto" | "decision" | "memory" | "session", wasAuto = false): void {
   const before = configOf(usePipelineStore.getState());
   const after = { ...before, ...patch };
   // Account for precisely this patch before notifying store subscribers. Any
   // nested edit they make is then observed as the user's, in either order.
   observed = after;
-  if (auto) record(true, before, after);
-  else if (!remembered || "punchFootprint" in patch) {
+  if (source === "auto") record(true, before, after);
+  else if (source === "session" || "punchFootprint" in patch) {
     const id = selected();
-    autoTail = remembered && patch.punchFootprint === "tail" && id !== undefined && rememberedTails.has(id);
+    autoTail = patch.punchFootprint === "tail" && (wasAuto || (source === "memory" && id !== undefined && rememberedTails.has(id)));
     if (id && !autoTail) rememberedTails.delete(id);
   }
   usePipelineStore.getState().patch(patch);
 }
 
-export const writeAutoSettings = (patch: Fields): void => writeSettings(patch, true);
+export const writeAutoSettings = (patch: Fields): void => writeSettings(patch, "auto");
+// A logged decision can be unwound. It never counts as a permanent hand edit.
+export const writeDecisionSettings = (patch: Fields, wasAuto = false): void => writeSettings(patch, "decision", wasAuto);
 // Same-page memory can retain a matching known writer; a session file cannot.
-export const restoreSettings = (patch: Fields, { remembered = false }: { remembered?: boolean } = {}): void => writeSettings(patch, false, remembered);
+export const restoreSettings = (patch: Fields, { remembered = false }: { remembered?: boolean } = {}): void => writeSettings(patch, remembered ? "memory" : "session");
 export function rememberFootprint(id: string): void {
   if (autoTail) rememberedTails.add(id);
   else rememberedTails.delete(id);

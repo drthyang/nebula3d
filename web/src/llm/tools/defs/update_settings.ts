@@ -17,6 +17,7 @@
 // ion). A model's call never carries one, so for the model nothing here
 // changes: the same refusals, in the same words.
 
+import { writeDecisionSettings } from "../../../state/configWrites";
 import { tailHeld, TAIL_REFUSAL, writeAutoSettings } from "../../auto/settingsWrites";
 import { noteAgentEdit } from "../../../state/agentEdits";
 import { usePipelineStore, type PipelineConfig } from "../../../state/pipelineStore";
@@ -202,6 +203,7 @@ export const update_settings: ChatTool = {
       }
     }
     if (ctx.auto) writeAutoSettings(patch);
+    else if (ctx.card) writeDecisionSettings(patch);
     else before.patch(patch);
     // The page shows the fields the agent changed (state/agentEdits.ts): UI only.
     noteAgentEdit(Object.keys(patch) as (keyof PipelineConfig)[]);
