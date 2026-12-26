@@ -20,13 +20,9 @@ import itertools
 
 import numpy as np
 import pytest
-from fastapi.testclient import TestClient
 
 from nebula3d.analysis.correlation_length import _resolution_tensor, correlation_lengths
-from nebula3d.server.app import create_app
-from nebula3d.server.config import ServerConfig
 from nebula3d.symmetry import parse_symmetry_ops
-from tests.test_correlation_length_api import URL, write_decay_dataset
 
 STEP = 0.25  # Å per voxel
 WIDTH = 0.3  # the planted peaks' Gaussian σ, Å
@@ -57,8 +53,10 @@ def _cosines(angles):
 
 
 @functools.cache
-def _planted(name, xi, fwhm):
-    """The volume of *name*'s cell, and its axes (Å along a, b, c)."""
+def _planted(name, xi, fwhm, xi_c=None, k=(0.0, 0.0, 0.0)):
+    """The volume of *name*'s cell, and its axes (Å along a, b, c). With *xi_c*
+    (c at right angles to a and b) the length is *xi* in the plane and *xi_c*
+    along c; *k* gives the peak at n the sign and size cos 2π k·n."""
     lat, angles = np.array(CELLS[name][0]), CELLS[name][1]
     unit = _cosines(angles)
     metric = unit * np.outer(lat, lat)
@@ -75,14 +73,17 @@ def _planted(name, xi, fwhm):
         centre = np.round(at / STEP).astype(int) + N // 2
         cut = tuple(slice(max(c - half, 0), min(c + half + 1, N)) for c in centre)
         d = np.stack(np.meshgrid(*[axis[cut[i]] - at[i] for i in range(3)], indexing="ij"), axis=-1)
-        size = np.exp(-r / xi) * np.exp(-0.5 * (sigma * r) ** 2)
+        decay = r / xi if xi_c is None else np.hypot(
+            np.sqrt(max(r ** 2 - at[2] ** 2, 0.0)) / xi, at[2] / xi_c)
+        size = np.exp(-decay) * np.exp(-0.5 * (sigma * r) ** 2)
+        size *= np.cos(2 * np.pi * np.dot(k, n))
         data[cut] += size * np.exp(-0.5 * ((d @ unit) * d).sum(-1) / WIDTH ** 2)
     return data.astype(np.float32), [axis, axis, axis]
 
 
-def _fit(name, xi, fwhm, given, *, symmetry=True, **kw):
+def _fit(name, xi, fwhm, given, *, symmetry=True, xi_c=None, k=(0.0, 0.0, 0.0), **kw):
     lat, angles, label, ops = CELLS[name]
-    data, axes = _planted(name, xi, fwhm)
+    data, axes = _planted(name, xi, fwhm, xi_c, k)
     if symmetry:
         kw.update(symmetry_ops=parse_symmetry_ops(ops), symmetry_label=label)
     kw.setdefault("n_boot", 0)
@@ -138,6 +139,21 @@ def test_one_width_is_three_equal_ones(name):
     assert iso.xi == pytest.approx((12.0,) * 3, rel=0.03)
 
 
+def test_two_different_lengths_on_a_hexagonal_cell():
+    """12 Å in the plane and 6 Å along c, damped by one width."""
+    fit = _fit("hexagonal", 12.0, 0.15, 0.15, xi_c=6.0)
+    assert fit.xi_axes == pytest.approx((12.0, 12.0, 6.0), rel=0.03)
+    assert fit.xi == pytest.approx((12.0, 12.0, 6.0), rel=0.03)
+
+
+def test_one_width_with_a_propagation_vector_on_a_triclinic_cell():
+    """Features that change sign and size along a: k = (1/3, 0, 0)."""
+    k = (1 / 3, 0.0, 0.0)
+    fit = _fit("triclinic", 12.0, 0.15, 0.15, k=k, modulation=k)
+    assert fit.xi_axes == pytest.approx((12.0,) * 3, rel=0.03)
+    assert fit.xi == pytest.approx((12.0,) * 3, rel=0.03)
+
+
 def test_right_angled_cells_keep_their_bits():
     """On a right-angled cell the damping's tensor is the one of 0.6.0 and
     0.7.0 to the last bit, for one width and for three: that sum is written
@@ -156,6 +172,13 @@ def test_right_angled_cells_keep_their_bits():
 
 def test_the_route_on_a_hexagonal_cell(tmp_path):
     """The page's answer: the lengths, and the gain its plot divides by."""
+    # Imported here: Pyodide has no server (scripts/wasm32/env-only.txt).
+    from fastapi.testclient import TestClient
+
+    from nebula3d.server.app import create_app
+    from nebula3d.server.config import ServerConfig
+    from tests.test_correlation_length_api import URL, write_decay_dataset
+
     lat, angles, label, ops = CELLS["hexagonal"]
     data, axes = _planted("hexagonal", 12.0, 0.15)
     write_decay_dataset(tmp_path, data, axes, symmetry=(label, ops), cell=lat, angles=angles)

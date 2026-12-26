@@ -7,15 +7,17 @@
   resolution. The lengths came out too long or too short, by an amount that
   depends on the direction.
   - *Who is affected.* Lengths from the *Correlation lengths…* panel of the
-    3D-ΔPDF page, or from `correlation_lengths`, in 0.6.0 and 0.7.0, when a
-    *Resolution FWHM* was typed in and an angle of the cell is not 90°.
+    3D-ΔPDF page, or from `correlation_lengths`, in 0.6.0 and 0.7.0, when one
+    *Resolution FWHM* (or three equal ones) was typed in and an angle of the
+    cell is not 90°. Three different widths are another case: see the end.
     Lengths without a width, and all lengths on cubic, tetragonal and
     orthorhombic cells, are the same to the last bit.
-  - *How to recognise it.* The panel lists a resolution FWHM, and α, β or γ is
+  - *How to recognise it.* The panel lists one resolution FWHM, and α, β or γ is
     not 90°. The result alone may look normal: lengths that differ with
     direction where the sample's do not are the typical sign.
-  - *What to do.* Compute the length again. Nothing is saved with the volume
-    and no pipeline stage uses it, so no run has to be repeated.
+  - *What to do.* With one width, or three equal ones, compute the length
+    again. Nothing is saved with the volume and no pipeline stage uses it, so
+    no run has to be repeated.
   - Constructed volumes with 12 Å planted in every direction, a FWHM of
     0.15 Å⁻¹ given, and the cell's symmetry declared. The three principal
     lengths (Å), before and after:
@@ -32,4 +34,6 @@
     c\* on a cell that is not right-angled are computed as before. What they
     should mean where the axes are not at right angles is still to be decided.
     Until then the result jumps there between three equal widths, which are
-    now one width, and three nearly equal ones.
+    now one width, and three nearly equal ones. Do not rely on a length found
+    with three different widths on such a cell until this is settled:
+    computing it again gives the same number, which does not confirm it.
