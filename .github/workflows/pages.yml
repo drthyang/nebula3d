@@ -9,20 +9,16 @@
 # `vite build` copies it into the bundle.  No data is hosted: users supply their
 # own volume at runtime.
 #
-# Gated on CI: this workflow runs when the "CI" workflow finishes on main and
-# deploys only if it succeeded, checking out the exact commit CI tested — a push
-# that breaks tests, lint, types or the frontend build can no longer reach the
-# live site.  `workflow_dispatch` still allows a manual deploy of main.
+# Started by hand only (Actions → Pages → Run workflow): a merge does not publish.
+# The first job stops the run unless it is main, at a commit whose CI run on main
+# succeeded. To publish every green merge again, put the `workflow_run` start back.
 name: Pages
 
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
 
 permissions:
+  actions: read # the check below reads the commit's CI run
   contents: read
   pages: write
   id-token: write
@@ -33,19 +29,27 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  ci-passed:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Only main, and only a commit whose CI passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Only main is published, not $GITHUB_REF."; exit 1; }
+          ci="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push" \
+                --jq '.workflow_runs[0].conclusion // "not finished, or no run"')"
+          echo "CI on main at $GITHUB_SHA: $ci"
+          [ "$ci" = success ] || { echo "::error::Not published: CI at $GITHUB_SHA: $ci."; exit 1; }
+
   build:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      github.event.workflow_run.conclusion == 'success'
+    needs: ci-passed
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: web
     steps:
       - uses: actions/checkout@v4
-        with:
-          # The commit CI just validated (falls back to main for manual runs).
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
