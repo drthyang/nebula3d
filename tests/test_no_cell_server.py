@@ -118,6 +118,35 @@ def test_the_strongest_feature_is_two_a_and_one_b(bare, celled):
     assert f["origin_radius"] > 0
 
 
+def test_features_without_a_cell_are_grouped_by_the_declared_operations_only(tmp_path, monkeypatch):
+    """Three equal peaks at (2 1 0), (1 2 0), (0 1 2): one entry each, and under
+    4/mmm the first two are one. The same map with a cubic cell is grouped as before."""
+    n = 61
+    ax = (np.arange(n) - n // 2) / 10.0
+    x, y, z = np.meshgrid(ax, ax, ax, indexing="ij")
+    data = 0.01 * np.random.default_rng(0).standard_normal((n, n, n))
+    for u in ((2, 1, 0), (1, 2, 0), (0, 1, 2)):
+        for a, b, c in (u, tuple(-i for i in u)):
+            data += np.exp(-((x - a) ** 2 + (y - b) ** 2 + (z - c) ** 2) / 0.03)
+    save_delta_pdf(tmp_path / "none.h5", data, ax, ax, ax, ub_matrix=np.eye(3))
+    save_delta_pdf(tmp_path / "cell.h5", data, 4 * ax, 4 * ax, 4 * ax,
+                   ub_matrix=ub_from_lattice(4, 4, 4, 90, 90, 90))
+
+    def read(name, declared):
+        monkeypatch.setattr(volumes, "declared_symmetry", lambda _path: declared)
+        f = deltapdf.dpdf_features(tmp_path / name, min_sigma=20.0, declared_by=tmp_path)
+        return f["grouped_by"], [g["n"] for g in f["groups"]]
+
+    ops = [[[0, -1, 0], [1, 0, 0], [0, 0, 1]], [[0, 1, 0], [1, 0, 0], [0, 0, 1]],
+           [[1, 0, 0], [0, 1, 0], [0, 0, -1]]]
+    text, sizes = read("none.h5", (None, None))
+    assert text.startswith("each ± pair on its own: no symmetry declared") and sizes == [1, 1, 1]
+    text, sizes = read("none.h5", ("4/mmm", ops))
+    assert text.endswith("not checked against a unit cell: the file records none")
+    assert sorted(sizes) == [1, 2]
+    assert read("cell.h5", (None, None)) == ("sign, length and size (no symmetry declared)", [3])
+
+
 def test_the_volume_has_no_cell(tmp_path):
     for name, ub, want in (("none", np.eye(3), [None] * 6),
                            ("cell", ub_from_lattice(*CELL), list(CELL))):

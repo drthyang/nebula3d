@@ -339,7 +339,9 @@ def dpdf_features(path: Path, min_sigma: float = 5.0, limit: int = 12, *,
     input (:func:`nebula3d.server.datasets.symmetry_declared_by`), whose
     ``symmetry`` and ``symmetry_ops`` the volume meta reports too. With operations declared
     there, the extrema are grouped by them, in the cell this ΔPDF records;
-    without, by sign, length and size. ``grouped_by`` says which."""
+    without, by sign, length and size. Without a cell the operations are applied
+    unchecked, and with none declared nothing is grouped. ``grouped_by`` says
+    which."""
     from nebula3d.analysis.dpdf_features import strongest_features
     from nebula3d.server.volumes import declared_symmetry
 
@@ -348,7 +350,8 @@ def dpdf_features(path: Path, min_sigma: float = 5.0, limit: int = 12, *,
     label, ops = declared_symmetry(declared_by) if declared_by is not None else (None, None)
     f = strongest_features(d.data, d.x_axis, d.y_axis, d.z_axis, d.cell_angles,
                            min_sigma=min_sigma, limit=limit, symmetry_ops=ops,
-                           symmetry_label=label, cell_lengths=cell)
+                           symmetry_label=label, cell_lengths=cell,
+                           fractional=not d.in_angstrom)
 
     def clean(x: float, digits: int) -> float:
         return round(float(x), digits) + 0.0  # no −0.0
