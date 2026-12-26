@@ -86,7 +86,7 @@ instrument's resolution; both are 1 unless the caller gives them (below).
   narrower than the Bragg punch and was removed with the Bragg peak
   (``"punch"``, 1 / the punch radius); or the resolution's damping is down
   to 1/e at √2/σ_Q (with three widths, σ_Q in the direction where the peak
-  is widest), past which no vector is fitted there (``"resolution"``, also
+  is widest; in the others vectors past it are fitted) (``"resolution"``, also
   when it is what ended the range). The last two are reported only when the caller gives
   the radius and the width. The fit corrects for the resolution, not for
   the punch.
@@ -290,8 +290,8 @@ def _resolution_tensor(sigma_q: NDArray[np.float64], basis: NDArray[np.float64],
     axis. The peak is exp(−½·qᵀ·C⁻¹·q) with ê*_i·C⁻¹·ê*_j = (ê*_i·ê*_j)/(σ_i·σ_j),
     ê*_i the reciprocal axes' unit vectors (the rows of B⁻¹, normalised): C = S·Sᵀ,
     where S takes ê*_i to σ_i·ê*_i. One width (three equal ones) is C = σ_Q²·1. On
-    a cell with other angles than 90° the cuts leave the peak's tilt open: this C
-    takes the axes themselves for it.
+    rhombohedral, monoclinic and triclinic cells other Gaussians have the same three
+    cuts: this C is an assumption there (three equal widths: a round peak).
     """
     if (sigma_q == sigma_q[0]).all():
         return np.diag(sigma_q ** 2)
@@ -464,8 +464,11 @@ def correlation_lengths(
     *symmetry_label* its name. With *isotropic* one ξ is fitted. *r_max*
     (Å) leaves out longer vectors. *modulation* is the correlation's
     propagation vector k (r.l.u.), for its sign pattern. *resolution_fwhm*
-    (Å⁻¹, of a Gaussian: one value, or three along a*, b*, c*) is corrected
-    for and sets ``ceiling``; *punch_radius* (Å⁻¹) only sets ``ceiling``.
+    (Å⁻¹, of a Gaussian: one value, or three: the FWHM on a straight cut
+    through the peak's centre along a*, b*, c*) is corrected for and sets
+    ``ceiling``; *punch_radius* (Å⁻¹) only sets ``ceiling``. On rhombohedral,
+    monoclinic and triclinic cells three widths do not fix the peak's shape:
+    the fit assumes one (docs/algorithms/correlation_length.md).
     *floor* is :func:`~nebula3d.analysis.dpdf_features.sigma_outside_origin`'s
     result for this volume, when the caller keeps it.
 

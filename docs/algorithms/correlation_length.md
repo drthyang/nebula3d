@@ -86,10 +86,27 @@ the Gaussian `exp(−½·qᵀ·A·q)` with `ê*ᵢ·A·ê*ⱼ = (ê*ᵢ·ê*ⱼ)
 vectors along a*, b*, c*, and the damping is `E(r) = exp(−½·rᵀ·A⁻¹·r)`. Three
 equal values are one width.
 
-On monoclinic and triclinic cells three widths do not fix how the peak is
-tilted: other Gaussians have the same three cuts. The formula above is an
-assumption there. It can be checked on a cut of a sharp peak along another
-direction, such as a* + c*.
+On rhombohedral axes and on monoclinic and triclinic cells three widths do not
+fix the peak's shape: other Gaussians have the same three cuts. The formula
+above is an assumption there.
+
+- Rhombohedral axes: symmetry makes the three cuts equal, so three widths say
+  no more than one, and the peak is taken as round. One that is longer or
+  shorter along [111] has three equal cuts too.
+- Monoclinic and triclinic cells: the widths leave the peak's tilt open.
+
+The error can be large when the peak is far from the assumed one. On
+constructed volumes with ξ = 12 Å in every direction, the cell's symmetry
+declared and the peak's three cuts given exactly:
+
+| Cell | The peak | Principal ξ (Å) |
+|---|---|---|
+| rhombohedral, α = 72° | FWHM 0.15 Å⁻¹ across [111], 0.08 along it | 14.3, 10.5, 10.5 |
+| monoclinic, β = 115° | FWHM 0.08, 0.12, 0.16 Å⁻¹ along a*, b* and their normal, its principal axes | 11.8, 11.5, 10.0 |
+
+It can be checked on a cut of a sharp peak along another direction: a* + c*, or
+[111] on rhombohedral axes. The formula gives the width there as
+`2·√(2·ln 2)/√(ûᵀ·A·û)`, û the unit vector along the cut.
 
 Vectors where E is below 1/e are left out. There the features are mostly
 noise, and the fit would be of noise divided by a small number: on measured
@@ -163,9 +180,11 @@ raises `NoDecayMeasured` and fits nothing.
   - `punch`: 1 / the punch radius. A longer correlation is a reciprocal peak
     narrower than the punch, removed with the Bragg peak. Reported when
     `punch_radius` (Å⁻¹) is given.
-  - `resolution`: the damping is down to 1/e at `√2/σ_Q` (the widest of
-    three widths), past which no vector is fitted. Reported when
-    `resolution_fwhm` is given.
+  - `resolution`: the damping is down to 1/e at `√2/σ_Q`. With three widths
+    σ_Q is the peak's in the direction where it is widest, which can lie
+    between the axes and be wider than all three; in the other directions
+    vectors past the ceiling are fitted. Reported when `resolution_fwhm` is
+    given.
 
   The fit corrects for the resolution, not for the punch.
 - **The uncertainty** covers the scatter about the envelope. It does not
