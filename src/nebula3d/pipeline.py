@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import dataclasses
+import functools
 import json
 import os
 import sys
@@ -1351,13 +1352,49 @@ def _auto_window_kept(path: Path, source: Path | None = None) -> bool:
     return unequal_axes_window_note((axes[0], axes[1], axes[2]), ub) is None
 
 
+def _backfill_without_nan(path: Path, _source: Path | None = None) -> bool:
+    """A backfill made by number 1 that the fill of masked NaN left as it was:
+    every voxel its mask calls measured holds a number.
+
+    Number 1 skipped a masked voxel stored as NaN or infinity and marked it as
+    measured, so the fault shows in its output: nothing after the fill (the
+    symmetry sharing writes finite voxels only) replaces such a value, and the
+    file stores it as it is, whatever the run's precision.  The direct-beam
+    fill does replace it, with what number 2 writes there.  A file with none
+    was therefore made as number 2 makes it.  The values are read, a chunk's
+    worth of planes at a time, once per version of the file; a file that does
+    not read so is made again."""
+    try:
+        stat = path.stat()
+        return not _nan_marked_measured(path, stat.st_mtime_ns, stat.st_size)
+    except Exception:
+        return False
+
+
+@functools.lru_cache(maxsize=256)
+def _nan_marked_measured(path: Path, _mtime_ns: int, _size: int) -> bool:
+    """Whether the volume file *path* holds a NaN or an infinity at a voxel its
+    mask calls measured."""
+    import h5py
+
+    with h5py.File(path, "r") as fh:
+        signal, mask = (fh[f"MDHistoWorkspace/data/{name}"] for name in ("signal", "mask"))
+        step = signal.chunks[0] if signal.chunks else 1
+        for lo in range(0, signal.shape[0], step):
+            finite = np.isfinite(signal[lo:lo + step])
+            if not finite.all() and (~finite & (mask[lo:lo + step] == 0)).any():
+                return True
+    return False
+
+
 #: Raises of a stage's number that left some of its earlier outputs as they
 #: were, bit for bit: (stage, the number raised to) → whether the output at a
 #: path, made from the input at the second path when the caller knows it, is
 #: one of them.  An output made by an earlier number stays valid when every
-#: raise since passes its test (read from the files' metadata, cheaply); else
-#: it is made again.  Each entry's claim is checked by the hashes of the pull
-#: request that raised the number (:data:`nebula3d.stages.CALCULATION_HISTORY`).
+#: raise since passes its test (read from the files' metadata, cheaply, but for
+#: the backfill's, which reads the values once); else it is made again.  Each
+#: entry's claim is checked by the hashes of the pull request that raised the
+#: number (:data:`nebula3d.stages.CALCULATION_HISTORY`).
 _RAISES_THAT_KEPT: dict[tuple[str, int], Callable[[Path, Path | None], bool]] = {
     # Pull request 241 changed the own-width footprint on oblique cells only.
     # (Nor a punch made with another footprint than "own"; but no hashes were
@@ -1365,6 +1402,8 @@ _RAISES_THAT_KEPT: dict[tuple[str, int], Callable[[Path, Path | None], bool]] = 
     ("punch", 2): lambda out, _source: _right_angled_punch_since_215(out),
     # THY-113 P2-A changed the automatic window on unequally extended boxes only.
     ("pdf", 2): _auto_window_kept,
+    # Masked voxels stored as NaN are filled: nothing else moved.
+    ("backfill", 2): _backfill_without_nan,
 }
 
 

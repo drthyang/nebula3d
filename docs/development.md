@@ -886,6 +886,8 @@ then makes that stage again, and the stages after it, and keeps the rest.
 Where the raise leaves some earlier outputs as they were, bit for bit (pull
 request 241 on right-angled cells), a test on the file's metadata keeps them
 (`pipeline._RAISES_THAT_KEPT`), with the pull request's hashes as its proof.
+Only the backfill's test reads the values: the fault it looks for, NaN marked
+as measured, shows nowhere else.
 
 The gate holds the numbers to the outputs. A stage's output may move between
 the base and the head only when its number was raised, or a stage before it

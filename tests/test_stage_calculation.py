@@ -304,6 +304,82 @@ def test_a_check_that_is_not_this_versions_is_made_again_and_not_served(tmp_path
     assert served["has_check"] is False and served["metrics"] is None
 
 
+def _nan_pocket(raw, where):
+    """Masked voxels stored as NaN in the raw input *raw*."""
+    vol = nebula3d.load(raw)
+    vol.mask[where] = False
+    vol.data[where] = np.nan
+    nebula3d.save(vol, raw, compression=None)
+
+
+def _backfill_of_number_1(monkeypatch):
+    """The backfill as it was: an enclosed masked voxel stored as NaN was no
+    hole and no data, and came out marked as measured."""
+    today = pipeline.backfill_bragg
+
+    def old(vol, **kwargs):
+        return today(dataclasses.replace(vol, mask=vol.mask | ~np.isfinite(vol.data)), **kwargs)
+    monkeypatch.setattr(pipeline, "backfill_bragg", old)
+    monkeypatch.setitem(stages.STAGE, "backfill",
+                        dataclasses.replace(stages.STAGE["backfill"], calculation=1))
+
+
+@pytest.mark.parametrize("precision", ["float64", "float32"])
+@pytest.mark.parametrize("symmetry", [None, "-h,-k,l; h,-k,-l; -h,-k,-l"])
+def test_a_backfill_that_left_nan_marked_measured_is_made_again(
+        tmp_path, monkeypatch, precision, symmetry):
+    raw = _raw(tmp_path, ORTHORHOMBIC, n=33)
+    _nan_pocket(raw, (slice(11, 13), slice(19, 21), slice(12, 14)))
+    proc = tmp_path / "processed"
+    params = _params(precision=precision, symmetry=symmetry)
+    with monkeypatch.context() as old:
+        _backfill_of_number_1(old)
+        paths = run_pipeline(raw, params, proc_dir=proc)
+        assert resume_plan(raw, params, proc_dir=proc) == {}
+    before = nebula3d.load(paths.backfilled)
+    assert int((~np.isfinite(before.data) & before.mask).sum()) == 8
+
+    # a run of the later stages alone would read it: refused
+    with pytest.raises(pipeline.StaleInputError, match="run from the backfill"):
+        run_pipeline(raw, params, proc_dir=proc, stages=("flatten", "pdf", "pdf_check"))
+    # the whole run makes it, and what follows, again, and once
+    plan = resume_plan(raw, params, proc_dir=proc)
+    assert set(plan) == set(LATER)
+    assert "calculation 1, now 2" in plan["backfill"]
+    run_pipeline(raw, params, proc_dir=proc)
+    after = nebula3d.load(paths.backfilled)
+    assert np.isfinite(after.data[after.mask]).all()
+    assert resume_plan(raw, params, proc_dir=proc) == {}
+
+
+@pytest.mark.parametrize("under", ["the punched peaks", "NaN past the coverage"])
+def test_a_backfill_that_left_no_nan_marked_measured_is_kept(tmp_path, monkeypatch, under):
+    """Nothing it holds would move: kept, and read by the later stages.  NaN in
+    a region left masked is no fault."""
+    raw = _raw(tmp_path, ORTHORHOMBIC, n=33)
+    open_edge = (slice(None), slice(None), slice(31, None))
+    if under == "NaN past the coverage":
+        _nan_pocket(raw, open_edge)
+    proc = tmp_path / "processed"
+    with monkeypatch.context() as old:
+        # the fill itself is today's: there is no enclosed NaN to skip
+        old.setitem(stages.STAGE, "backfill",
+                    dataclasses.replace(stages.STAGE["backfill"], calculation=1))
+        paths = run_pipeline(raw, _params(), proc_dir=proc)
+    if under == "NaN past the coverage":
+        kept = nebula3d.load(paths.backfilled)
+        assert np.isnan(kept.data[open_edge]).any() and not kept.mask[open_edge].any()
+    assert resume_plan(raw, _params(), proc_dir=proc) == {}
+    assert resume_plan(raw, _params(), proc_dir=proc,
+                       stages=("flatten", "pdf", "pdf_check")) == {}
+
+
+def test_a_backfill_whose_values_do_not_read_is_made_again(tmp_path):
+    assert pipeline._backfill_without_nan(tmp_path / "gone.h5") is False
+    (tmp_path / "broken.h5").write_bytes(b"not HDF5")
+    assert pipeline._backfill_without_nan(tmp_path / "broken.h5") is False
+
+
 def test_a_right_angled_punch_from_before_050_is_made_again(tmp_path, monkeypatch):
     """Pull request 215 (0.5.0) changed the peak widths a punch records on
     right-angled cells that are not cubic: a punch of number 1 written before

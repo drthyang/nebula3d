@@ -14,6 +14,9 @@
     layouts or from volumes made in Python. Files written by Mantid are not
     affected: their masked voxels are set to zero when they are read.
   - How to recognise it: the file `…_backfilled.h5` holds NaN at voxels its
-    mask calls measured. Run the backfill and the stages after it again.
+    mask calls measured. A resumed run now sees this and makes the backfill
+    and the stages after it again; other saved backfills are kept.
+  - Not covered: NaN at voxels the file itself calls measured, or in an HDF5
+    file without a mask. It is left as it is, and the ΔPDF takes it as zero.
   - Volumes without NaN or infinity under the mask are computed as before, to
     the last bit.
