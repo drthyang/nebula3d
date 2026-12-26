@@ -47,8 +47,8 @@ instrument's resolution; both are 1 unless the caller gives them (below).
   E(r) = exp(−σ_Q²·r²/2): the features fade faster than the correlation
   does, and an uncorrected ξ is too short (on constructed volumes by 6 %
   at ξ = 0.18·√2/σ_Q and by 22 % at 0.36). With ``resolution_fwhm`` (Å⁻¹;
-  one value, or three along a*, b*, c*, taken as the Gaussian's principal
-  axes) the fit carries E, and leaves out the vectors where E is below 1/e
+  one value, or three: the widths on straight cuts along a*, b* and c*)
+  the fit carries E, and leaves out the vectors where E is below 1/e
   (``MIN_DAMPING``): there the features are mostly noise, and on measured
   maps fitting them made the lengths swing. Give the measured width of a
   sharp Bragg peak in the same volume: it holds the voxel's width too.
@@ -85,7 +85,8 @@ instrument's resolution; both are 1 unless the caller gives them (below).
   (``"range"``); the reciprocal-space peak of a longer correlation is
   narrower than the Bragg punch and was removed with the Bragg peak
   (``"punch"``, 1 / the punch radius); or the resolution's damping is down
-  to 1/e at √2/σ_Q, past which no vector is fitted (``"resolution"``, also
+  to 1/e at √2/σ_Q (with three widths, σ_Q in the direction where the peak
+  is widest), past which no vector is fitted there (``"resolution"``, also
   when it is what ended the range). The last two are reported only when the caller gives
   the radius and the width. The fit corrects for the resolution, not for
   the punch.
@@ -285,15 +286,19 @@ def _resolution_tensor(sigma_q: NDArray[np.float64], basis: NDArray[np.float64],
     """C of the damping exp(−½·rᵀ·C·r) for the widths *sigma_q* (σ along a*, b*,
     c*, Å⁻¹) on the cell *basis* (columns a, b, c; orthonormal frame).
 
-    One width σ_Q (three equal ones) is C = σ_Q²·1, alike in every direction. Three
-    are C = Σ_i σ_i²·ê*_i·ê*_iᵀ over the reciprocal axes' unit vectors ê*_i (the rows
-    of B⁻¹, normalised), which for equal widths is σ_Q²·1 only at right angles.
+    Each width is a sharp peak's on the straight cut through its centre along that
+    axis. The peak is exp(−½·qᵀ·C⁻¹·q) with ê*_i·C⁻¹·ê*_j = (ê*_i·ê*_j)/(σ_i·σ_j),
+    ê*_i the reciprocal axes' unit vectors (the rows of B⁻¹, normalised): C = S·Sᵀ,
+    where S takes ê*_i to σ_i·ê*_i. One width (three equal ones) is C = σ_Q²·1. On
+    a cell with other angles than 90° the cuts leave the peak's tilt open: this C
+    takes the axes themselves for it.
     """
     if (sigma_q == sigma_q[0]).all():
         return np.diag(sigma_q ** 2)
     star = np.linalg.inv(basis)
     star /= np.linalg.norm(star, axis=1, keepdims=True)
-    return (star.T * sigma_q ** 2) @ star
+    s = (star.T * sigma_q) @ np.linalg.inv(star.T)
+    return s @ s.T
 
 
 def _free_components(rotations: NDArray[np.float64]) -> int:
@@ -546,10 +551,13 @@ def correlation_lengths(
             raise NoDecayMeasured("the pattern is weak at every vector read")
     damping = np.ones(len(reps))
     sigma_q = None
+    sigma_widest = 0.0  # σ_Q in the direction the resolution damps most
     cut_by_resolution = False
     if widths is not None:
         sigma_q = widths / _FWHM_PER_SIGMA
-        damping = np.exp(-0.5 * _quadratic(x, _resolution_tensor(sigma_q, basis)))
+        width = _resolution_tensor(sigma_q, basis)
+        sigma_widest = float(np.sqrt(np.linalg.eigvalsh(width)[-1]))
+        damping = np.exp(-0.5 * _quadratic(x, width))
         kept = damping >= MIN_DAMPING
         cut_by_resolution = not bool(kept.all())
         reps, values, x, r, y = reps[kept], values[kept], x[kept], r[kept], y[kept]
@@ -626,9 +634,9 @@ def correlation_lengths(
     limits = {"range": r_range}
     if punch_radius is not None and punch_radius > 0:
         limits["punch"] = 1.0 / float(punch_radius)
-    if sigma_q is not None and sigma_q.max() > 0:
+    if sigma_widest > 0:
         # exp(−σ_Q²·r²/2) = 1/e at r = √2/σ_Q, σ_Q = FWHM / (2·√(2·ln 2)); the widest σ_Q.
-        limits["resolution"] = float(np.sqrt(2.0) / sigma_q.max())
+        limits["resolution"] = float(np.sqrt(2.0) / sigma_widest)
     ceiling_from = min(limits, key=lambda k: limits[k])
     if ceiling_from == "range" and cut_by_resolution:
         ceiling_from = "resolution"  # the vectors end where the damping falls below 1/e
