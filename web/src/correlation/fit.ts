@@ -147,6 +147,22 @@ export type TypedCell = readonly (number | null)[];
 export const wholeCell = (cell: TypedCell | undefined): Vec3 | null =>
   cell?.length === 3 && cell.every((c) => c !== null) ? (cell as Vec3) : null;
 
+/** The lengths in the boxes: a whole typed cell, else the ΔPDF's own; without a unit cell those typed so far. */
+export const shownCell = (typed: TypedCell | undefined, own: TypedCell, noCell: boolean): TypedCell =>
+  wholeCell(typed) ?? (noCell ? (typed ?? [null, null, null]) : own);
+
+/**
+ * What is kept once box `i` holds `text`: the lengths, null to forget them (the
+ * file's own typed back), undefined to change nothing.  Without a unit cell the
+ * boxes fill one by one; with one only a whole cell is kept.
+ */
+export function typedLength(typed: TypedCell | undefined, own: TypedCell, noCell: boolean, i: number, text: string): TypedCell | null | undefined {
+  const next = typedCell(shownCell(typed, own, noCell), i, text);
+  if (!next || (!next.whole && !noCell)) return undefined;
+  const same = next.whole?.every((c, j) => own[j] !== null && Math.abs(c - own[j]!) < 1e-9);
+  return same ? null : next.cell;
+}
+
 /** A length in Å as the panel writes it: three figures, no more than two decimals. */
 export function fmtLength(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v)) return "—";

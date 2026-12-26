@@ -1,5 +1,6 @@
 // Typed fetch wrappers for the nebula3d API, including the binary slice envelope.
 
+import { IN_BROWSER } from "../state/correlationStore";
 import { decodePairSignal, type PairSignal } from "./pairSignal";
 import { engine, getBootStatus, PYODIDE_MODE } from "./pyodideEngine";
 import type {
@@ -135,7 +136,7 @@ export async function fetchDataRoot(): Promise<DataRoot> {
   if (PYODIDE_MODE) {
     const n = (await engine.datasets()).length;
     return {
-      data_root: "in-browser (Pyodide)",
+      data_root: IN_BROWSER,
       raw_exists: true, processed_exists: true, n_datasets: n,
     };
   }

@@ -28,6 +28,7 @@ import {
   parseGateReport,
   type GateReport,
 } from "./browserLimit";
+import { forgetCells } from "../state/correlationStore";
 import { thrownText } from "../workers/bootDownloads";
 import { RUN_STAGES } from "../workers/pyodideShared";
 import { isMobileDevice } from "./device";
@@ -544,6 +545,7 @@ async function loadInput(src: InputSource): Promise<string> {
   const name = src.kind === "file" ? src.file.name : "synthetic_rocksalt.nxs";
   inputSources.delete(name); // keep replacement loads last, including extension aliases
   inputSources.set(name, src);
+  forgetCells(id);
   return id;
 }
 

@@ -7,7 +7,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 
-import { useBraggProfile, useCorrelationLengths } from "../api/hooks";
+import { useBraggProfile, useCorrelationLengths, useDataRoot } from "../api/hooks";
 import type { CorrelationFit, Lattice } from "../api/types";
 import {
   alongAxes,
@@ -22,14 +22,17 @@ import {
   fmtLength,
   FORM_WORDS,
   rangeText,
-  typedCell,
+  shownCell,
+  typedLength,
   uvwText,
   wholeCell,
   type DecayPoint,
+  type TypedCell,
 } from "../correlation/fit";
-import { useCorrelationStore } from "../state/correlationStore";
+import { cellKey, useCorrelationStore } from "../state/correlationStore";
 import { LAUE_PRESETS } from "../state/laue";
 import { CENTERINGS, type Centering } from "../structure/symops";
+import { CommitInput } from "./CommitInput";
 import { NO_CELL_CORRELATION, NO_CELL_WIDTHS } from "./lengthUnit";
 import { Switch } from "./ui";
 
@@ -42,49 +45,6 @@ const CENTERING_WORDS: Record<Centering, string> = {
   F: "F · and the three face centres",
   R: "R · and (⅔ ⅓ ⅓), (⅓ ⅔ ⅔)",
 };
-
-/** A text field that commits on Enter or blur; Esc brings back the value. */
-function CommitInput({
-  value,
-  onCommit,
-  label,
-  placeholder,
-  error,
-  width = "14ch",
-}: {
-  value: string;
-  onCommit: (v: string) => void;
-  label: string;
-  placeholder?: string;
-  error?: string;
-  width?: string;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
-  useEffect(() => setDraft(null), [value]);
-  const commit = () => {
-    if (draft !== null && draft.trim() !== value) onCommit(draft.trim());
-    else setDraft(null);
-  };
-  return (
-    <input
-      type="text"
-      className={`corr-input${error ? " invalid" : ""}`}
-      style={{ width }}
-      aria-label={label}
-      aria-invalid={error ? true : undefined}
-      title={error}
-      placeholder={placeholder}
-      spellCheck={false}
-      value={draft ?? value}
-      onChange={(e) => setDraft(e.target.value)}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") commit();
-        else if (e.key === "Escape") setDraft(null);
-      }}
-      onBlur={commit}
-    />
-  );
-}
 
 const fmtCell = (v: number) => Number(v.toFixed(4)).toString();
 
@@ -108,18 +68,24 @@ export function CorrelationPanel({
   const rMax = useCorrelationStore((s) => s.rMax);
   const centering = useCorrelationStore((s) => s.centering);
   const symmetry = useCorrelationStore((s) => s.symmetry);
-  const typed = useCorrelationStore((s) => (volumeId ? s.cells[volumeId] : undefined));
+  // The file the lengths are typed for; not known until the data folder is.
+  const root = useDataRoot();
+  const folder = root.data?.data_root ?? (root.isError ? "" : undefined);
+  const own: TypedCell = [lattice?.a ?? null, lattice?.b ?? null, lattice?.c ?? null];
+  const key = volumeId && folder !== undefined ? cellKey(folder, volumeId, noCell ? null : own) : undefined;
+  const typed = useCorrelationStore((s) => (key ? s.cells[key] : undefined));
   const lat = wholeCell(typed);
   const form = useCorrelationStore((s) => s.form);
   const isotropic = useCorrelationStore((s) => s.isotropic);
   const edit = useCorrelationStore((s) => s.edit);
+  const cellOf = useCorrelationStore((s) => s.cellOf);
   const setCell = useCorrelationStore((s) => s.setCell);
 
   const { request, errors } = useMemo(
     () => correlationRequest({ k, resolution, rMax, centering, symmetry, lat, form, isotropic }, structureCentering),
     [k, resolution, rMax, centering, symmetry, lat, form, isotropic, structureCentering],
   );
-  const q = useCorrelationLengths(volumeId, request);
+  const q = useCorrelationLengths(folder, volumeId, request);
   const answer = q.data;
   const fit = answer?.fit ?? null;
 
@@ -130,14 +96,11 @@ export function CorrelationPanel({
     [declared],
   );
 
-  const own: (number | null)[] = [lattice?.a ?? null, lattice?.b ?? null, lattice?.c ?? null];
-  // Without a cell the boxes fill one by one; a whole typed cell stands in for the ΔPDF's own.
-  const cell = lat ?? (noCell ? (typed ?? [null, null, null]) : own);
+  const cell = shownCell(typed, own, noCell);
   const setLength = (i: number, text: string) => {
-    const next = typedCell(cell, i, text);
-    if (!next || !volumeId || (!next.whole && !noCell)) return;
-    const same = next.whole?.every((c, j) => own[j] !== null && Math.abs(c - own[j]!) < 1e-9);
-    setCell(volumeId, same ? null : next.cell);
+    if (!key) return;
+    const next = typedLength(cellOf(key), own, noCell, i, text);
+    if (next !== undefined) setCell(key, next);
   };
 
   return (
@@ -239,7 +202,7 @@ export function CorrelationPanel({
                 />
               ))}
               {(lat || (noCell && cell.some((c) => c !== null))) && (
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => volumeId && setCell(volumeId, null)}>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => key && setCell(key, null)}>
                   {noCell ? "Clear" : "ΔPDF's cell"}
                 </button>
               )}
