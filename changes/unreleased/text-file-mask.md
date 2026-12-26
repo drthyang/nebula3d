@@ -6,7 +6,8 @@
   header line NEBULA3D writes, `# h k l I sigma valid`. Any other text file
   reads as before, whatever its sixth column holds.
   - Affected: every version since 0.3.0-beta.1, when a volume with rejected
-    voxels was saved as text and read again. Volumes saved as `.nxs` or `.h5`
-    are not affected.
+    voxels was saved as text and read again in Python (`nebula3d.load`,
+    `run_pipeline`). The app opens no text files. Volumes saved as `.nxs` or
+    `.h5` are not affected.
   - How to recognise it: the text file has zeros in its last column. Results
     made from such a file should be made again, from the first stage on.
