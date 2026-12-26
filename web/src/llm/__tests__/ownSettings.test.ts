@@ -262,6 +262,42 @@ describe("a tuning asked for in the chat", () => {
     open(A);
     expect(form()).toMatchObject({ ...FORM_A, punchMargin: "0.09" });
   });
+  // The model repeats a value it does not change: the margin is no part of the tuning.
+  const REPEATS = '{"candidates":[{"changes":{"punchMinSig":5,"punchMargin":0.04}},{"changes":{"punchMinSig":8,"punchMargin":0.04}}]}';
+  it.each(edits)("an edit made %s of a setting the proposals only repeat stays", async (when, at) => {
+    at(() => patch({ punchMargin: "0.09" }));
+    llm.completeChat.mockReset().mockResolvedValueOnce(REPEATS).mockImplementation(async () => (when === "during a trial" || patch({ punchMargin: "0.09" }), '{"best":2,"why":"scripted"}'));
+    await tune();
+    expect(sent.slice(0, 3).map((r) => [r.params.punch_min_significance, r.params.punch_margin])).toEqual([[7, 0.04], [5, 0.04], [8, 0.04]]);
+    expect(form()).toMatchObject({ ...FORM_A, punchMinSig: "5", punchMargin: "0.09" });
+  });
+  it("a setting one trial changed and the winner repeats goes back to its value", async () => {
+    llm.completeChat.mockResolvedValueOnce('{"candidates":[{"changes":{"punchMargin":0.05}},{"changes":{"punchMinSig":8,"punchMargin":0.04}}]}').mockResolvedValue('{"best":3,"why":"scripted"}');
+    await tune();
+    expect(sent.slice(0, 3).map((r) => [r.params.punch_min_significance, r.params.punch_margin])).toEqual([[7, 0.04], [7, 0.05], [8, 0.04]]);
+    expect(form()).toMatchObject({ ...FORM_A, punchMinSig: "8" });
+  });
+  it("a trial lists the settings its own sample's model has, with another sample's modulation in view", async () => {
+    // The tail footprint has no H guard, but with a declared modulation: B declares one.
+    patch({ punchFootprint: "tail" });
+    open(B);
+    patch({ modulationK: "1/3, 0, 0" });
+    llm.completeChat.mockResolvedValueOnce(PROPOSE).mockResolvedValue('{"best":2,"why":"scripted"}');
+    await tune();
+    const { trials } = useTuneStore.getState().stages.find((s) => s.stage === "punch")!;
+    expect(trials.map((t) => t.settings.punchMinSig)).toEqual([7, 5, 8]);
+    expect(trials.map((t) => "punchHGuard" in t.settings)).toEqual([false, false, false]);
+  });
+  it("the next stage's proposal is told the settings the kept trial ran with, not an edit made since", async () => {
+    onRun = () => { if (sent.length === 2) patch({ punchMargin: "0.09" }); };
+    llm.completeChat.mockResolvedValueOnce(PROPOSE).mockResolvedValueOnce('{"best":2,"why":"scripted"}').mockResolvedValue('{"candidates":[]}');
+    await startTuning({ dataset, stages: ["punch", "backfill"], trialsPerStage: 3, llm: { ...DEFAULT_SETTINGS, baseUrl: "http://scripted.invalid/v1", model: "scripted" }, skills: false });
+    const asked = JSON.stringify(llm.completeChat.mock.calls[2]).replace(/\\/g, "");
+    expect(asked).toMatch(/"punchMinSig": ?5/);
+    expect(asked).toMatch(/"punchMargin": ?0\.04/);
+    expect(asked).not.toMatch(/"punchMargin": ?0\.09/);
+    expect(form().punchMargin).toBe("0.09");
+  });
   it("an edit made on the sample in another window stays", async () => {
     const KEY = "nebula3d.configByDataset.v1";
     onRun = () => {

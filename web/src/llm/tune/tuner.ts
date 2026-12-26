@@ -317,9 +317,10 @@ async function tuneStageTrials(
   // They write the settings they change and no other: an edit of another one meanwhile is the user's, and stays.
   const tried = new Set<keyof PipelineConfig>();
   const asBefore = (): Partial<PipelineConfig> => Object.fromEntries([...tried].map((k) => [k, base[k]]));
+  // One that repeats the value it had is not changed.
   const putOnForm = (patch: Partial<PipelineConfig>) => {
-    for (const k of Object.keys(patch) as (keyof PipelineConfig)[]) tried.add(k);
-    patchSettingsOf(dataset.id, { ...asBefore(), ...patch });
+    for (const k of Object.keys(patch) as (keyof PipelineConfig)[]) if (patch[k] !== base[k]) tried.add(k);
+    patchSettingsOf(dataset.id, { ...asBefore(), ...Object.fromEntries(Object.entries(patch).filter(([k]) => tried.has(k as keyof PipelineConfig))) });
   };
   if (!model.auto) startTrial(dataset.id, asBefore);
   let refusedTail = false;
