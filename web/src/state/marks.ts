@@ -19,12 +19,13 @@
 // A view zooms only where that helps (components/regionMark.ts frameTarget):
 // a region too small to see, or out of view.
 
-import type { DeltaPdfMeta, VolumeMeta } from "../api/types";
+import { queryClient } from "../api/queryClient";
+import type { Dataset, DeltaPdfMeta, VolumeMeta } from "../api/types";
 import { clipRegion, cutIndexFor, frameIn, gridStep, gridValue, sectionBounds, sectionOf, type Axis, type Frame, type MarkRegion, type PlaneAxes, type Vec3, type VolumeGrid } from "../components/regionMark";
 import { clampHalf, extentBounds, fitViewport, type SliceGeom, type Viewport } from "../components/viewport";
 import { axisUnit, drawnLattice, NO_CELL_LENGTH_UNIT, openingView, pdfHasNoCell, viewKey, type RealAxis } from "../components/lengthUnit";
 import { useDpdfStore } from "./dpdfStore";
-import { CLEANUP_WHERE, DPDF_MARK_PLANES, isReciprocal, shortLabel, useMarkStore, WHERE_OUTPUT, type DpdfMarkPlane, type Mark, type MarkView, type MarkWhere } from "./markStore";
+import { CLEANUP_WHERE, DPDF_MARK_PLANES, isReciprocal, marksInFileUnits, shortLabel, useMarkStore, WHERE_OUTPUT, type DpdfMarkPlane, type Mark, type MarkView, type MarkWhere } from "./markStore";
 import { useNavStore } from "./navStore";
 import { AXIS_TO_PLANE, useViewerStore, type FixedAxis } from "./viewerStore";
 
@@ -237,6 +238,13 @@ export function planMark(spec: MarkSpec, volume: MarkVolume, now: ViewsNow): Mar
   return { ok: true, region, ...(noCell ? { unit: NO_CELL_LENGTH_UNIT } : {}), clipped: clip.clipped, view: { page: "dpdf", index, frames }, drawn, missed, zoomed };
 }
 
+/** Whether a dataset's ΔPDF is in units of a, b, c, from its metadata where the pages have read them. */
+function fileHasNoCell(datasetId: string): boolean {
+  const stages = queryClient.getQueryData<Dataset[]>(["datasets"])?.find((d) => d.id === datasetId)?.stages;
+  const volumeId = stages?.find((s) => s.name === "delta_pdf")?.volume_id;
+  return pdfHasNoCell(queryClient.getQueryData<DeltaPdfMeta>(["dpdfMeta", volumeId]));
+}
+
 /**
  * Move the console to a mark: its page and cuts, each view it is drawn on
  * framed to it as that view is now (zoomed or panned only where it is too
@@ -245,8 +253,9 @@ export function planMark(spec: MarkSpec, volume: MarkVolume, now: ViewsNow): Mar
  * hidden. A mark on another dataset than the selected one is not shown
  * (false): its cuts would land on other data.
  */
-export function showMark(mark: Mark, datasetId: string | undefined): boolean {
-  if (mark.datasetId !== datasetId) return false;
+export function showMark(stored: Mark, datasetId: string | undefined): boolean {
+  if (stored.datasetId !== datasetId) return false;
+  const [mark] = marksInFileUnits([stored], fileHasNoCell(datasetId));
   // Revealed: the views show the mark, and the Highlights bar no longer names
   // the step it showed before (examine/store.ts follows the reveal).
   useMarkStore.getState().reveal(mark.id);

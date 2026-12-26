@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { queryClient } from "../../api/queryClient";
 import { frameIn, MARGIN, MIN_VIEW_SHARE, type Frame, type MarkRegion } from "../../components/regionMark";
 import { useExamineStore } from "../../llm/examine/store";
 import { openView } from "../../llm/tools/openView";
@@ -478,5 +479,40 @@ describe("marks on a ΔPDF without a unit cell", () => {
     expect(marksInFileUnits([m], true)[0]).toBe(m);
     const all = [old, points];
     expect(marksInFileUnits(all, false)).toBe(all);
+  });
+
+  it("shown again, a mark from before lands on its cut and its zoom, and leaves the views in Å alone", () => {
+    // The same region planned on the same grid while it was given in Å at 2π to a cell, as such a file's marks were made.
+    const T = 2 * Math.PI;
+    const wide = (r: [number, number]): [number, number] => [r[0] * T, r[1] * T];
+    const then = dpdfVolume({ ...META, x_range: wide(META.x_range), y_range: wide(META.y_range), z_range: wide(META.z_range), lattice: { a: T, b: T, c: T, alpha: 90, beta: 90, gamma: 90 } }, ALL);
+    const old = planMark(spec("pdf", { shape: "ellipsoid", center: [2 * T, T, 0], half: [0.2 * T, 0.2 * T, 0.2 * T] }), then, NOW);
+    const now = planMark(spec("pdf", AT), none(), NOW);
+    if (!old.ok || !now.ok || old.view.page !== "dpdf" || now.view.page !== "dpdf") throw new Error("not planned");
+    const mark: Mark = { id: "M1", datasetId: "ds1", where: "pdf", region: old.region, label: "old", evidence: [], created: "", view: old.view };
+    useMarkStore.setState({ marks: [mark] });
+    const inAngstrom = { cx: 3, cy: 3, half: 17 }; // the user's zoom on a file with a cell
+    useDpdfStore.setState({ views: { xy: inAngstrom } });
+    queryClient.setQueryData(["datasets"], [{ id: "ds1", stages: [{ name: "delta_pdf", kind: "delta_pdf", exists: true, volume_id: META.id }] }]);
+    queryClient.setQueryData(["dpdfMeta", META.id], { ...META, lattice: NONE, length_unit: "a, b, c" });
+    // From the list, and from the transcript's Show.
+    for (const show of [() => showMark(mark, "ds1"), () => (useDatasetStore.setState({ datasetId: "ds1" }), openView({ view: "mark", label: "M1", mark: "M1" }))]) {
+      useDpdfStore.setState({ views: { xy: inAngstrom } });
+      show();
+      const { views, cutX, cutY, cutZ } = useDpdfStore.getState();
+      expect([cutX, cutY, cutZ]).toEqual(now.view.index);
+      expect(views.xy).toBe(inAngstrom);
+      for (const plane of ["xy", "xz", "yz"] as const) {
+        const want = frameIn(now.view.frames[plane]!, undefined)!;
+        const got = views[`${plane}:a,b,c`];
+        expect([got.cx, got.cy, got.half]).toEqual([want.cx, want.cy, want.half].map((x) => expect.closeTo(x, 9)));
+      }
+    }
+    // On a file with a cell the same mark is in Å, as it is.
+    queryClient.setQueryData(["dpdfMeta", META.id], { ...META, length_unit: "Å" });
+    useDpdfStore.setState({ views: {} });
+    showMark(mark, "ds1");
+    expect(Object.keys(useDpdfStore.getState().views).sort()).toEqual(["xy", "xz", "yz"]);
+    queryClient.clear();
   });
 });

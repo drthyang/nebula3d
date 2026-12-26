@@ -280,11 +280,19 @@ export const visibleMarks = (s: Pick<MarkState, "marks" | "showAll">, datasetId:
  * brought to units of a, b, c. With a cell, the marks as they are.
  */
 export const marksInFileUnits = (marks: readonly Mark[], noCell: boolean): readonly Mark[] =>
-  noCell ? marks.map((m) => (m.where !== "pdf" || m.unit ? m : { ...m, region: scaled(m.region), unit: NO_CELL_LENGTH_UNIT })) : marks;
+  noCell ? marks.map((m) => (m.where !== "pdf" || m.unit ? m : { ...m, region: scaled(m.region), view: scaledView(m.view), unit: NO_CELL_LENGTH_UNIT })) : marks;
 
 function scaled(region: MarkRegion): MarkRegion {
   const to = (v: Vec3) => v.map((x) => pageLength(x, true)) as Vec3;
   return region.shape === "points" ? { shape: "points", points: region.points.map(to) } : { ...region, center: to(region.center), half: to(region.half) };
+}
+
+/** A view's zooms, in the same units as the region (its cuts are indices). */
+function scaledView(view: MarkView): MarkView {
+  if (view.page !== "dpdf") return view;
+  const to = <T extends object>(o: T) => Object.fromEntries(Object.entries(o).map(([k, x]) => [k, pageLength(x as number, true)])) as T;
+  const frame = (f: Frame): Frame => ({ target: to(f.target), fit: to(f.fit), data: to(f.data), ...to({ minHalf: f.minHalf, maxHalf: f.maxHalf }) });
+  return { ...view, frames: Object.fromEntries(Object.entries(view.frames).map(([plane, f]) => [plane, frame(f)])) };
 }
 
 useMarkStore.subscribe((s, prev) => {
