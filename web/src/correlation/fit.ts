@@ -13,7 +13,7 @@ type Vec3 = [number, number, number];
 /** The panel's fields as typed; a blank text field is the fit's default. */
 export interface CorrelationInputs {
   k: string; // the propagation vector, r.l.u.: "1/3 0 0"; blank: no sign pattern
-  resolution: string; // Gaussian FWHM, Å⁻¹: one value or three along a*, b*, c*; blank: none
+  resolution: string; // Gaussian FWHM, Å⁻¹: one value, or three on straight cuts along a*, b*, c*; blank: none
   rMax: string; // Å; blank: every vector in the volume
   centering: Centering | null; // the vectors fitted; null: the structure's centring, else P
   symmetry: string | null; // a Laue class by name (state/laue.ts presets); null: the one the dataset declares
@@ -67,13 +67,13 @@ export function readK(text: string): Read<Vec3> {
   return { value: v as Vec3 };
 }
 
-/** The resolution's FWHM: one width for every direction, or three along a*, b*, c*. */
+/** The resolution's FWHM: one width for every direction, or three, each on a straight cut through the peak's centre along a*, b*, c*. */
 export function readResolution(text: string): Read<number | Vec3> {
   const p = parts(text);
   if (!p.length) return {};
   const v = p.map(Number);
   if ((p.length !== 1 && p.length !== 3) || v.some((x) => !Number.isFinite(x) || x < 0)) {
-    return { error: "The FWHM is one width in Å⁻¹, or three along a*, b*, c*" };
+    return { error: "The FWHM is one width in Å⁻¹, or three, each on a straight cut through the peak's centre along a*, b*, c*" };
   }
   if (v.every((x) => x === 0)) return {};
   return { value: v.length === 1 ? v[0] : (v as Vec3) };
@@ -126,6 +126,43 @@ export function correlationRequest(
 
 /* ------------------------------------------------------------ reading a fit */
 
+/**
+ * The cell boxes after `text` is typed in box `i`: the lengths so far, and the
+ * whole cell once all three are there (a ΔPDF without a cell starts with none).
+ * An emptied box is empty again while the cell is not whole. Null when the
+ * text is no length.
+ */
+export function typedCell(cell: readonly (number | null)[], i: number, text: string): { cell: (number | null)[]; whole: Vec3 | null } | null {
+  if (!text && cell.every((c) => c !== null)) return null;
+  const v = text ? Number(text) : null;
+  if (v !== null && !(Number.isFinite(v) && v > 0)) return null;
+  const next = cell.map((c, j) => (j === i ? v : c));
+  return { cell: next, whole: wholeCell(next) };
+}
+
+/** Cell lengths as typed, null while a box is empty. */
+export type TypedCell = readonly (number | null)[];
+
+/** The typed lengths once all three are there. */
+export const wholeCell = (cell: TypedCell | undefined): Vec3 | null =>
+  cell?.length === 3 && cell.every((c) => c !== null) ? (cell as Vec3) : null;
+
+/** The lengths in the boxes: a whole typed cell, else the ΔPDF's own; without a unit cell those typed so far. */
+export const shownCell = (typed: TypedCell | undefined, own: TypedCell, noCell: boolean): TypedCell =>
+  wholeCell(typed) ?? (noCell ? (typed ?? [null, null, null]) : own);
+
+/**
+ * What is kept once box `i` holds `text`: the lengths, null to forget them (the
+ * file's own typed back), undefined to change nothing.  Without a unit cell the
+ * boxes fill one by one; with one only a whole cell is kept.
+ */
+export function typedLength(typed: TypedCell | undefined, own: TypedCell, noCell: boolean, i: number, text: string): TypedCell | null | undefined {
+  const next = typedCell(shownCell(typed, own, noCell), i, text);
+  if (!next || (!next.whole && !noCell)) return undefined;
+  const same = next.whole?.every((c, j) => own[j] !== null && Math.abs(c - own[j]!) < 1e-9);
+  return same ? null : next.cell;
+}
+
 /** A length in Å as the panel writes it: three figures, no more than two decimals. */
 export function fmtLength(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v)) return "—";
@@ -151,7 +188,7 @@ export function alongAxes(fit: CorrelationFit): boolean {
 const CEILING_WORDS: Record<CorrelationFit["ceiling_from"], string> = {
   range: "the vectors fitted reach no further",
   punch: "a longer correlation is a peak narrower than the punch, removed with the Bragg peak",
-  resolution: "the resolution damps the features to 1/e there, and no vector past it is fitted",
+  resolution: "the resolution damps the features to 1/e there; with three widths, in the direction where the peak is widest",
 };
 export const ceilingWhy = (fit: CorrelationFit): string => CEILING_WORDS[fit.ceiling_from];
 

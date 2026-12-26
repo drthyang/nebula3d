@@ -2,7 +2,7 @@
 // (verdicts/), on the principal planes and the records the stage writes.
 
 import { ringOutputMark } from "../../../state/ringOutput";
-import { stageVolumeId } from "../../context/loadContext";
+import { safe, stageVolumeId } from "../../context/loadContext";
 import { SIGMA_OF } from "../../metrics/dpdf";
 import { skillsOn } from "../../skills";
 import { TUNE_STAGE_LABELS, TUNE_STAGES, type TuneStage } from "../../tune/catalog";
@@ -13,7 +13,7 @@ import { STAGE_OUTPUT } from "../../../api/stale";
 import { ALL_STAGES, stageKey } from "../facts";
 import type { ViewTarget } from "../openView";
 import { oneOf } from "../shared/args";
-import { cleanupView, planeLabel } from "../shared/cuts";
+import { cleanupView, dpdfMeta, noCellOf, planeLabel } from "../shared/cuts";
 import type { ChatTool } from "../types";
 import type { AgentStep } from "../../agent";
 
@@ -125,10 +125,20 @@ export const assess_stage: ChatTool = {
         continue;
       }
       const evaluation = await evaluateStage(stage, dataset);
+      // No section of the ΔPDF was read: where the file itself cannot be, why, and no verdict from its run's check alone.
+      const refused = stage === "pdf" && !Object.values(evaluation.per_plane ?? {}).some(Boolean) ? await dpdfMeta(dataset).then(() => null, (e: Error) => e.message) : null;
+      if (refused !== null) {
+        result[stage] = { missing: refused };
+        outcomes.push(judge(stage, result[stage] as Record<string, unknown>));
+        continue;
+      }
       const drawn = overlayDataOf(evaluation);
       if (drawn) overlay = { ...overlay, ...drawn };
       const planes = Object.keys((evaluation.per_plane as object | undefined) ?? {});
-      if (!measuredOn && planes.length) measuredOn = planes.map((p) => planeLabel(p, 0));
+      if (!measuredOn && planes.length) {
+        const noCell = stage === "pdf" && noCellOf(await safe(dpdfMeta(dataset)));
+        measuredOn = planes.map((p) => planeLabel(p, 0, noCell));
+      }
       if (!view) {
         const plane = stage === "pdf" ? null : worstPlane(stage, evaluation);
         if (plane) view = cleanupView(plane, 0);

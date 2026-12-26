@@ -33,6 +33,7 @@ from nebula3d.server.schemas import (
     ShellFloorsOut,
     TextureOut,
     UbCheckOut,
+    UbNotCheckedOut,
     VolumeMetaOut,
 )
 from nebula3d.server.volumes import (
@@ -101,20 +102,22 @@ def parse_cell(text: str) -> tuple[int, int, int]:
     return cell  # type: ignore[return-value]
 
 
-@router.get("/{volume_id}/ub", response_model=UbCheckOut)
+@router.get("/{volume_id}/ub", response_model=UbCheckOut | UbNotCheckedOut)
 def ub_check(
     volume_id: str,
     cell: str = Query("1,1,1"),
     q_max: float | None = Query(None, gt=0),
     cfg: ServerConfig = Depends(get_config),
-) -> UbCheckOut:
+) -> UbCheckOut | UbNotCheckedOut:
     """Whether the volume's UB puts its Bragg peaks (nodes every *cell*) on
-    their nodes, and the refined UB."""
+    their nodes, and the refined UB; not checked when it records no unit cell."""
     stage = _resolve_hkl(cfg, volume_id)
     try:
         out = volume_ub_check(stage.path, parse_cell(cell), q_max)
     except ValueError as exc:  # too few peaks to fit
         raise HTTPException(422, str(exc)) from exc
+    if "no_cell" in out:
+        return UbNotCheckedOut(id=volume_id, **out)
     return UbCheckOut(id=volume_id, **out)
 
 

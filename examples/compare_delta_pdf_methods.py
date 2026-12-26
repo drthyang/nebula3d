@@ -31,7 +31,8 @@ Env overrides:
     CROP_L      max |L| in r.l.u. (default: 20)
     THRESH_PCT  percentile for the threshold-clip constant (default: 70)
     SIGMA       Gaussian-bg sigma in r.l.u. (default: 1.5)
-    RMAX        real-space plot radius in Å (default: 20)
+    RMAX        real-space plot radius in Å (default: 20;
+                without a cell: in units of a, b, c, default ÷ 2π)
 """
 import matplotlib
 
@@ -43,6 +44,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+from _axis_units import axis_units
 from scipy.fft import fft2, fftfreq, fftshift, ifftshift
 from scipy.ndimage import gaussian_filter
 
@@ -65,10 +67,11 @@ crop_k   = float(os.environ.get("CROP_K", "8"))
 crop_l   = float(os.environ.get("CROP_L", "20"))
 pct      = float(os.environ.get("THRESH_PCT", "70"))
 sigma    = float(os.environ.get("SIGMA", "1.5"))
-rmax     = float(os.environ.get("RMAX", "20"))
 
 print(f"loading {proc_path.name} ...", flush=True)
 vol = nebula3d.load(proc_path)
+UNITS = axis_units(vol.ub_matrix)
+rmax = float(os.environ.get("RMAX", 20 * UNITS.per_angstrom))
 
 k_axis_full, l_axis_full = vol.k_axis.copy(), vol.l_axis.copy()
 ik = np.where(np.abs(k_axis_full) <= crop_k)[0]
@@ -81,6 +84,8 @@ dl = (l_axis[-1] - l_axis[0]) / max(len(l_axis) - 1, 1)
 direct = 2 * np.pi * np.linalg.inv(vol.ub_matrix).T
 b_len = np.linalg.norm(direct[:, 1])
 c_len = np.linalg.norm(direct[:, 2])
+if UNITS.y == "b":  # no cell: count cells
+    b_len = c_len = 1.0
 
 
 def get_plane(h):
@@ -109,7 +114,7 @@ def rs_axes(shape):
 def vmaxof(pdf, yk, zl):
     yy, zz = np.meshgrid(yk, zl, indexing="ij")
     r = np.sqrt(yy ** 2 + zz ** 2)
-    return float(np.percentile(np.abs(pdf[r > 3]), 99))
+    return float(np.percentile(np.abs(pdf[r > 3 * UNITS.per_angstrom]), 99))
 
 
 titles = [
@@ -152,8 +157,8 @@ for row, (plane, h_act, maps) in enumerate(all_rows):
                        extent=[yk[mk][0], yk[mk][-1], zl[ml][0], zl[ml][-1]],
                        cmap="RdBu_r", vmin=-vmax, vmax=vmax)
         ax.set_title(ttl, fontsize=9)
-        ax.set_xlabel("y_K (Å)")
-        ax.set_ylabel("z_L (Å)")
+        ax.set_xlabel(f"y_K ({UNITS.y})")
+        ax.set_ylabel(f"z_L ({UNITS.z})")
 
 fig.suptitle(
     f"ΔPDF background removal: baseline vs threshold-clip vs smooth-bg   "

@@ -31,7 +31,8 @@ Env overrides:
     SUBTRACT_BG Gaussian-blur sigma in r.l.u. to subtract the smooth diffuse
                 background before windowing; kills the axis cross (default: off;
                 try ~1.5)
-    RMAX_K/RMAX_L  real-space plot radius in Å (default: 20)
+    RMAX_K/RMAX_L  real-space plot radius in Å (default: 20;
+                   without a cell: in units of a, b, c, default ÷ 2π)
     VMAX        colour-scale half-range (default: auto p99 at r>3 Å)
 """
 
@@ -45,6 +46,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+from _axis_units import axis_units
 from scipy.fft import fft2, fftfreq, fftshift, ifftshift
 from scipy.ndimage import gaussian_filter
 
@@ -69,11 +71,12 @@ pad_factor = int(os.environ.get("PAD_FACTOR", "4"))   # real-space oversampling
 crop_k     = float(os.environ.get("CROP_K", "0")) or None
 crop_l     = float(os.environ.get("CROP_L", "0")) or None
 subtract_bg = float(os.environ.get("SUBTRACT_BG", "0")) or None
-rmax_k     = float(os.environ.get("RMAX_K", "20.0"))
-rmax_l     = float(os.environ.get("RMAX_L", "20.0"))
 
 print(f"loading {proc_path.name} ...", flush=True)
 vol = nebula3d.load(proc_path)
+UNITS = axis_units(vol.ub_matrix)
+rmax_k = float(os.environ.get("RMAX_K", 20.0 * UNITS.per_angstrom))
+rmax_l = float(os.environ.get("RMAX_L", 20.0 * UNITS.per_angstrom))
 
 ih = int(np.argmin(np.abs(vol.h_axis - h_plane)))
 h_actual = float(vol.h_axis[ih])
@@ -164,16 +167,20 @@ z_frac = fftshift(fftfreq(nl, d=dl))
 direct = 2 * np.pi * np.linalg.inv(vol.ub_matrix).T
 b_len = np.linalg.norm(direct[:, 1])
 c_len = np.linalg.norm(direct[:, 2])
+if UNITS.y == "b":  # no cell: count cells
+    b_len = c_len = 1.0
 y_axis = y_frac * b_len
 z_axis = z_frac * c_len
-print(f"  lattice b={b_len:.3f} Å  c={c_len:.3f} Å", flush=True)
+print(f"  lattice b={b_len:.3f} {UNITS.y}  c={c_len:.3f} {UNITS.z}", flush=True)
 
 # colour scale: p99 at r>3 Å to dodge the near-origin spike
+r_near = 3.0 * UNITS.per_angstrom
 yg, zg = np.meshgrid(y_axis, z_axis, indexing="ij")
 r = np.sqrt(yg**2 + zg**2)
-vmax_auto = float(np.percentile(np.abs(pdf2d[r > 3.0]), 99))
+vmax_auto = float(np.percentile(np.abs(pdf2d[r > r_near]), 99))
 vmax = float(os.environ.get("VMAX", str(vmax_auto)))
-print(f"  colour scale: ±{vmax:.4g}  (auto p99 at r>3Å = {vmax_auto:.4g})", flush=True)
+print(f"  colour scale: ±{vmax:.4g}"
+      f"  (auto p99 at r>{r_near:.2g} {UNITS.r} = {vmax_auto:.4g})", flush=True)
 
 # ------------------------------------------------------------------
 # plot: input reciprocal plane (left) + real-space 2D-ΔPDF (right)
@@ -201,8 +208,8 @@ imR = axR.imshow(
     cmap="RdBu_r", vmin=-vmax, vmax=vmax,
 )
 axR.set_title(f"2D-ΔPDF of H={h_actual:.4f}  [scale ±{vmax:.0f}]")
-axR.set_xlabel("y_K (Å)")
-axR.set_ylabel("z_L (Å)")
+axR.set_xlabel(f"y_K ({UNITS.y})")
+axR.set_ylabel(f"z_L ({UNITS.z})")
 for sign in (-1, 1):
     axR.axvline(sign * b_len, color="r", lw=0.7, ls=":", alpha=0.6)
     axR.axhline(sign * c_len, color="r", lw=0.7, ls=":", alpha=0.6)

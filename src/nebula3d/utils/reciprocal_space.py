@@ -57,6 +57,16 @@ def ub_from_lattice(
     return 2 * np.pi * B
 
 
+def no_cell(ub_matrix: NDArray[np.float64]) -> bool:
+    """Whether *ub_matrix* says that no unit cell is known: it is the identity,
+    to the last bit, what a volume gets that records none.
+
+    A cube of a = 2π Å without a rotation has the same matrix and cannot be
+    told from it; one typed as 6.283185307 Å can.
+    """
+    return bool(np.array_equal(np.asarray(ub_matrix, dtype=np.float64), np.eye(3)))
+
+
 def direct_cell(
     ub_matrix: NDArray[np.float64],
 ) -> tuple[float, float, float, float, float, float]:

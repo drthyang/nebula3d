@@ -20,6 +20,7 @@ import type {
   StageStatus,
   VolumeMeta,
 } from "../../api/types";
+import { latticeMissing, pdfHasNoCell } from "../../components/lengthUnit";
 import { metricFromUb, qNorm, reciprocalMetric, RIGHT_ANGLE_COS } from "../../components/reciprocal";
 import { withoutInference } from "../inference";
 import { backfillMetrics } from "../metrics/backfill";
@@ -204,7 +205,7 @@ export const buildPipelineContext = (input: BuildContextInput): PipelineContext 
   };
 
   const lat = hklMeta?.lattice ?? dpdfMeta?.lattice;
-  if (lat) ctx.lattice_A = { a: lat.a, b: lat.b, c: lat.c };
+  if (lat && !latticeMissing(lat)) ctx.lattice_A = { a: lat.a, b: lat.b, c: lat.c };
   if (lat?.alpha != null && lat.beta != null && lat.gamma != null) {
     ctx.cell_angles_deg = { alpha: lat.alpha, beta: lat.beta, gamma: lat.gamma };
   }
@@ -281,11 +282,13 @@ export const buildPipelineContext = (input: BuildContextInput): PipelineContext 
   }
 
   // 5. 3D-ΔPDF — feature/anisotropy/trend on the real-space orthoslice.
+  const noCell = dpdfMeta ? pdfHasNoCell(dpdfMeta) : null; // null: its unit is not known
   if (slices.dpdf) {
     const section = slices.dpdf;
-    ctx.delta_pdf = measuredOnce("dpdf", [section], { consistency: consistency ?? null }, () => dpdfMetrics(section, { consistency: consistency ?? null }));
+    const values = { consistency: consistency ?? null, noCell };
+    ctx.delta_pdf = measuredOnce("dpdf", [section], values, () => dpdfMetrics(section, values));
   } else if (consistency) {
-    ctx.delta_pdf = dpdfMetrics(null, { consistency });
+    ctx.delta_pdf = dpdfMetrics(null, { consistency, noCell });
     notes.push("delta pdf: no ΔPDF orthoslice; only back-FFT consistency reported");
   } else {
     notes.push("delta pdf: no ΔPDF slice available");

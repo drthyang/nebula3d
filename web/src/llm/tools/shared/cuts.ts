@@ -5,7 +5,9 @@
 // measure_reciprocal_cut, measure_dpdf_cut and compare_datasets.
 
 import { fetchDpdfMeta, fetchMeta } from "../../../api/client";
+import { parseDataError } from "../../../api/dataError";
 import type { Dataset, DeltaPdfMeta, VolumeMeta } from "../../../api/types";
+import { axisUnit, pdfHasNoCell } from "../../../components/lengthUnit";
 import type { FixedAxis } from "../../../state/viewerStore";
 import { dpdfVolumeId, hklVolumeId, loadPipelineContext, safe } from "../../context/loadContext";
 import { roundSig } from "../../metrics/sliceStats";
@@ -21,7 +23,16 @@ export const DPDF_FIXED: Record<string, 0 | 1 | 2> = { xy: 2, xz: 1, yz: 0 };
 export const HKL = ["H", "K", "L"] as const;
 export const XYZ = ["x", "y", "z"] as const;
 
-export const planeLabel = (plane: string, value: number): string => {
+/** On a volume without a unit cell, beside positions and cuts in units of a, b, c. */
+export const NO_CELL_FACT = "This volume records no unit cell: ΔPDF positions and cuts are in units of a, b, c, not Å.";
+/** That fact, as a result's field, where the ΔPDF records no cell (absent with one). */
+export const noCellFact = (noCell: boolean): { no_cell?: string } => (noCell ? { no_cell: NO_CELL_FACT } : {});
+
+/** Whether a ΔPDF's axes are in units of a, b, c; null when its metadata could not be read, and its unit is not known. */
+export const noCellOf = (meta: DeltaPdfMeta | null): boolean | null => meta && pdfHasNoCell(meta);
+
+/** A cut's name with its unit (`noCell` as noCellOf gives it: null names none). */
+export const planeLabel = (plane: string, value: number, noCell: boolean | null = false): string => {
   const v = roundSig(value, 4);
   if (plane in RECIP_FIXED) {
     const fixed = RECIP_FIXED[plane];
@@ -30,7 +41,7 @@ export const planeLabel = (plane: string, value: number): string => {
   }
   const fixed = DPDF_FIXED[plane] ?? 2;
   const inPlane = XYZ.filter((_a, i) => i !== fixed).join("–");
-  return `ΔPDF ${inPlane} section at ${XYZ[fixed]} = ${v} Å`;
+  return `ΔPDF ${inPlane} section at ${XYZ[fixed]} = ${v}${noCell === null ? "" : ` ${axisUnit(XYZ[fixed], noCell)}`}`;
 };
 
 export const recipRange = (meta: VolumeMeta, axis: number): [number, number] =>
@@ -38,12 +49,16 @@ export const recipRange = (meta: VolumeMeta, axis: number): [number, number] =>
 export const dpdfRange = (meta: DeltaPdfMeta, axis: number): [number, number] =>
   [meta.x_range, meta.y_range, meta.z_range][axis];
 
-export const checkInRange = (name: string, value: number, range: [number, number]) => {
+export const checkInRange = (name: string, value: number, range: [number, number], unit = "") => {
   const tol = 1e-6 * Math.max(1, Math.abs(range[1] - range[0]));
   if (value < range[0] - tol || value > range[1] + tol) {
-    throw new ToolArgError(`${name} = ${value} is outside the data range [${roundSig(range[0], 4)}, ${roundSig(range[1], 4)}]`);
+    throw new ToolArgError(`${name} = ${value} is outside the data range [${roundSig(range[0], 4)}, ${roundSig(range[1], 4)}]${unit && ` ${unit}`}`);
   }
 };
+
+/** A cut within the ΔPDF's range along x, y or z (0–2); the error names the unit where it is not Å. */
+export const checkDpdfCut = (meta: DeltaPdfMeta, axis: number, value: number) =>
+  checkInRange(XYZ[axis], value, dpdfRange(meta, axis), pdfHasNoCell(meta) ? axisUnit(XYZ[axis], true) : "");
 
 export async function recipMeta(dataset: Dataset): Promise<VolumeMeta> {
   const id = hklVolumeId(dataset);
@@ -54,9 +69,14 @@ export async function recipMeta(dataset: Dataset): Promise<VolumeMeta> {
 
 export async function dpdfMeta(dataset: Dataset): Promise<DeltaPdfMeta> {
   const id = dpdfVolumeId(dataset);
-  const meta = id ? await safe(fetchDpdfMeta(id)) : null;
-  if (!meta) throw new Error("this dataset has no 3D-ΔPDF yet");
-  return meta;
+  if (!id) throw new Error("this dataset has no 3D-ΔPDF yet");
+  try {
+    return await fetchDpdfMeta(id);
+  } catch (e) {
+    // One that is there but cannot be read: why, without the browser build's traceback.
+    const { message } = e as Error;
+    throw new Error(parseDataError(message)?.message ?? message);
+  }
 }
 
 // The figure a cut is drawn in: the cleanup page (every stage side by side)
@@ -77,7 +97,7 @@ export const dpdfView = (meta: DeltaPdfMeta, plane: string, value: number): View
     const [lo, hi] = dpdfRange(meta, i);
     return n > 1 ? Math.round(((value - lo) / (hi - lo)) * (n - 1)) : 0;
   }) as [number, number, number];
-  return { view: "dpdf", plane, value, label: planeLabel(plane, value), index };
+  return { view: "dpdf", plane, value, label: planeLabel(plane, value, pdfHasNoCell(meta)), index };
 };
 
 // ---------------------------------------------------------------- measuring
@@ -98,14 +118,14 @@ export async function measureRecip(dataset: Dataset, plane: string, value: numbe
 
 export async function measureDpdf(dataset: Dataset, plane: string, value: number) {
   const meta = await dpdfMeta(dataset);
-  checkInRange(XYZ[DPDF_FIXED[plane]], value, dpdfRange(meta, DPDF_FIXED[plane]));
-  const { context } = await loadPipelineContext(dataset, { recip: null, dpdf: { plane, value }, records: false });
+  checkDpdfCut(meta, DPDF_FIXED[plane], value);
+  const { context } = await loadPipelineContext(dataset, { recip: null, dpdf: { plane, value }, records: false, dpdfMeta: meta });
   if (!context.delta_pdf) throw new Error("could not read that ΔPDF section");
   // The back-FFT check is volume-wide (consistency_details), not per section.
   const dpdf = { ...context.delta_pdf };
   delete dpdf.consistency_pearson_r;
   delete dpdf.consistency_normalized_rms;
-  return { cut: planeLabel(plane, value), delta_pdf: dpdf };
+  return { cut: planeLabel(plane, value, pdfHasNoCell(meta)), delta_pdf: dpdf, noCell: pdfHasNoCell(meta), meta };
 }
 
 // ---------------------------------------------------------------- what the fields mean

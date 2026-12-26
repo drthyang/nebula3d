@@ -35,6 +35,7 @@ import { useDpdfStore } from "../state/dpdfStore";
 import type { PunchPlane } from "../state/pipelineStore";
 import { useViewerStore } from "../state/viewerStore";
 import { fmtLevel, type ScaleKind } from "./colorScale";
+import { drawnLattice } from "./lengthUnit";
 import { useSideBySide } from "./previewLayout";
 import {
   axisIndex,
@@ -108,7 +109,8 @@ function PunchOverlay({
   const { w, h } = useViewSize();
   const clip = useId();
   if (w <= 1 || h <= 1) return null;
-  const { lattice, ub_matrix: ub } = meta;
+  const { ub_matrix: ub } = meta;
+  const lattice = drawnLattice(meta.lattice);
   const [axisX, axisY] = planeHklAxes(plane);
   // Å⁻¹ per r.l.u. on the display: X = x·2π/a, Y = y·2π/b for the plane's two cell lengths (Å)
   const qScaleX = (2 * Math.PI) / (axisLattice(axisX, lattice) ?? 1);
@@ -232,9 +234,10 @@ interface PlaneFrame {
 
 function planeFrame(meta: VolumeMeta | undefined, spec: PlaneSpec): PlaneFrame {
   const [axisX, axisY] = planeHklAxes(spec.id);
-  const latX = axisLattice(axisX, meta?.lattice) ?? 1;
-  const latY = axisLattice(axisY, meta?.lattice) ?? 1;
-  const latCut = axisLattice(spec.cutAxis, meta?.lattice) ?? 1;
+  const lattice = drawnLattice(meta?.lattice);
+  const latX = axisLattice(axisX, lattice) ?? 1;
+  const latY = axisLattice(axisY, lattice) ?? 1;
+  const latCut = axisLattice(spec.cutAxis, lattice) ?? 1;
   // r.l.u. → display Å⁻¹: X = x·2π/latX, Y = y·2π/latY, the two axes drawn at a right angle
   const geom: SliceGeom = { sx: (2 * Math.PI) / latX, sy: (2 * Math.PI) / latY, angle: 90 };
   const extent = meta ? { x_axis: rangeOf(meta, axisX), y_axis: rangeOf(meta, axisY) } : null;

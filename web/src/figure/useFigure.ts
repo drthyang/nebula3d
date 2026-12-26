@@ -13,17 +13,17 @@ import type { Dataset, Lattice, Slice, StageStatus, VolumeKind } from "../api/ty
 import { COLORMAPS, DIVERGING_NAME } from "../colormaps/luts";
 import { fmtLevel, makeScaler, type Levels, type ScaleKind } from "../components/colorScale";
 import { DPDF_AUTO_PERCENTILE, withoutOrigin } from "../components/dpdfLevels";
+import { openingHalf, pdfHasNoCell } from "../components/lengthUnit";
 import { snapToGrid } from "../components/regionMark";
 import { useLevels, type LevelsModel } from "../components/useLevels";
 import type { SliceGeom } from "../components/viewport";
 import { useDatasetStore, useInitializeDataset } from "../state/datasetStore";
-import { DEFAULT_DPDF_HALF } from "../state/dpdfStore";
 import { figureKey, NO_STEPS, NO_WORDS, useFigureStore, type TypedWords } from "../state/figureStore";
 import { adjustLut, autoGridColour } from "./colour";
 import { measureIn } from "./fonts";
 import {
-  AXIS_LETTERING, AXIS_NAME, clampRegion, coveredRange, fullRegion, planeSpec, realGeom, reciprocalGeom, swapGeom,
-  swapPlane, swapSlice, UNIT, withinHalf, type PlaneSpec, type Region,
+  AXIS_NAME, axisLettering, axisUnits, clampRegion, coveredRange, fullRegion, planeSpec, realGeom, reciprocalGeom, swapGeom,
+  swapPlane, swapSlice, withinHalf, type PlaneSpec, type Region,
 } from "./geometry";
 import { layoutFigure, type FigureLayout, type FigureWords, type TickSteps } from "./layout";
 import { coreFamily, renderPdf, type CoreFamily, type PdfFile } from "./pdf";
@@ -75,14 +75,14 @@ export const openingCut = (a: CutAxis): number => (a.min <= 0 && a.max >= 0 ? 0 
 export const cutText = (v: number): string => tickText(Number(v.toFixed(4)), 1e-4).replace(/\.?0+$/, "");
 
 /** The words a figure carries when none are typed. */
-export function automaticWords(kind: VolumeKind, plane: PlaneSpec, value: number, style: Pick<FigureStyle, "cutTitle">): FigureWords {
-  const names = AXIS_LETTERING[kind];
-  const unit = UNIT[kind];
+export function automaticWords(kind: VolumeKind, plane: PlaneSpec, value: number, style: Pick<FigureStyle, "cutTitle">, noCell = false): FigureWords {
+  const names = axisLettering(kind, noCell);
+  const units = axisUnits(kind, noCell);
   return {
-    x: `${names[plane.h]} (${unit})`,
-    y: `${names[plane.v]} (${unit})`,
+    x: `${names[plane.h]} (${units[plane.h]})`,
+    y: `${names[plane.v]} (${units[plane.v]})`,
     bar: kind === "hkl" ? "Intensity (arb. units)" : "3D-ΔPDF (arb. units)",
-    title: style.cutTitle ? `${names[plane.cut]} = ${cutText(value)}${kind === "hkl" ? "" : " Å"}` : "",
+    title: style.cutTitle ? `${names[plane.cut]} = ${cutText(value)}${kind === "hkl" ? "" : ` ${units[plane.cut]}`}` : "",
     panel: "",
   };
 }
@@ -121,6 +121,8 @@ export interface FigureModel {
   shape: [number, number, number] | null;
   ranges: [[number, number], [number, number], [number, number]] | null;
   lattice: Lattice | null;
+  noCell: boolean; // a ΔPDF of a file without a cell: lengths in units of a, b, c
+  units: readonly [string, string, string]; // of the three axes
   plane: PlaneSpec; // as drawn (its axes exchanged by Swap axes)
   cutKey: string;
   axis: CutAxis | null;
@@ -178,6 +180,8 @@ export function useFigure(frame: { w: number; h: number }): FigureModel {
   const dmeta = hkl ? undefined : dmetaQ.data;
   const shape = meta?.shape ?? dmeta?.shape ?? null;
   const lattice = meta?.lattice ?? dmeta?.lattice ?? null;
+  const noCell = pdfHasNoCell(dmeta);
+  const units = axisUnits(kind, noCell);
   const ranges = useMemo<FigureModel["ranges"]>(
     () => (meta ? [meta.h_range, meta.k_range, meta.l_range] : dmeta ? [dmeta.x_range, dmeta.y_range, dmeta.z_range] : null),
     [meta, dmeta],
@@ -267,14 +271,14 @@ export function useFigure(frame: { w: number; h: number }): FigureModel {
   const fit = useMemo(() => {
     if (!slice) return null;
     const full = fullRegion(slice.header);
-    return hkl ? full : withinHalf(full, DEFAULT_DPDF_HALF);
-  }, [slice, hkl]);
+    return hkl ? full : withinHalf(full, openingHalf(noCell));
+  }, [slice, hkl, noCell]);
   const regionKey = figureKey(datasetId, kind, spec.id, st.swap ? "swapped" : "");
   const region = slice ? st.regions[regionKey] ?? fit : null;
   const setRegion = (r: Region | null) => st.setRegion(regionKey, r && slice ? clampRegion(r, slice.header) : null);
   const setLevels = (l: Levels | null) => st.setLevels(levelsKey, l);
 
-  const auto = automaticWords(kind, plane, value, style);
+  const auto = automaticWords(kind, plane, value, style, noCell);
   const typed = st.words[regionKey] ?? NO_WORDS;
   const steps = st.steps[regionKey] ?? NO_STEPS;
   const words = wordsOf(typed, auto);
@@ -307,7 +311,7 @@ export function useFigure(frame: { w: number; h: number }): FigureModel {
   const description = layout && region && dataset
     ? [
         `NEBULA3D figure: ${dataset.stem}, ${label}`,
-        `${plane.label} plane at ${AXIS_NAME[kind][plane.cut]} = ${cutText(value)} ${UNIT[kind]}${interp ? " (interpolated)" : ""}`,
+        `${plane.label} plane at ${AXIS_NAME[kind][plane.cut]} = ${cutText(value)} ${units[plane.cut]}${interp ? " (interpolated)" : ""}`,
         `${AXIS_NAME[kind][plane.h]} ${cutText(region.x0)} to ${cutText(region.x1)}, ${AXIS_NAME[kind][plane.v]} ${cutText(region.y0)} to ${cutText(region.y1)}`,
         `axes at ${Number(geom.angle.toFixed(2))} degrees`,
         `${mapName}${style.reverse ? " reversed" : ""}, saturation ${Math.round(style.saturation * 100)} %, ${scale} scale ${fmtLevel(lo)} to ${fmtLevel(hi)}`,
@@ -327,7 +331,7 @@ export function useFigure(frame: { w: number; h: number }): FigureModel {
   return {
     loading: datasetsQ.isLoading,
     error: failed ? (failed instanceof Error ? failed.message : String(failed)) : null,
-    dataset, stages, stage, kind, shape, ranges, lattice, plane, cutKey, axis, value, slice,
+    dataset, stages, stage, kind, shape, ranges, lattice, noCell, units, plane, cutKey, axis, value, slice,
     fetching: sliceQ.isFetching,
     settled: Boolean(slice) && !sliceQ.isPlaceholderData,
     geom,

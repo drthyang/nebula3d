@@ -123,12 +123,13 @@ export async function evaluateStage(stage: TuneStage, dataset: Dataset): Promise
     const dId = dpdfVolumeId(dataset);
     // The three sections together: the ΔPDF is read once for them.
     const slices = readCuts(dataset, [], DPDF_CUTS);
+    const dpdfMeta = dId ? safe(fetchDpdfMeta(dId)) : Promise.resolve(null);
     const [check, dmeta, rawMeta, ...sections] = await Promise.all([
       safe(fetchConsistencyCheck(dataset.id)),
-      dId ? safe(fetchDpdfMeta(dId)) : Promise.resolve(null),
+      dpdfMeta,
       // the point group the data were declared symmetrised with
       declaringMeta(dataset, "delta_pdf"),
-      ...DPDF_CUTS.map((dpdf) => loadPipelineContext(dataset, { recip: null, dpdf, records: false, slices })),
+      ...DPDF_CUTS.map(async (dpdf) => loadPipelineContext(dataset, { recip: null, dpdf, records: false, slices, dpdfMeta: await dpdfMeta })),
     ]);
     // The x–y section through the origin against its images under the
     // operations of the group symmetry_check judges that map it onto itself

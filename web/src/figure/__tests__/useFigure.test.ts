@@ -45,6 +45,9 @@ describe("the words", () => {
       x: "*H* (r.l.u.)", y: "*K* (r.l.u.)", bar: "Intensity (arb. units)", title: "*L* = 0.5", panel: "",
     });
     expect(automaticWords("delta_pdf", planeSpec("delta_pdf", "xz"), -2, { cutTitle: true })).toMatchObject({ x: "*x*_{H} (Å)", y: "*z*_{L} (Å)", title: "*y*_{K} = −2 Å" });
+    // without a cell each axis has its own unit
+    expect(automaticWords("delta_pdf", planeSpec("delta_pdf", "xy"), 2, { cutTitle: true }, true)).toMatchObject({ x: "*x* (a)", y: "*y* (b)", title: "*z* = 2 c" });
+    expect(automaticWords("delta_pdf", swapPlane(planeSpec("delta_pdf", "yz")), 0, { cutTitle: true }, true)).toMatchObject({ x: "*z* (c)", y: "*y* (b)", title: "*x* = 0 a" });
     expect(automaticWords("hkl", swapPlane(planeSpec("hkl", "h0l")), 0, { cutTitle: false })).toMatchObject({ x: "*L* (r.l.u.)", y: "*H* (r.l.u.)", title: "" });
   });
   it("typed ones replace the automatic, one by one", () => {

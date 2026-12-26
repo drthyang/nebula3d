@@ -6,13 +6,14 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { queryClient } from "../../api/queryClient";
 import { frameIn, MARGIN, MIN_VIEW_SHARE, type Frame, type MarkRegion } from "../../components/regionMark";
 import { useExamineStore } from "../../llm/examine/store";
 import { openView } from "../../llm/tools/openView";
 import { useDatasetStore } from "../datasetStore";
 import { useDpdfStore } from "../dpdfStore";
-import { readMark, readMarks, regionText, shortLabel, useMarkStore, visibleMarks, type Mark } from "../markStore";
-import { markPlaneLabel, placeMark, planMark, showMark, type MarkSpec, type MarkVolume, type ViewsNow } from "../marks";
+import { marksInFileUnits, readMark, readMarks, regionText, shortLabel, useMarkStore, visibleMarks, type Mark } from "../markStore";
+import { dpdfVolume, markPlaneLabel, placeMark, planMark, showMark, type MarkSpec, type MarkVolume, type ViewsNow } from "../marks";
 import { useNavStore } from "../navStore";
 import { useViewerStore } from "../viewerStore";
 
@@ -427,5 +428,110 @@ describe("regionText", () => {
   it("words a region for the panel's tooltip, in its space's unit", () => {
     expect(regionText({ shape: "ellipsoid", center: [1, 0, 0.5], half: [0.1, 0.1, 0.05] }, "flatten")).toBe("Ellipsoid at (1, 0, 0.5) r.l.u., half-widths (0.1, 0.1, 0.05)");
     expect(regionText({ shape: "points", points: [[2.5, 0, 0]] }, "pdf")).toBe("1 point: (2.5, 0, 0) Å");
+  });
+});
+
+describe("marks on a ΔPDF without a unit cell", () => {
+  const NONE = { a: null, b: null, c: null, alpha: null, beta: null, gamma: null };
+  // ±4 cells in steps of 0.1, as the server gives such a file.
+  const META = { id: "ds1.delta_pdf", shape: [81, 81, 81] as [number, number, number], x_range: [-4, 4] as [number, number], y_range: [-4, 4] as [number, number], z_range: [-4, 4] as [number, number], q_max: 6, planes: ["xy", "xz", "yz"] };
+  const AT = { shape: "ellipsoid", center: [2, 1, 0], half: [0.2, 0.2, 0.2] } as const satisfies MarkRegion;
+  const none = () => dpdfVolume({ ...META, lattice: NONE, length_unit: "a, b, c" }, ALL);
+
+  it("carries its unit, opens the page's own views, and reads back from a file", () => {
+    const s = spec("pdf", AT);
+    const plan = planMark(s, none(), NOW);
+    if (!plan.ok) throw new Error(plan.reason);
+    expect(plan.drawn.map((d) => d.view)).toEqual(["ΔPDF x–y section at z = 0 c", "ΔPDF x–z section at y = 1 b", "ΔPDF y–z section at x = 2 a"]);
+    const { mark } = placeMark(s, plan, "ds1");
+    expect(mark.unit).toBe("a, b, c");
+    // A zoom kept in Å for these planes is another picture: untouched.
+    expect(Object.keys(useDpdfStore.getState().views).sort()).toEqual(["xy:a,b,c", "xz:a,b,c", "yz:a,b,c"]);
+    // Asked for again, the views already show it: nothing to zoom.
+    expect([plan.zoomed, planMark(s, none(), { ...NOW, dpdfViews: useDpdfStore.getState().views })]).toMatchObject([true, { zoomed: false }]);
+    expect(readMark(JSON.parse(JSON.stringify(mark)))).toEqual(mark);
+    expect(readMark({ ...mark, unit: "furlong" })).not.toHaveProperty("unit");
+  });
+
+  it("frames a region at the size it has on the picture at 2π Å to a cell", () => {
+    const T = 2 * Math.PI;
+    const scaled: MarkRegion = { shape: "ellipsoid", center: [2 * T, T, 0], half: [0.2 * T, 0.2 * T, 0.2 * T] };
+    const wide = (r: [number, number]): [number, number] => [r[0] * T, r[1] * T];
+    const inAngstrom = dpdfVolume({ ...META, x_range: wide(META.x_range), y_range: wide(META.y_range), z_range: wide(META.z_range), lattice: { a: T, b: T, c: T, alpha: 90, beta: 90, gamma: 90 } }, ALL);
+    const [a, b] = [planMark(spec("pdf", AT), none(), NOW), planMark(spec("pdf", scaled), inAngstrom, NOW)];
+    if (!a.ok || !b.ok || a.view.page !== "dpdf" || b.view.page !== "dpdf") throw new Error("not planned");
+    expect(a.view.index).toEqual(b.view.index);
+    const [va, vb] = [frameIn(a.view.frames.xy!, undefined)!, frameIn(b.view.frames.xy!, undefined)!];
+    expect([va.cx * T, va.cy * T, va.half * T]).toEqual([vb.cx, vb.cy, vb.half].map((x) => expect.closeTo(x, 9)));
+  });
+
+  it("a mark from before, in Å at 2π to a cell, is drawn where it was", () => {
+    const at = (v: readonly number[]) => v.map((x) => x * 2 * Math.PI) as [number, number, number];
+    const old = { ...readMark({ id: "M1", datasetId: "ds1", where: "pdf", region: { ...AT, center: at(AT.center), half: at(AT.half) }, label: "old", evidence: [], created: "", view: { page: "dpdf", index: [60, 50, 40], frames: {} } })! };
+    const points = { ...old, id: "M2", region: { shape: "points", points: [at([1, 0, 2])] } } as Mark;
+    const flat = { ...old, id: "M3", where: "flatten" } as Mark;
+    const [m, p, f] = marksInFileUnits([old, points, flat], true);
+    expect(m.unit).toBe("a, b, c");
+    expect(m.region.shape === "ellipsoid" && [...m.region.center, ...m.region.half]).toEqual([2, 1, 0, 0.2, 0.2, 0.2].map((x) => expect.closeTo(x, 12)));
+    expect(p.region.shape === "points" && p.region.points[0]).toEqual([1, 0, 2].map((x) => expect.closeTo(x, 12)));
+    expect(f).toBe(flat);
+    // Once in the file's units it stays; with a cell nothing is touched.
+    expect(marksInFileUnits([m], true)[0]).toBe(m);
+    const all = [old, points];
+    expect(marksInFileUnits(all, false)).toBe(all);
+  });
+
+  it("a new mark is compared with an old one in the file's units: the same numbers in Å are another place, the same place is the same mark", () => {
+    const old = (id: string, scale: number): Mark => {
+      const to = (v: readonly number[]) => v.map((x) => x * scale) as [number, number, number];
+      return { id, datasetId: "ds1", where: "pdf", region: { ...AT, center: to(AT.center), half: to(AT.half) }, label: "a feature", evidence: [], created: "", view: { page: "dpdf", index: [60, 50, 40], frames: {} } };
+    };
+    const s: MarkSpec = { ...spec("pdf", AT), label: "a feature" };
+    const plan = planMark(s, none(), NOW);
+    if (!plan.ok) throw new Error(plan.reason);
+    // [2, 1, 0] Å, the numbers asked for: 0.32 a, 0.16 b, not the place asked for.
+    useMarkStore.setState({ marks: [old("M1", 1)], next: 2 });
+    const placed = placeMark(s, plan, "ds1");
+    expect([placed.added, placed.mark.id, placed.mark.unit]).toEqual([true, "M2", "a, b, c"]);
+    // The same place, given in Å at 2π to a cell.
+    useMarkStore.setState({ marks: [old("M1", 2 * Math.PI)], next: 2 });
+    const again = placeMark(s, plan, "ds1");
+    expect([again.added, again.mark.id, again.mark.unit]).toEqual([false, "M1", "a, b, c"]);
+    expect(again.mark.region.shape === "ellipsoid" && again.mark.region.center).toEqual([2, 1, 0].map((x) => expect.closeTo(x, 9)));
+  });
+
+  it("shown again, a mark from before lands on its cut and its zoom, and leaves the views in Å alone", () => {
+    // The same region planned on the same grid while it was given in Å at 2π to a cell, as such a file's marks were made.
+    const T = 2 * Math.PI;
+    const wide = (r: [number, number]): [number, number] => [r[0] * T, r[1] * T];
+    const then = dpdfVolume({ ...META, x_range: wide(META.x_range), y_range: wide(META.y_range), z_range: wide(META.z_range), lattice: { a: T, b: T, c: T, alpha: 90, beta: 90, gamma: 90 } }, ALL);
+    const old = planMark(spec("pdf", { shape: "ellipsoid", center: [2 * T, T, 0], half: [0.2 * T, 0.2 * T, 0.2 * T] }), then, NOW);
+    const now = planMark(spec("pdf", AT), none(), NOW);
+    if (!old.ok || !now.ok || old.view.page !== "dpdf" || now.view.page !== "dpdf") throw new Error("not planned");
+    const mark: Mark = { id: "M1", datasetId: "ds1", where: "pdf", region: old.region, label: "old", evidence: [], created: "", view: old.view };
+    useMarkStore.setState({ marks: [mark] });
+    const inAngstrom = { cx: 3, cy: 3, half: 17 }; // the user's zoom on a file with a cell
+    useDpdfStore.setState({ views: { xy: inAngstrom } });
+    queryClient.setQueryData(["datasets"], [{ id: "ds1", stages: [{ name: "delta_pdf", kind: "delta_pdf", exists: true, volume_id: META.id }] }]);
+    queryClient.setQueryData(["dpdfMeta", META.id], { ...META, lattice: NONE, length_unit: "a, b, c" });
+    // From the list, and from the transcript's Show.
+    for (const show of [() => showMark(mark, "ds1"), () => (useDatasetStore.setState({ datasetId: "ds1" }), openView({ view: "mark", label: "M1", mark: "M1" }))]) {
+      useDpdfStore.setState({ views: { xy: inAngstrom } });
+      show();
+      const { views, cutX, cutY, cutZ } = useDpdfStore.getState();
+      expect([cutX, cutY, cutZ]).toEqual(now.view.index);
+      expect(views.xy).toBe(inAngstrom);
+      for (const plane of ["xy", "xz", "yz"] as const) {
+        const want = frameIn(now.view.frames[plane]!, undefined)!;
+        const got = views[`${plane}:a,b,c`];
+        expect([got.cx, got.cy, got.half]).toEqual([want.cx, want.cy, want.half].map((x) => expect.closeTo(x, 9)));
+      }
+    }
+    // On a file with a cell the same mark is in Å, as it is.
+    queryClient.setQueryData(["dpdfMeta", META.id], { ...META, length_unit: "Å" });
+    useDpdfStore.setState({ views: {} });
+    showMark(mark, "ds1");
+    expect(Object.keys(useDpdfStore.getState().views).sort()).toEqual(["xy", "xz", "yz"]);
+    queryClient.clear();
   });
 });

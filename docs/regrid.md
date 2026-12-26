@@ -26,6 +26,10 @@ after its own stem, so they never touch the original dataset's.
 same operations, the fit `auto_fit` picks, the one-layer edge trim and the
 passes. The turn the regrid acts on is therefore the one `ub_check` reports.
 
+**Without a unit cell.** A volume that records no UB matrix has no cell to
+refine: the UB check says that it was not done, and the regrid is refused
+(`no_cell`). Reduce the data again with the UB recorded.
+
 ### Never overwriting
 
 - **The raw volume is only read.** The tests hash it before and after.
@@ -56,6 +60,7 @@ Nothing is written, and the reason comes back as data (`code`, `reason`):
 | `cannot_symmetrise` | Symmetrising was asked for without operations, or with operations that do not map the grid onto itself. |
 | `regridded_without_source` | The volume is itself regridded, and the volume it was regridded from (its `source_file`) is not beside it (see "σ after a regrid"). |
 | `target_exists` | The new file's name, or its dataset id, is in use. |
+| `no_cell` | The volume, or the one it was made from, records no unit cell. |
 
 Too few peaks to fit is an error (HTTP 422), as it is for the UB check.
 

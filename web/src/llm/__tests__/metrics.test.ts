@@ -556,6 +556,21 @@ describe("delta pdf metrics", () => {
     expect(Math.abs(m.anisotropy_angle_deg!)).toBeLessThan(20);
   });
 
+  it("gives no radius, ratio of spreads or direction without a unit cell: the same map reads otherwise for every b/a", () => {
+    // One pattern in fractions of the cell, drawn for b = a and for b = 3a.
+    const ridge = (x: number, y: number) => (Math.abs(x - y) < 1.2 && Math.abs(x) > 6 ? 3 : 0) + 0.05 * Math.sin(x * 3.1 + y * 2.7);
+    const at = (scale: number) => {
+      const s = makeSlice(61, 61, ridge);
+      s.header.y_axis = s.header.y_axis.map((y) => y * scale);
+      return s;
+    };
+    const [one, three] = [dpdfMetrics(at(1))!, dpdfMetrics(at(3))!];
+    expect(one.anisotropy_angle_deg!).toBeCloseTo(45, 0);
+    expect(three.anisotropy_angle_deg!).toBeCloseTo(Math.atan(3) * (180 / Math.PI), 0);
+    const none = dpdfMetrics(at(1), { noCell: true })!;
+    expect(none).toEqual({ ...one, origin_excluded_radius: null, anisotropy_ratio: null, anisotropy_angle_deg: null });
+  });
+
   it("measures directions in true Cartesian space on an oblique section", () => {
     // A ridge along the oblique diagonal h = v.  On a hexagonal ab-plane
     // (axes at 120°) a + b points at 60°, not the 45° a right angle would give.

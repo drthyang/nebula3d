@@ -3,23 +3,23 @@
 import { fmtLevel } from "../../components/colorScale";
 import { latticeLabel } from "../../components/oblique";
 import { useFigureStore } from "../../state/figureStore";
-import { AXIS_NAME, UNIT } from "../geometry";
+import { AXIS_NAME } from "../geometry";
 import { cutText, stageLabel, type FigureModel } from "../useFigure";
 import { Section } from "./controls";
 
 export function InfoPanel({ fig }: { fig: FigureModel }) {
   const style = useFigureStore((s) => s.style);
-  const names = AXIS_NAME[fig.kind], unit = UNIT[fig.kind];
+  const names = AXIS_NAME[fig.kind], { units, plane } = fig;
   const rows: [string, string][] = [];
   if (fig.dataset) rows.push(["Source", fig.dataset.raw_name]);
   if (fig.stage) rows.push(["Volume", stageLabel(fig.stage)]);
   if (fig.shape) rows.push(["Voxels", fig.shape.join(" × ")]);
-  if (fig.ranges) fig.ranges.forEach(([lo, hi], i) => rows.push([names[i], `${cutText(lo)} to ${cutText(hi)} ${unit}`]));
+  if (fig.ranges) fig.ranges.forEach(([lo, hi], i) => rows.push([names[i], `${cutText(lo)} to ${cutText(hi)} ${units[i]}`]));
   if (fig.lattice) rows.push(["Lattice", latticeLabel(fig.lattice)]);
-  if (fig.axis) rows.push(["Plane", `${fig.plane.label}, ${names[fig.plane.cut]} = ${cutText(fig.value)} ${unit}`]);
+  if (fig.axis) rows.push(["Plane", `${fig.plane.label}, ${names[fig.plane.cut]} = ${cutText(fig.value)} ${units[plane.cut]}`]);
   rows.push(["Angle between the axes", `${Number(fig.trueAngle.toFixed(3))}°${fig.geom.angle !== fig.trueAngle && Math.abs(fig.trueAngle - 90) > 0.005 ? ", drawn at 90°" : ""}`]);
   if (fig.layout) {
-    rows.push(["Scale", `${Number(((2.54 / 72) * fig.layout.scale).toPrecision(4))} cm per ${fig.kind === "hkl" ? "Å⁻¹" : "Å"}`]);
+    rows.push(["Scale", `${Number(((2.54 / 72) * fig.layout.scale).toPrecision(4))} cm per ${fig.kind === "hkl" ? "Å⁻¹" : fig.noCell ? `${units[plane.h]}, ${units[plane.v]}` : "Å"}`]);
     rows.push(["Colour range", `${fmtLevel(fig.lv.levels.lo)} to ${fmtLevel(fig.lv.levels.hi)}${fig.lv.isAuto ? " (Auto)" : ""}, ${fig.scale}`]);
     rows.push(["Saturation", `${Math.round(style.saturation * 100)} %`]);
   }

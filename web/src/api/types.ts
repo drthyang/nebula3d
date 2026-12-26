@@ -327,6 +327,13 @@ export interface UbCheck {
   mean_offset_rlu?: { before: (number | null)[]; after: (number | null)[]; standard_error: (number | null)[]; n: number } | null;
 }
 
+/** The UB check of a volume that records no unit cell: nothing was fitted, and no number is given. */
+export interface UbNotChecked {
+  id: string;
+  no_cell: true;
+  reason: string;
+}
+
 /** R_int of one Laue class (or of whole |Q| shells) on one set of voxels (analysis.laue_compare.Reading). */
 export interface LaueReading {
   r_int: number | null; // Σ|I − ⟨I⟩| / Σ|I| over the orbits measured twice or more
@@ -447,7 +454,7 @@ export interface LaueProgress {
 export interface RegridResult {
   id: string; // the dataset asked for
   written: boolean;
-  // Why nothing was written: target_exists | symmetrised_without_source | turn_below_noise | cannot_symmetrise | regridded_without_source.
+  // Why nothing was written: target_exists | symmetrised_without_source | turn_below_noise | cannot_symmetrise | regridded_without_source | no_cell.
   refusal: { code: string; reason: string } | null;
   dataset_id: string | null; // the new dataset, or the existing one a target_exists refusal names
   file: string | null; // ... its file, beside the raw one
@@ -557,6 +564,8 @@ export interface DeltaPdfMeta {
   y_range: [number, number];
   z_range: [number, number];
   lattice: Lattice;
+  // Of the three ranges: "Å", or "a, b, c" (one per axis) for a file without a cell.
+  length_unit?: string;
   q_max: number | null;
   planes: string[];
   // The transform's window from the ΔPDF's provenance: "ellipsoid" or
@@ -632,7 +641,7 @@ export interface CorrelationLengths {
 // (nebula3d.analysis.dpdf_features): one per ± pair.
 export interface DpdfFeatureGroup {
   sign: 1 | -1;
-  length: number; // |r| of the strongest, Å
+  length: number | null; // |r| of the strongest, Å; null without a cell
   size_sigma: number; // the largest |ΔPDF| in the group, in robust σ
   mean_size_sigma: number; // the mean |ΔPDF| of its n extrema, in robust σ
   value: number;
@@ -640,7 +649,7 @@ export interface DpdfFeatureGroup {
   // With a declared symmetry, the orbit's distinct vectors, one per ± pair (n is
   // fewer when some are below the threshold or outside the volume); null without.
   multiplicity: number | null;
-  vectors: number[][]; // (x, y, z) along a, b, c, Å, strongest first
+  vectors: number[][]; // (x, y, z) along a, b, c, Å (without a cell in units of a, b, c), strongest first
   vectors_rlu: (number[] | null)[]; // the same in lattice units
   sizes_sigma: number[];
 }
@@ -649,10 +658,11 @@ export interface DpdfFeatures {
   id: string;
   sigma: number | null; // robust σ of the ΔPDF outside the origin's disk
   min_sigma: number;
-  origin_radius: number; // Å
+  origin_radius: number | null; // Å; null without a cell
   n_extrema: number;
   // "declared symmetry (<label or operations>: <n> operations, r ≡ −r)", or
-  // "sign, length and size (<why: none declared, or why it was not applied>)"
+  // "sign, length and size (<why: none declared, or why it was not applied>)";
+  // without a cell "each ± pair on its own: <why>, …" in place of the latter
   grouped_by: string;
   groups: DpdfFeatureGroup[];
 }

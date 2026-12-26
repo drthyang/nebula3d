@@ -1402,6 +1402,14 @@ def _auto_window_kept(path: Path, source: Path | None = None) -> bool:
     return unequal_axes_window_note((axes[0], axes[1], axes[2]), ub) is None
 
 
+def _in_angstrom(path: Path, _source: Path | None = None) -> bool:
+    """A ΔPDF whose volume has a cell: its axes were, and are, in Å."""
+    try:
+        return load_delta_pdf(path, read_data=False).units == ("Å", "Å", "Å")
+    except Exception:
+        return False
+
+
 def _backfill_without_nan(path: Path, _source: Path | None = None) -> bool:
     """A backfill made by number 1 that the fill of masked NaN left as it was:
     every voxel its mask calls measured holds a number.
@@ -1454,6 +1462,8 @@ _RAISES_THAT_KEPT: dict[tuple[str, int], Callable[[Path, Path | None], bool]] = 
     ("punch", 2): lambda out, _source: _right_angled_punch_since_215(out),
     # THY-113 P2-A changed the automatic window on unequally extended boxes only.
     ("pdf", 2): _auto_window_kept,
+    # Only the axes of a volume without a cell changed: a, b, c in place of 2π Å.
+    ("pdf", 3): _in_angstrom,
     # Masked voxels stored as NaN are filled: nothing else moved.
     ("backfill", 2): _backfill_without_nan,
 }

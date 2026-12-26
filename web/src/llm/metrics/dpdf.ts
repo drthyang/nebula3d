@@ -71,7 +71,7 @@ const collectFinite = (
 };
 
 export interface DpdfMetrics {
-  origin_excluded_radius: number;
+  origin_excluded_radius: number | null; // Å; null without a unit cell, as the anisotropy, or where the file's unit could not be read
   background_sigma: number | null; // robust noise level away from the origin
   // Strongest feature amplitude in σ units — the headline "features stronger
   // than background?" number.  ≳ 5 means clear structured signal.
@@ -115,8 +115,15 @@ export const dpdfMetrics = (
   {
     sigmaThreshold = 5,
     consistency = null,
-  }: { sigmaThreshold?: number; consistency?: Consistency | null } = {},
+    noCell = false,
+  }: { sigmaThreshold?: number; consistency?: Consistency | null; noCell?: boolean | null } = {},
 ): DpdfMetrics | null => {
+  if (noCell !== false) {
+    // Without a unit cell a, b and c have no lengths: a radius, a ratio of spreads and a direction across two of them
+    // are not known.  Nor are they while it is not known whether there is one (null: the metadata could not be read).
+    const m = dpdfMetrics(grid, { sigmaThreshold, consistency });
+    return m && { ...m, origin_excluded_radius: null, anisotropy_ratio: null, anisotropy_angle_deg: null };
+  }
   if (!grid) return consistency ? consistencyOnly(consistency) : null;
   const { nx, ny, x_axis, y_axis } = grid.header;
   // Half-width of the section along its own axes (Å, not mapped through θ):

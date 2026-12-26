@@ -6,6 +6,7 @@
 // module's (verdicts/, the report's reader), and this one writes the headlines
 // and details around them. It is pure, so the report can be tested end to end.
 
+import { NO_CELL_LATTICE } from "../../components/lengthUnit";
 import { isTooCoarse } from "../metrics/coarse";
 import type { ParamValue } from "../tune/catalog";
 import { pedestalOfVolume, verdicts, WORDS, type Kind, type Outcome } from "../verdicts";
@@ -166,6 +167,13 @@ const cellText = (c: Obj | null): string | null => {
   if (a == null || b == null || cc == null) return null;
   const ang = [c.alpha, c.beta, c.gamma].map((x) => fmt(x)).join("°, ");
   return `a = ${fmt(a)} Å, b = ${fmt(b)} Å, c = ${fmt(cc)} Å; α, β, γ = ${ang}°`;
+};
+
+/** The ΔPDF's grid and ranges: in Å, or each axis in its own unit without a unit cell (describe_dataset's no_cell). */
+const dpdfGridText = (d: Obj | null, noCell: boolean): string | null => {
+  if (!d || !Array.isArray(d.grid)) return null;
+  const [x, y, z] = [d.x, d.y, d.z].map(rangeText);
+  return `${(d.grid as number[]).join(" × ")}; ${noCell ? `x ${x} a, y ${y} b, z ${z} c` : `x ${x}, y ${y}, z ${z} Å`}`;
 };
 
 const rangeText = (v: unknown): string => (Array.isArray(v) && v.length === 2 ? `${fmt(v[0])} … ${fmt(v[1])}` : "–");
@@ -497,8 +505,8 @@ export function buildReport(input: ReportInput): Report {
       stages: Array.isArray(d?.stages) ? (d!.stages as string[]) : [],
       grid: Array.isArray(recip?.grid) ? (recip!.grid as number[]).join(" × ") : null,
       ranges: recip ? `H ${rangeText(recip.H)}, K ${rangeText(recip.K)}, L ${rangeText(recip.L)} r.l.u.` : null,
-      cell: cellText(obj(d?.cell)),
-      dpdfGrid: dpdf && Array.isArray(dpdf.grid) ? `${(dpdf.grid as number[]).join(" × ")}; x ${rangeText(dpdf.x)}, y ${rangeText(dpdf.y)}, z ${rangeText(dpdf.z)} Å` : null,
+      cell: cellText(obj(d?.cell)) ?? (d?.no_cell !== undefined ? NO_CELL_LATTICE : null),
+      dpdfGrid: dpdfGridText(dpdf, d?.no_cell !== undefined),
     },
     settings: input.settings.map((s) => ({
       stage: SETTING_STAGE_LABELS[s.stage] ?? s.stage,

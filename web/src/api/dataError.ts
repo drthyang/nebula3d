@@ -26,6 +26,8 @@ export const DATA_ERRORS: readonly DataErrorKind[] = [
   // The symmetry average cannot run as asked (no Laue class, operations that
   // do not map the grid onto itself, …).
   { name: "SymmetryAverageError", where: "nebula3d.pipeline" },
+  // A ΔPDF file that does not say in which unit its axes are.
+  { name: "DeltaPdfUnitsError", where: "nebula3d.io.delta_pdf_file" },
 ];
 
 export interface DataError {

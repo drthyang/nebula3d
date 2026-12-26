@@ -34,9 +34,12 @@ Env overrides:
                     σ_H=0, e.g. SUBTRACT_BG=0,1.5,1.5, for a slice-wise (per-H-
                     plane) background that preserves the H-layering.
     VMAX            colour scale half-range  (default: auto 99th-percentile)
-    RMAX_H          real-space plot radius along H-axis in Å (default: 20)
-    RMAX_K          real-space plot radius along K-axis in Å (default: 20)
-    RMAX_L          real-space plot radius along L-axis in Å (default: 20)
+    RMAX_H          real-space plot radius along H-axis in Å (default: 20;
+                    without a cell: in units of a, b, c, default ÷ 2π)
+    RMAX_K          real-space plot radius along K-axis in Å (default: 20;
+                    without a cell: in units of a, b, c, default ÷ 2π)
+    RMAX_L          real-space plot radius along L-axis in Å (default: 20;
+                    without a cell: in units of a, b, c, default ÷ 2π)
 """
 
 import matplotlib
@@ -49,6 +52,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+from _axis_units import axis_units
 
 import nebula3d
 from nebula3d.analysis import compute_delta_pdf
@@ -74,6 +78,7 @@ else:
 
 print(f"loading {proc_path.name} ...", flush=True)
 vol = nebula3d.load(proc_path)
+UNITS = axis_units(vol.ub_matrix)
 print(f"  volume shape (H,K,L): {vol.data.shape}", flush=True)
 
 finite_mask = np.isfinite(vol.data)
@@ -108,9 +113,9 @@ if "," in _sbg:
 else:
     subtract_bg = float(_sbg) or None
 
-rmax_h = float(os.environ.get("RMAX_H", "20.0"))
-rmax_k = float(os.environ.get("RMAX_K", "20.0"))
-rmax_l = float(os.environ.get("RMAX_L", "20.0"))
+rmax_h = float(os.environ.get("RMAX_H", 20.0 * UNITS.per_angstrom))
+rmax_k = float(os.environ.get("RMAX_K", 20.0 * UNITS.per_angstrom))
+rmax_l = float(os.environ.get("RMAX_L", 20.0 * UNITS.per_angstrom))
 
 crop_str = f"  crop_hkl={crop_hkl}" if crop_hkl else ""
 bg_str = f"  subtract_bg={subtract_bg} rlu" if subtract_bg else ""
@@ -131,9 +136,9 @@ dpdf = compute_delta_pdf(
 )
 print(f"  output shape: {dpdf.data.shape}", flush=True)
 print(f"  |Q|_max = {dpdf.q_max:.2f} Å⁻¹", flush=True)
-print(f"  real-space range: x ±{dpdf.x_axis.max():.1f} Å,"
-      f"  y ±{dpdf.y_axis.max():.1f} Å,"
-      f"  z ±{dpdf.z_axis.max():.1f} Å", flush=True)
+print(f"  real-space range: x ±{dpdf.x_axis.max():.1f} {UNITS.x},"
+      f"  y ±{dpdf.y_axis.max():.1f} {UNITS.y},"
+      f"  z ±{dpdf.z_axis.max():.1f} {UNITS.z}", flush=True)
 
 
 def _param_string(value):
@@ -188,10 +193,12 @@ xg, yg, zg = np.meshgrid(dpdf.x_axis, dpdf.y_axis, dpdf.z_axis, indexing='ij')
 r_grid = np.sqrt(xg**2 + yg**2 + zg**2)
 del xg, yg, zg  # free memory; r_grid is saved for the linecut
 
-far_mask = r_grid > 3.0
+r_near = 3.0 * UNITS.per_angstrom
+far_mask = r_grid > r_near
 vmax_auto = float(np.percentile(np.abs(dpdf.data[far_mask]), 99))
 vmax = float(os.environ.get("VMAX", str(vmax_auto)))
-print(f"  colour scale: ±{vmax:.4g}  (auto p99 at r>3Å = {vmax_auto:.4g})", flush=True)
+print(f"  colour scale: ±{vmax:.4g}"
+      f"  (auto p99 at r>{r_near:.2g} {UNITS.r} = {vmax_auto:.4g})", flush=True)
 
 # lattice constants from UB (for annotation)
 try:
@@ -200,7 +207,10 @@ try:
     lat_a = la.norm(direct[:, 0])
     lat_b = la.norm(direct[:, 1])
     lat_c = la.norm(direct[:, 2])
-    print(f"  lattice: a={lat_a:.3f} b={lat_b:.3f} c={lat_c:.3f} Å", flush=True)
+    if UNITS.x == "a":  # no cell: count cells
+        lat_a = lat_b = lat_c = 1.0
+    print(f"  lattice: a={lat_a:.3f} b={lat_b:.3f} c={lat_c:.3f}"
+          f" {UNITS.cell}", flush=True)
 except Exception:
     lat_a = lat_b = lat_c = None
 
@@ -248,7 +258,7 @@ fig_hk0 = _slice2d(
     slc_hk0, dpdf.x_axis, dpdf.y_axis,
     rmax_h, rmax_k,
     f"3D-ΔPDF  H-K plane (L=0)  [scale ±{vmax_far:.0f}]",
-    "x_H (Å)", "y_K (Å)",
+    f"x_H ({UNITS.x})", f"y_K ({UNITS.y})",
 )
 out_hk0 = Path(__file__).parent / "_delta_pdf_hk0.png"
 fig_hk0.savefig(out_hk0, dpi=150, bbox_inches="tight")
@@ -263,7 +273,7 @@ fig_h0l = _slice2d(
     slc_h0l, dpdf.x_axis, dpdf.z_axis,
     rmax_h, rmax_l,
     f"3D-ΔPDF  H-L plane (K=0)  [scale ±{vmax_far:.0f}]",
-    "x_H (Å)", "z_L (Å)",
+    f"x_H ({UNITS.x})", f"z_L ({UNITS.z})",
 )
 out_h0l = Path(__file__).parent / "_delta_pdf_h0l.png"
 fig_h0l.savefig(out_h0l, dpi=150, bbox_inches="tight")
@@ -278,7 +288,7 @@ fig_0kl = _slice2d(
     slc_0kl, dpdf.y_axis, dpdf.z_axis,
     rmax_k, rmax_l,
     f"3D-ΔPDF  K-L plane (H=0)  [scale ±{vmax_far:.0f}]",
-    "y_K (Å)", "z_L (Å)",
+    f"y_K ({UNITS.y})", f"z_L ({UNITS.z})",
 )
 out_0kl = Path(__file__).parent / "_delta_pdf_0kl.png"
 fig_0kl.savefig(out_0kl, dpi=150, bbox_inches="tight")
@@ -288,7 +298,7 @@ print(f"saved {out_0kl.name}", flush=True)
 # ------------------------------------------------------------------
 # radial profile: rms vs r (log-log) — shows artifact decay
 # ------------------------------------------------------------------
-r_edges = np.arange(0, 50.1, 0.5)
+r_edges = np.arange(0, 50.1, 0.5) * UNITS.per_angstrom
 r_mid = 0.5 * (r_edges[:-1] + r_edges[1:])
 rms_r = []
 for r0, r1 in zip(r_edges[:-1], r_edges[1:]):
@@ -298,15 +308,16 @@ for r0, r1 in zip(r_edges[:-1], r_edges[1:]):
 
 fig_rp, ax = plt.subplots(figsize=(8, 4))
 ax.semilogy(r_mid, rms_r, "b-", lw=1.2)
-ax.set_xlabel("r (Å)")
+ax.set_xlabel(f"r ({UNITS.r})")
 ax.set_ylabel("RMS ΔPDF")
 ax.set_title("Radial RMS of ΔPDF  (indicates near-origin artifact scale)")
 ax.axhline(rms_r[-1] * 2, ls="--", color="gray", lw=0.8, label=f"noise floor ~{rms_r[-1]:.0f}")
 if lat_a:
     for dist, lbl in [(lat_a, "a"), (lat_b, "b"), (lat_c, "c")]:
-        if dist < 50:
+        if dist < r_edges[-1]:
             ax.axvline(dist, color="r", lw=0.7, ls=":")
-            ax.text(dist + 0.3, ax.get_ylim()[1] * 0.5, lbl, color="r", fontsize=8)
+            ax.text(dist + 0.3 * UNITS.per_angstrom,
+                    ax.get_ylim()[1] * 0.5, lbl, color="r", fontsize=8)
 ax.legend()
 ax.grid(True, which="both", alpha=0.3)
 out_rp = Path(__file__).parent / "_delta_pdf_radial.png"
@@ -322,17 +333,18 @@ imid_h = dpdf.data.shape[0] // 2
 imid_k = dpdf.data.shape[1] // 2
 imid_l = dpdf.data.shape[2] // 2
 
+r_skip = 2.0 * UNITS.per_angstrom
 cut_h = dpdf.data[:, imid_k, imid_l]
 cut_k = dpdf.data[imid_h, :, imid_l]
 cut_l = dpdf.data[imid_h, imid_k, :]
 
 fig_lc, axes = plt.subplots(1, 3, figsize=(14, 4))
 for ax, cut, axis, rmax, label, lat_dist in [
-    (axes[0], cut_h, dpdf.x_axis, rmax_h, "x_H (Å)", lat_a),
-    (axes[1], cut_k, dpdf.y_axis, rmax_k, "y_K (Å)", lat_b),
-    (axes[2], cut_l, dpdf.z_axis, rmax_l, "z_L (Å)", lat_c),
+    (axes[0], cut_h, dpdf.x_axis, rmax_h, f"x_H ({UNITS.x})", lat_a),
+    (axes[1], cut_k, dpdf.y_axis, rmax_k, f"y_K ({UNITS.y})", lat_b),
+    (axes[2], cut_l, dpdf.z_axis, rmax_l, f"z_L ({UNITS.z})", lat_c),
 ]:
-    mask = (np.abs(axis) >= 2) & (np.abs(axis) <= rmax)
+    mask = (np.abs(axis) >= r_skip) & (np.abs(axis) <= rmax)
     ax.plot(axis[mask], cut[mask], lw=0.8)
     ax.axhline(0, color="k", lw=0.5, ls="--")
     if lat_dist:
@@ -340,10 +352,11 @@ for ax, cut, axis, rmax, label, lat_dist in [
             ax.axvline(sign * lat_dist, color="r", lw=0.7, ls=":", alpha=0.6)
     ax.set_xlabel(label)
     ax.set_ylabel("ΔPDF")
-    ax.set_title(f"Cut along {label.split()[0]}  (|r|>2 Å)")
+    ax.set_title(f"Cut along {label.split()[0]}  (|r|>{r_skip:.2g} {label.split('(')[1][:-1]})")
 
 fig_lc.suptitle(
-    f"3D-ΔPDF line cuts  (apodize={apodize}, |r|>2 Å to skip near-origin spike)", y=1.02
+    f"3D-ΔPDF line cuts  (apodize={apodize}, "
+    f"|r|>{r_skip:.2g} {UNITS.r} to skip near-origin spike)", y=1.02
 )
 fig_lc.tight_layout()
 out_lc = Path(__file__).parent / "_delta_pdf_linecuts.png"

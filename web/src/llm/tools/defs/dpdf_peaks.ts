@@ -4,11 +4,12 @@
 // (grouped_by says which, and why).
 
 import { fetchDpdfFeatures } from "../../../api/client";
+import { pdfHasNoCell, unitPosition } from "../../../components/lengthUnit";
 import { dpdfVolumeId } from "../../context/loadContext";
 import { evidence, reading } from "../../inference";
 import { roundSig } from "../../metrics/sliceStats";
 import { num } from "../shared/args";
-import { dpdfMeta, dpdfView } from "../shared/cuts";
+import { dpdfMeta, dpdfView, NO_CELL_FACT } from "../shared/cuts";
 import { described, description } from "../shared/describe";
 import { ToolArgError, type ChatTool } from "../types";
 
@@ -37,6 +38,7 @@ export const dpdf_peaks: ChatTool = {
     const limit = Math.round(num(args, "limit", 12));
     if (limit < 1 || limit > 30) throw new ToolArgError("limit must be within [1, 30]");
     const meta = await dpdfMeta(dataset);
+    const noCell = pdfHasNoCell(meta);
     const f = await fetchDpdfFeatures(dpdfVolumeId(dataset)!, minSigma, limit);
     const sign = (s: number) => (s > 0 ? "+" : "−");
     const vec = (v: number[] | null, digits: number) => (v ? v.map((x) => roundSig(x, digits) + 0) : null);
@@ -52,21 +54,23 @@ export const dpdf_peaks: ChatTool = {
       // number the entry already gives (the largest size, n_vectors).
       const mean = g.multiplicity != null ? signed(g.sign, g.mean_size_sigma) : null;
       return {
-        length_A: roundSig(g.length, 4),
+        length_A: g.length == null ? null : roundSig(g.length, 4),
         size_sigma: size,
         ...(mean != null && mean !== size ? { mean_size_sigma: mean } : {}),
         n_vectors: g.n,
         ...(g.multiplicity != null && g.multiplicity !== g.n ? { multiplicity: g.multiplicity } : {}),
         vectors_rlu: g.vectors_rlu.slice(0, PEAK_VECTORS).map((v) => vec(v, 3)),
-        vectors_A: g.vectors.slice(0, PEAK_VECTORS).map((v) => vec(v, 4)),
+        // Without a unit cell the backend gives the positions in units of a, b, c, and no length.
+        vectors_A: noCell ? null : g.vectors.slice(0, PEAK_VECTORS).map((v) => vec(v, 4)),
       };
     });
     const result = {
       grouped_by: f.grouped_by,
+      ...(noCell ? { no_cell: NO_CELL_FACT } : {}),
       features,
       robust_sigma: f.sigma == null ? null : roundSig(f.sigma, 3),
       threshold_sigma: f.min_sigma,
-      origin_disk_A: roundSig(f.origin_radius, 3),
+      origin_disk_A: f.origin_radius == null ? null : roundSig(f.origin_radius, 3),
       extrema_above_threshold: f.n_extrema,
     };
     // Every vector of each feature listed, for the Highlights (examine/data.ts).
@@ -74,12 +78,13 @@ export const dpdf_peaks: ChatTool = {
       g.vectors.map((v) => ({ v: [v[0], v[1], v[2]] as [number, number, number], size: (g.sign > 0 ? 1 : -1) * Math.abs(g.size_sigma), length: g.length, rank })),
     );
     const top = f.groups[0];
-    const where = top ? `(${vec(top.vectors_rlu[0] ?? top.vectors[0], 3)!.join(", ")})${top.vectors_rlu[0] ? " r.l.u." : " Å"}` : "";
+    const inCell = top ? `(${vec(top.vectors_rlu[0] ?? top.vectors[0], 3)!.join(", ")})${top.vectors_rlu[0] ? " r.l.u." : " Å"}, ${top.length == null ? "–" : roundSig(top.length, 3)} Å` : "";
+    const where = top && noCell ? unitPosition(top.vectors[0]) : inCell;
     return {
       result,
       overlay: { dpdfVectors },
       summary: top
-        ? `${f.n_extrema} extrema above ${f.min_sigma}σ; strongest ${sign(top.sign)} at ${where}, ${roundSig(top.length, 3)} Å, ${roundSig(top.size_sigma, 3)}σ`
+        ? `${f.n_extrema} extrema above ${f.min_sigma}σ; strongest ${sign(top.sign)} at ${where}, ${roundSig(top.size_sigma, 3)}σ`
         : `no extremum above ${f.min_sigma}σ outside the origin's disk`,
       view: dpdfView(meta, "xy", top ? Math.min(Math.max(top.vectors[0][2], meta.z_range[0]), meta.z_range[1]) : 0),
     };

@@ -84,7 +84,7 @@ class RegridIn(BaseModel):
 class RegridRefusalOut(BaseModel):
     """Why nothing was written: a code to act on, a reason to show."""
     # target_exists | symmetrised_without_source | turn_below_noise | cannot_symmetrise
-    # | regridded_without_source
+    # | regridded_without_source | no_cell
     code: str
     reason: str
 
@@ -405,6 +405,13 @@ class UbCheckOut(BaseModel):
     mean_offset_rlu: UbMeanOffsetOut | None = None
 
 
+class UbNotCheckedOut(BaseModel):
+    """The UB check of a volume that records no unit cell: nothing was fitted."""
+    id: str
+    no_cell: Literal[True]
+    reason: str
+
+
 class LaueReadingOut(BaseModel):
     """R_int of one Laue class (or of whole |Q| shells) on one set of voxels
     (see analysis.laue_compare.Reading)."""
@@ -501,7 +508,7 @@ class DpdfFeatureGroupOut(BaseModel):
     another under the declared point group, or of one sign, length and size
     with none declared (see analysis.dpdf_features)."""
     sign: int
-    length: float  # |r| of the strongest, Å
+    length: float | None  # |r| of the strongest, Å; None without a cell
     size_sigma: float  # the largest |ΔPDF| in the group, in robust σ
     mean_size_sigma: float  # the mean |ΔPDF| of its n extrema, in robust σ
     value: float
@@ -509,7 +516,9 @@ class DpdfFeatureGroupOut(BaseModel):
     # With a declared symmetry, the orbit's distinct vectors, one per ± pair (n is
     # fewer when some are below the threshold or outside the volume); None without.
     multiplicity: int | None
-    vectors: list[list[float]]  # (x, y, z) along a, b, c, Å, the strongest (representative) first
+    # (x, y, z) along a, b, c, Å (units of a, b, c without a cell), the strongest
+    # (representative) first
+    vectors: list[list[float]]
     vectors_rlu: list[list[float] | None]  # the same in lattice units
     sizes_sigma: list[float]
 
@@ -519,7 +528,7 @@ class DpdfFeaturesOut(BaseModel):
     id: str
     sigma: float | None  # robust σ outside the origin's disk; None when it holds no data
     min_sigma: float
-    origin_radius: float  # Å
+    origin_radius: float | None  # Å; None without a cell
     n_extrema: int
     # "declared symmetry (<label or operations>: <n> operations, r ≡ −r)", or
     # "sign, length and size (<why: none declared, or why it was not applied>)"
@@ -533,7 +542,8 @@ class PairSignalIn(BaseModel):
     # Distinct pair differences r_j − r_i as fractions of the structure's
     # cell, along the ΔPDF's a, b, c.
     diffs: list[tuple[float, float, float]]
-    lat: tuple[float, float, float]  # the cell lengths the vectors are drawn at, Å
+    # The cell lengths the vectors are drawn at, Å (1, 1, 1 without a cell).
+    lat: tuple[float, float, float]
 
 
 class CorrelationLengthsIn(BaseModel):
@@ -547,7 +557,8 @@ class CorrelationLengthsIn(BaseModel):
     # generators (symmetry.laue_group); the one the dataset declares when left out.
     symmetry: str | None = None
     modulation: tuple[float, float, float] | None = None  # k, r.l.u.
-    # Gaussian FWHM, Å⁻¹: one value, or three along a*, b*, c*.
+    # Gaussian FWHM, Å⁻¹: one value, or three: the FWHM on a straight cut through
+    # the peak's centre along a*, b*, c*.
     resolution_fwhm: float | tuple[float, float, float] | None = None
     power: float | None = None  # 0 exponential, 1 Ornstein–Zernike in three dimensions
     r_max: float | None = None  # Å
@@ -596,7 +607,7 @@ class CorrelationFitOut(BaseModel):
     n_boot: int
     modulation: list[float] | None
     pattern_agreement: float | None
-    resolution_fwhm: list[float] | None  # along a*, b*, c*, Å⁻¹
+    resolution_fwhm: list[float] | None  # on straight cuts along a*, b*, c*, Å⁻¹
     n_points: int  # the values fitted; points holds at most a cap of them
     points: CorrelationPointsOut
 
@@ -616,6 +627,7 @@ class DeltaPdfMetaOut(BaseModel):
     y_range: list[float]
     z_range: list[float]
     lattice: LatticeOut
+    length_unit: str  # of the ranges: "Å", or "a, b, c" (one per axis) without a cell
     q_max: float | None
     planes: list[str]
     # The transform's window, from the ΔPDF's provenance (None if not recorded).

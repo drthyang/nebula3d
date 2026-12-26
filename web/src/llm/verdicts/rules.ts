@@ -68,6 +68,7 @@ export type Reason =
   | "peaks beside nodes"
   | "UB turned"
   | "symmetrised"
+  | "no unit cell"
   // The grid is too coarse for the check's measurement (metrics/coarse.ts): not judged.
   | "grid too coarse"
   // Fewer holes judged than the fill-bias rule needs, or none (metrics/texture.ts, volumeFillBias): not judged.
@@ -758,9 +759,14 @@ const ubWords = (u: Readonly<Record<string, unknown>>, kind: "right" | "turned" 
   return shift ? `${head}; ${ORIGIN_PROBLEM}(${shift.join(", ")}) r.l.u., which no UB explains` : head;
 };
 
+/** ub_check's verdict on a volume that records no unit cell. */
+const UB_NO_CELL = "not checked: the volume records no unit cell, so neither its UB nor the origin of its HKL grid was judged";
+
 const ub: CheckRule<Readonly<Record<string, unknown>>> = {
   // What the fit found, judged by UB_TURN and D4, with the data's problems it shows.
   judge: (u) => {
+    // Nothing was fitted: no evidence on the UB or the origin, for or against (answerChecks.ts, settles).
+    if (u.no_cell === true) return { kind: "info", reasons: ["no unit cell"], words: UB_NO_CELL, dataProblems: [] };
     const dataProblems: string[] = [];
     const turned = UB_TURNED(u);
     if (turned) dataProblems.push(`the UB is turned by ${ubTurn(u)}°`);

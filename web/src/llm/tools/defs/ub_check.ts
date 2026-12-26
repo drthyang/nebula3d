@@ -69,6 +69,12 @@ export const ub_check: ChatTool = {
     const s = settingsOf(dataset.id);
     const cell = [s.punchSupercellH, s.punchSupercellK, s.punchSupercellL].map((v) => Number(v) || 1) as [number, number, number];
     const u = await fetchUbCheck(rawId, cell, qMax);
+    // No unit cell in the file: nothing was fitted, so there is no number to
+    // give, and the rule says it was not checked (verdicts/rules.ts).
+    if ("no_cell" in u) {
+      const outcome = judge("ub", { no_cell: true }, { skills: skillsOn(ctx) });
+      return { result: { verdict: outcome.words, no_cell: true }, summary: "not checked: the volume records no unit cell", outcomes: [outcome] };
+    }
     const cellText = (c: number[]) => `${c.slice(0, 3).map((x) => x.toFixed(4)).join(", ")} Å; ${c.slice(3).map((x) => x.toFixed(3)).join("°, ")}°`;
     const shift = originShift(u);
     const measured = {

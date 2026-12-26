@@ -6,10 +6,12 @@
 
 import { useMemo, useState } from "react";
 
+import { useDatasets, useDpdfMeta } from "../../api/hooks";
 import { COLORMAPS, DIVERGING_NAME } from "../../colormaps/luts";
+import { pdfHasNoCell } from "../../components/lengthUnit";
 import { markColor } from "../../components/markColor";
 import { useDpdfStore } from "../../state/dpdfStore";
-import { isReciprocal, regionText, useMarkStore, WHERE_LABEL, type Mark } from "../../state/markStore";
+import { isReciprocal, marksInFileUnits, regionText, useMarkStore, WHERE_LABEL, type Mark } from "../../state/markStore";
 import { showMark } from "../../state/marks";
 import { useViewerStore } from "../../state/viewerStore";
 
@@ -28,7 +30,12 @@ export function MarksList({ datasetId }: { datasetId: string | undefined }) {
   const recipMap = useViewerStore((s) => s.colormap);
   const dpdfMap = useDpdfStore((s) => s.colormap);
   const [open, setOpen] = useState(true);
-  const mine = useMemo(() => marks.filter((m) => m.datasetId === datasetId), [marks, datasetId]);
+  const own = useMemo(() => marks.filter((m) => m.datasetId === datasetId), [marks, datasetId]);
+  // A ΔPDF mark is listed, and shown, in its file's units (read here: showMark asks what the pages have read).
+  const onDpdf = own.some((m) => !isReciprocal(m.where));
+  const stages = useDatasets().data?.find((d) => d.id === datasetId)?.stages;
+  const noCell = pdfHasNoCell(useDpdfMeta(onDpdf ? stages?.find((s) => s.name === "delta_pdf")?.volume_id : undefined).data);
+  const mine = useMemo(() => marksInFileUnits(own, noCell), [own, noCell]);
   if (!datasetId || !mine.length) return null;
   const store = useMarkStore.getState();
   // Each mark in the colour its page draws it in.
@@ -64,7 +71,7 @@ export function MarksList({ datasetId }: { datasetId: string | undefined }) {
                   type="button"
                   className="ai-mark-go"
                   onClick={() => showMark(m, datasetId)}
-                  title={`${regionText(m.region, m.where)}${m.evidence.length ? ` · rests on ${m.evidence.join(", ")}` : ""}. Click to show it.`}
+                  title={`${regionText(m.region, m.where, m.unit)}${m.evidence.length ? ` · rests on ${m.evidence.join(", ")}` : ""}. Click to show it.`}
                 >
                   <span className="ai-mark-swatch" style={{ background: colorOf(m) }} aria-hidden="true" />
                   <span className="ai-mark-id">{m.id}</span>

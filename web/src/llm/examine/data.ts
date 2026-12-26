@@ -54,8 +54,9 @@ export interface OverlayData {
   // bragg_peaks: each peak it listed, in its order, with its fitted footprint.
   braggPeaks?: BraggFootprint[];
   // dpdf_peaks: every vector of each feature it listed (Å, x y z), its signed
-  // size (σ), its length (Å) and its place in the list.
-  dpdfVectors?: { v: V3; size: number; length: number; rank: number }[];
+  // size (σ), its length (Å) and its place in the list. Without a unit cell the
+  // vectors are in units of a, b, c and the length is null.
+  dpdfVectors?: { v: V3; size: number; length: number | null; rank: number }[];
   // ub_check: the volume's UB and the fitted one (Q = UB · hkl), and the Bragg
   // nodes' spacing (the punch cell).
   ubTurn?: { ub: number[][]; fitted: number[][]; cell: V3 };

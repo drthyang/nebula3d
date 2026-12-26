@@ -247,6 +247,11 @@ def test_the_record_and_the_log_say_why_the_window_was_cut(tmp_path):
     assert "window_note" not in load_delta_pdf(paths.delta_pdf, read_data=False).logs
 
 
+def _changed_since_1():
+    now = stages.STAGE["pdf"].calculation
+    return f"the ΔPDF has changed since it was made (calculation 1, now {now})"
+
+
 def test_a_delta_pdf_this_change_moves_is_made_again_with_a_message(tmp_path, monkeypatch):
     raw = _raw(tmp_path, TETRAGONAL)
     proc = tmp_path / "p"
@@ -255,7 +260,7 @@ def test_a_delta_pdf_this_change_moves_is_made_again_with_a_message(tmp_path, mo
     old = load_delta_pdf(paths.delta_pdf)
     assert old.logs["window_shape"] == "separable" and old.logs["calculation"] == 1
     plan = resume_plan(raw, p, proc_dir=proc)
-    assert plan == {"pdf": "the ΔPDF has changed since it was made (calculation 1, now 2)",
+    assert plan == {"pdf": _changed_since_1(),
                     "pdf_check": plan["pdf_check"]}
     # following it: the ΔPDF a fresh run makes, and nothing stale after
     run_pipeline(raw, p, proc_dir=proc)
@@ -416,6 +421,6 @@ def test_an_old_ellipsoid_that_the_coverage_forced_is_made_again(tmp_path, monke
     paths = _run_as_before(raw, proc, p, monkeypatch)
     assert load_delta_pdf(paths.delta_pdf, read_data=False).logs["window_shape"] == "ellipsoid"
     plan = resume_plan(raw, p, proc_dir=proc)
-    assert plan.get("pdf") == "the ΔPDF has changed since it was made (calculation 1, now 2)"
+    assert plan.get("pdf") == _changed_since_1()
     run_pipeline(raw, p, proc_dir=proc)
     assert load_delta_pdf(paths.delta_pdf, read_data=False).logs["window_shape"] == "separable"
