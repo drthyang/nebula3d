@@ -12,11 +12,18 @@
   - Who is affected: volumes with NaN under the mask, enclosed by measured
     data, in every version so far. They come from HDF5 files in NEBULA3D's own
     layouts or from volumes made in Python. Files written by Mantid are not
-    affected: their masked voxels are set to zero when they are read.
+    affected: their masked voxels are set to zero when they are read. Also
+    affected: NaN that the file calls measured, where it lies inside a punched
+    Bragg hole. It stayed NaN there and is now filled.
   - How to recognise it: the file `…_backfilled.h5` holds NaN at voxels its
     mask calls measured. A resumed run now sees this and makes the backfill
-    and the stages after it again; other saved backfills are kept.
+    and the stages after it again. A saved backfill without such NaN is kept.
+    One whose NaN the original file itself calls measured is made again once
+    too, although nothing changes there outside the punched holes. If the
+    backfill's file was deleted, the later files are not checked.
   - Not covered: NaN at voxels the file itself calls measured, or in an HDF5
-    file without a mask. It is left as it is, and the ΔPDF takes it as zero.
+    file without a mask. Outside the punched holes it is left as it is, and
+    the ΔPDF takes it as zero. Inside a punched hole it is filled as a voxel
+    without data, not with the smooth solution the rest of the hole gets.
   - Volumes without NaN or infinity under the mask are computed as before, to
     the last bit.

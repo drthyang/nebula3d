@@ -1361,9 +1361,12 @@ def _backfill_without_nan(path: Path, _source: Path | None = None) -> bool:
     symmetry sharing writes finite voxels only) replaces such a value, and the
     file stores it as it is, whatever the run's precision.  The direct-beam
     fill does replace it, with what number 2 writes there.  A file with none
-    was therefore made as number 2 makes it.  The values are read, a chunk's
-    worth of planes at a time, once per version of the file; a file that does
-    not read so is made again."""
+    was therefore made as number 2 makes it.  The converse does not hold: NaN
+    the raw input itself calls measured (an HDF5 file without a mask) stays,
+    outside the punched holes, with either number, and looks the same here.
+    Such a backfill is made again once, with the same result.  The values are
+    read, a chunk's worth of planes at a time, once per version of the file; a
+    file that does not read so is made again."""
     try:
         stat = path.stat()
         return not _nan_marked_measured(path, stat.st_mtime_ns, stat.st_size)

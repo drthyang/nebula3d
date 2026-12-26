@@ -374,6 +374,35 @@ def test_a_backfill_that_left_no_nan_marked_measured_is_kept(tmp_path, monkeypat
                        stages=("flatten", "pdf", "pdf_check")) == {}
 
 
+def test_a_backfill_of_nan_the_raw_file_calls_measured_is_made_again_once(tmp_path, monkeypatch):
+    """An HDF5 file without a mask calls its NaN measured, and either number
+    leaves it so.  The backfill's file cannot tell that from the fault: it is
+    made again, comes out the same, and is then kept."""
+    vol = nebula3d.load(_raw(tmp_path, ORTHORHOMBIC, n=33))
+    pocket = (slice(11, 13), slice(19, 21), slice(12, 14))
+    vol.data[pocket] = np.nan
+    raw = tmp_path / "no_mask.h5"
+    with h5py.File(raw, "w") as f:
+        for name in ("data", "sigma", "h_axis", "k_axis", "l_axis", "ub_matrix"):
+            f[f"entry/{name}"] = getattr(vol, name)
+    proc = tmp_path / "processed"
+    with monkeypatch.context() as old:
+        _backfill_of_number_1(old)
+        paths = run_pipeline(raw, _params(), proc_dir=proc)
+    before = nebula3d.load(paths.backfilled)
+    assert np.isnan(before.data[pocket]).all() and before.mask[pocket].all()
+
+    with pytest.raises(pipeline.StaleInputError, match="run from the backfill"):
+        run_pipeline(raw, _params(), proc_dir=proc, stages=("flatten", "pdf", "pdf_check"))
+    assert set(resume_plan(raw, _params(), proc_dir=proc)) == set(LATER)
+    run_pipeline(raw, _params(), proc_dir=proc)
+    after = nebula3d.load(paths.backfilled)
+    np.testing.assert_array_equal(after.data, before.data)
+    np.testing.assert_array_equal(after.sigma, before.sigma)
+    np.testing.assert_array_equal(after.mask, before.mask)
+    assert resume_plan(raw, _params(), proc_dir=proc) == {}
+
+
 def test_a_backfill_whose_values_do_not_read_is_made_again(tmp_path):
     assert pipeline._backfill_without_nan(tmp_path / "gone.h5") is False
     (tmp_path / "broken.h5").write_bytes(b"not HDF5")
