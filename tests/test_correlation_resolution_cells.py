@@ -22,7 +22,7 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from nebula3d.analysis.correlation_length import correlation_lengths
+from nebula3d.analysis.correlation_length import _resolution_tensor, correlation_lengths
 from nebula3d.server.app import create_app
 from nebula3d.server.config import ServerConfig
 from nebula3d.symmetry import parse_symmetry_ops
@@ -136,6 +136,22 @@ def test_one_width_is_three_equal_ones(name):
                for lo, hi in zip(one.xi_axes_low, one.xi_axes_high))
     iso = _fit(name, 12.0, 0.15, 0.15, isotropic=True)
     assert iso.xi == pytest.approx((12.0,) * 3, rel=0.03)
+
+
+def test_right_angled_cells_keep_their_bits():
+    """On a right-angled cell the damping's tensor is the one of 0.6.0 and
+    0.7.0 to the last bit, for one width and for three: that sum is written
+    out here. Many cells: σ squared as a number, not as an
+    array, differs on about one in a thousand."""
+    rng = np.random.default_rng(0)
+    for _ in range(10_000):
+        basis = np.diag(rng.uniform(2.0, 20.0, 3))
+        star = np.linalg.inv(basis)
+        star /= np.linalg.norm(star, axis=1, keepdims=True)
+        one, three = np.full(3, rng.uniform(0.005, 0.15)), rng.uniform(0.005, 0.15, 3)
+        for sigma_q in (one, three):
+            assert np.array_equal(_resolution_tensor(sigma_q, basis),
+                                  (star.T * sigma_q ** 2) @ star)
 
 
 def test_the_route_on_a_hexagonal_cell(tmp_path):

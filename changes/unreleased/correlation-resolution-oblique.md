@@ -28,6 +28,8 @@
     | monoclinic (β = 115°) | 13.7, 11.8, 10.1 | 12.1, 12.0, 12.0 |
     | triclinic | 12.9, 12.3, 10.7 | 12.1, 12.0, 12.0 |
 
-  - *Not changed:* three different widths along a\*, b\*, c\* on such a cell
-    are computed as before. What they should mean where the axes are not at
-    right angles is still to be decided.
+  - *Not changed, and still open:* three **different** widths along a\*, b\*,
+    c\* on a cell that is not right-angled are computed as before. What they
+    should mean where the axes are not at right angles is still to be decided.
+    Until then the result jumps there between three equal widths, which are
+    now one width, and three nearly equal ones.
