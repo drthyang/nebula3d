@@ -24,14 +24,16 @@
     run's own dataset, not the one that is open. When that dataset is not in
     the folder, Resume is off.
   - A tuning asked for in the chat writes only the settings it changed. An edit
-    of another setting made meanwhile, also in another browser tab, is kept.
+    of another setting made meanwhile is kept. One made in another browser tab
+    is kept only while the dataset is not the one open in this tab.
   - A report's "Settings used" are now those the outputs were made with, as the
     server compares them with the record in each output file. Where that cannot
     be told, the report says "Not known." A 3D-ΔPDF file from an older version,
     stored under a short name, is still listed with the form's settings.
   - The report of the latest auto run is of the sample it ran on. Opened with another
     sample in view, it showed that sample's title, numbers and figures beside
-    the run's own log.
+    the run's own log. A report names a tuning's choice and reason only when that
+    tuning was of the reported dataset.
   - Another temperature of the same sample still starts with the settings of
     the one you came from. Opened for the first time while the Pilot tries a
     change there, it starts with the settings from before that change.
