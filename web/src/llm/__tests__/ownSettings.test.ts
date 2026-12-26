@@ -1,0 +1,182 @@
+// The Pilot works with the settings of the sample it works on, whichever
+// sample is open meanwhile. Two samples whose settings all differ; what is
+// checked is the run request the server gets, against the values typed for
+// the sample (written out here by hand, never read back from the form). The
+// server and its progress stream are faked, the model's replies scripted.
+// Synthetic only.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { Dataset } from "../../api/types";
+import { rememberConfig } from "../../state/configMemory";
+import { useDatasetStore } from "../../state/datasetStore";
+import { usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
+import { clearDecisions } from "../apply/decisions";
+import { useChatStore } from "../chatStore";
+import { DEFAULT_SETTINGS } from "../settings";
+import { callTool, CHAT_TOOLS, toolsWithSkills, type ToolContext } from "../tools";
+import { startTuning, useTuneStore } from "../tune/tuner";
+
+const llm = vi.hoisted(() => ({ completeChat: vi.fn() }));
+vi.mock("../provider/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../provider/client")>()),
+  completeChat: llm.completeChat,
+}));
+const api = vi.hoisted(() => ({ startTuningRun: vi.fn(), promoteTrial: vi.fn(), fetchDataset: vi.fn() }));
+vi.mock("../../api/client", async (importOriginal) => ({ ...(await importOriginal<typeof import("../../api/client")>()), ...api }));
+vi.mock("../tune/evaluate", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../tune/evaluate")>()),
+  evaluateStage: vi.fn(async () => ({})),
+}));
+
+const A = "First-10K-a", A2 = "First-20K-b", B = "Second-20K-c";
+const FORM_A: Partial<PipelineConfig> = { edgeTrim: "2", ringPooledSectors: "36", punchMinSig: "7", punchMargin: "0.04", punchSupercellH: "2", backfillMethod: "local", flattenIon: "Mn2+", pdfQMax: "9" };
+const FORM_B: Partial<PipelineConfig> = { edgeTrim: "3", ringPooledSectors: "48", punchMinSig: "11", punchMargin: "0.2", punchSupercellH: "3", backfillMethod: "q_shell", flattenIon: "Tb3+", pdfQMax: "4" };
+/** What the server must be sent for each, typed out. */
+const SENT_A = { edge_trim: 2, rings_pooled_sectors: 36, punch_min_significance: 7, punch_margin: 0.04, punch_supercell_h: 2, backfill_method: "local", flatten_ion: "Mn2+", pdf_q_max: 9 };
+const SENT_B = { edge_trim: 3, rings_pooled_sectors: 48, punch_min_significance: 11, punch_margin: 0.2, punch_supercell_h: 3, backfill_method: "q_shell", flatten_ion: "Tb3+", pdf_q_max: 4 };
+
+const dataset = { id: A, stem: A, raw_name: "synthetic.nxs", temperature: "10K", stages: [] } as unknown as Dataset;
+const ctx = (): ToolContext => ({ dataset, datasets: [dataset], userMessage: "Run the pipeline." });
+const offered = toolsWithSkills(CHAT_TOOLS, false);
+const open = (id: string) => useDatasetStore.getState().setDataset(id);
+const patch = (p: Partial<PipelineConfig>) => usePipelineStore.getState().patch(p);
+const form = () => usePipelineStore.getState();
+
+interface Sent {
+  dataset_id: string;
+  params: Record<string, unknown>;
+  tuning?: { trial: string };
+}
+let sent: Sent[] = [];
+/** Called as each run's request reaches the server, before the run ends. */
+let onRun: (r: Sent) => void = () => undefined;
+class FakeSource {
+  onmessage: ((e: { data: string }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  constructor() {
+    setTimeout(() => this.onmessage?.({ data: JSON.stringify({ type: "done" }) }), 0);
+  }
+  close() {}
+}
+
+const storage = new Map<string, string>();
+let stop: () => void = () => undefined;
+beforeEach(() => {
+  storage.clear();
+  sent = [];
+  onRun = () => undefined;
+  vi.stubGlobal("localStorage", { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v), removeItem: (k: string) => void storage.delete(k) });
+  vi.stubGlobal("EventSource", FakeSource);
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: { body?: string }) => {
+    if (url !== "/api/pipeline/run") throw new Error(`unexpected ${url}`);
+    const r = JSON.parse(init!.body!) as Sent;
+    sent.push(r);
+    onRun(r);
+    return new Response(JSON.stringify({ id: `j${sent.length}`, input: "x", status: "running", error: null, n_events: 0 }));
+  }));
+  api.startTuningRun.mockReset().mockResolvedValue({ run_id: "r", dataset_id: `${A}~tune~r` });
+  api.promoteTrial.mockReset().mockResolvedValue({});
+  api.fetchDataset.mockReset().mockImplementation(async (id: string) => ({ ...dataset, id }));
+  llm.completeChat.mockReset();
+  usePipelineStore.setState(usePipelineStore.getInitialState(), true);
+  useTuneStore.setState(useTuneStore.getInitialState(), true);
+  useChatStore.setState({ turns: [], busy: false });
+  clearDecisions();
+  // Each sample's settings typed with it open; the Pilot starts on the first.
+  useDatasetStore.setState({ datasetId: B, closed: false });
+  stop = rememberConfig();
+  patch(FORM_B);
+  open(A);
+  patch(FORM_A);
+});
+afterEach(() => {
+  stop();
+  vi.unstubAllGlobals();
+});
+
+describe("a run asked for in the chat", () => {
+  it("uses its own sample's settings with that sample open", async () => {
+    await callTool(ctx(), "run_pipeline", {}, {}, offered);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ dataset_id: A, params: SENT_A });
+  });
+
+  it("uses its own sample's settings with another sample open", async () => {
+    open(B);
+    await callTool(ctx(), "run_pipeline", {}, {}, offered);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ dataset_id: A, params: SENT_A });
+    expect(form()).toMatchObject(FORM_B);
+  });
+
+  it("leaves the other sample's own run to the other sample's settings", async () => {
+    open(B);
+    await callTool(ctx(), "run_pipeline", {}, {}, offered);
+    await form().runStages(["punch"]);
+    expect(sent.map((r) => r.dataset_id)).toEqual([A, B]);
+    expect(sent[1].params).toMatchObject(SENT_B);
+  });
+
+  it("uses its own with another temperature of the sample open, and an edit there does not reach it", async () => {
+    open(A2);
+    patch(FORM_B);
+    await callTool(ctx(), "run_pipeline", {}, {}, offered);
+    expect(sent[0]).toMatchObject({ dataset_id: A, params: SENT_A });
+  });
+
+  it("takes an edit made on its own sample, after a look at the other", async () => {
+    open(B);
+    open(A);
+    patch({ punchMargin: "0.07" });
+    open(B);
+    await callTool(ctx(), "run_pipeline", {}, {}, offered);
+    expect(sent[0]).toMatchObject({ dataset_id: A, params: { ...SENT_A, punch_margin: 0.07 } });
+  });
+});
+
+describe("a tuning asked for in the chat", () => {
+  const PROPOSE = '{"candidates":[{"changes":{"punchMinSig":5}},{"changes":{"punchMinSig":8}}]}';
+  const tune = () => startTuning({ dataset, stages: ["punch"], trialsPerStage: 3, llm: { ...DEFAULT_SETTINGS, baseUrl: "http://scripted.invalid/v1", model: "scripted" }, skills: false });
+  const check = () => {
+    const trials = sent.filter((r) => r.tuning && r.params.punch_enabled);
+    expect(sent.every((r) => r.dataset_id === A)).toBe(true);
+    expect(trials.length).toBeGreaterThanOrEqual(3);
+    // Every request holds the sample's own settings, the tuned one apart.
+    for (const r of sent) expect(r.params).toMatchObject({ ...SENT_A, punch_min_significance: r.params.punch_min_significance });
+    expect(sent.slice(0, 3).map((r) => r.params.punch_min_significance)).toEqual([7, 5, 8]);
+    // The trial kept (the second) is on the sample's form, and the other sample's is as typed.
+    open(B);
+    expect(form()).toMatchObject(FORM_B);
+    open(A);
+    expect(form()).toMatchObject({ ...FORM_A, punchMinSig: "5" });
+  };
+
+  it("with no switch", async () => {
+    llm.completeChat.mockResolvedValueOnce(PROPOSE).mockResolvedValue('{"best":2,"why":"scripted"}');
+    await tune();
+    check();
+  });
+  it("another sample opened while the model proposes", async () => {
+    llm.completeChat.mockImplementationOnce(async () => (open(B), PROPOSE)).mockResolvedValue('{"best":2,"why":"scripted"}');
+    await tune();
+    check();
+  });
+  it("another sample opened during a trial", async () => {
+    onRun = () => sent.length === 2 && open(B);
+    llm.completeChat.mockResolvedValueOnce(PROPOSE).mockResolvedValue('{"best":2,"why":"scripted"}');
+    await tune();
+    check();
+  });
+  it("another sample opened while the model judges", async () => {
+    llm.completeChat.mockResolvedValueOnce(PROPOSE).mockImplementation(async () => (open(B), '{"best":2,"why":"scripted"}'));
+    await tune();
+    check();
+  });
+  it("another sample opened and closed again during the trials", async () => {
+    onRun = () => (sent.length === 2 ? open(B) : sent.length === 3 ? open(A) : undefined);
+    llm.completeChat.mockResolvedValueOnce(PROPOSE).mockResolvedValue('{"best":2,"why":"scripted"}');
+    await tune();
+    check();
+  });
+});
