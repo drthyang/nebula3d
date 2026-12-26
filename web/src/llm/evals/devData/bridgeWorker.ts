@@ -79,7 +79,7 @@ export interface NodeModules {
   spawnSync(
     cmd: string,
     args: string[],
-    opts: { env: Record<string, string | undefined>; encoding: "utf8" },
+    opts: { env: Record<string, string | undefined>; encoding: "utf8"; input?: string; maxBuffer?: number },
   ): { status: number | null; stdout: string; stderr: string; error?: Error };
   existsSync(path: string): boolean;
   realpathSync(path: string): string;

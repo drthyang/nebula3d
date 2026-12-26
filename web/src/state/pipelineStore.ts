@@ -13,6 +13,7 @@ import { cancelJob, fetchJob, runPipeline } from "../api/client";
 import { cancelPipeline, engine, PYODIDE_MODE } from "../api/pyodideEngine";
 import { queryClient } from "../api/queryClient";
 import type { JobEvent, JobOut, StageParamsIn, TuningTrial } from "../api/types";
+import { isLiveForm, keptForm, noteRunDone, noteRunForm, takesLiveForm, tunedDataset } from "./datasetSettings";
 import { useDatasetStore } from "./datasetStore";
 import { modulationRequest } from "./modulation";
 
@@ -185,7 +186,7 @@ interface PipelineState extends PipelineConfig {
   // trial of the assistant's tuning run: its outputs go to the trial's own
   // folder and processed/ is only read.  `datasetId` defaults to the
   // sidebar's selection; `force: false` reuses outputs that already exist;
-  // `params`/`flattenEnabled` replace the form's settings for this run.
+  // `params`/`flattenEnabled` replace the dataset's settings (settingsOf) for this run.
   runStages: (stages: string[], opts?: RunOptions) => Promise<string>;
   cancel: () => Promise<void>;
 }
@@ -323,7 +324,7 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
 type Setter = (p: Partial<PipelineState>) => void;
 type Getter = () => PipelineState;
 
-// Launch `stages` with the current form settings (or opts.params); native
+// Launch `stages` with the dataset's settings (or opts.params); native
 // runs stream their progress (and their end) over SSE after this returns.
 export interface RunOptions {
   tuning?: TuningTrial;
@@ -353,9 +354,12 @@ async function start(
   if (pipelineBusy(s) && !s.running) return;
   const datasetId = opts.datasetId ?? useDatasetStore.getState().datasetId ?? "";
   closeStream();
-  const params = opts.params ?? formToParams(s);
-  const flattenEnabled = opts.flattenEnabled ?? s.flatten;
+  // The dataset's own settings, whichever is in view by now (settingsOf).
+  const form = settingsOf(opts.datasetId);
+  const params = opts.params ?? formToParams(form);
+  const flattenEnabled = opts.flattenEnabled ?? form.flatten;
   const forceFrom = opts.forceFrom;
+  if (!opts.tuning) noteRunForm(datasetId, opts.params ? undefined : configOf(form));
   set({
     events: [],
     times: [],
@@ -731,10 +735,31 @@ async function runInBrowser(
 // Closing the volume: the form back to its defaults and no run (a run in
 // progress is cancelled first, state/closeVolume.ts).
 resetsWithVolume(usePipelineStore);
+// However a run ends (its stream, its status after a drop, the browser's engine), one done is noted here.
+usePipelineStore.subscribe((s, before) => {
+  if (s.terminal === "done" && before.terminal !== "done" && s.lastRun && !s.lastRun.tuning) noteRunDone(s.lastRun.datasetId);
+});
 
 /** The settings in the pipeline store's state (no job state, no actions). */
 export function configOf(state: object): Partial<PipelineConfig> {
   return Object.fromEntries(
     Object.entries(state).filter(([k, v]) => typeof v !== "function" && !JOB_STATE_KEYS.has(k)),
   ) as Partial<PipelineConfig>;
+}
+
+/**
+ * The settings of dataset `id`, whichever dataset is in view: the live form
+ * when it is that dataset's, else the one kept for it (datasetSettings.ts),
+ * else what opening it would show. A tuning run's view never opened has the
+ * settings of the dataset it is of. The one answer for whoever works on a
+ * dataset the user may have looked away from: NEBULA Pilot, above all.
+ */
+export function settingsOf(id: string | undefined): PipelineConfig {
+  const live = usePipelineStore.getState();
+  if (id === undefined || isLiveForm(id)) return live;
+  const own = keptForm(id);
+  if (!own && tunedDataset(id) !== id) return settingsOf(tunedDataset(id));
+  if (!own && takesLiveForm(id)) return live;
+  const defaults = configOf(usePipelineStore.getInitialState());
+  return { ...defaults, ...Object.fromEntries(Object.entries(own ?? {}).filter(([k]) => k in defaults)) } as PipelineConfig;
 }

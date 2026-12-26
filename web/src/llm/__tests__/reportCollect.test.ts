@@ -28,6 +28,8 @@ const api = vi.hoisted(() => ({
   compareLaueClasses: vi.fn(),
   fetchVolumeCoverage: vi.fn(),
   fetchVolumeTexture: vi.fn(),
+  fetchStaleOutputs: vi.fn(async () => ({ stale: {} })),
+  isTuningView: () => false,
 }));
 vi.mock("../../api/client", () => api);
 

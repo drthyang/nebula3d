@@ -121,7 +121,7 @@ export function reportMarkdown(r: Report): string {
   }
 
   out.push("### Settings used", "");
-  for (const s of r.settings) out.push(`#### ${s.stage}`, "", mdTable(["Setting", "Value"], s.values), "");
+  for (const s of r.settings) out.push(`#### ${s.stage}`, "", s.note ?? mdTable(["Setting", "Value"], s.values), "");
   if (r.sampleFacts.length) out.push("#### Sample facts (set by the user)", "", mdTable(["Setting", "Value"], r.sampleFacts), "");
 
   if (standing.length) out.push("### Notes", "", ...standing.map((c) => `- ${c}`), "");
@@ -346,7 +346,7 @@ export function reportHtml(r: Report): string {
   }
 
   parts.push(`<h3 class="sub">Settings used</h3><div class="grid">`);
-  for (const s of r.settings) parts.push(`<div class="card"><h3>${esc(s.stage)}</h3>${table(s.values)}</div>`);
+  for (const s of r.settings) parts.push(`<div class="card"><h3>${esc(s.stage)}</h3>${s.note ? `<p>${esc(s.note)}</p>` : table(s.values)}</div>`);
   if (r.sampleFacts.length) parts.push(`<div class="card"><h3>Sample facts (set by the user)</h3>${table(r.sampleFacts)}</div>`);
   parts.push("</div>");
 

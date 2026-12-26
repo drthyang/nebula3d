@@ -199,8 +199,13 @@ export const autoForFile = (): AutoRun | null => {
   return r ? forStorage(r) : null;
 };
 
+let letGo = (): void => {};
+/** What waits on the run at hand (controller.ts: the watch of a card) stops once a saved record takes its place. */
+export const onReplaced = (stop: () => void): void => { letGo = stop; };
+
 /** Replace the record with a saved one (a session file's, read by readAutoRun). */
 export function restoreAutoRun(run: AutoRun | null): void {
+  letGo();
   useAutoStore.setState({ run: run && interrupted(run), live: null, work: null });
 }
 

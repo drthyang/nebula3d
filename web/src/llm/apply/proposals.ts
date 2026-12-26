@@ -20,6 +20,7 @@
 //    a setting card "suggested in the answer", checked by the catalog.
 //  - a tuning run's trials: Apply on each trial row (TuneProgress).
 
+import { STAGE_OUTPUT } from "../../api/stale";
 import type { AgentStep } from "../agent";
 import { found } from "../readings";
 import { factsOf } from "../tools";
@@ -215,16 +216,6 @@ export interface BuildInput {
   outputs?: readonly { name: string; exists: boolean }[];
 }
 
-// Each stage's output, as the dataset lists it.
-const OUTPUT_OF: Record<RunStage, string> = {
-  symmetry_average: "symmetrized",
-  rings: "ringremoved",
-  punch: "braggpunched",
-  backfill: "backfilled",
-  flatten: "flattened",
-  pdf: "delta_pdf",
-};
-
 /**
  * Where a run from `stage` can start: `stage` when the output of the switched-on
  * stage before it is on disk, else that stage, and so on back to the first
@@ -237,7 +228,7 @@ export function runnableFrom(stage: RunStage, outputs: readonly { name: string; 
   const on = enabledStages(config).filter((st): st is RunStage => (RUN_STAGES as readonly string[]).includes(st));
   let i = on.indexOf(stage);
   if (i < 0) return stage;
-  while (i > 0 && !outputs.some((o) => o.name === OUTPUT_OF[on[i - 1]] && o.exists)) i -= 1;
+  while (i > 0 && !outputs.some((o) => o.name === STAGE_OUTPUT[on[i - 1]] && o.exists)) i -= 1;
   return on[i];
 }
 

@@ -11,32 +11,13 @@
 import { useEffect } from "react";
 
 import { rememberFootprint, restoreSettings } from "./configWrites";
+import { beforeTrial, formOwner, keepForm, readSaved, setFormOwner, storedForm, takesLiveForm, trackForms, writeSaved } from "./datasetSettings";
 import { DATASET_KEY, useDatasetStore } from "./datasetStore";
 import { LEGACY_PROTECTION_KEYS, migratedProtection } from "./modulation";
 import { configOf, usePipelineStore, type PipelineConfig } from "./pipelineStore";
 
+export { sampleOf } from "./datasetSettings";
 export { configOf } from "./pipelineStore";
-
-const CONFIG_KEY = "nebula3d.configByDataset.v1";
-
-type Saved = Record<string, Partial<PipelineConfig>>;
-
-const readSaved = (): Saved => {
-  try {
-    const v = JSON.parse(localStorage.getItem(CONFIG_KEY) ?? "{}");
-    return v && typeof v === "object" && !Array.isArray(v) ? (v as Saved) : {};
-  } catch {
-    return {};
-  }
-};
-
-const writeSaved = (saved: Saved): void => {
-  try {
-    localStorage.setItem(CONFIG_KEY, JSON.stringify(saved));
-  } catch {
-    // Private mode or quota: the settings just are not remembered.
-  }
-};
 
 /**
  * The one-time migration of the protected H planes a remembered form held
@@ -62,52 +43,50 @@ export function migrateSaved(saved: Record<string, unknown>): boolean {
   return changed;
 }
 
-/** The sample a dataset id names: the part before its temperature token
- * ("Ab2Cd3-<T>-…" → "Ab2Cd3"), else its first segment. */
-export function sampleOf(id: string): string {
-  const m = /^(.*?)-?\d+(?:\.\d+)?K(?:-|$)/i.exec(id);
-  return m ? m[1] : id.split("-")[0];
-}
-
 /** Starts remembering the form per dataset; returns the stop function. */
 export function rememberConfig(): () => void {
   const remembered = readSaved();
   if (migrateSaved(remembered)) writeSaved(remembered);
-  let current = useDatasetStore.getState().datasetId;
+  const stop = trackForms(undefined);
+  const current = () => formOwner(undefined);
   let applying = false;
   const save = () => {
-    if (!current || applying) return;
-    const saved = readSaved();
-    rememberFootprint(current);
-    saved[current] = configOf(usePipelineStore.getState());
-    writeSaved(saved);
+    const id = current();
+    if (!id || applying) return;
+    rememberFootprint(id);
+    keepForm(id, configOf(usePipelineStore.getState()));
   };
   const defaults = configOf(usePipelineStore.getInitialState());
   const switchTo = (id: string | undefined) => {
-    const previous = current;
-    current = id;
-    if (!id) return;
+    if (!id) return setFormOwner(id);
     try {
       localStorage.setItem(DATASET_KEY, id);
     } catch {
       // not remembered
     }
-    const known = readSaved()[id] ?? (previous && sampleOf(previous) !== sampleOf(id) ? defaults : null);
-    if (known) {
+    const own = storedForm(id);
+    const known = own ?? (takesLiveForm(id) ? null : defaults);
+    const live = configOf(usePipelineStore.getState());
+    // Copied from another temperature: without what is on trial there.
+    const untried = Object.entries(known ? {} : beforeTrial(current())).filter(([k, v]) => v !== live[k as keyof PipelineConfig]);
+    // The form is this dataset's from here: whoever hears of the change below reads it as such.
+    setFormOwner(id);
+    if (known || untried.length) {
       applying = true;
       // Only the settings the form still has: a key a newer build retired
-      // (e.g. punchMethod) is dropped, and the next save forgets it.
+      // (e.g. punchMethod) is dropped, and the next save forgets it. One an
+      // older build did not have yet is at its default.
       restoreSettings(
-        Object.fromEntries(Object.entries(known).filter(([k]) => k in defaults)) as Partial<PipelineConfig>,
+        Object.fromEntries((known ? Object.entries({ ...defaults, ...known }) : untried).filter(([k]) => k in defaults)) as Partial<PipelineConfig>,
         { remembered: true },
       );
       applying = false;
     }
-    if (!readSaved()[id]) save();
+    if (!own) save();
   };
-  switchTo(current);
+  switchTo(useDatasetStore.getState().datasetId);
   const offDataset = useDatasetStore.subscribe((s) => {
-    if (s.datasetId !== current) switchTo(s.datasetId);
+    if (s.datasetId !== current()) switchTo(s.datasetId);
   });
   let last = JSON.stringify(configOf(usePipelineStore.getState()));
   const offConfig = usePipelineStore.subscribe((s) => {
@@ -119,6 +98,7 @@ export function rememberConfig(): () => void {
   return () => {
     offDataset();
     offConfig();
+    stop();
   };
 }
 

@@ -12,7 +12,7 @@ import { vi } from "vitest";
 
 import type { JobEvent } from "../../api/types";
 import { configOf } from "../../state/configMemory";
-import { usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
+import { settingsOf, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
 import { clearDecisions } from "../apply/decisions";
 import { REPORT_PROMPT } from "../auto/prompts";
 import { useAutoStore } from "../auto/store";
@@ -111,9 +111,10 @@ export function holdRuns(): void {
 export function stubRuns(): void {
   let cancelled = false;
   usePipelineStore.setState({
-    runStages: vi.fn(async (stages: string[]) => {
+    runStages: vi.fn(async (stages: string[], opts?: { datasetId?: string }) => {
       cancelled = false;
-      const ranWith = configOf(usePipelineStore.getState());
+      // As the store's own start(): the settings of the dataset the run names.
+      const ranWith = configOf(settingsOf(opts?.datasetId));
       usePipelineStore.setState({ running: true, events: [], terminal: null });
       if (pipeline.hold) await pipeline.hold.promise;
       const ended = cancelled ? "cancelled" : pipeline.fail ? "error" : "done";
