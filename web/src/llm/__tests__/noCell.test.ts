@@ -13,6 +13,7 @@ import type { DeltaPdfMeta, DpdfFeatures, Lattice, Slice, VolumeMeta } from "../
 import { regionText, useMarkStore } from "../../state/markStore";
 import type { AgentStep } from "../agent";
 import type { ChatTurn } from "../chatStore";
+import { contradictions } from "../answerChecks";
 import { loadPipelineContext } from "../context/loadContext";
 import { viewDraw } from "../examine/draw";
 import { overlaysOf, wordedFor } from "../examine/overlays";
@@ -20,6 +21,7 @@ import { collectReport } from "../report/collect";
 import { reportMarkdown } from "../report/render";
 import { DEFAULT_SETTINGS } from "../settings";
 import { contractDisagreements } from "../tools/contracts";
+import { verdicts } from "../verdicts/readers";
 import { callTool, type Args, type ToolContext } from "../tools";
 import { DATASET, DATASETS, freshConsole, installBackend } from "./syntheticCrystal";
 
@@ -91,6 +93,8 @@ function backend(none: (id: string) => boolean): void {
     const m = (await meta(id)) as VolumeMeta;
     return none(id) ? { ...m, lattice: NONE, ub_matrix: [[1, 0, 0], [0, 1, 0], [0, 0, 1]] } : m;
   });
+  const ub = api.fetchUbCheck.getMockImplementation()!;
+  api.fetchUbCheck.mockImplementation(async (id: string) => (none(id) ? { id, no_cell: true, reason: "The volume records no unit cell." } : ub(id)));
   const dmeta = api.fetchDpdfMeta.getMockImplementation()!;
   const third = (r: [number, number]): [number, number] => [r[0] / A, r[1] / A];
   api.fetchDpdfMeta.mockImplementation(async (id: string) => {
@@ -383,6 +387,27 @@ describe("without a unit cell", () => {
     expect(text).toContain("±3 b, ±3 c, axes drawn at right angles.");
     expect(text.split("Å⁻¹").join("")).not.toContain("Å");
     expect(figures.halves.slice(-3)).toEqual([3, 3, 3]);
+  });
+
+  it("ub_check: not checked, and why; no angle, no cell, and nothing drawn", async () => {
+    backend(() => true);
+    const { json, summary, step } = await call("ub_check", {});
+    expect(json).toEqual({
+      verdict: "not checked: the volume records no unit cell, so neither its UB nor the origin of its HKL grid was judged",
+      no_cell: true,
+    });
+    expect(summary).toBe("not checked: the volume records no unit cell");
+    expect(overlaysOf(step)).toBeNull();
+  });
+
+  it("an answer that says the UB is right is sent back; {{achieved}} and the report name no UB problem", async () => {
+    backend(() => true);
+    const { step } = await call("ub_check", {});
+    expect(contradictions("The UB is right.", [step]).map((t) => t.id)).toEqual(["ub"]);
+    expect(contradictions("The UB was not checked, as the file records no unit cell.", [step])).toEqual([]);
+    expect(verdicts({ reply: [step] }).achieved?.dataProblems).toEqual([]);
+    const goal = (await collectReport({ dataset: DATASET, datasets: DATASETS, turn: TURN, question: "Is it right?", llm: DEFAULT_SETTINGS })).achieved;
+    expect(goal.text).not.toMatch(/UB|origin/);
   });
 
   it("a larger map's figure shows ±25/2π, the picture of ±25 Å at 2π to a cell", async () => {

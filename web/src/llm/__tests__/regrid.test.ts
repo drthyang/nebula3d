@@ -162,6 +162,11 @@ describe("regrid_refined_ub's result", () => {
       cell_start: null, cell: null, rms_start: null, rms: null, n_used: null,
     } satisfies Partial<RegridResult>;
     const refusals: [Partial<RegridResult>, Record<string, unknown>][] = [
+      // A volume that records no unit cell: nothing to fit.
+      [
+        { ...beforeFit, refusal: { code: "no_cell", reason: "This volume records no unit cell: regridding needs one. Nothing was written." } },
+        { dataset_id: null, file: null, fit: null, turn_deg: null, cell: null },
+      ],
       // An existing target: refused before the fit, and it names the dataset in the way.
       [
         { ...beforeFit, fit: "both", refusal: { code: "target_exists", reason: "synthetic_a_regridded.nxs already exists beside synthetic_a.nxs: regridding never overwrites a file, and nothing was written. Use that dataset, or move the file away to regrid again." }, dataset_id: "synthetic_a_regridded", file: "synthetic_a_regridded.nxs" },

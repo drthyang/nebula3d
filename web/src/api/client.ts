@@ -38,6 +38,7 @@ import type {
   TuningPromote,
   TuningRun,
   UbCheck,
+  UbNotChecked,
   VolumeCoverage,
   VolumeMeta,
   VolumeTexture,
@@ -212,7 +213,7 @@ export function fetchBraggSense(volumeId: string, params: StageParamsIn): Promis
 }
 
 /** Whether the volume's UB puts its Bragg peaks (nodes every `cell`) on their nodes. */
-export async function fetchUbCheck(volumeId: string, cell: [number, number, number], qMax: number | null = null): Promise<UbCheck> {
+export async function fetchUbCheck(volumeId: string, cell: [number, number, number], qMax: number | null = null): Promise<UbCheck | UbNotChecked> {
   if (PYODIDE_MODE) return engine.ubCheck(volumeId, cell.join(","), qMax);
   const q = new URLSearchParams({ cell: cell.join(",") });
   if (qMax != null) q.set("q_max", String(qMax));
@@ -223,7 +224,7 @@ export async function fetchUbCheck(volumeId: string, cell: [number, number, numb
     const detail = await r.json().then((b: { detail?: unknown }) => (typeof b?.detail === "string" ? b.detail : null)).catch(() => null);
     throw new Error(detail ?? `${r.status} ${r.statusText}: ${url}`);
   }
-  return (await r.json()) as UbCheck;
+  return (await r.json()) as UbCheck | UbNotChecked;
 }
 
 /** How often the page asks a native comparison how far it has come. */

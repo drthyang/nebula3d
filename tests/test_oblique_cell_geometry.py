@@ -131,6 +131,7 @@ def test_refill_gives_no_bands_in_angstrom_without_a_cell():
     assert with_pdf == {**without, "pdf_error": {}}
 
 
+@pytest.mark.skipif(sys.platform == "emscripten", reason="Pyodide starts no processes")
 def test_the_punch_qa_script_prints_no_length_in_angstrom_without_a_cell(tmp_path):
     """examples/qa_punch_fill.py on a small punched run, with a ΔPDF beside it."""
     vol, holes = _noise_volume(ORTHORHOMBIC), _holes()

@@ -199,6 +199,15 @@ describe("D1–D10, kept and named", () => {
     expect([alone.checks.ub, alone.achieved?.dataProblems]).toEqual(["attention", []]);
   });
 
+  it("a ub_check of a volume without a unit cell judged nothing: neither right nor off, and it hides no earlier evidence", () => {
+    const bare = step("ub_check", { verdict: "not checked: …", no_cell: true });
+    const alone = reply(bare);
+    expect([alone.checks.ub, alone.achieved?.dataProblems]).toEqual(["attention", []]);
+    const problem = "the UB is off by 0.9° (one rotation puts the off-lattice peaks back on the Bragg lattice)";
+    const after = reply(UB_OFF, bare);
+    expect([after.checks.ub, after.achieved?.dataProblems]).toEqual(["attention", [problem]]);
+  });
+
   it("D8, unified (2.4.8): the answer checks' backfill topic counts the fill bias {{achieved}} counts: attention if either check needs it, a pass only when both pass", () => {
     expect(D8_ANSWER_BACKFILL_IGNORES_TEXTURE).toBe(false);
     const seamOk = assess("backfill", { verdict: "meets its goal", mean_median_seam_sigma: 0.5 });

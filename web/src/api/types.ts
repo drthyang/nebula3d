@@ -327,6 +327,13 @@ export interface UbCheck {
   mean_offset_rlu?: { before: (number | null)[]; after: (number | null)[]; standard_error: (number | null)[]; n: number } | null;
 }
 
+/** The UB check of a volume that records no unit cell: nothing was fitted, and no number is given. */
+export interface UbNotChecked {
+  id: string;
+  no_cell: true;
+  reason: string;
+}
+
 /** R_int of one Laue class (or of whole |Q| shells) on one set of voxels (analysis.laue_compare.Reading). */
 export interface LaueReading {
   r_int: number | null; // Σ|I − ⟨I⟩| / Σ|I| over the orbits measured twice or more
@@ -447,7 +454,7 @@ export interface LaueProgress {
 export interface RegridResult {
   id: string; // the dataset asked for
   written: boolean;
-  // Why nothing was written: target_exists | symmetrised_without_source | turn_below_noise | cannot_symmetrise | regridded_without_source.
+  // Why nothing was written: target_exists | symmetrised_without_source | turn_below_noise | cannot_symmetrise | regridded_without_source | no_cell.
   refusal: { code: string; reason: string } | null;
   dataset_id: string | null; // the new dataset, or the existing one a target_exists refusal names
   file: string | null; // ... its file, beside the raw one
