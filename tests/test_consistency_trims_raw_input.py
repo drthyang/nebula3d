@@ -32,6 +32,7 @@ from nebula3d.pipeline import (
     PipelineParams,
     SymmetryAverageParams,
     pipeline_paths,
+    recorded_edge_trim,
     run_pipeline,
 )
 from nebula3d.run_policy import RunPolicy, use_policy
@@ -273,11 +274,15 @@ def test_a_raw_input_replaced_since_is_said(tmp_path):
     assert _note(tmp_path) == _unknown(paths)
 
 
-def _forget_the_trim(paths):
+def _forget(paths, *names):
     old = load_delta_pdf(paths.delta_pdf)
-    logs = {k: v for k, v in old.logs.items() if k != "edge_trim"}
+    logs = {k: v for k, v in old.logs.items() if k not in names}
     save_delta_pdf(paths.delta_pdf, old.data, old.x_axis, old.y_axis, old.z_axis,
                    ub_matrix=_ub("hexagonal"), logs=logs)
+
+
+def _forget_the_trim(paths):
+    _forget(paths, "edge_trim")
 
 
 def test_a_record_without_an_edge_trim_is_said(tmp_path):
@@ -366,6 +371,34 @@ def test_a_saved_file_keeps_the_windows_own_note_too(tmp_path):
     said = _saved_logs(tmp_path)["window_note"]
     assert said.startswith("the window's own; ") and said.endswith(_note(tmp_path))
     assert res["dpdf"].window_note == "the window's own"  # the cached one as it was
+
+
+def test_the_page_keeps_its_other_notes_too(tmp_path):
+    paths = _run(tmp_path, _volume())
+    _forget(paths, "edge_trim", "transform_config")
+    other = _view(tmp_path).settings["note"]
+    assert "records no transform settings" in other
+    assert _note(tmp_path) == f"{other}; {cons.TRIM_UNRECORDED.format(name=paths.delta_pdf.name)}"
+
+
+def test_a_nan_the_mask_calls_measured_makes_an_edge(tmp_path):
+    """The trim takes such a voxel for unmeasured, so it could have differed."""
+    paths = _run(tmp_path, _volume(complete=True))
+    _forget_the_trim(paths)
+    assert _note(tmp_path) is None
+    view = _view(tmp_path)
+    vol = cons._input_as_the_run(view)
+    vol.data[8, 8, 8] = np.nan
+    assert vol.mask.all()
+    cons.clear_cache()
+    assert _note(tmp_path) == cons.TRIM_UNRECORDED.format(name=paths.delta_pdf.name)
+
+
+@pytest.mark.parametrize("logged, trim", [
+    (0.0, 0), (1.0, 1), ("2", 2), (1.5, None), ("0.5", None), (-1, None),
+    (float("nan"), None), (float("inf"), None), ("one", None), (None, None)])
+def test_only_a_whole_number_of_layers_is_a_recorded_trim(logged, trim):
+    assert recorded_edge_trim({"edge_trim": logged}) == trim
 
 
 # ---------------------------------------------------------------------------
