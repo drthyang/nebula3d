@@ -126,6 +126,24 @@ def test_declared_operations_leave_the_window_as_it_was(shape, monkeypatch):
     assert got.window_symmetry.startswith("h,k,l; ")
 
 
+@pytest.mark.parametrize("laue", ["-1", "2/m (b unique)", "2/m (c unique)", "mmm"])
+@pytest.mark.parametrize("shape", ["auto", "ellipsoid"])
+def test_operations_that_only_turn_axes_round_leave_the_whole_box(shape, laue):
+    vol = _volume(UNEQUAL)
+    plain, declared = (compute_delta_pdf(vol, window_shape=shape, symmetry_ops=ops)
+                       for ops in (None, laue_group(laue).ops))
+    assert np.array_equal(plain.data, declared.data)
+    assert declared.window_note is None and declared.window_symmetry is None
+
+
+@pytest.mark.parametrize("laue", ["4/m", "4/mmm", "-3m1", "6/mmm", "m-3m"])
+def test_operations_that_swap_or_mix_axes_leave_the_window_as_it_was(laue, monkeypatch):
+    vol = _volume(UNEQUAL)
+    got = compute_delta_pdf(vol, symmetry_ops=laue_group(laue).ops)
+    before = _before(monkeypatch, lambda: compute_delta_pdf(vol))
+    assert np.array_equal(got.data, before.data) and got.window_symmetry
+
+
 def test_with_a_cell_declared_operations_are_not_read():
     vol = _volume(UNEQUAL, ub_from_lattice(4, 4, 6, 90, 90, 90))
     plain, declared = (compute_delta_pdf(vol, symmetry_ops=ops)
@@ -250,6 +268,15 @@ def test_with_declared_operations_the_number_stays(tmp_path, monkeypatch, flatte
     logs = _logs(paths)
     assert logs["calculation"] == 3 and logs["window_symmetry"].startswith("h,k,l; ")
     assert np.array_equal(load_delta_pdf(paths.delta_pdf).data, old)
+    _settles(raw, p, proc)
+
+
+def test_a_run_that_declares_mmm_makes_its_old_delta_pdf_again_once(tmp_path, monkeypatch):
+    raw, p, proc = _raw(tmp_path), _params(True, laue_group("mmm").ops_text), tmp_path / "p"
+    _before(monkeypatch, lambda: run_pipeline(raw, p, proc_dir=proc))
+    assert "calculation 3, now 4" in _reason(raw, p, proc)
+    paths = run_pipeline(raw, p, proc_dir=proc)
+    assert _logs(paths)["calculation"] == 4 and "window_symmetry" not in _logs(paths)
     _settles(raw, p, proc)
 
 

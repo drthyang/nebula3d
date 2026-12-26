@@ -248,7 +248,8 @@ class DeltaPDF:
     # onto each other (:func:`unequal_axes_window_note`); None otherwise.
     window_note: str | None = None
     # The operations declared for a volume without a cell, as text ("h,k,l;
-    # …"); None when none were, and for every volume with a cell.
+    # …"), when they map one axis onto another (:func:`move_axes`); else None,
+    # as for every volume with a cell.
     window_symmetry: str | None = None
 
     @property
@@ -552,9 +553,11 @@ def compute_delta_pdf(
         would otherwise collapse the window.
     symmetry_ops:
         The symmetry operations declared for the data, as HKL matrices.  Read
-        only for a volume without a cell: with any given, its window is still
-        the one of a cubic lattice, which is what its UB, the identity, reads
-        as.
+        only for a volume without a cell.  Operations that map one axis onto
+        another or mix two (4/mmm, 6/mmm; :func:`move_axes`) leave it the
+        window of a cubic lattice, which is what its UB, the identity, reads
+        as; those that only turn axes round (−1, 2/m, mmm) take nothing from
+        the whole box.
 
     Returns
     -------
@@ -887,7 +890,7 @@ def _prepare_forward(
                      if window_shape == "auto" and apodization != "none" and ellipsoid is None
                      else None),
         window_symmetry=("; ".join(format_op(m) for m in symmetry_ops)
-                         if symmetry_ops is not None and len(symmetry_ops) > 0
+                         if symmetry_ops is not None and move_axes(symmetry_ops)
                          and no_cell(vol.ub_matrix) else None),
     )
     del data  # the plan owns the compact volume now
@@ -1342,6 +1345,13 @@ _AXIS_NAMES = ("H", "K", "L")
 _FRIEDEL = np.array([np.eye(3, dtype=np.int64), -np.eye(3, dtype=np.int64)])
 
 
+def move_axes(ops: Sequence[NDArray[np.int64]]) -> bool:
+    """Whether an operation of *ops* maps one of H, K and L onto another or
+    mixes two.  Those of −1, 2/m and mmm (axes along H, K, L) only change
+    signs: every window that is even along each axis has that symmetry."""
+    return any(np.count_nonzero(m) != np.count_nonzero(np.diag(m)) for m in ops)
+
+
 def _box_operations(
     axes: tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]],
     ub: NDArray[np.float64],
@@ -1353,8 +1363,8 @@ def _box_operations(
 
     Without a cell the UB is the identity, which would read as a cubic
     lattice nobody gave: the operations are then ±1 alone, unless the data
-    declare some (*symmetry_ops*)."""
-    lattice = not no_cell(ub) or (symmetry_ops is not None and len(symmetry_ops) > 0)
+    declare some that move the axes (*symmetry_ops*, :func:`move_axes`)."""
+    lattice = not no_cell(ub) or (symmetry_ops is not None and move_axes(symmetry_ops))
     return _on_axes(axes, _lattice_point_group(ub) if lattice else _FRIEDEL)
 
 

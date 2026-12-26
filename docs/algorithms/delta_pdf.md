@@ -384,8 +384,10 @@ server `pdf_window_shape`, the *Window shape* select in the web app):
   and `"ellipsoid"` touches all six faces, `ρ² = Σ (x_i/half_i)²`. Until the
   ΔPDF's calculation 4 the identity counted as a cubic lattice, and an
   unequal box was cut at its shortest side. A volume without a cell whose
-  file or run declares symmetry operations still gets that cubic window; its
-  ΔPDF records them (`window_symmetry`) and keeps calculation number 3.
+  file or run declares operations that map one axis onto another or mix two
+  (4/mmm, 6/mmm) still gets that cubic window; its ΔPDF records them
+  (`window_symmetry`) and keeps calculation number 3. Operations that only
+  turn axes round (−1, 2/m, mmm) change nothing.
   `apodization="none"` stays no window.
 
 **Finding the ellipsoid.** The lattice point group is read off the UB: the

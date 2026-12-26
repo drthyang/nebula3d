@@ -8,11 +8,13 @@
     a + b + c) the peak's full widths along a, b and c go from 0.52, 0.53 and
     0.51 to 0.28, 0.53 and 0.21 cell edges; with `"ellipsoid"` from 0.56, 0.57
     and 0.55 to 0.29, 0.56 and 0.23.
-  - With a unit cell nothing changes, to the last bit; nor on a box that
-    reaches equally far along H, K and L.
+  - With a unit cell nothing changes, to the last bit. Nor does it without one
+    on a box that reaches equally far along H, K and L, but for the last digits
+    of some ellipsoids.
   - Without a cell but with symmetry operations declared, by the file or in the
-    run's settings, the window is as before. Such a ΔPDF now records them
-    (`window_symmetry`).
+    run's settings, that map one axis onto another or mix two (4/mmm, 6/mmm),
+    the window is as before. Such a ΔPDF now records them (`window_symmetry`).
+    Operations that only turn axes round (−1, 2/m, mmm) leave the whole box.
   - *Who is affected.* Anyone who read peak widths or heights off the ΔPDF of a
     file without a UB matrix on an unequal box. *How to recognise it.* The
     ΔPDF's log says "The window reaches zero at the shortest reach of the axes

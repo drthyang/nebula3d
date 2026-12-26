@@ -75,6 +75,7 @@ from nebula3d.analysis.delta_pdf import (
     Window,
     WindowShape,
     _q_max_from_axes,
+    move_axes,
     real_space_radius,
     unequal_axes_window_note,
     window_same_as_cubic,
@@ -1421,8 +1422,9 @@ def _transformed_box(
 
 
 #: The number a ΔPDF without a cell records when symmetry operations are
-#: declared for it: number 4 left that window as number 3 made it.  When that
-#: window changes too, these ΔPDFs record the table's number, and
+#: declared for it that move its axes (4/mmm, 6/mmm): number 4 left that window
+#: as number 3 made it.  When it changes too, these ΔPDFs record the table's
+#: number, and
 #: :func:`_window_without_cell_kept` stops keeping those the change moves; the
 #: number is then not raised again.
 _DECLARED_WINDOW_CALCULATION = 3
@@ -1441,14 +1443,7 @@ def window_operations(p: PipelineParams, vol: HKLVolume, src: Path,
     setting = "auto" if src != paths.input else str(p.symmetry or "none").strip().lower()
     if setting in {"", "none"}:
         return None
-    return _more_than_identity(read_symmetry_ops(src) if setting == "auto"
-                               else parse_symmetry_ops(str(p.symmetry)))
-
-
-def _more_than_identity(ops: tuple[NDArray[np.int64], ...] | None,
-                        ) -> tuple[NDArray[np.int64], ...] | None:
-    identity = np.eye(3, dtype=np.int64)
-    return ops if ops and any(not np.array_equal(m, identity) for m in ops) else None
+    return read_symmetry_ops(src) if setting == "auto" else parse_symmetry_ops(str(p.symmetry))
 
 
 def recorded_window_operations(logs: Mapping[str, Any], src: Path,
@@ -1463,14 +1458,14 @@ def recorded_window_operations(logs: Mapping[str, Any], src: Path,
     try:
         if int(logs.get("calculation", 1)) > _DECLARED_WINDOW_CALCULATION:
             return None
-        return _more_than_identity(read_symmetry_ops(src))
+        return read_symmetry_ops(src)
     except (TypeError, ValueError, OverflowError, OSError):
         return None
 
 
 def _window_without_cell_kept(path: Path, source: Path | None = None) -> bool:
     """A ΔPDF made by number 3 that number 4 left as it was: with a cell; with
-    declared operations; with a window that reads no symmetry (``"separable"``,
+    declared operations that move the axes; with a window that reads no symmetry (``"separable"``,
     or ``"auto"`` with no taper); or on a box the cubic lattice the identity had
     counted as cut no window on (:func:`window_same_as_cubic`).
 
@@ -1493,7 +1488,7 @@ def _window_without_cell_kept(path: Path, source: Path | None = None) -> bool:
         box = _transformed_box(source, settings.get("crop_hkl"))
         if source is None or box is None:
             return False
-        if "edge_trim" not in logs and _more_than_identity(read_symmetry_ops(source)):
+        if "edge_trim" not in logs and move_axes(read_symmetry_ops(source) or ()):
             return True  # a stage output (only the raw input records its edge trim)
         return window_same_as_cubic(box[0], logs.get("window_shape") != "separable")
     except Exception:
@@ -1562,7 +1557,7 @@ _RAISES_THAT_KEPT: dict[tuple[str, int], Callable[[Path, Path | None], bool]] = 
     ("pdf", 2): _auto_window_kept,
     # Only the axes of a volume without a cell changed: a, b, c in place of 2π Å.
     ("pdf", 3): _in_angstrom,
-    # Only the window of a volume without a cell and without declared operations.
+    # Only the window of a volume without a cell, unless declared operations move its axes.
     ("pdf", 4): _window_without_cell_kept,
     # Masked voxels stored as NaN are filled: nothing else moved.
     ("backfill", 2): _backfill_without_nan,
