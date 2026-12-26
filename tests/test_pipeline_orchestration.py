@@ -195,7 +195,7 @@ def stubbed(monkeypatch):
     monkeypatch.setattr(pipeline, "backfill", mk("backfill"))
     monkeypatch.setattr(pipeline, "flatten", mk("flatten"))
 
-    def pdf_stub(v, params=None, *, progress=None):
+    def pdf_stub(v, params=None, *, progress=None, symmetry_ops=None):
         calls.append("pdf")
         return _fake_dpdf()
 
@@ -432,7 +432,7 @@ def levels(monkeypatch):
     monkeypatch.setattr(pipeline, "punch_bragg_output",
                         lambda *a, **k: pipeline.PunchOutput(punch(*a, **k), None, None, None))
 
-    def pdf_stub(v, params=None, *, progress=None):
+    def pdf_stub(v, params=None, *, progress=None, symmetry_ops=None):
         read["pdf"] = level(v)
         return _fake_dpdf()
 

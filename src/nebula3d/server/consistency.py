@@ -51,6 +51,7 @@ from nebula3d.pipeline import (
     consistency_reconstruction,
     delta_pdf_settings_from_config,
     delta_pdf_transform_config,
+    recorded_window_operations,
     write_delta_pdf_h5,
 )
 from nebula3d.server.config import ServerConfig
@@ -58,6 +59,7 @@ from nebula3d.server.datasets import Dataset, artifact_path, find_dataset
 from nebula3d.server.singleflight import SingleFlight
 from nebula3d.server.versions import drop_other_versions, is_current
 from nebula3d.server.volumes import PLANES, lattice_parameters, load_volume, pack_slice
+from nebula3d.utils import no_cell
 from nebula3d.visualization import extract_slice
 from nebula3d.visualization.slices import extract_slice_dpdf
 
@@ -103,6 +105,9 @@ class ViewInput:
     path: Path
     params: DeltaPdfParams
     settings: dict[str, Any]
+    #: The ΔPDF's run logs that say which declared operations its window took
+    #: (:func:`nebula3d.pipeline.recorded_window_operations`).
+    window_logs: tuple[tuple[str, str], ...] = ()
 
 
 def _input_volume(ds: Dataset) -> Path | None:
@@ -223,7 +228,26 @@ def view_input(cfg: ServerConfig, dataset_id: str) -> ViewInput | None:
     if ds is None:
         return None
     path, params, settings = run_settings(ds)
-    return None if path is None else ViewInput(path, params, settings)
+    return None if path is None else ViewInput(path, params, settings, _window_logs(ds))
+
+
+def _window_logs(ds: Dataset) -> tuple[tuple[str, str], ...]:
+    """The run's ΔPDF's ``window_symmetry`` and ``calculation`` logs, as text;
+    empty without a ΔPDF that reads."""
+    stage = next((s for s in ds.stages if s.name == "delta_pdf"), None)
+    if stage is None or not stage.exists:
+        return ()
+    try:
+        stat = stage.path.stat()
+        return _record_window(str(stage.path), stat.st_mtime_ns, stat.st_size)
+    except Exception:  # noqa: BLE001 - an unreadable record says nothing
+        return ()
+
+
+@functools.lru_cache(maxsize=16)
+def _record_window(path: str, mtime_ns: int, size: int) -> tuple[tuple[str, str], ...]:
+    logs = load_delta_pdf(path, read_data=False).logs
+    return tuple((k, str(logs[k])) for k in ("window_symmetry", "calculation") if k in logs)
 
 
 def view_settings(cfg: ServerConfig, dataset_id: str) -> dict[str, Any] | None:
@@ -280,7 +304,7 @@ def reconstruction(
     wait for it and share it."""
     path = view.path
     key = (str(path), path.stat().st_mtime, delta_pdf_transform_config(view.params),
-           _band_key(q_band, r_band))
+           _band_key(q_band, r_band), view.window_logs)
     hit = _cached(key)
     if hit is not None:
         return hit
@@ -318,7 +342,10 @@ def _reconstruct(
             drop_other_versions(_cache, key)
         while len(_cache) >= _CACHE_MAX:
             _cache.popitem(last=False)
-    res = consistency_reconstruction(vol, view.params, q_band=q_band, r_band=r_band)
+    ops = (recorded_window_operations(dict(view.window_logs), path)
+           if no_cell(vol.ub_matrix) else None)
+    res = consistency_reconstruction(vol, view.params, q_band=q_band, r_band=r_band,
+                                     symmetry_ops=ops)
     if not is_current(path, key[1]):
         return res  # the file changed meanwhile: this version is not kept
     with _lock:

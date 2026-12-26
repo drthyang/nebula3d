@@ -82,6 +82,7 @@ if pdf_file.exists():
 else:
     import nebula3d
     from nebula3d.analysis import compute_delta_pdf
+    from nebula3d.symmetry import read_symmetry_ops
 
     proc_file = os.environ.get("PROC_FILE")
     if proc_file:
@@ -96,7 +97,8 @@ else:
         proc_path = cands[0]
     print(f"{pdf_file.name} not found — computing from {proc_path.name} ...", flush=True)
     vol = nebula3d.load(proc_path)
-    dpdf = compute_delta_pdf(vol, apodization="hann", zero_pad=True, subtract_mean=True)
+    dpdf = compute_delta_pdf(vol, apodization="hann", zero_pad=True, subtract_mean=True,
+                             symmetry_ops=read_symmetry_ops(proc_path))
     data, x_axis, y_axis, z_axis = dpdf.data, dpdf.x_axis, dpdf.y_axis, dpdf.z_axis
     apodization = dpdf.apodization
     UNITS = axis_units(vol.ub_matrix)

@@ -77,6 +77,7 @@ from nebula3d.analysis.delta_pdf import (
     _q_max_from_axes,
     real_space_radius,
     unequal_axes_window_note,
+    window_same_as_cubic,
 )
 from nebula3d.analysis.footprint import RESOLUTION_RADII_Q, Footprints
 from nebula3d.analysis.regrid_noise import ESTIMATED, PROPAGATED, RegridNoise
@@ -136,7 +137,11 @@ from nebula3d.symmetry import (
     read_symmetry_ops,
     symmetry_average,
 )
-from nebula3d.utils.reciprocal_space import reciprocal_axes_cubic, reciprocal_axes_orthogonal
+from nebula3d.utils.reciprocal_space import (
+    no_cell,
+    reciprocal_axes_cubic,
+    reciprocal_axes_orthogonal,
+)
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -1383,22 +1388,116 @@ def _auto_window_kept(path: Path, source: Path | None = None) -> bool:
     if (settings.get("window_shape", "auto") != "auto"
             or settings.get("apodization", "gaussian") == "none"):
         return True
-    if source is None:
-        name = logs.get("source_file")
-        source = path.parent / Path(str(name)).name if name else None
-    if source is None:
-        return False
-    box = _box_of(source)
+    box = _transformed_box(_pdf_source(path, logs, source), settings.get("crop_hkl"))
+    return box is not None and unequal_axes_window_note(*box) is None
+
+
+def _pdf_source(path: Path, logs: Mapping[str, Any], source: Path | None) -> Path | None:
+    """The input of the ΔPDF *path*: *source* when the caller has it, else the
+    file its ``source_file`` log names beside it."""
+    if source is not None:
+        return source
+    name = logs.get("source_file")
+    return path.parent / Path(str(name)).name if name else None
+
+
+def _transformed_box(
+    source: Path | None, crop: tuple[float, float, float] | None,
+) -> tuple[tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]],
+           NDArray[np.float64]] | None:
+    """The axes of the volume file *source* cut by *crop* (``crop_hkl``) as the
+    transform cuts them, and its UB, from its header; None when they cannot be
+    read or the crop leaves nothing."""
+    box = _box_of(source) if source is not None else None
     if box is None:
-        return False
-    axes, ub = list(box[0]), box[1]
-    crop = settings.get("crop_hkl")
+        return None
+    axes = list(box[0])
     if crop is not None:  # as the transform crops: |h| ≤ h_max on each axis
         kept = [np.where(np.abs(a) <= m)[0] for a, m in zip(axes, crop)]
         if any(k.size == 0 for k in kept):
-            return False
+            return None
         axes = [a[k[0]:k[-1] + 1] for a, k in zip(axes, kept)]
-    return unequal_axes_window_note((axes[0], axes[1], axes[2]), ub) is None
+    return (axes[0], axes[1], axes[2]), box[1]
+
+
+#: The number a ΔPDF without a cell records when symmetry operations are
+#: declared for it: number 4 left that window as number 3 made it.  When that
+#: window changes too, these ΔPDFs record the table's number, and
+#: :func:`_window_without_cell_kept` stops keeping those the change moves; the
+#: number is then not raised again.
+_DECLARED_WINDOW_CALCULATION = 3
+
+
+def window_operations(p: PipelineParams, vol: HKLVolume, src: Path,
+                      paths: PipelinePaths) -> tuple[NDArray[np.int64], ...] | None:
+    """The symmetry operations declared for the ΔPDF's input *vol*, read from
+    *src*, when it has no cell (the transform's ``symmetry_ops``); None with a
+    cell, whose lattice the UB gives, and when none are declared.
+
+    The raw input's are the run's setting (``p.symmetry``; ``"auto"``: what the
+    file declares); a stage output declares those its data carry."""
+    if not no_cell(vol.ub_matrix):
+        return None
+    setting = "auto" if src != paths.input else str(p.symmetry or "none").strip().lower()
+    if setting in {"", "none"}:
+        return None
+    return _more_than_identity(read_symmetry_ops(src) if setting == "auto"
+                               else parse_symmetry_ops(str(p.symmetry)))
+
+
+def _more_than_identity(ops: tuple[NDArray[np.int64], ...] | None,
+                        ) -> tuple[NDArray[np.int64], ...] | None:
+    identity = np.eye(3, dtype=np.int64)
+    return ops if ops and any(not np.array_equal(m, identity) for m in ops) else None
+
+
+def recorded_window_operations(logs: Mapping[str, Any], src: Path,
+                               ) -> tuple[NDArray[np.int64], ...] | None:
+    """The declared operations the ΔPDF with the run logs *logs*, made from
+    *src*, was transformed with: those it records (``window_symmetry``), none
+    when its number is one that records them, else (an earlier ΔPDF, or none)
+    those *src* declares."""
+    text = str(logs.get("window_symmetry") or "")
+    if text:
+        return parse_symmetry_ops(text)
+    try:
+        if int(logs.get("calculation", 1)) > _DECLARED_WINDOW_CALCULATION:
+            return None
+        return _more_than_identity(read_symmetry_ops(src))
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def _window_without_cell_kept(path: Path, source: Path | None = None) -> bool:
+    """A ΔPDF made by number 3 that number 4 left as it was: with a cell; with
+    declared operations; with a window that reads no symmetry (``"separable"``,
+    or ``"auto"`` with no taper); or on a box the cubic lattice the identity had
+    counted as cut no window on (:func:`window_same_as_cubic`).
+
+    Declared operations are read from the ΔPDF's own record, else from its
+    input when that is a stage output.  The raw input's depend on the run's
+    setting, which an earlier ΔPDF does not name: on an unequal box it is made
+    again, once.  So is one whose record or input cannot be read."""
+    if _in_angstrom(path):
+        return True
+    try:
+        logs = load_delta_pdf(path, read_data=False).logs
+        settings = delta_pdf_settings_from_config(str(logs.get("transform_config", "")))
+        if logs.get("window_symmetry"):
+            return True
+        shape = settings.get("window_shape", "auto")
+        if shape == "separable" or (
+                shape == "auto" and settings.get("apodization", "gaussian") == "none"):
+            return True
+        source = _pdf_source(path, logs, source)
+        box = _transformed_box(source, settings.get("crop_hkl"))
+        if source is None or box is None:
+            return False
+        if "edge_trim" not in logs and _more_than_identity(read_symmetry_ops(source)):
+            return True  # a stage output (only the raw input records its edge trim)
+        return window_same_as_cubic(box[0], logs.get("window_shape") != "separable")
+    except Exception:
+        return False
 
 
 def _in_angstrom(path: Path, _source: Path | None = None) -> bool:
@@ -1463,6 +1562,8 @@ _RAISES_THAT_KEPT: dict[tuple[str, int], Callable[[Path, Path | None], bool]] = 
     ("pdf", 2): _auto_window_kept,
     # Only the axes of a volume without a cell changed: a, b, c in place of 2π Å.
     ("pdf", 3): _in_angstrom,
+    # Only the window of a volume without a cell and without declared operations.
+    ("pdf", 4): _window_without_cell_kept,
     # Masked voxels stored as NaN are filled: nothing else moved.
     ("backfill", 2): _backfill_without_nan,
 }
@@ -2975,8 +3076,11 @@ def flatten(vol: HKLVolume, params: FlattenParams | None = None, *,
 # Stage 5 — 3D-ΔPDF transform
 # ---------------------------------------------------------------------------
 def delta_pdf(vol: HKLVolume, params: DeltaPdfParams | None = None, *,
-              progress: ProgressFn | None = None) -> DeltaPDF:
-    """Compute the 3D-ΔPDF (FFT) from the cleaned diffuse volume."""
+              progress: ProgressFn | None = None,
+              symmetry_ops: Sequence[NDArray[np.int64]] | None = None) -> DeltaPDF:
+    """Compute the 3D-ΔPDF (FFT) from the cleaned diffuse volume.
+    *symmetry_ops*: the operations declared for a volume without a cell
+    (:func:`window_operations`)."""
     p = params or DeltaPdfParams()
     _emit(progress, "pdf", "start", None, f"3D-ΔPDF FFT (apodize={p.apodization})")
     dpdf = compute_delta_pdf(
@@ -2987,6 +3091,7 @@ def delta_pdf(vol: HKLVolume, params: DeltaPdfParams | None = None, *,
         subtract_smooth_bg=p.subtract_smooth_bg,
         window_shape=p.window_shape,  # type: ignore[arg-type]
         support=vol.mask if p.window_support else None,
+        symmetry_ops=symmetry_ops,
     )
     if dpdf.window_note:  # why "auto" did not reach as far as the box (THY-113 P2-A)
         _emit(progress, "pdf", "progress", None, dpdf.window_note)
@@ -3150,6 +3255,8 @@ def write_delta_pdf_h5(dpdf: DeltaPDF, vol: HKLVolume, p: DeltaPdfParams,
             # why "auto" took the ellipsoid on a box of unequal axes (THY-113 P2-A)
             **({"window_note": str(note)}
                if (note := getattr(dpdf, "window_note", None)) else {}),
+            **({"window_symmetry": declared}
+               if (declared := getattr(dpdf, "window_symmetry", None)) else {}),
             **({"window_open_weight": float(open_weight)}
                if (open_weight := getattr(dpdf, "window_open_weight", None)) is not None
                else {}),
@@ -3166,7 +3273,8 @@ def write_delta_pdf_h5(dpdf: DeltaPDF, vol: HKLVolume, p: DeltaPdfParams,
             **({"source_record": source_record} if source_record is not None else {}),
             **({"edge_trim": int(edge_trim)} if edge_trim is not None else {}),
             # the number of the ΔPDF's calculation (THY-121; none recorded: 1)
-            "calculation": STAGE["pdf"].calculation,
+            "calculation": (min(_DECLARED_WINDOW_CALCULATION, STAGE["pdf"].calculation)
+                            if declared else STAGE["pdf"].calculation),
         },
         compression=compression)
 
@@ -3497,6 +3605,7 @@ def consistency_reconstruction(
     q_band: tuple[float, float] | None = None,
     r_band: tuple[float, float] | None = None,
     h_values: Sequence[float] = _CHECK_H_VALUES,
+    symmetry_ops: Sequence[NDArray[np.int64]] | None = None,
 ) -> dict:
     """Band-limit (optional) → ΔPDF → inverse-FFT → compare; return sliceable volumes.
 
@@ -3535,7 +3644,8 @@ def consistency_reconstruction(
     # the window to the band and blurs the smooth background from the cut
     # volume.  The run does neither; it takes the mean over the band, and so
     # does this, the transform's band being the run's.
-    dpdf = delta_pdf(vol_c, dataclasses.replace(p, crop_hkl=None, q_band=q_band))
+    dpdf = delta_pdf(vol_c, dataclasses.replace(p, crop_hkl=None, q_band=q_band),
+                     symmetry_ops=symmetry_ops)
 
     # max R for the UI scale — farthest real-space corner (Å).  |r| is convex
     # in the oblique (x, y, z), so its maximum over the box is at a corner.
@@ -4441,7 +4551,8 @@ def _pdf_step(run: _Run) -> None:
     if notice is not None:
         _emit(progress, "pdf", "progress", None, notice)
     run.pdf_vol = run.load(pdf_input, "pdf")
-    run.dpdf = delta_pdf(run.pdf_vol, p.delta_pdf, progress=progress)
+    run.dpdf = delta_pdf(run.pdf_vol, p.delta_pdf, progress=progress,
+                         symmetry_ops=window_operations(p, run.pdf_vol, pdf_input, paths))
     write_pdf_stage(run.dpdf, run.pdf_vol, p, pdf_input, paths, source_record=source_record)
     # sigma is unused by the ΔPDF and the back-FFT check that follow;
     # free it so it does not sit under the check's inverse-FFT transient.
@@ -4459,7 +4570,9 @@ def _pdf_check_step(run: _Run) -> None:
         if current_policy().lean_memory:
             run.pdf_vol = _drop_sigma(run.pdf_vol)
     if run.dpdf is None:
-        run.dpdf = delta_pdf(run.pdf_vol, p.delta_pdf)
+        run.dpdf = delta_pdf(
+            run.pdf_vol, p.delta_pdf,
+            symmetry_ops=window_operations(p, run.pdf_vol, run.pdf_input, paths))
     # consume_dpdf: the ΔPDF is already saved to disk (pdf stage), and
     # nothing after the check reads it — releasing its padded
     # volume during the inverse FFT lowers this stage's peak, which

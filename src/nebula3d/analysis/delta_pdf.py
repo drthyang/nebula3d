@@ -33,6 +33,7 @@ from scipy.fft import fftfreq, fftn, fftshift, ifftn, ifftshift, next_fast_len
 from scipy.ndimage import gaussian_filter
 
 from nebula3d.core import HKLVolume, q_magnitude_from_axes
+from nebula3d.symmetry import format_op
 from nebula3d.utils.counting import bincount
 from nebula3d.utils.reciprocal_space import direct_cell, no_cell
 
@@ -246,6 +247,9 @@ class DeltaPDF:
     # Why "auto" cut the window to the shortest reach of axes the lattice maps
     # onto each other (:func:`unequal_axes_window_note`); None otherwise.
     window_note: str | None = None
+    # The operations declared for a volume without a cell, as text ("h,k,l;
+    # …"); None when none were, and for every volume with a cell.
+    window_symmetry: str | None = None
 
     @property
     def window_shape(self) -> str:
@@ -309,6 +313,7 @@ class _ForwardPlan:
     support: NDArray[np.bool_] | None = None
     window_open_weight: float | None = None
     window_note: str | None = None
+    window_symmetry: str | None = None
 
 
 def _fft_core_forward(plan: _ForwardPlan) -> NDArray[np.floating]:
@@ -397,6 +402,7 @@ def _finish_forward(
         support=plan.support,
         window_open_weight=plan.window_open_weight,
         window_note=plan.window_note,
+        window_symmetry=plan.window_symmetry,
     )
 
 
@@ -413,6 +419,7 @@ def compute_delta_pdf(
     window_shape: WindowShape = "auto",
     support: NDArray[np.bool_] | None = None,
     support_tol: float = 1e-3,
+    symmetry_ops: Sequence[NDArray[np.int64]] | None = None,
 ) -> DeltaPDF:
     """Compute the 3D-ΔPDF from a diffuse scattering volume.
 
@@ -520,6 +527,11 @@ def compute_delta_pdf(
           about 2.5 % of 1) counts.  With a *support*, ``"ellipsoid"`` also
           where the coverage ends inside the box (below).  ``"none"`` stays no
           window at all.
+
+        A volume without a cell (:func:`nebula3d.utils.no_cell`) shows no
+        lattice, so the only symmetry is ``r ≡ −r``: ``"auto"`` is separable
+        over the whole box (or the ellipsoid, for a *support*), and the
+        ellipsoid touches all six faces.  See *symmetry_ops*.
     support:
         Optional boolean mask on *vol*'s grid: True where the volume holds
         data (measured or filled), False where it does not — e.g. the
@@ -538,6 +550,11 @@ def compute_delta_pdf(
         that reaches the box faces.  0 shrinks the ellipsoid until none is
         inside it; the default ignores thin channels of a few voxels, which
         would otherwise collapse the window.
+    symmetry_ops:
+        The symmetry operations declared for the data, as HKL matrices.  Read
+        only for a volume without a cell: with any given, its window is still
+        the one of a cubic lattice, which is what its UB, the identity, reads
+        as.
 
     Returns
     -------
@@ -549,7 +566,8 @@ def compute_delta_pdf(
         zero_pad=zero_pad, subtract_mean=subtract_mean,
         real_space_angstrom=real_space_angstrom, crop_hkl=crop_hkl,
         q_band=q_band, subtract_smooth_bg=subtract_smooth_bg,
-        window_shape=window_shape, support=support, support_tol=support_tol)
+        window_shape=window_shape, support=support, support_tol=support_tol,
+        symmetry_ops=symmetry_ops)
     delta_pdf = _fft_core_forward(plan)
     return _finish_forward(plan, delta_pdf)
 
@@ -641,6 +659,7 @@ def _prepare_forward(
     support: NDArray[np.bool_] | None = None,
     support_tol: float = 1e-3,
     fast_len: Callable[[int], int] = next_fast_len,
+    symmetry_ops: Sequence[NDArray[np.int64]] | None = None,
 ) -> _ForwardPlan:
     """All pure-Python preparation up to (but excluding) the FFT core.
 
@@ -783,7 +802,8 @@ def _prepare_forward(
     # the band, and everything outside it is zeroed after the subtraction.
     window_axes, ellipsoid = _apodization_window(
         window_shape, apodization, gaussian_sigma,
-        (h_axis, k_axis, l_axis), vol.ub_matrix, support=supp, tol=support_tol)
+        (h_axis, k_axis, l_axis), vol.ub_matrix, support=supp, tol=support_tol,
+        symmetry_ops=symmetry_ops)
     open_weight = (_window_weight_on(window_axes, ellipsoid, _open_space(supp))
                    if supp is not None else None)
     subtracted_mean = 0.0
@@ -862,9 +882,13 @@ def _prepare_forward(
         ub_matrix=vol.ub_matrix,
         support=kept,
         window_open_weight=open_weight,
-        window_note=(unequal_axes_window_note((h_axis, k_axis, l_axis), vol.ub_matrix)
+        window_note=(unequal_axes_window_note((h_axis, k_axis, l_axis), vol.ub_matrix,
+                                              symmetry_ops)
                      if window_shape == "auto" and apodization != "none" and ellipsoid is None
                      else None),
+        window_symmetry=("; ".join(format_op(m) for m in symmetry_ops)
+                         if symmetry_ops is not None and len(symmetry_ops) > 0
+                         and no_cell(vol.ub_matrix) else None),
     )
     del data  # the plan owns the compact volume now
     return plan
@@ -1245,6 +1269,7 @@ def _apodization_window(
     ub: NDArray[np.float64],
     support: NDArray[np.bool_] | None = None,
     tol: float = 1e-3,
+    symmetry_ops: Sequence[NDArray[np.int64]] | None = None,
 ) -> tuple[tuple[NDArray[np.float64], ...] | None, EllipsoidWindow | None]:
     """The window for this box: ``(window_axes, None)`` or ``(None, ellipsoid)``.
 
@@ -1274,7 +1299,7 @@ def _apodization_window(
     if window_shape == "separable" or (window_shape == "auto" and kind == "none"):
         return _window_axes(shape, kind, sigma), None
 
-    active, ops, half = _box_operations(axes, ub)
+    active, ops, half = _box_operations(axes, ub, symmetry_ops)
 
     open_: NDArray[np.bool_] | None = None
     if window_shape == "auto":
@@ -1313,17 +1338,33 @@ def _apodization_window(
 
 _AXIS_NAMES = ("H", "K", "L")
 
+#: The symmetry every ΔPDF has, whatever the lattice: r ≡ −r.
+_FRIEDEL = np.array([np.eye(3, dtype=np.int64), -np.eye(3, dtype=np.int64)])
+
 
 def _box_operations(
     axes: tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]],
     ub: NDArray[np.float64],
+    symmetry_ops: Sequence[NDArray[np.int64]] | None = None,
 ) -> tuple[list[int], NDArray[np.int64], NDArray[np.float64]]:
     """The box's active axes (more than one plane), the lattice's operations
     restricted to them (those that leave the single-plane axes alone), and
-    each active axis's half-width from ``Q = 0``, ``min(−axis[0], axis[-1])``."""
+    each active axis's half-width from ``Q = 0``, ``min(−axis[0], axis[-1])``.
+
+    Without a cell the UB is the identity, which would read as a cubic
+    lattice nobody gave: the operations are then ±1 alone, unless the data
+    declare some (*symmetry_ops*)."""
+    lattice = not no_cell(ub) or (symmetry_ops is not None and len(symmetry_ops) > 0)
+    return _on_axes(axes, _lattice_point_group(ub) if lattice else _FRIEDEL)
+
+
+def _on_axes(
+    axes: tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]],
+    ops: NDArray[np.int64],
+) -> tuple[list[int], NDArray[np.int64], NDArray[np.float64]]:
+    """:func:`_box_operations` for the operations *ops*."""
     shape = tuple(len(ax) for ax in axes)
     active = [i for i, n in enumerate(shape) if n > 1]
-    ops = _lattice_point_group(ub)
     for j in (i for i in range(3) if i not in active):
         unit = np.zeros(3, dtype=np.int64)
         unit[j] = 1
@@ -1423,6 +1464,7 @@ def _taper_at(x: NDArray[np.float64], kind: Window, sigma: float) -> NDArray[np.
 def unequal_axes_window_note(
     axes: tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]],
     ub: NDArray[np.float64],
+    symmetry_ops: Sequence[NDArray[np.int64]] | None = None,
 ) -> str | None:
     """Why ``"auto"``'s window does not reach as far as this box along some
     axis, in words, or None when it does: where the lattice maps an axis
@@ -1431,7 +1473,7 @@ def unequal_axes_window_note(
     reason) or ``Q = 0`` is not inside the box.  The ΔPDF records it
     (``window_note``) and logs it; the ΔPDF's number (THY-121) reads it to
     tell which earlier ΔPDFs this rule changed."""
-    active, ops, half = _box_operations(axes, ub)
+    active, ops, half = _box_operations(axes, ub, symmetry_ops)
     if np.any(np.count_nonzero(ops, axis=2) != 1) or np.any(half <= 0.0):
         return None
     reach = _swap_reaches(ops, half, _steps(axes, active))
@@ -1446,6 +1488,24 @@ def unequal_axes_window_note(
             "directions the lattice makes equivalent the same weight only if those axes "
             "reach equally far, so the data beyond get no weight. window_shape "
             "\"separable\" keeps the separable window over the whole box.")
+
+
+def window_same_as_cubic(
+    axes: tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]],
+    ellipsoid: bool,
+) -> bool:
+    """Whether a volume without a cell keeps, on this box and to the last bit,
+    the window it had when its UB, the identity, was taken as a cubic lattice:
+    its axes reach equally far and, for an *ellipsoid*, the two ellipsoids'
+    numbers are the same.  The ΔPDF's number (THY-121) reads it."""
+    active, cubic, half = _on_axes(axes, _lattice_point_group(np.eye(3)))
+    if np.any(half <= 0.0):
+        return True  # no reach was compared: separable over the whole box
+    if _swap_reaches(cubic, half, _steps(axes, active)):
+        return False
+    _, friedel, _ = _on_axes(axes, _FRIEDEL)
+    return not ellipsoid or np.array_equal(_invariant_ellipsoid(cubic, half),
+                                           _invariant_ellipsoid(friedel, half))
 
 
 def _open_space(support: NDArray[np.bool_]) -> NDArray[np.bool_]:

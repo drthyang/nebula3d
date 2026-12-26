@@ -379,6 +379,13 @@ server `pdf_window_shape`, the *Window shape* select in the web app):
   swaps no two axes (orthorhombic, and monoclinic or triclinic ones without
   two equal axes), and boxes whose swapped axes reach equally far, keep the
   old window bit-for-bit (without a support; see below).
+  A volume without a cell (its UB the identity) shows no lattice, so its only
+  symmetry is `r ≡ −r`: `"auto"` keeps the separable window over the whole box
+  and `"ellipsoid"` touches all six faces, `ρ² = Σ (x_i/half_i)²`. Until the
+  ΔPDF's calculation 4 the identity counted as a cubic lattice, and an
+  unequal box was cut at its shortest side. A volume without a cell whose
+  file or run declares symmetry operations still gets that cubic window; its
+  ΔPDF records them (`window_symmetry`) and keeps calculation number 3.
   `apodization="none"` stays no window.
 
 **Finding the ellipsoid.** The lattice point group is read off the UB: the

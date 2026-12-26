@@ -188,7 +188,7 @@ STAGE_TABLE: tuple[Stage, ...] = (
     Stage("pdf", "ΔPDF",
           output=StageFile("delta_pdf", "backfilled", "_delta_pdf.h5"),
           record="source", tune="pdf", listing="delta_pdf", reused="is current",
-          calculation=3),
+          calculation=4),
     Stage("pdf_check", "consistency check",
           output=None,
           side_files=(StageFile("pdf_check_json", "delta_pdf", "_consistency.json"),
@@ -210,6 +210,12 @@ CALCULATION_HISTORY: dict[tuple[str, int], str] = {
     ("pdf", 3): "a volume without a cell (its UB the identity) has its ΔPDF's axes in units "
                 "of a, b and c; they were 2π per cell, called Å: every ΔPDF with a cell kept "
                 "every bit",
+    ("pdf", 4): "without a cell and without declared symmetry operations the window takes "
+                "no lattice's symmetry: \"auto\" keeps the whole box and \"ellipsoid\" touches "
+                "all six faces, where the identity had counted as a cubic lattice: every ΔPDF "
+                "with a cell, with declared operations or on a box that reaches equally far "
+                "along H, K and L kept every bit (an ellipsoid whose last digits differ is "
+                "made again)",
     ("backfill", 2): "masked voxels stored as NaN or infinity are filled like the others "
                      "(pull request 267); they were skipped and marked as measured: a "
                      "volume with none under its mask kept every bit",
