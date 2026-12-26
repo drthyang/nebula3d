@@ -654,7 +654,8 @@ export interface DpdfFeatures {
   origin_radius: number | null; // Å; null without a cell
   n_extrema: number;
   // "declared symmetry (<label or operations>: <n> operations, r ≡ −r)", or
-  // "sign, length and size (<why: none declared, or why it was not applied>)"
+  // "sign, length and size (<why: none declared, or why it was not applied>)";
+  // without a cell "each ± pair on its own: <why>, …" in place of the latter
   grouped_by: string;
   groups: DpdfFeatureGroup[];
 }

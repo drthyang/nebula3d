@@ -695,7 +695,8 @@ miss is a note.
     sign and its size in σ (without a unit cell in the file: in lattice units
     alone, with no length). The copies of one correlation are one entry: the
     extrema that are images of one another under the point group the raw
-    file declares, else those of one sign, length and size (see
+    file declares, else those of one sign, length and size (without a cell,
+    where lengths cannot be compared, each ± pair by itself; see
     [the ΔPDF's features](algorithms/delta_pdf.md#the-strongest-features-grouped-by-the-declared-symmetry-2026-10-19)).
   - *Display*: `dpdf_contrast` optimises the 3D-ΔPDF viewer's colour range in
     one call (the page's Auto rule, measured on the centre sections), reports the
