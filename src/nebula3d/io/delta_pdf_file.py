@@ -88,7 +88,9 @@ class DeltaPdfFile:
     shape either way (the stored array's).  ``lattice`` maps
     a/b/c (Å) and alpha/beta/gamma (degrees) to their values, None for any the
     file does not record; ``ub_matrix`` is the source volume's UB (physics
-    convention), None when unknown or in a legacy file.  ``logs`` holds the
+    convention), the identity for a volume without a cell (as
+    :func:`save_delta_pdf` takes it, so a copy keeps its units), None when
+    unknown or in a legacy file.  ``logs`` holds the
     provenance: numbers as float, text as str.  ``units`` are the three axes':
     Å, or a, b and c for a volume without a cell.
     """
@@ -194,7 +196,9 @@ def _load_md_histo(
     data_grp = root["data"]
     ub = read_ub_matrix(root, extra)
     cell: tuple[float, ...] | None = read_unit_cell(root)
-    bare = ub is not None and no_cell(ub)
+    units = tuple(_text(data_grp[d].attrs.get("units")) for d in ("D2", "D1", "D0"))
+    # The axes' own units say it; else (a file from before) the UB does.
+    bare = units == _PER_AXIS or (ub is not None and no_cell(ub))
     if cell is None and ub is not None and not bare:
         try:  # a UB Mantid could not store (left-handed): the exact copy only
             cell = direct_cell(ub)
@@ -202,7 +206,7 @@ def _load_md_histo(
             cell = None
     axes = [dim_centers(data_grp, d, extra) for d in ("D2", "D1", "D0")]
     logs = read_run_logs(root)
-    if bare and _text(data_grp["D2"].attrs.get("units")) == "Angstrom":
+    if bare and units == _ANGSTROM:
         # An earlier version's: 2π Å for every cell, along each axis.
         axes = [a / (2.0 * np.pi) for a in axes]
         band = str(logs.get("r_band", ""))
@@ -215,9 +219,9 @@ def _load_md_histo(
         x_axis=axes[0],
         y_axis=axes[1],
         z_axis=axes[2],
-        lattice=(dict(zip(_CELL_KEYS, cell)) if cell is not None
+        lattice=(dict(zip(_CELL_KEYS, cell)) if cell is not None and not bare
                  else dict.fromkeys(_CELL_KEYS)),
-        ub_matrix=None if bare else ub,
+        ub_matrix=np.eye(3) if bare else ub,
         logs=logs,
         shape=tuple(int(n) for n in data_grp["signal"].shape),
         units=("a", "b", "c") if bare else ("Å", "Å", "Å"),

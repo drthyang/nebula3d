@@ -12,6 +12,8 @@ steps of a and one of b, whatever the cell.
 
 from __future__ import annotations
 
+import shutil
+
 import h5py
 import numpy as np
 import pytest
@@ -91,7 +93,8 @@ def test_the_file_says_its_units(tmp_path):
     pdf = _save(tmp_path / "none.h5", np.eye(3))
     assert _dim_units(tmp_path / "none.h5") == ["a", "b", "c", "a, taking a = b = c"]
     back = load_delta_pdf(tmp_path / "none.h5")
-    assert back.units == ("a", "b", "c") and back.cell is None and back.ub_matrix is None
+    assert back.units == ("a", "b", "c") and back.cell is None
+    np.testing.assert_array_equal(back.ub_matrix, np.eye(3))  # how a file says it has none
     for got, want in zip(_axes(back), _axes(pdf)):
         np.testing.assert_array_equal(got, want)
     assert back.logs["r_band"] == "0,6"
@@ -176,3 +179,27 @@ def test_a_volume_on_q_axes_in_reciprocal_angstrom_is_refused(tmp_path, names, u
                 long_name=names[i], units=units, frame=frame)
     with pytest.raises(ValueError, match="Cannot identify H/K/L"):
         load(path)
+
+
+def test_read_and_written_again_a_file_keeps_its_units(tmp_path):
+    """x = 2 a is 2 a in the copy, whether the UB is passed on or the file never had one."""
+    ax = np.arange(-3, 3.01, 0.5)
+    data = np.random.default_rng(0).normal(size=(ax.size,) * 3)
+    logs = {"r_band": "0.5,2"}
+    save_delta_pdf(tmp_path / "none.h5", data, ax, ax, ax, ub_matrix=np.eye(3), logs=logs)
+    # A copy by another program: without NEBULA3D's own group, and one without a UB either.
+    for name, drop in (("other.h5", ["nebula3d"]), ("no_ub.h5", ["nebula3d", "experiment0/sample"])):
+        shutil.copy(tmp_path / "none.h5", tmp_path / name)
+        with h5py.File(tmp_path / name, "a") as f:
+            for group in drop:
+                del f[f"MDHistoWorkspace/{group}"]
+    for name in ("none.h5", "other.h5", "no_ub.h5"):
+        first = load_delta_pdf(tmp_path / name)
+        assert first.units == ("a", "b", "c") and first.cell is None, name
+        np.testing.assert_allclose(first.x_axis, ax, atol=1e-12)
+        save_delta_pdf(tmp_path / "again.h5", first.data, first.x_axis, first.y_axis, first.z_axis,
+                       ub_matrix=first.ub_matrix, logs=first.logs)
+        again = load_delta_pdf(tmp_path / "again.h5")
+        assert again.units == ("a", "b", "c") and again.cell is None, name
+        np.testing.assert_allclose(again.x_axis, ax, atol=1e-12)
+        assert again.logs["r_band"] == "0.5,2"
