@@ -9,21 +9,13 @@ import { TUNE_STAGE_LABELS, TUNE_STAGES, type TuneStage } from "../../tune/catal
 import { evaluateStage, headline } from "../../tune/evaluate";
 import { judge, TERSE_CRITERION, WORDS, type Outcome } from "../../verdicts/rules";
 import { overlayDataOf, type OverlayData } from "../../examine/data";
+import { STAGE_OUTPUT } from "../../../api/stale";
 import { ALL_STAGES, stageKey } from "../facts";
 import type { ViewTarget } from "../openView";
 import { oneOf } from "../shared/args";
 import { cleanupView, planeLabel } from "../shared/cuts";
 import type { ChatTool } from "../types";
 import type { AgentStep } from "../../agent";
-
-// The output each stage writes, as the dataset lists it.
-const STAGE_OUTPUT: Record<TuneStage, string> = {
-  rings: "ringremoved",
-  punch: "braggpunched",
-  backfill: "backfilled",
-  flatten: "flattened",
-  pdf: "delta_pdf",
-};
 
 const ASSESS_CHOICES = [...TUNE_STAGES, "all"] as const;
 

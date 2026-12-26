@@ -18,7 +18,7 @@ import { TUNE_STAGES } from "../../llm/tune/catalog";
 import { STAGES as VERDICT_STAGES } from "../../llm/verdicts/rules";
 import { ADVANCED_STAGES } from "../../state/configViewStore";
 import { STAGES } from "../../state/pipelineStore";
-import { OUTPUT_ORDER } from "../stale";
+import { OUTPUT_ORDER, STAGE_OUTPUT } from "../stale";
 import table from "./stageTable.json";
 
 /** A module's own constant, which it does not export, read off its source. */
@@ -45,6 +45,11 @@ describe("the console's lists are the stage table's", () => {
 
   it("the outputs, upstream first (OUTPUT_ORDER, api/stale.ts)", () => {
     expect([...OUTPUT_ORDER]).toEqual(table.outputs);
+  });
+
+  it("each stage's output (STAGE_OUTPUT, api/stale.ts), in the outputs' order", () => {
+    expect(Object.values(STAGE_OUTPUT)).toEqual(table.outputs);
+    expect(Object.keys(STAGE_OUTPUT)).toEqual(table.stages.slice(0, table.outputs.length));
   });
 
   it("the tuning stages (TUNE_STAGES, llm/tune/catalog.ts)", () => {

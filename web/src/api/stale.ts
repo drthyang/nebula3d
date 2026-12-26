@@ -23,6 +23,15 @@ import type { StageStatus } from "./types";
 
 // The cleanup chain, upstream first; the ΔPDF is made from the last of them.
 export const OUTPUT_ORDER = ["symmetrized", "ringremoved", "braggpunched", "backfilled", "flattened", "delta_pdf"] as const;
+/** The output each stage writes, as the dataset lists it. */
+export const STAGE_OUTPUT = {
+  symmetry_average: "symmetrized",
+  rings: "ringremoved",
+  punch: "braggpunched",
+  backfill: "backfilled",
+  flatten: "flattened",
+  pdf: "delta_pdf",
+} as const;
 
 /**
  * Each stale output, with the output upstream of it that makes it so: one
