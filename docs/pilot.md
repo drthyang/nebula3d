@@ -692,7 +692,8 @@ miss is a note.
     3D-ΔPDF's strongest extrema from the whole volume: local extrema above a
     few robust σ (default 5) outside the origin's disk, one per ± pair, each
     with its vector in Å and in lattice units (to a fraction of a voxel), its
-    sign and its size in σ. The copies of one correlation are one entry: the
+    sign and its size in σ (without a unit cell in the file: in lattice units
+    alone, with no length). The copies of one correlation are one entry: the
     extrema that are images of one another under the point group the raw
     file declares, else those of one sign, length and size (see
     [the ΔPDF's features](algorithms/delta_pdf.md#the-strongest-features-grouped-by-the-declared-symmetry-2026-10-19)).
@@ -732,7 +733,7 @@ miss is a note.
     you to look at: a box or an ellipsoid (centre and half-widths) or up to 12
     points (satellites at h ± q, say), in r.l.u. on a cleanup stage's output
     (`raw`, `rings`, `punch`, `backfill`, `flatten`) or in Å along a, b, c on
-    the ΔPDF (`pdf`), with a short label. No mark without its evidence
+    the ΔPDF (`pdf`; in units of a, b, c when the file has no unit cell), with a short label. No mark without its evidence
     (`llm/markEvidence.ts`): it cites the calls whose results show the region,
     as an answer cites a number (`dpdf_peaks`, or `dpdf_peaks.features.0`), and
     each must be a measuring tool's call (its facts' `measures`: not a skill,
