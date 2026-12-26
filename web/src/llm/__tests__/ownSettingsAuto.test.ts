@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { rememberConfig } from "../../state/configMemory";
 import { useDatasetStore } from "../../state/datasetStore";
 import { settingsOf, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
-import { undoDecision } from "../apply/actions";
+import { undoAll, undoDecision } from "../apply/actions";
 import { useDecisionStore } from "../apply/decisions";
 import { autoLoop, startAuto, undoAutoRun } from "../auto/controller";
 import { useAutoStore } from "../auto/store";
@@ -140,6 +140,14 @@ describe("another sample opened while auto mode works", () => {
     expect(settingsOf(A)).toMatchObject(TYPED_A);
     open(A);
     expect(live()).toMatchObject(TYPED_A);
+  });
+
+  it("Undo all with B in view leaves A's changes alone, and says nothing of them", async () => {
+    await start({ fixesPerStage: 1 });
+    open(B);
+    undoAll();
+    expect(settingsOf(A).punchMinSig).toBe("6");
+    expect(useDecisionStore.getState().notes).toEqual({});
   });
 
   it("Undo refuses still where the value really changed since", async () => {

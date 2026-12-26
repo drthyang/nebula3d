@@ -575,8 +575,7 @@ export function undoAll(event?: ClickEvent): void {
   for (const d of [...decisions].reverse()) {
     if (!undoable(d)) continue;
     const dataset = proposals.find((p) => p.id === d.proposal)?.dataset;
-    if (here && dataset && dataset !== here) setNote(d.id, "Changed since: undo on Configure.");
-    else undoDecision(d, event);
+    if (!here || !dataset || dataset === here) undoDecision(d, event);
   }
 }
 
