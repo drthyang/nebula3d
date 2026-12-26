@@ -684,8 +684,9 @@ The fields describe the sample and the measurement:
 - *Resolution FWHM* (Å⁻¹): the width of a sharp Bragg peak in the volume, one
   value, or three: each the FWHM on a straight cut through its centre along
   a*, b*, c*. Give equal widths along axes the symmetry makes equivalent (a* and
-  b* on a hexagonal cell): others are taken as typed, with no warning, and the
-  lengths are then wrong. The Bragg profile page's extents along a*, b*, c* are not these
+  b* on a hexagonal cell); if yours differ there, type their mean. Different ones
+  are taken as typed, with no warning, and the further apart they are, the larger
+  the error. The Bragg profile page's extents along a*, b*, c* are not these
   widths: they are half-widths, and the full extent of a tilted peak is its
   projection on the axis, not a cut. The fit corrects for the resolution;
   without it the lengths read short. On rhombohedral, monoclinic and triclinic
@@ -704,8 +705,8 @@ those are not the axes. Under them: the ceiling (the length at or above which
 ξ is not measured, and what sets it; with three resolution widths, the
 resolution's limit is that of the direction where the peak is widest), the scatter, the plateau, the share of
 the features with k's signs, the range of the vectors fitted and the cell
-used. A note is added when a length is at its ceiling or its upper limit
-reaches it, when the plateau is 3σ or more, when fewer than 75 % of the
+used. A note is added when a length along a, b or c (not a principal one) is at
+its ceiling or its upper limit reaches it, when the plateau is 3σ or more, when fewer than 75 % of the
 features have k's signs, when the scatter is 0.9 or more with no k given, and
 when the shortest length is no longer than the nearest vector fitted. Too few
 features to fit is said in place of a result.

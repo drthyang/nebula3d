@@ -88,11 +88,16 @@ equal values are one width.
 
 Give equal widths along axes that the declared symmetry makes equivalent: a* and
 b* on trigonal, hexagonal and tetragonal cells, all three on cubic cells and
-rhombohedral axes. Other widths are taken as typed, with no warning, and the
-lengths are wrong: the images of a vector are averaged as one value, but it is
-corrected with the damping of one image. On hexagonal volumes with ξ = 12 Å and
-widths of 0.16, 0.08, 0.11 Å⁻¹ the principal lengths read 10.8, 10.8, 9.8 Å in
-one volume and 13.2, 13.2, 11.8 Å in a larger one.
+rhombohedral axes. If the widths you measured there differ, type their mean.
+Different ones are taken as typed, with no warning, and the further apart they
+are, the larger the error: the images of a vector are averaged as one value, but
+it is corrected with the damping of one image. On hexagonal volumes with
+ξ = 12 Å and widths of 0.16, 0.08, 0.11 Å⁻¹ the lengths read too short or too
+long, between about 10 and 16 Å in our examples, depending on the range fitted,
+the noise and which axis is the wide one, often with a large false plateau. The
+panel's "Check the punch" can then point to the wrong cause. Under operations
+typed by hand, equal widths along equivalent axes are needed but not always
+enough.
 
 Three widths fix the peak's shape only when the peak has the symmetry of an
 orthorhombic, tetragonal, hexagonal or cubic cell, or of a trigonal one on
@@ -113,7 +118,7 @@ declared and the peak's three cuts given exactly:
 
 | Cell | The peak | Principal ξ (Å) |
 |---|---|---|
-| rhombohedral, α = 72° | FWHM 0.16 Å⁻¹ across [111], 0.08 along it | 15.5, 10.6, 10.6 |
+| rhombohedral, α = 72° | FWHM 0.16 Å⁻¹ across [111], 0.08 along it | 15.5, 10.7, 10.7 |
 | monoclinic, β = 115° | FWHM 0.08, 0.12, 0.16 Å⁻¹ along a*, b* and their normal, its principal axes | 11.8, 11.5, 10.0 |
 
 It can be checked on cuts of a sharp peak along other directions: [111] on
@@ -198,7 +203,8 @@ raises `NoDecayMeasured` and fits nothing.
     σ_Q is the peak's in the direction where it is widest, which can lie
     between the axes and be wider than all three; in the other directions
     vectors past this length can be fitted. Considered when `resolution_fwhm`
-    is given; the ceiling is the shortest of the limits, so it can be lower.
+    is given; the ceiling is the shortest of the limits, so it can be lower,
+    unless the resolution ended the range: then it is the resolution's length.
 
   The fit corrects for the resolution, not for the punch.
 - **The uncertainty** covers the scatter about the envelope. It does not
