@@ -67,8 +67,8 @@ describe("the tuning in a report", () => {
     useAutoStore.setState({ run: null });
   });
   const autoTuned = () => {
-    useAutoStore.setState({ run: { ...run(), reportTurn: null, steps: [tuned("a", 3)] } });
     said([tuned("a", 3)]);
+    useAutoStore.setState({ run: { ...run(), reportTurn: null, steps: [tuned("a", 3)], turns: useChatStore.getState().turns.slice(-1).map((t) => t.id) } });
   };
   const autoReport = () => open(appReportTurn(useAutoStore.getState().run!));
 
@@ -86,6 +86,31 @@ describe("the tuning in a report", () => {
     expect(r.dataset.rawName).toBe(DATASET.raw_name);
     expect(r.tuning).toBeNull();
     expect(JSON.stringify(r)).not.toMatch(/beta winner|punchMinSig=12/);
+  });
+
+  it("of a later tuning with the same call id and the same summary: left out, and the later reply's own", async () => {
+    autoTuned();
+    said([tuned("a", 3)]);
+    lastTuning(DATASET.id, 12, "beta winner");
+    expect((await autoReport()).tuning).toBeNull();
+    const [first, later] = useChatStore.getState().turns;
+    expect((await open(first, undefined, DATASET)).tuning).toBeNull();
+    expect((await open(later, undefined, DATASET)).tuning).toMatchObject([{ why: "beta winner" }]);
+  });
+
+  it("of an auto run's tuning after a chat reply's: not in that reply's report", async () => {
+    said([tuned("c", 3)]);
+    autoTuned();
+    lastTuning(DATASET.id, 12, "beta winner");
+    expect((await open(turnOf("c"), undefined, DATASET)).tuning).toBeNull();
+    expect((await autoReport()).tuning).toMatchObject([{ why: "beta winner" }]);
+  });
+
+  it("whose reply is gone from the chat: left out, as whose it is cannot be told", async () => {
+    autoTuned();
+    useChatStore.getState().clear();
+    lastTuning(DATASET.id, 12, "beta winner");
+    expect((await autoReport()).tuning).toBeNull();
   });
 
   it("of one under way in the reply being written: left out", async () => {

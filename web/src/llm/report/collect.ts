@@ -11,6 +11,7 @@ import { autoLevels } from "../../components/colorScale";
 import { DPDF_AUTO_PERCENTILE, withoutOrigin } from "../../components/dpdfLevels";
 import { tunedDataset } from "../../state/datasetSettings";
 import type { AgentStep } from "../agent";
+import { useAutoStore } from "../auto/store";
 import { useChatStore, type ChatTurn } from "../chatStore";
 import { datasetLabel, dpdfVolumeId, hklVolumeId, safe } from "../context/loadContext";
 import { isLocalUrl, providerForUrl } from "../provider/presets";
@@ -147,13 +148,15 @@ async function figures(dataset: Dataset): Promise<ReportFigure[]> {
 const ranTuning = (s: AgentStep): boolean => s.name === "tune_pipeline" && (s.status !== "error" || !!s.result?.includes("tuning stopped: "));
 
 /** The page's record of trials is the last tuning's: `turn`'s only while that tuning is its own, of the report's dataset. */
-function tuningRecord(turn: ChatTurn, dataset: string): ReportTuningStage[] | null {
+function tuningRecord(turn: ChatTurn, dataset: string, auto: boolean): ReportTuningStage[] | null {
   const { stages, run } = useTuneStore.getState();
   if (!stages.length || !run || (run.dataset_id !== dataset && tunedDataset(run.dataset_id) !== dataset)) return null;
   const { turns, live } = useChatStore.getState();
-  const last = [...turns.flatMap((t) => t.steps ?? []), ...(live?.steps ?? [])].filter(ranTuning).pop();
-  // A call's id can come again in another reply (some model servers count from 0); its summary holds its minutes.
-  if (!turn.steps?.some((s) => ranTuning(s) && (!last || (s.id === last.id && s.summary === last.summary)))) return null;
+  // A call's id can come again in another reply (some model servers count from 0), a reply's own id never:
+  // the last reply that tuned is this one, or, for an auto run's report, one of the run's.
+  const last = live?.steps.some(ranTuning) ? undefined : [...turns].reverse().find((t) => t.steps?.some(ranTuning));
+  if (!last || !turn.steps?.some(ranTuning)) return null;
+  if (last.id !== turn.id && !(auto && useAutoStore.getState().run?.turns.includes(last.id))) return null;
   return stages.map((st) => ({
     stage: st.stage,
     why: st.why ?? "",
@@ -190,7 +193,7 @@ export async function collectReport({ dataset, datasets, turn, question, llm, de
     dataset: { label: datasetLabel(dataset, datasets), rawName: dataset.raw_name, temperature: dataset.temperature },
     settings,
     sampleFacts,
-    tuning: tuningRecord(turn, dataset.id),
+    tuning: tuningRecord(turn, dataset.id, !!auto),
     measured,
     figures: figs,
     ...(decisions?.length ? { decisions } : {}),
