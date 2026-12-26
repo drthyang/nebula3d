@@ -8,8 +8,8 @@
   - On hexagonal and trigonal cells it broke the cell's symmetry. With 0.15,
     0.15, 0.08 Å⁻¹ on a hexagonal cell its width along b\*−a\*, equivalent to
     a\*, was 0.106; it is 0.15 now.
-  - On every cell that is not right-angled, three nearly equal widths did not
-    give a nearly round peak. They do now.
+  - On every cell that is not right-angled the peak did not become round as the
+    three widths became equal. It does now.
   - On monoclinic and triclinic cells the old and the new peak are two shapes
     with the same three widths. The new one is the better assumption, for the
     reason above, not a proven one.
@@ -35,10 +35,15 @@
     The fit assumes one there; the panel and the documentation say so. If the
     real peak is another one, the lengths are still off: on a rhombohedral cell
     (72°) with a peak of 0.16 Å⁻¹ across [111] and 0.08 along it, 12 Å planted
-    gives 15.5, 10.6 and 10.6 Å.
+    gives 15.5, 10.7 and 10.7 Å.
   - Give equal widths along axes that the declared symmetry makes equivalent
-    (a\* and b\* on a hexagonal cell). Other widths are taken as typed, without
-    a warning, and the lengths are then wrong, as before.
+    (a\* and b\* on a hexagonal cell). If yours differ there only by the scatter
+    of the measurement, type their mean; a peak that is really wider along one
+    of them does not have the declared symmetry, and no single number corrects
+    for it. Different widths are taken as typed, without a warning, as before,
+    and the error can grow as they differ more: with 0.16, 0.08, 0.11 on
+    hexagonal volumes, 12 Å planted read between about 8 and 17 Å in our
+    examples.
   - Constructed volumes with 12 Å planted in every direction, the widths given
     and the cell's symmetry declared. The three principal lengths (Å), before
     and after. The monoclinic and triclinic volumes hold the peak the fit now
