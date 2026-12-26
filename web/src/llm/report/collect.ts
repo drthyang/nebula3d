@@ -9,18 +9,17 @@ import { readDpdfSlices, readSlices } from "../../api/sliceBatch";
 import type { Dataset, Slice } from "../../api/types";
 import { autoLevels } from "../../components/colorScale";
 import { DPDF_AUTO_PERCENTILE, withoutOrigin } from "../../components/dpdfLevels";
-import { usePipelineStore } from "../../state/pipelineStore";
 import type { ChatTurn } from "../chatStore";
 import { datasetLabel, dpdfVolumeId, hklVolumeId, safe } from "../context/loadContext";
 import { isLocalUrl, providerForUrl } from "../provider/presets";
 import type { LlmSettings } from "../settings";
 import { CHAT_TOOLS, toolsWhere, type ToolContext } from "../tools";
-import { currentStageSettings, SAMPLE_PARAMS, TUNE_STAGES, type ParamValue } from "../tune/catalog";
 import { headline } from "../tune/evaluate";
 import { useTuneStore } from "../tune/tuner";
 import type { Outcome } from "../verdicts";
 import { fullHalf, pngDataUrl, rasterize } from "./figures";
 import { buildReport, type Measured, type Report, type ReportAuto, type ReportDecision, type ReportFigure, type ReportTuningStage } from "./report";
+import { settingsUsed } from "./settingsUsed";
 
 // The tools whose replies make a reply an analysis worth a report: those whose
 // facts say it (`reportable`, in the registry).
@@ -170,13 +169,7 @@ export interface ReportRequest {
 
 export async function collectReport({ dataset, datasets, turn, question, llm, decisions, auto }: ReportRequest): Promise<Report> {
   const ctx: ToolContext = { dataset, datasets };
-  const [measured, figs] = await Promise.all([measure(ctx), figures(dataset)]);
-  const s = usePipelineStore.getState();
-  const settings = TUNE_STAGES.map((stage) => ({ stage, values: currentStageSettings(stage, s) }));
-  const sampleFacts: Record<string, ParamValue> = Object.fromEntries(SAMPLE_PARAMS.map((p) => [p.key, p.read(s)]));
-  // The facts outside the tuning catalog: the ΔPDF's |Q| band and the flatten's magnetic ion.
-  sampleFacts["|Q| band"] = s.pdfQMax ? `${s.pdfQMin || "0"} … ${s.pdfQMax} Å⁻¹` : "full (none set)";
-  sampleFacts.flattenIon = s.flattenIon || "none";
+  const [measured, figs, { settings, sampleFacts }] = await Promise.all([measure(ctx), figures(dataset), settingsUsed(dataset)]);
   const preset = providerForUrl(llm.baseUrl);
   return buildReport({
     created: new Date(),

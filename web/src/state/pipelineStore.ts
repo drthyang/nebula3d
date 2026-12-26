@@ -13,7 +13,7 @@ import { cancelJob, fetchJob, runPipeline } from "../api/client";
 import { cancelPipeline, engine, PYODIDE_MODE } from "../api/pyodideEngine";
 import { queryClient } from "../api/queryClient";
 import type { JobEvent, JobOut, StageParamsIn, TuningTrial } from "../api/types";
-import { isLiveForm, keptForm, takesLiveForm } from "./datasetSettings";
+import { isLiveForm, keptForm, noteRunForm, takesLiveForm } from "./datasetSettings";
 import { useDatasetStore } from "./datasetStore";
 import { modulationRequest } from "./modulation";
 
@@ -359,6 +359,7 @@ async function start(
   const params = opts.params ?? formToParams(form);
   const flattenEnabled = opts.flattenEnabled ?? form.flatten;
   const forceFrom = opts.forceFrom;
+  if (!opts.tuning) noteRunForm(datasetId, opts.params ? undefined : configOf(form));
   set({
     events: [],
     times: [],

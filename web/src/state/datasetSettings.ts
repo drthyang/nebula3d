@@ -22,6 +22,8 @@ const kept = new Map<string, Form>();
 // Each dataset's form in storage as this page last read or wrote it: another
 // text there now is another page's edit.
 const stored = new Map<string, string>();
+// The form each dataset's last run took, a tuning's trials aside: the report's (llm/report/settingsUsed.ts).
+const ranWith = new Map<string, Form>();
 let tracking = false;
 let owner: string | undefined;
 
@@ -43,6 +45,14 @@ export const writeSaved = (saved: Saved): boolean => {
     return false;
   }
 };
+
+/** The form the dataset's last run in this window took, if it took one. */
+export const lastRunForm = (id: string): Form | undefined => ranWith.get(id);
+/** A run of `id` starts with `form` (none: with settings that are no form's). */
+export function noteRunForm(id: string, form: Form | undefined): void {
+  if (form) ranWith.set(id, form);
+  else ranWith.delete(id);
+}
 
 /** Start keeping a form per dataset, the live one `id`'s; returns the stop function. */
 export function trackForms(id: string | undefined): () => void {
