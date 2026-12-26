@@ -1,7 +1,12 @@
+// Every write names its dataset (none: the form in view). One to a dataset the
+// user has looked away from goes to the form kept for it (datasetSettings.ts),
+// and leaves the form in view, and whose settings those are, alone.
+//
 // Synchronous form provenance. Restoring a form is neutral; untagged changes
 // belong to the user. Keep this below llm/ so state restoration has no cycle.
+import { formOwner, isLiveForm, keepForm } from "./datasetSettings";
 import { useDatasetStore } from "./datasetStore";
-import { configOf, usePipelineStore, type PipelineConfig } from "./pipelineStore";
+import { configOf, settingsOf, usePipelineStore, type PipelineConfig } from "./pipelineStore";
 import { clearsWithVolume } from "./volumeReset";
 
 export type Fields = Partial<PipelineConfig>;
@@ -21,25 +26,36 @@ let autoTail = false;
 const rememberedTails = new Set<string>();
 const listeners = new Set<(write: SettingsWrite) => void>();
 let observed = configOf(usePipelineStore.getState());
-const selected = () => useDatasetStore.getState().datasetId;
+// The dataset whose form is in view: the selection, but for the moment a switch takes.
+const selected = () => formOwner(useDatasetStore.getState().datasetId);
 
-export const userWrite = (field: string, dataset = selected()): number => users.get(dataset)?.[field] ?? 0;
+// Under which dataset a form's edits are counted: the one named, or with none named or none open, the one in view.
+const counted = (id: string | undefined) => (id === undefined || (isLiveForm(id) && selected() === undefined) ? selected() : id);
+
+export const userWrite = (field: string, dataset?: string): number => users.get(counted(dataset))?.[field] ?? 0;
 export const watchSettings = (listen: (write: SettingsWrite) => void): (() => void) => {
   listeners.add(listen);
   return () => { listeners.delete(listen); };
 };
 
-function record(auto: boolean, before: Fields, after: Fields): void {
+const isAutoTail = (id: string | undefined): boolean => (isLiveForm(id) ? autoTail : rememberedTails.has(id!));
+function setAutoTail(id: string | undefined, auto: boolean): void {
+  if (isLiveForm(id)) autoTail = auto;
+  else if (auto) rememberedTails.add(id!);
+  else rememberedTails.delete(id!);
+}
+
+function record(auto: boolean, before: Fields, after: Fields, id?: string): void {
   const fields = Object.keys(after).filter((k) => after[k as keyof PipelineConfig] !== before[k as keyof PipelineConfig]);
   if (!fields.length) return;
-  const dataset = selected();
-  if (fields.includes("punchFootprint")) autoTail = auto && after.punchFootprint === "tail";
+  const dataset = counted(id);
+  if (fields.includes("punchFootprint")) setAutoTail(id, auto && after.punchFootprint === "tail");
   if (!auto) {
     const counts = users.get(dataset) ?? {};
     for (const k of fields) counts[k] = ++serial;
     users.set(dataset, counts);
   }
-  const write = { auto, dataset, before, after, fields, users: Object.fromEntries(fields.map((k) => [k, userWrite(k, dataset)])) };
+  const write = { auto, dataset, before, after, fields, users: Object.fromEntries(fields.map((k) => [k, userWrite(k, id)])) };
   for (const listen of listeners) listen(write);
 }
 
@@ -64,9 +80,23 @@ function writeSettings(patch: Fields, source: "auto" | "decision" | "memory" | "
   usePipelineStore.getState().patch(patch);
 }
 
-export const writeAutoSettings = (patch: Fields): void => writeSettings(patch, "auto");
+// The same writes to a dataset not in view: its kept form, no store's change.
+function writeKept(id: string, patch: Fields, source: "auto" | "decision" | "user", wasAuto = false): void {
+  const before = configOf(settingsOf(id));
+  const after = { ...before, ...patch };
+  keepForm(id, after);
+  if (source !== "decision") record(source === "auto", before, after, id);
+  else if ("punchFootprint" in patch) setAutoTail(id, patch.punchFootprint === "tail" && wasAuto);
+}
+
+export const writeAutoSettings = (patch: Fields, dataset?: string): void =>
+  isLiveForm(dataset) ? writeSettings(patch, "auto") : writeKept(dataset!, patch, "auto");
 // A logged decision can be unwound. It never counts as a permanent hand edit.
-export const writeDecisionSettings = (patch: Fields, wasAuto = false): void => writeSettings(patch, "decision", wasAuto);
+export const writeDecisionSettings = (patch: Fields, wasAuto = false, dataset?: string): void =>
+  isLiveForm(dataset) ? writeSettings(patch, "decision", wasAuto) : writeKept(dataset!, patch, "decision", wasAuto);
+// A change the user asked for (the chat's, a chat tuning's): as an edit of the form, the user's.
+export const patchSettingsOf = (dataset: string | undefined, patch: Fields): void =>
+  isLiveForm(dataset) ? usePipelineStore.getState().patch(patch) : writeKept(dataset!, patch, "user");
 // Same-page memory can retain a matching known writer; a session file cannot.
 export const restoreSettings = (patch: Fields, { remembered = false }: { remembered?: boolean } = {}): void => writeSettings(patch, remembered ? "memory" : "session");
 export function rememberFootprint(id: string): void {
@@ -79,5 +109,5 @@ export function beginAutoSettings(): void {
   autoTail = false;
   rememberedTails.clear();
 }
-export const userOwnsTail = (): boolean => usePipelineStore.getState().punchFootprint === "tail" && !autoTail;
+export const userOwnsTail = (dataset?: string): boolean => settingsOf(dataset).punchFootprint === "tail" && !isAutoTail(dataset);
 clearsWithVolume(() => { users.clear(); beginAutoSettings(); });
