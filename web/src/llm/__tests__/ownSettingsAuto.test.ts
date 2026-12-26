@@ -153,6 +153,49 @@ describe("another sample opened while auto mode works", () => {
     expect(settingsOf(B)).toMatchObject(TYPED_B);
   });
 
+  // Another temperature of the same sample, first opened while a fix (punchMinSig 6) is on trial.
+  const A2 = `${A}-150K-a`;
+  const openA2DuringTheFix = () => usePipelineStore.subscribe((s) => { if (s.running && s.punchMinSig === "6") open(A2); });
+
+  it("a temperature first opened during a fix that is put back: both have the values from before it", async () => {
+    const clean = outputs.tweak;
+    outputs.tweak = (stage, e, ranWith) => (stage === "punch" && ranWith.punchMinSig === "6" ? { ...e, leftover_at_nodes: 3 } : clean(stage, e, ranWith));
+    const off = openA2DuringTheFix();
+    await start({ fixesPerStage: 1 }).finally(off);
+    expect(pipeline.runs.map((r) => r.with.punchMinSig).slice(0, 2)).toEqual(["7", "6"]);
+    expect(useDatasetStore.getState().datasetId).toBe(A2);
+    expect(settingsOf(A)).toMatchObject(TYPED_A);
+    expect(live()).toMatchObject(TYPED_A);
+  });
+
+  it("a temperature first opened during a fix that is kept: it has the values from before it, the user's own edit with them", async () => {
+    const off = usePipelineStore.subscribe((s) => {
+      if (!s.running || s.punchMinSig !== "6" || useDatasetStore.getState().datasetId !== A) return;
+      if (s.ringSliceAxis !== "H") return live().patch({ ringSliceAxis: "H" });
+      open(A2);
+    });
+    await start({ fixesPerStage: 1 }).finally(off);
+    expect(settingsOf(A)).toMatchObject({ ...TYPED_A, punchMinSig: "6", ringSliceAxis: "H" });
+    expect(live()).toMatchObject({ ...TYPED_A, ringSliceAxis: "H" });
+  });
+
+  it("a temperature first opened during a fix whose value the user has replaced: it has the user's", async () => {
+    const off = usePipelineStore.subscribe((s) => {
+      if (!s.running || pipeline.runs.length !== 1 || useDatasetStore.getState().datasetId !== A) return;
+      if (s.punchMinSig === "6") return live().patch({ punchMinSig: "8" });
+      if (s.punchMinSig === "8") open(A2);
+    });
+    await start({ fixesPerStage: 1 }).finally(off);
+    expect(live()).toMatchObject({ ...TYPED_A, punchMinSig: "8" });
+    expect(settingsOf(A).punchMinSig).toBe("8");
+  });
+
+  it("a temperature first opened after a fix was kept copies the form as it stands", async () => {
+    await start({ fixesPerStage: 1 });
+    open(A2);
+    expect(live()).toMatchObject({ ...TYPED_A, punchMinSig: "6" });
+  });
+
   it("the other sample's form does not dismiss a fact the run waits for", async () => {
     live().patch({ symmetryLaue: "" });
     const meta = api.fetchMeta.getMockImplementation()!;

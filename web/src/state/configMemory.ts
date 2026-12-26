@@ -11,7 +11,7 @@
 import { useEffect } from "react";
 
 import { rememberFootprint, restoreSettings } from "./configWrites";
-import { formOwner, keepForm, readSaved, setFormOwner, storedForm, takesLiveForm, trackForms, writeSaved } from "./datasetSettings";
+import { beforeTrial, formOwner, keepForm, readSaved, setFormOwner, storedForm, takesLiveForm, trackForms, writeSaved } from "./datasetSettings";
 import { DATASET_KEY, useDatasetStore } from "./datasetStore";
 import { LEGACY_PROTECTION_KEYS, migratedProtection } from "./modulation";
 import { configOf, usePipelineStore, type PipelineConfig } from "./pipelineStore";
@@ -66,14 +66,17 @@ export function rememberConfig(): () => void {
     }
     const own = storedForm(id);
     const known = own ?? (takesLiveForm(id) ? null : defaults);
+    const live = configOf(usePipelineStore.getState());
+    // Copied from another temperature: without what is on trial there.
+    const untried = Object.entries(known ? {} : beforeTrial(current())).filter(([k, v]) => v !== live[k as keyof PipelineConfig]);
     // The form is this dataset's from here: whoever hears of the change below reads it as such.
     setFormOwner(id);
-    if (known) {
+    if (known || untried.length) {
       applying = true;
       // Only the settings the form still has: a key a newer build retired
       // (e.g. punchMethod) is dropped, and the next save forgets it.
       restoreSettings(
-        Object.fromEntries(Object.entries(known).filter(([k]) => k in defaults)) as Partial<PipelineConfig>,
+        Object.fromEntries((known ? Object.entries(known) : untried).filter(([k]) => k in defaults)) as Partial<PipelineConfig>,
         { remembered: true },
       );
       applying = false;

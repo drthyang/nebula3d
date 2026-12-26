@@ -61,6 +61,7 @@ import { queryClient } from "../../api/queryClient";
 import type { Dataset } from "../../api/types";
 import { configOf } from "../../state/configMemory";
 import { enabledStages, formToParams, settingsOf, STAGES as PIPELINE_ORDER, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
+import { endTrial, startTrial } from "../../state/datasetSettings";
 import { clearsWithVolume } from "../../state/volumeReset";
 import { toolStepsIn, type AgentStep } from "../agent";
 import { changeText, dismissCard, applyOnClick, mergeIntoTwin, undoable, undoDecision, withdrawRunReasons } from "../apply/actions";
@@ -438,7 +439,10 @@ async function drive(): Promise<void> {
       if (row.id === "preflight") await preflight();
       else if (row.id === "run") await runRow();
       else if (row.id === "report") await reportRow();
-      else await stageRow(row.id);
+      else {
+        const { id } = session!.work.dataset;
+        await stageRow(row.id).finally(() => endTrial(id));
+      }
     } catch (e) {
       // Paused, stopped or ended already (a stop unwinds what was under way): nothing more to record.
       const now = useAutoStore.getState().run;
@@ -1077,6 +1081,9 @@ async function stageRow(stage: Stage): Promise<void> {
     const before = session!.ranWith ?? settingsNow();
     const writes: SettingsWrite[] = [];
     const unwatch = watchSettings((w) => { if (w.auto || w.dataset === undefined || w.dataset === session!.work.dataset.id) writes.push(writeForRun(w)); });
+    // On trial until the next fix or the row's end: what the fix wrote, but where the user has changed it since.
+    const { id } = session!.work.dataset;
+    startTrial(id, () => Object.fromEntries([...writes].reverse().filter((w) => w.auto).flatMap((w) => w.fields.filter((k) => userWrite(k, id) === w.users[k]).map((k) => [k, w.before[k as keyof PipelineConfig]]))));
     const turnAt = run().steps.length;
     const previousTurn = lastTurn();
     let fixTurn = previousTurn;

@@ -24,6 +24,8 @@ const kept = new Map<string, Form>();
 const stored = new Map<string, string>();
 // The form each dataset's last run took, a tuning's trials aside: the report's (llm/report/settingsUsed.ts).
 const ranWith = new Map<string, Form>();
+// The settings on trial on a dataset (a fix of auto mode, a chat tuning's stage), as they were before it.
+const onTrial = new Map<string, () => Form>();
 let tracking = false;
 let owner: string | undefined;
 
@@ -53,6 +55,12 @@ export function noteRunForm(id: string, form: Form | undefined): void {
   if (form) ranWith.set(id, form);
   else ranWith.delete(id);
 }
+
+/** Until endTrial, `before` gives the values `id`'s settings on trial had before it: another
+ * temperature first opened meanwhile starts with those, the trial being judged on `id` alone. */
+export const startTrial = (id: string, before: () => Form): void => void onTrial.set(id, before);
+export const endTrial = (id: string): void => void onTrial.delete(id);
+export const beforeTrial = (id: string | undefined): Form => (id !== undefined && onTrial.get(id)?.()) || {};
 
 /** Start keeping a form per dataset, the live one `id`'s; returns the stop function. */
 export function trackForms(id: string | undefined): () => void {

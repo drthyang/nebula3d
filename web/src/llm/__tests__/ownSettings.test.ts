@@ -179,4 +179,17 @@ describe("a tuning asked for in the chat", () => {
     await tune();
     check();
   });
+  // Trials: punchMinSig 7 (typed), 5, 8; the third runs when the other temperature is first opened.
+  it.each([
+    ["put back", 1, "7"],
+    ["kept", 3, "8"],
+  ])("another temperature first opened during a trial that is %s has the values from before it", async (_, best, own) => {
+    onRun = () => sent.length === 3 && open(A2);
+    llm.completeChat.mockResolvedValueOnce(PROPOSE).mockResolvedValue(`{"best":${best},"why":"scripted"}`);
+    await tune();
+    expect(sent.slice(0, 3).map((r) => r.params.punch_min_significance)).toEqual([7, 5, 8]);
+    expect(form()).toMatchObject(FORM_A);
+    open(A);
+    expect(form()).toMatchObject({ ...FORM_A, punchMinSig: own });
+  });
 });

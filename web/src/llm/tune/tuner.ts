@@ -19,6 +19,7 @@ import { queryClient } from "../../api/queryClient";
 import type { Dataset, TuningRun } from "../../api/types";
 import { stageInfo, stageMs } from "../../pages/executionLog";
 import { noteAgentEdit } from "../../state/agentEdits";
+import { endTrial, startTrial } from "../../state/datasetSettings";
 import { patchSettingsOf, userOwnsTail, userWrite, tailHeld, TAIL_REFUSAL, writeAutoSettings } from "../auto/settingsWrites";
 import { formToParams, pipelineBusy, settingsOf, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
 import { completeChat, type ChatMessage, type TokenUsage, type UsageReport } from "../provider/client";
@@ -291,6 +292,7 @@ async function tuneStage(
   try {
     await tuneStageTrials(stage, dataset, run, trialsPerStage, earlier, model, skills, signal, budget && (t0 + budget.stageMs - (budget.spentMs[stage] ?? 0)));
   } finally {
+    if (!model.auto) endTrial(dataset.id);
     if (budget) {
       budget.spentMs[stage] = (budget.spentMs[stage] ?? 0) + (performance.now() - t0);
       budget.longestMs = { ...budget.longestMs, [stage]: Math.max(budget.longestMs?.[stage] ?? 0, trialMs(stage, dataset.id)) };
@@ -311,6 +313,8 @@ async function tuneStageTrials(
 ): Promise<void> {
   const base = snapshot(stage, dataset.id);
   const edits = model.auto ? new Map(Object.keys(base).map((k) => [k, userWrite(k, dataset.id)])) : null;
+  // The chat's trials are written to the form; auto mode's are not, and its fix has its own (auto/controller.ts).
+  if (!model.auto) startTrial(dataset.id, () => base);
   let refusedTail = false;
   let proposed = false;
   const allowed = (changes: Record<string, unknown>): Record<string, unknown> => {
