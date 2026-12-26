@@ -1189,7 +1189,7 @@ def _source_identity(src: Path, p: PipelineParams, paths: PipelinePaths) -> dict
     with the edge trim the load takes off it and :data:`_MASK_COLUMN`; or the
     stage output's."""
     if src == paths.input:
-        identity = {"raw": _raw_identity(src), "edge_trim": int(p.edge_trim)}
+        identity: dict[str, Any] = {"raw": _raw_identity(src), "edge_trim": int(p.edge_trim)}
         if _marks_rejected_voxels(src):
             identity[_MASK_COLUMN] = "read"
         return identity
@@ -3633,10 +3633,10 @@ def _pdf_staleness(pdf_path: Path, expected_src: str, expected_config: str,
     (:func:`_pdf_source_record`), recording another one, or none;
     *maskless_record* is the one of a version that took the voxels the input
     rejects as measured.  The raw input's *edge_trim*, when it transforms the
-    raw input, names an edge trim that changed.  An input that is not there is not compared.  Given the
-    run's *precision*, it is also made by this version's number of the ΔPDF's
-    calculation (its ``calculation`` log; none recorded: 1) and stored in that
-    precision."""
+    raw input, names an edge trim that changed.  An input that is not there is
+    not compared.  Given the run's *precision*, it is also made by this
+    version's number of the ΔPDF's calculation (its ``calculation`` log; none
+    recorded: 1) and stored in that precision."""
     if not pdf_path.exists():
         return "it is missing"
     try:
