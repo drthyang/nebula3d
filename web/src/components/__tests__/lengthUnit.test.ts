@@ -12,11 +12,14 @@ import {
   drawnLattice,
   latticeMissing,
   NO_CELL_NOTICE,
+  NO_CELL_RADIUS,
   NO_CELL_TIP,
   openingHalf,
   openingView,
   pdfHasNoCell,
   positionText,
+  radiusBandText,
+  radiusSpan,
   viewFrameAxes,
   viewKey,
   viewSizeText,
@@ -82,6 +85,15 @@ describe("the view", () => {
   it("labels both axes with their own unit", () => {
     expect(viewFrameAxes("x", "y", true)).toMatchObject({ xLabel: "x", unit: "a", yLabel: "y (b)", fovUnit: "a", fovUnitY: "b" });
     expect(viewFrameAxes("x", "z", false)).toEqual({ xLabel: "x_H", yLabel: "z_L", unit: "Å", fovUnit: "Å" });
+  });
+});
+
+describe("the radius band", () => {
+  it("covers the data in steps of 0.1 without a cell, 1 Å with one", () => {
+    expect([radiusSpan(6.33, true), radiusSpan(6.33, false)]).toEqual([6.4, 7]);
+    expect(radiusBandText({ min: 0, max: 6.4 }, true)).toBe("0.0 … 6.4 a");
+    expect(radiusBandText({ min: 0, max: 40 }, false)).toBe("0 … 40 Å");
+    expect(NO_CELL_RADIUS).toBe("Radius, taking a = b = c");
   });
 });
 

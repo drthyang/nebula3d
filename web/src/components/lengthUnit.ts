@@ -76,6 +76,17 @@ export function viewSizeText(half: number, unitX: string, unitY: string = unitX)
   return unitX === unitY ? size(unitX) : `${size(unitX)}, ${size(unitY)}`;
 }
 
+/** The Q–R page's |R| band without a cell: its radius is √(x² + y² + z²) in units of a, b, c. */
+export const NO_CELL_RADIUS = "Radius, taking a = b = c";
+
+/** The far end of the radius band: the data's largest radius up to the band's next step (1 Å, or 0.1). */
+export const radiusSpan = (max: number, noCell: boolean): number => (noCell ? Math.ceil(max * 10) / 10 : Math.ceil(max));
+
+/** "0 … 40 Å", or "0.0 … 6.4 a". */
+export function radiusBandText(band: { min: number; max: number }, noCell: boolean): string {
+  return noCell ? `${band.min.toFixed(1)} … ${band.max.toFixed(1)} a` : `${band.min.toFixed(0)} … ${band.max.toFixed(0)} Å`;
+}
+
 /** The labels and units of a real-space view (ViewFrame's `axes`, without its scales). */
 export function viewFrameAxes(h: RealAxis, v: RealAxis, noCell: boolean) {
   return noCell

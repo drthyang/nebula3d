@@ -19,6 +19,20 @@ import type { ConsistencySettings, Slice } from "../api/types";
 import { COLORMAPS, SEQUENTIAL_NAMES, DIVERGING_NAMES, DIVERGING_NAME } from "../colormaps/luts";
 import { fmtLevel } from "../components/colorScale";
 import { AutoButton, LevelsBar } from "../components/DisplayBar";
+import {
+  axisUnit,
+  drawnLattice,
+  latticeMissing,
+  NO_CELL_RADIUS,
+  openingView,
+  pageLength,
+  positionText,
+  radiusBandText,
+  radiusSpan,
+  viewFrameAxes,
+  viewKey,
+} from "../components/lengthUnit";
+import { NoCellNotice } from "../components/NoCellNotice";
 import { markItems, whereOfFile } from "../components/markItems";
 import { qSection, reciprocalMetric } from "../components/reciprocal";
 import { RegionMarks, type MarkItem } from "../components/RegionMarks";
@@ -36,7 +50,7 @@ import { UnitCellsSwitch, WorkspaceHeader } from "../components/WorkspaceHeader"
 import { useTouchOnly } from "../components/usePlatform";
 import { AUTO_TITLES, readVerb, STRUCTURE_TITLE } from "../components/viewerText";
 import { useDatasetStore, useInitializeDataset } from "../state/datasetStore";
-import { defaultDpdfView, useDpdfStore } from "../state/dpdfStore";
+import { useDpdfStore } from "../state/dpdfStore";
 import { isReciprocal, useMarkStore, visibleMarks } from "../state/markStore";
 import { bandOnSpan, dataQEdges, runQBand } from "../state/pdfBand";
 import {
@@ -67,7 +81,7 @@ const REAL_AXES: RealAxis[] = ["X", "Y", "Z"];
 const Q_PANELS = ["data", "recon", "residual"] as const;
 // In-plane axes (x, y) for each fixed axis, reciprocal and real.
 const Q_PLANE_AXES: Record<FixedAxis, [FixedAxis, FixedAxis]> = { H: ["K", "L"], K: ["H", "L"], L: ["H", "K"] };
-const R_PLANE_AXES: Record<RealAxis, [string, string]> = { X: ["y", "z"], Y: ["z", "x"], Z: ["x", "y"] };
+const R_PLANE_AXES: Record<RealAxis, [PlaneAxis, PlaneAxis]> = { X: ["y", "z"], Y: ["z", "x"], Z: ["x", "y"] };
 
 type Band = { min: number; max: number };
 
@@ -205,7 +219,10 @@ export function ConsistencyViewer() {
   });
   const meta = metaQ.data;
   const spanMax = meta ? Math.ceil(meta.q_data_max) : 0;
-  const rSpanMax = meta ? Math.ceil(meta.r_data_max) : 0;
+  // Without a cell the real-space side is in units of a, b, c, and the radius
+  // band is the radius for a = b = c, in steps of 0.1 rather than 1 Å.
+  const noCell = latticeMissing(meta?.lattice);
+  const rSpanMax = meta ? radiusSpan(meta.r_data_max, noCell) : 0;
 
   // Initialise the drafts once the spans are known, and again when the dataset
   // (or the run's band) changes: |Q| to the run's band, |R| to the full span,
@@ -265,11 +282,13 @@ export function ConsistencyViewer() {
     setDpdfCuts((c) => ({ ...c, [dpdfFixedAxis]: Math.floor(dpdfAxisInfo.n / 2) }));
   }, [dpdfAxisInfo, datasetId, dpdfFixedAxis]);
 
-  const a = meta?.lattice.a ?? 1;
-  const b = meta?.lattice.b ?? 1;
-  const c = meta?.lattice.c ?? 1;
+  // What reciprocal space is drawn with: the cell, or h, k, l as they are.
+  const lattice = useMemo(() => drawnLattice(meta?.lattice), [meta?.lattice]);
+  const a = lattice?.a ?? 1;
+  const b = lattice?.b ?? 1;
+  const c = lattice?.c ?? 1;
   const qLat: Record<FixedAxis, number> = { H: a, K: b, L: c };
-  const rLat: Record<string, number> = { x: a, y: b, z: c };
+  const rLat: Record<PlaneAxis, number> = noCell ? { x: 1, y: 1, z: 1 } : { x: a, y: b, z: c };
   const [qx, qy] = Q_PLANE_AXES[fixedAxis];
   const [rx, ry] = R_PLANE_AXES[dpdfFixedAxis];
   const latX = qLat[qx];
@@ -285,7 +304,6 @@ export function ConsistencyViewer() {
   const value = axisInfo ? snapToGrid(axisInfo.min + idx * axisInfo.step, axisInfo.step) : 0;
   // The Q slice as a section of reciprocal space, so the |Q| band is drawn as
   // its true contour: a tilted ellipse for a non-orthogonal cell.
-  const lattice = meta?.lattice;
   const qSec = useMemo(() => {
     const G = reciprocalMetric(lattice);
     return G ? qSection(G, AXIS_INDEX[qx], AXIS_INDEX[qy], value, qGeom.sx, qGeom.sy) : null;
@@ -294,6 +312,8 @@ export function ConsistencyViewer() {
   const dpdfIdx = dpdfAxisInfo ? Math.min(dpdfCutIndex, dpdfAxisInfo.n - 1) : 0;
   const dpdfValue = dpdfAxisInfo ? snapToGrid(dpdfAxisInfo.min + dpdfIdx * dpdfAxisInfo.step, dpdfAxisInfo.step) : 0;
   const dpdfPlane = REAL_AXIS_TO_PLANE[dpdfFixedAxis];
+  const rCut = dpdfFixedAxis.toLowerCase() as PlaneAxis;
+  const rViewKey = viewKey(dpdfPlane, noCell);
   const seqLut = COLORMAPS[colormap] ?? COLORMAPS.inferno;
   const divLut = COLORMAPS[dpdfColormap] ?? COLORMAPS[DIVERGING_NAME];
 
@@ -340,15 +360,16 @@ export function ConsistencyViewer() {
       structureWarningText(structure, "on the 3D-ΔPDF page (Edit structure)"))
     : null;
   const setShowStructure = useStructureStore((s) => s.setShow);
-  const rDepth = useStructureStore((s) => s.depth) ?? (dpdfAxisInfo?.step ?? 0) / 2;
+  const storedDepth = useStructureStore((s) => s.depth);
+  const rDepth = storedDepth === null ? (dpdfAxisInfo?.step ?? 0) / 2 : pageLength(storedDepth, noCell);
   const rHeader = rResult.data?.header;
   const rMarkers = usePlaneMarkers(
     structure,
     meta?.lattice,
     {
-      h: rx as PlaneAxis,
-      v: ry as PlaneAxis,
-      cut: dpdfFixedAxis.toLowerCase() as PlaneAxis,
+      h: rx,
+      v: ry,
+      cut: rCut,
       value: dpdfValue,
       hRange: rHeader ? [rHeader.x_axis[0], rHeader.x_axis[rHeader.x_axis.length - 1]] : null,
       vRange: rHeader ? [rHeader.y_axis[0], rHeader.y_axis[rHeader.y_axis.length - 1]] : null,
@@ -398,8 +419,8 @@ export function ConsistencyViewer() {
     return (hi - lo) / Math.max(1, meta.shape[AXIS_INDEX[ax]] - 1);
   };
   const qLimit = (h: number) => clampHalf(h, qFit.half, Math.min(qStep(qx) * qGeom.sx, qStep(qy) * qGeom.sy));
-  const rFit = defaultDpdfView();
-  const rViewport: Viewport = rViews[dpdfPlane] ?? rFit;
+  const rFit = openingView(noCell);
+  const rViewport: Viewport = rViews[rViewKey] ?? rFit;
   const rLimit = (h: number) => clampHalf(h, Math.max(rSpanMax, rFit.half), dpdfAxisInfo?.step || 0.5);
 
   // The Pilot's marks (state/markStore.ts), each one's section by a view's
@@ -530,11 +551,11 @@ export function ConsistencyViewer() {
     <div className="qr-foot-band ws-band">
       <RangeSlider
         grow
-        label={kind === "q" ? "|Q| band" : "|R| band"}
-        readout={kind === "q" ? `${qEdges[0].toFixed(2)} … ${qEdges[1].toFixed(2)} Å⁻¹` : `${draft.min.toFixed(0)} … ${draft.max.toFixed(0)} Å`}
+        label={kind === "q" ? "|Q| band" : noCell ? NO_CELL_RADIUS : "|R| band"}
+        readout={kind === "q" ? `${qEdges[0].toFixed(2)} … ${qEdges[1].toFixed(2)} Å⁻¹` : radiusBandText(draft, noCell)}
         min={0}
         max={max || 1}
-        step={kind === "q" ? 0.05 : 1}
+        step={kind === "q" ? 0.05 : noCell ? 0.1 : 1}
         valueMin={draft.min}
         valueMax={draft.max}
         disabled={!max}
@@ -641,6 +662,7 @@ export function ConsistencyViewer() {
         ]}
         notes={
           <>
+            {noCell && <NoCellNotice />}
             {showStructure && structure && structureNote && (
               <div className="ws-row">
                 <span className="struct-sub">
@@ -724,8 +746,8 @@ export function ConsistencyViewer() {
               title: "3D-ΔPDF",
               badge: "R",
               badgeClass: "qr-rt-badge qr-rt--r",
-              caption: `${dpdfPlane} · ${dpdfFixedAxis.toLowerCase()} = ${dpdfValue.toFixed(2)} Å`,
-              onResetView: () => setRView(dpdfPlane, null),
+              caption: `${dpdfPlane} · ${rCut} = ${dpdfValue.toFixed(2)} ${axisUnit(rCut, noCell)}`,
+              onResetView: () => setRView(rViewKey, null),
               actions: (
                 <>
                   {saveState.status === "saved" && (
@@ -756,14 +778,14 @@ export function ConsistencyViewer() {
                 <>
                   <div className="qr-foot-cut">
                     <Slider
-                      label={`Cut ${dpdfFixedAxis.toLowerCase()}`}
+                      label={`Cut ${rCut}`}
                       readout={dpdfAxisInfo ? undefined : "—"}
                       valueInput={
                         dpdfAxisInfo
                           ? {
                               value: dpdfValue,
-                              prefix: `${dpdfFixedAxis.toLowerCase()} =`,
-                              suffix: "Å",
+                              prefix: `${rCut} =`,
+                              suffix: axisUnit(rCut, noCell),
                               onCommit: (v) => {
                                 if (!dpdfAxisInfo || dpdfAxisInfo.step === 0) return;
                                 const i = Math.round((v - dpdfAxisInfo.min) / dpdfAxisInfo.step);
@@ -788,11 +810,11 @@ export function ConsistencyViewer() {
               children: body(rResult, (s) => (
                 <ViewFrame
                   viewport={rViewport}
-                  onViewport={(v) => setRView(dpdfPlane, v)}
+                  onViewport={(v) => setRView(rViewKey, v)}
                   fit={rFit}
                   bounds={extentBounds(s.header, { sx: 1, sy: 1, angle: s.header.axes_angle ?? 90 })}
                   limit={rLimit}
-                  axes={{ sx: 1, sy: 1, angle: s.header.axes_angle ?? 90, xLabel: rx, yLabel: ry, unit: "Å", fovUnit: "Å" }}
+                  axes={{ sx: 1, sy: 1, angle: s.header.axes_angle ?? 90, ...(noCell ? viewFrameAxes(rx, ry, true) : { xLabel: rx, yLabel: ry, unit: "Å", fovUnit: "Å" }) }}
                   cursor={rCursor}
                   onCursor={setRCursor}
                 >
@@ -895,15 +917,16 @@ export function ConsistencyViewer() {
               const val = valueAt(s, rCursor, rGeom(s));
               return (
                 <>
-                  <b>{rx} {h.toFixed(2)} · {ry} {v.toFixed(2)} Å</b>
+                  <b>{noCell ? positionText([[rx, h], [ry, v]], true) : `${rx} ${h.toFixed(2)} · ${ry} ${v.toFixed(2)} Å`}</b>
                   <span><i>ΔPDF</i> {val === undefined ? "—" : fmtLevel(val)}</span>
                   {showStructure && structure && (
                     <StructureHits
                       hits={markersNear(rMarkers, rCursor[0], rCursor[1], s?.header.axes_angle ?? 90, rViewport.half * 0.035)}
                       elements={structure.elements}
                       order={structure.keys}
-                      lat={[a, b, c]}
+                      lat={[rLat.x, rLat.y, rLat.z]}
                       angles={[meta?.lattice.alpha ?? 90, meta?.lattice.beta ?? 90, meta?.lattice.gamma ?? 90]}
+                      noCell={noCell ? rCut : null}
                     />
                   )}
                 </>
