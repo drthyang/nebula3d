@@ -231,11 +231,12 @@ def test_bragg_laplace_orphan_hole_keeps_its_measured_band():
     band = ndimage.binary_dilation(hole, cross) & ~hole
     wall = ndimage.binary_dilation(hole, cross, iterations=2) & ~band & ~hole
     vol.data[band] = 2.0
-    vol.data[wall] = np.nan                   # unmeasured all around the band
+    vol.data[wall] = 0.0                      # unmeasured all around the band
     vol.mask[wall | hole] = False
     vol.data[hole] = 100.0
 
-    filled = backfill_bragg(vol, method="laplace", direct_beam_fill=False)
+    # Only the hole was punched: the wall is coverage, no boundary for the solve.
+    filled = backfill_bragg(vol, method="laplace", direct_beam_fill=False, punched=hole)
 
     # no measured boundary: the hole gets the global median, the band its data
     assert float(filled.data[5, 5, 5]) == 0.5
@@ -247,12 +248,15 @@ def test_bragg_laplace_backfill_orphan_hole_gets_global_median():
     vol = HKLVolume.from_arrays(data, (-1, 1), (-1, 1), (-1, 1))
     for d in ((1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)):
         nb = (4 + d[0], 4 + d[1], 4 + d[2])
-        vol.data[nb] = np.nan                 # unmeasured all around
+        vol.data[nb] = 0.0                    # unmeasured all around
         vol.mask[nb] = False
     vol.data[4, 4, 4] = 100.0
     vol.mask[4, 4, 4] = False
+    hole = np.zeros(vol.shape, dtype=bool)
+    hole[4, 4, 4] = True
 
-    filled = backfill_bragg(vol, method="laplace", direct_beam_fill=False)
+    # Only the hole was punched: its neighbours are coverage, no boundary.
+    filled = backfill_bragg(vol, method="laplace", direct_beam_fill=False, punched=hole)
 
     assert float(filled.data[4, 4, 4]) == 0.5
 
