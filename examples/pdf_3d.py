@@ -51,6 +51,7 @@ import nebula3d
 from nebula3d.analysis import compute_delta_pdf
 from nebula3d.io import save_delta_pdf
 from nebula3d.symmetry import read_symmetry_ops
+from nebula3d.utils import no_cell
 
 # ------------------------------------------------------------------
 # locate input (the ring-removed, NON-punched volume — Bragg still present)
@@ -120,7 +121,7 @@ pdf = compute_delta_pdf(
     real_space_angstrom=True,
     crop_hkl=crop_hkl,
     subtract_smooth_bg=subtract_bg,
-    symmetry_ops=read_symmetry_ops(proc_path),  # read only without a cell
+    symmetry_ops=read_symmetry_ops(proc_path) if no_cell(vol.ub_matrix) else None,
 )
 print(f"  output shape: {pdf.data.shape}", flush=True)
 print(f"  |Q|_max = {pdf.q_max:.2f} Å⁻¹", flush=True)

@@ -49,6 +49,7 @@ from nebula3d.pipeline import (
     check_metrics,
     check_staleness,
     consistency_reconstruction,
+    damaged_window_operations,
     delta_pdf_settings_from_config,
     delta_pdf_transform_config,
     recorded_window_operations,
@@ -107,7 +108,7 @@ class ViewInput:
     settings: dict[str, Any]
     #: The ΔPDF's run logs that say which declared operations its window took
     #: (:func:`nebula3d.pipeline.recorded_window_operations`).
-    window_logs: tuple[tuple[str, str], ...] = ()
+    window_logs: tuple[tuple[str, Any], ...] = ()
 
 
 def _input_volume(ds: Dataset) -> Path | None:
@@ -146,11 +147,14 @@ def _finite(obj: object) -> object:
 
 
 @functools.lru_cache(maxsize=16)
-def _record(path: str, mtime_ns: int, size: int) -> tuple[str, str]:
-    """``(source_file, transform_config)`` of the ΔPDF at *path*, as it was at
-    *mtime_ns*: read once per version of the file, not on every slice."""
+def _record(path: str, mtime_ns: int, size: int,
+            ) -> tuple[str, str, tuple[tuple[str, Any], ...]]:
+    """``(source_file, transform_config, window logs)`` of the ΔPDF at *path*, as
+    it was at *mtime_ns*: read once per version of the file, not on every
+    slice.  The window logs (``window_symmetry``, ``calculation``) are as read."""
     logs = load_delta_pdf(path, read_data=False).logs
-    return str(logs.get("source_file") or ""), str(logs.get("transform_config") or "")
+    return (str(logs.get("source_file") or ""), str(logs.get("transform_config") or ""),
+            tuple((k, logs[k]) for k in ("window_symmetry", "calculation") if k in logs))
 
 
 def run_settings(ds: Dataset) -> tuple[Path | None, DeltaPdfParams, dict[str, Any]]:
@@ -177,12 +181,13 @@ def run_settings(ds: Dataset) -> tuple[Path | None, DeltaPdfParams, dict[str, An
     made_from: str | None = None
     notes: list[str] = []
     read = False
+    window: tuple[tuple[str, Any], ...] = ()
     if record is None:
         notes.append("no ΔPDF on disk for this dataset")
     else:
         try:
             stat = record.stat()
-            source, config = _record(str(record), stat.st_mtime_ns, stat.st_size)
+            source, config, window = _record(str(record), stat.st_mtime_ns, stat.st_size)
             made_from = source or None
             recorded = delta_pdf_settings_from_config(config)
         except Exception as exc:  # noqa: BLE001 - an unreadable record means the defaults
@@ -202,6 +207,10 @@ def run_settings(ds: Dataset) -> tuple[Path | None, DeltaPdfParams, dict[str, An
         elif record is not None and read:
             notes.append(f"{record.name} does not name its input")
         notes.append(f"the view falls back to {path.name}")
+    damaged = damaged_window_operations(dict(window))
+    if damaged is not None and record is not None and path is not None:
+        notes.append(f"{record.name}'s record of the declared symmetry operations cannot be "
+                     f"read ({damaged}): the window takes those {path.name} declares, if any")
     run = DeltaPdfParams(**recorded)
     params = dataclasses.replace(run, crop_hkl=None, q_band=None)
     settings: dict[str, Any] = {
@@ -231,23 +240,17 @@ def view_input(cfg: ServerConfig, dataset_id: str) -> ViewInput | None:
     return None if path is None else ViewInput(path, params, settings, _window_logs(ds))
 
 
-def _window_logs(ds: Dataset) -> tuple[tuple[str, str], ...]:
-    """The run's ΔPDF's ``window_symmetry`` and ``calculation`` logs, as text;
-    empty without a ΔPDF that reads."""
+def _window_logs(ds: Dataset) -> tuple[tuple[str, Any], ...]:
+    """The run's ΔPDF's ``window_symmetry`` and ``calculation`` logs
+    (:func:`_record`); empty without a ΔPDF that reads."""
     stage = next((s for s in ds.stages if s.name == "delta_pdf"), None)
     if stage is None or not stage.exists:
         return ()
     try:
         stat = stage.path.stat()
-        return _record_window(str(stage.path), stat.st_mtime_ns, stat.st_size)
+        return _record(str(stage.path), stat.st_mtime_ns, stat.st_size)[2]
     except Exception:  # noqa: BLE001 - an unreadable record says nothing
         return ()
-
-
-@functools.lru_cache(maxsize=16)
-def _record_window(path: str, mtime_ns: int, size: int) -> tuple[tuple[str, str], ...]:
-    logs = load_delta_pdf(path, read_data=False).logs
-    return tuple((k, str(logs[k])) for k in ("window_symmetry", "calculation") if k in logs)
 
 
 def view_settings(cfg: ServerConfig, dataset_id: str) -> dict[str, Any] | None:

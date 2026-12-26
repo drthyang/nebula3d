@@ -787,6 +787,9 @@ _STAGE_RECORD = ("/MDHistoWorkspace/nebula3d", "stage_record")
 #: The ΔPDF's run logs that record what made it, not what it computed.
 _LOGS = "/MDHistoWorkspace/experiment0/logs/"
 _RECORD_LOGS = ("calculation", "source_record")
+#: A run log that says which declared operations the ΔPDF's window took: a
+#: record where only B holds it, and compared like any value where A does.
+_NEW_RECORD_LOG = "window_symmetry"
 #: The key of a stage's JSON that holds its number (the check's).
 _JSON_NUMBER = "/calculation"
 
@@ -799,7 +802,8 @@ def _is_record_field(d: Difference) -> bool:
         return True
     if d.where.startswith(_LOGS):
         log = d.where[len(_LOGS):].split("/")[0].split("@")[0]
-        return log in _RECORD_LOGS
+        return log in _RECORD_LOGS or (log == _NEW_RECORD_LOG
+                                       and d.what.endswith("is only in B"))
     return d.where == _JSON_NUMBER and d.file.endswith(".json")
 
 
@@ -882,7 +886,7 @@ def _record_declared(d: Difference, out: Comparison, changed_before: bool) -> bo
         log = d.where[len(_LOGS):].split("/")[0].split("@")[0]
         if log == "source_record":
             return changed_before
-        return True  # the ΔPDF's number
+        return True  # the ΔPDF's number, or its new record of the window's operations
     return True  # the check's number
 
 

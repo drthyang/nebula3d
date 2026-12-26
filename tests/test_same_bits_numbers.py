@@ -179,6 +179,28 @@ def test_a_record_that_differs_beyond_its_number_counts(raw, head, tmp_path):
                for d in found.differences)
 
 
+def _window_log(folder: Path, value: str) -> None:
+    path = next((folder / "run").glob("*_delta_pdf.h5"))
+    with h5py.File(path, "r+") as fh:
+        logs = fh["MDHistoWorkspace/experiment0/logs"]
+        if "window_symmetry" in logs:
+            del logs["window_symmetry"]
+        logs.create_group("window_symmetry")["value"] = [value]
+
+
+def test_a_new_record_of_the_window_s_operations_is_declared(raw, head, tmp_path):
+    """The ΔPDF that newly records which declared operations its window took did
+    not move.  One that names others, or no longer names them, did."""
+    base, new, other = (_run(raw, tmp_path / name) for name in ("base", "new", "other"))
+    _window_log(new, "h,k,l; -k,h,l")
+    _window_log(other, "h,k,l; k,h,l")
+    found = same_bits.compare(base, new)
+    assert found.verdict == "declared" and not found.forgotten, found.report()
+    for a, b in ((new, other), (new, base)):
+        found = same_bits.compare(a, b)
+        assert found.verdict == "different" and found.forgotten, found.report()
+
+
 def test_each_file_of_a_run_is_its_stages():
     ends = same_bits._stage_suffixes()
     assert same_bits._stage_of("run/x_ringremoved.h5", ends) == ("run", "rings")

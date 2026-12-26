@@ -901,8 +901,9 @@ as declared, and the verdict is "declared", which passes but is not
 with neither fails the gate, and the report says to raise its number; a
 number that went down fails too. The records themselves may differ in their
 numbers and, after a stage that changed, in the digests of their inputs; a
-stage record that differs in anything else counts. On the code before pull
-request 241, the oblique run moves the punch: with its number raised to 2 the
+stage record that differs in anything else counts. So may the ΔPDF's log
+`window_symmetry` where only the head writes it; a changed or a lost one
+counts. On the code before pull request 241, the oblique run moves the punch: with its number raised to 2 the
 gate passes with the change declared, with the number left at 1 it fails and
 names the punch; the cubic demo passes either way.
 

@@ -49,6 +49,7 @@ import nebula3d
 from nebula3d.analysis import compute_delta_pdf
 from nebula3d.pipeline import DeltaPdfParams, pdf_consistency_check
 from nebula3d.symmetry import read_symmetry_ops
+from nebula3d.utils import no_cell
 
 
 def _find_input() -> Path:
@@ -109,7 +110,7 @@ def main() -> None:
         gaussian_sigma=p.gaussian_sigma, zero_pad=p.zero_pad,
         subtract_mean=p.subtract_mean, real_space_angstrom=True,
         crop_hkl=p.crop_hkl, subtract_smooth_bg=p.subtract_smooth_bg,
-        symmetry_ops=read_symmetry_ops(in_path))  # read only without a cell
+        symmetry_ops=read_symmetry_ops(in_path) if no_cell(vol.ub_matrix) else None)
     print(f"ΔPDF shape {dpdf.data.shape}", flush=True)
 
     # Inverse-FFT back to reciprocal space and compare to the diffuse data — the

@@ -14,6 +14,9 @@ transform as a plain cosine sum over the voxels.
 from __future__ import annotations
 
 import dataclasses
+import gzip
+import re
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -33,6 +36,7 @@ STEP, SIGMA = 0.2, 0.4
 NO_CELL = np.eye(3)
 TETRAGONAL = laue_group("4/mmm").ops
 DECLARED = laue_group("4/mmm").ops_text
+OLDER = Path(__file__).parent / "fixtures" / "no_cell_window"
 
 
 def _axes(half):
@@ -291,16 +295,126 @@ def test_declaring_operations_or_taking_them_back_makes_it_again(tmp_path, flatt
         assert _logs(paths)["calculation"] == number
 
 
-@pytest.mark.parametrize("symmetry", ["none", DECLARED])
-@pytest.mark.parametrize("flatten", [True, False])
-def test_the_q_r_view_transforms_as_the_run_did(tmp_path, flatten, symmetry):
+def _record(path, **logs):
+    """*path* with these run logs in place of its own."""
+    import h5py
+
+    with h5py.File(path, "r+") as f:
+        have = f["MDHistoWorkspace/experiment0/logs"]
+        for name, value in logs.items():
+            if name in have:
+                del have[name]
+            have.create_group(name)["value"] = [value]
+
+
+def _view(root):
     from nebula3d.server import consistency
     from nebula3d.server.config import ServerConfig
     from nebula3d.server.datasets import discover_datasets
 
+    cfg = ServerConfig(data_root=root)
+    return consistency.view_input(cfg, discover_datasets(cfg)[0].id)
+
+
+def _view_data(root):
+    from nebula3d.server import consistency
+
+    return consistency.reconstruction(_view(root), None, None)["dpdf"].data
+
+
+def _older(tmp_path, number):
+    """A dataset an earlier version made: a box ±1.5, ±1, ±2 in steps of 0.25,
+    no cell, 10 + cos 2π(h + k + l), flattened, 4/mmm declared, not padded;
+    its ΔPDF's calculation *number*.  The files are those versions' own."""
+    stem = "synthetic_ringremoved_braggpunched_backfilled"
+    proc = tmp_path / "processed"
+    proc.mkdir()
+    (tmp_path / "raw").mkdir()
+    for name, end in (("flattened", "flattened"),
+                      (f"calculation_{number}_delta_pdf", "delta_pdf")):
+        (proc / f"{stem}_{end}.h5").write_bytes(
+            gzip.decompress((OLDER / f"{name}.h5.gz").read_bytes()))
+    return proc / f"{stem}_delta_pdf.h5"
+
+
+@pytest.mark.parametrize("number", [2, 3])
+def test_the_q_r_view_of_an_earlier_delta_pdf_with_declared_operations(tmp_path, number):
+    old = load_delta_pdf(_older(tmp_path, number))
+    assert old.logs["calculation"] == number
+    np.testing.assert_allclose(_view_data(tmp_path), old.data,
+                               atol=1e-9 * np.abs(old.data).max())
+
+
+def test_a_damaged_record_of_the_operations_is_said_in_the_view(tmp_path):
+    """The view takes those the ΔPDF's input declares, and its note says so."""
+    raw = _raw(tmp_path)
+    paths = run_pipeline(raw, _params(True, DECLARED), proc_dir=tmp_path / "processed")
+    assert _view(tmp_path).settings["note"] is None
+    want = _view_data(tmp_path)
+    _record(paths.delta_pdf, window_symmetry="h,k,l; damaged")
+    note = _view(tmp_path).settings["note"]
+    assert "declared symmetry operations cannot be read" in note and "flattened" in note
+    assert _view(tmp_path).settings["source"] == "run"
+    assert np.array_equal(_view_data(tmp_path), want)
+    # nor is such a ΔPDF this version's: the next run makes it again
+    _record(paths.delta_pdf, calculation=3)
+    assert _reason(raw, _params(True, DECLARED), tmp_path / "processed") is not None
+
+
+def test_the_view_s_record_is_read_once_and_forgotten_with_the_caches(tmp_path, monkeypatch):
+    from nebula3d.server import consistency
+
+    run_pipeline(_raw(tmp_path), _params(True, DECLARED), proc_dir=tmp_path / "processed")
+    reads = []
+    real = consistency.load_delta_pdf
+    monkeypatch.setattr(consistency, "load_delta_pdf",
+                        lambda *a, **k: reads.append(a) or real(*a, **k))
+    consistency.clear_cache()
+    _view(tmp_path)
+    _view(tmp_path)
+    assert len(reads) == 1
+    consistency.clear_cache()
+    _view(tmp_path)
+    assert len(reads) == 2
+
+
+@pytest.mark.parametrize("symmetry", ["auto", DECLARED])
+def test_the_window_takes_only_operations_the_run_used(tmp_path, symmetry):
+    """With "auto", operations the raw file declares that do not map its grid
+    onto itself are ignored by the run (steps of 0.2 along H, 0.25 along K).
+    Given in the settings, they stop it."""
+    h, k, l_ax = np.meshgrid(np.linspace(-4, 4, 41), np.linspace(-2, 2, 17),
+                             np.linspace(-5, 5, 51), indexing="ij")
+    data = 10.0 + np.cos(2 * np.pi * (h + k + l_ax))
+    raw = tmp_path / "raw" / "synthetic.nxs"
+    raw.parent.mkdir()
+    nebula3d.save(HKLVolume.from_arrays(data, (-4, 4), (-2, 2), (-5, 5),
+                                        sigma=np.ones_like(data), ub_matrix=np.eye(3)),
+                  raw, compression=None)
+    pipeline._write_nebula3d_attrs(raw, symmetry="4/mmm", symmetry_ops=DECLARED)
+    logs = []
+    for flatten in (True, False):
+        p, proc = _params(flatten, symmetry), tmp_path / f"p{flatten:d}"
+        if symmetry != "auto":
+            with pytest.raises(ValueError):
+                run_pipeline(raw, p, proc_dir=proc)
+            continue
+        logs.append(_logs(run_pipeline(raw, p, proc_dir=proc)))
+    assert all("window_symmetry" not in g and "window_note" not in g for g in logs)
+
+
+@pytest.mark.parametrize("script", ["delta_pdf", "pdf_3d", "explore_delta_pdf",
+                                    "delta_pdf_consistency"])
+def test_the_examples_read_declared_operations_only_without_a_cell(script):
+    source = (Path(__file__).parents[1] / "examples" / f"{script}.py").read_text("utf-8")
+    call = " ".join(source[source.index("symmetry_ops="):].split())
+    assert re.match(r"symmetry_ops=\(?read_symmetry_ops\(\w+\) "
+                    r"if no_cell\(vol\.ub_matrix\) else None", call)
+
+
+@pytest.mark.parametrize("symmetry", ["none", DECLARED])
+@pytest.mark.parametrize("flatten", [True, False])
+def test_the_q_r_view_transforms_as_the_run_did(tmp_path, flatten, symmetry):
     raw, proc = _raw(tmp_path), tmp_path / "processed"
     paths = run_pipeline(raw, _params(flatten, symmetry), proc_dir=proc)
-    cfg = ServerConfig(data_root=tmp_path)
-    view = consistency.view_input(cfg, discover_datasets(cfg)[0].id)
-    got = consistency.reconstruction(view, None, None)["dpdf"]
-    assert np.array_equal(got.data, load_delta_pdf(paths.delta_pdf).data)
+    assert np.array_equal(_view_data(tmp_path), load_delta_pdf(paths.delta_pdf).data)

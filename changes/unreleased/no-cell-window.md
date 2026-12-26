@@ -19,5 +19,7 @@
     file without a UB matrix on an unequal box. *How to recognise it.* The
     ΔPDF's log says "The window reaches zero at the shortest reach of the axes
     the lattice … maps onto each other" though the file has no cell. *What to
-    do.* Run the ΔPDF again: the next pipeline run does it by itself, once
-    (the ΔPDF's calculation number is now 4).
+    do.* Run the pipeline again: it makes the ΔPDF anew by itself, once (the
+    ΔPDF's calculation number is now 4). With operations declared that map one
+    axis onto another or mix two there is nothing to do: a new run gives the
+    same ΔPDF and the same line in its log.

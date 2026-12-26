@@ -1436,14 +1436,15 @@ def window_operations(p: PipelineParams, vol: HKLVolume, src: Path,
     *src*, when it has no cell (the transform's ``symmetry_ops``); None with a
     cell, whose lattice the UB gives, and when none are declared.
 
-    The raw input's are the run's setting (``p.symmetry``; ``"auto"``: what the
-    file declares); a stage output declares those its data carry."""
+    The raw input's are those the run took it with (:func:`input_symmetry`:
+    none where its grid does not have what the file declares); a stage output
+    declares those its data carry."""
     if not no_cell(vol.ub_matrix):
         return None
-    setting = "auto" if src != paths.input else str(p.symmetry or "none").strip().lower()
-    if setting in {"", "none"}:
-        return None
-    return read_symmetry_ops(src) if setting == "auto" else parse_symmetry_ops(str(p.symmetry))
+    if src != paths.input:
+        return read_symmetry_ops(src)
+    symmetry = input_symmetry(vol, p, src)
+    return None if symmetry is None else symmetry.ops
 
 
 def recorded_window_operations(logs: Mapping[str, Any], src: Path,
@@ -1451,16 +1452,33 @@ def recorded_window_operations(logs: Mapping[str, Any], src: Path,
     """The declared operations the ΔPDF with the run logs *logs*, made from
     *src*, was transformed with: those it records (``window_symmetry``), none
     when its number is one that records them, else (an earlier ΔPDF, or none)
-    those *src* declares."""
+    those *src* declares; those too when its record is damaged
+    (:func:`damaged_window_operations`)."""
     text = str(logs.get("window_symmetry") or "")
-    if text:
+    if text and damaged_window_operations(logs) is None:
         return parse_symmetry_ops(text)
     try:
-        if int(logs.get("calculation", 1)) > _DECLARED_WINDOW_CALCULATION:
-            return None
-        return read_symmetry_ops(src)
-    except (TypeError, ValueError, OverflowError, OSError):
+        made = int(logs.get("calculation", 1))
+    except (TypeError, ValueError, OverflowError):
+        made = 1
+    if not text and made > _DECLARED_WINDOW_CALCULATION:
         return None
+    try:
+        return read_symmetry_ops(src)
+    except (ValueError, OSError):
+        return None
+
+
+def damaged_window_operations(logs: Mapping[str, Any]) -> str | None:
+    """Why the declared operations a ΔPDF records in its run logs *logs*
+    (``window_symmetry``) cannot be read; None when they can, or it records none."""
+    text = str(logs.get("window_symmetry") or "")
+    try:
+        if text:
+            parse_symmetry_ops(text)
+    except ValueError as exc:
+        return str(exc)
+    return None
 
 
 def _window_without_cell_kept(path: Path, source: Path | None = None) -> bool:
@@ -1479,7 +1497,7 @@ def _window_without_cell_kept(path: Path, source: Path | None = None) -> bool:
         logs = load_delta_pdf(path, read_data=False).logs
         settings = delta_pdf_settings_from_config(str(logs.get("transform_config", "")))
         if logs.get("window_symmetry"):
-            return True
+            return damaged_window_operations(logs) is None
         shape = settings.get("window_shape", "auto")
         if shape == "separable" or (
                 shape == "auto" and settings.get("apodization", "gaussian") == "none"):
