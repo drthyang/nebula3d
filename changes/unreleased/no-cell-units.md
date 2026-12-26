@@ -69,14 +69,17 @@
     Nothing was written." A regridded or symmetrised file made from such a
     volume is refused too. The UB check gives no number and no verdict, and auto
     mode and the checks before a run go on.
-  - *What is lost.* The check could also find that the origin of the HKL grid
-    was shifted, which needs no cell. It no longer does on such a file.
+  - *What is lost.* With no operations declared the regrid put the peaks on
+    their nodes (within 0.0001 r.l.u. on that crystal), and only the cell it
+    recorded was false. The check could also find that the origin of the HKL
+    grid was shifted. Neither is done now on such a file.
   - *Who is affected.* Anyone who checked the UB of a file without a UB matrix,
     or regridded one. *How to recognise a file regridded earlier.* It records a
     cell nobody gave: often a = b = c = 6.283 Å, but any other can be there, in
     the example above 8.37, 8.37 and 6.28 Å with γ = 120°. It goes on showing
-    that cell, and its UB check still judges by it. *What to do.* Do not use it:
-    reduce the data again with the UB recorded, and regrid that.
+    that cell, and its UB check still judges by it. *What to do.* Use no angle
+    or length of such a file, and none at all of one made with operations
+    declared: reduce the data again with the UB recorded, and regrid that.
 - **Fix: a ΔPDF file whose axes' units are missing or contradict one another is
   not read 2π off.** Without a cell, one missing unit is taken from the other
   two axes; where they do not settle it, the file is refused and the page says
