@@ -20,9 +20,10 @@
     sample while the Pilot worked, check the settings of both and run again.
     An old report does not show it: its "Settings used" listed the form as it
     stood when the report was opened.
-  - **Resume** of an auto run after the page was reloaded goes on with the
-    run's own dataset, not the one that is open. When that dataset is not in
-    the folder, Resume is off.
+  - **Resume** of an auto run after a saved session is loaded goes on with the
+    run's own dataset, not the one that is open, nor the one of a run that was
+    paused in the page before. When that dataset is not in the folder, Resume
+    is off.
   - A tuning asked for in the chat writes only the settings it changed. An edit
     of another setting made meanwhile is kept. One made in another browser tab
     is kept only while the dataset is not the one open in this tab.
@@ -32,8 +33,8 @@
     stored under a short name, is still listed with the form's settings.
   - The report of the latest auto run is of the sample it ran on. Opened with another
     sample in view, it showed that sample's title, numbers and figures beside
-    the run's own log. A report names a tuning's choice and reason only when that
-    tuning was of the reported dataset.
+    the run's own log. A report no longer names the choice and reason of a
+    later tuning, of the same sample or another.
   - Another temperature of the same sample still starts with the settings of
     the one you came from. Opened for the first time while the Pilot tries a
     change there, it starts with the settings from before that change.

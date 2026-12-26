@@ -263,7 +263,7 @@ const ownSession = (): boolean => {
 /** Whether Resume can go on: always in the page the run started in; for a run loaded from its record, only where its dataset is there. */
 export const resumable = (ctx: AutoStart["ctx"]): boolean => ownSession() || !!runsDataset(ctx);
 
-/** Resume a paused or stopped run (Retry after a failure): it restarts the row it stopped in. `start`: after a reload, the datasets there are and the settings. */
+/** Resume a paused or stopped run (Retry after a failure): it restarts the row it stopped in. `start`: for a run loaded from its record, the datasets there are and the settings. */
 export async function resumeAuto(start?: AutoStart): Promise<void> {
   const r = useAutoStore.getState().run;
   if (!r || r.state === "done" || r.state === "running") return;
