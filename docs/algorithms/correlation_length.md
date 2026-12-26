@@ -75,11 +75,21 @@ faster than the correlation does, so an uncorrected ξ is too short: on
 constructed volumes with ξ = 12 Å, by 6 %, 22 % and 52 % for a FWHM of 0.05,
 0.1 and 0.2 Å⁻¹ (`√2/σ_Q` of 67, 33 and 17 Å).
 
-Give `resolution_fwhm` (Å⁻¹: one value, or three along a*, b*, c*, taken as
-the Gaussian's principal axes) and the fit carries E; the three cases above
+Give `resolution_fwhm` (Å⁻¹) and the fit carries E; the three cases above
 then come back to 3 %. Use the measured width of a sharp Bragg peak in the
 same volume, which holds the voxel's width too. A resolution that changes
 with |Q| has no single E; use the width where the diffuse scattering is.
+
+One value is the width in every direction. Three values are the widths of the
+peak on straight cuts through its centre along a*, b* and c*. The peak is then
+the Gaussian `exp(−½·qᵀ·A·q)` with `ê*ᵢ·A·ê*ⱼ = (ê*ᵢ·ê*ⱼ)/(σᵢ·σⱼ)`, ê* the unit
+vectors along a*, b*, c*, and the damping is `E(r) = exp(−½·rᵀ·A⁻¹·r)`. Three
+equal values are one width.
+
+On monoclinic and triclinic cells three widths do not fix how the peak is
+tilted: other Gaussians have the same three cuts. The formula above is an
+assumption there. It can be checked on a cut of a sharp peak along another
+direction, such as a* + c*.
 
 Vectors where E is below 1/e are left out. There the features are mostly
 noise, and the fit would be of noise divided by a small number: on measured

@@ -682,8 +682,11 @@ The fields describe the sample and the measurement:
 - *Propagation vector k* (r.l.u., fractions read): the correlation's sign
   pattern. A run's declared modulation is offered while the field is blank.
 - *Resolution FWHM* (Å⁻¹): the width of a sharp Bragg peak in the volume, one
-  value or three along a*, b*, c*. The fit corrects for it; without it the
-  lengths read short.
+  value, or three: the widths on straight cuts along a*, b*, c*. The fit
+  corrects for it; without it the lengths read short. On monoclinic and
+  triclinic cells three widths do not fix how the peak is tilted, so the fit
+  assumes a tilt there
+  ([how](algorithms/correlation_length.md#the-resolution)).
 - *Cell a, b, c* (Å): where the features repeat. The ΔPDF's own cell by
   default; a cell 1 % off moves the far vectors off their features. The
   angles are the file's.
