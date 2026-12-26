@@ -19,6 +19,7 @@ import { overlaysOf, wordedFor } from "../examine/overlays";
 import { collectReport } from "../report/collect";
 import { reportMarkdown } from "../report/render";
 import { DEFAULT_SETTINGS } from "../settings";
+import { contractDisagreements } from "../tools/contracts";
 import { callTool, type Args, type ToolContext } from "../tools";
 import { DATASET, DATASETS, freshConsole, installBackend } from "./syntheticCrystal";
 
@@ -111,6 +112,7 @@ const CTX: ToolContext = { dataset: DATASET, datasets: DATASETS, replySteps: [PE
 async function call(name: string, args: Args, ctx: ToolContext = CTX) {
   const r = await callTool(ctx, name, args);
   expect(r.ok, `${name}: ${r.text}`).toBe(true);
+  expect(contractDisagreements(name, JSON.parse(r.text))).toEqual([]);
   const step: AgentStep = { id: "0:x", name, args, status: "done", result: r.text, ...(r.view ? { view: r.view } : {}), ...(r.overlay ? { overlay: r.overlay } : {}) };
   return { text: r.text, json: JSON.parse(r.text), summary: r.summary, view: r.view && "label" in r.view ? r.view.label : undefined, step };
 }
@@ -205,6 +207,37 @@ describe("without a unit cell", () => {
     expect(json.origin_disk_A).toBeNull();
     expect(summary).toBe("6 extrema above 5σ; strongest + at x = 2 a, y = 1 b, z = 0 c, 63.4σ");
     expect(view).toBe("ΔPDF x–y section at z = 0 c");
+  });
+
+  it("every result that gives a ΔPDF position says what it is in; one on reciprocal space does not", async () => {
+    backend(() => true);
+    const said = async (name: string, args: Args) => (await call(name, args)).json.no_cell;
+    expect(await said("measure_dpdf_cut", { plane: "xy", value: 2 })).toBe(FACT);
+    expect(await said("line_profile", { stage: "delta_pdf", along: "x" })).toBe(FACT);
+    expect(await said("symmetry_check", {})).toBe(FACT);
+    expect(await said("show_in_viewer", { view: "dpdf", plane: "yz", value: 2 })).toBe(FACT);
+    expect(await said("compare_datasets", { kind: "dpdf", plane: "xz", value: 1 })).toBe(FACT);
+    const region = { shape: "ellipsoid", half_size: [0.25, 0.25, 0.25], label: "a pair", evidence: ["dpdf_peaks"] };
+    expect(await said("mark_region", { ...region, where: "pdf", center: [2, 1, 0] })).toBe(FACT);
+    expect(await said("line_profile", { stage: "raw", along: "H" })).toBeUndefined();
+    expect(await said("show_in_viewer", { view: "cleanup", plane: "hk0", value: 0 })).toBeUndefined();
+    expect(await said("compare_datasets", { kind: "reciprocal", plane: "hk0", value: 0 })).toBeUndefined();
+  });
+
+  it("a cut out of range says the unit of the range; with a cell the words are as they were", async () => {
+    const outside = async () => {
+      const out = [];
+      for (const [name, args] of [
+        ["measure_dpdf_cut", { plane: "xy", value: 40 }],
+        ["line_profile", { stage: "delta_pdf", along: "x", at: { y: 0, z: 40 } }],
+        ["show_in_viewer", { view: "dpdf", plane: "yz", value: 40 }],
+      ] as [string, Args][]) out.push((await callTool(CTX, name, args)).text.replace(/^.*? — /, "").replace(/\. .*$/s, ""));
+      return out;
+    };
+    backend(() => true);
+    expect(await outside()).toEqual(["z = 40 is outside the data range [-3, 3] c", "z = 40 is outside the data range [-3, 3] c", "x = 40 is outside the data range [-3, 3] a"]);
+    backend(() => false);
+    expect(await outside()).toEqual(["z = 40 is outside the data range [-12, 12]", "z = 40 is outside the data range [-12, 12]", "x = 40 is outside the data range [-12, 12]"]);
   });
 
   it("the cuts, the line and the sections are named in their own axis's unit", async () => {

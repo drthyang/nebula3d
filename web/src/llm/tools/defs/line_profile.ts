@@ -11,14 +11,15 @@ import { keysOf } from "../facts";
 import type { ViewTarget } from "../openView";
 import { num, oneOf } from "../shared/args";
 import {
+  checkDpdfCut,
   checkInRange,
   cleanupView,
   DPDF_FIXED,
   DPDF_PLANES,
   dpdfMeta,
-  dpdfRange,
   dpdfView,
   HKL,
+  noCellFact,
   RECIP_FIXED,
   RECIP_PLANES,
   recipMeta,
@@ -73,11 +74,13 @@ export const line_profile: ChatTool = {
     let plane: string;
     let view: ViewTarget;
     let units = "r.l.u.";
+    let noCell = false;
     if (real) {
       const meta = await dpdfMeta(dataset);
-      units = axisUnit(along as RealAxis, pdfHasNoCell(meta));
+      noCell = pdfHasNoCell(meta);
+      units = axisUnit(along as RealAxis, noCell);
       plane = DPDF_PLANES.find((p) => DPDF_FIXED[p] === fixed)!;
-      checkInRange(axes[fixed], coord(fixed), dpdfRange(meta, fixed));
+      checkDpdfCut(meta, fixed, coord(fixed));
       slice = await safe(fetchDpdfSlice(dpdfVolumeId(dataset)!, plane, coord(fixed)));
       view = dpdfView(meta, plane, coord(fixed));
     } else {
@@ -132,6 +135,7 @@ export const line_profile: ChatTool = {
       along,
       through,
       units,
+      ...noCellFact(noCell),
       points, // [position, block mean]; null = masked
       max: finite.length ? { at: roundSig(lineAxis[argMax], 4), value: roundSig(max, 4) } : null,
       min: finite.length ? { at: roundSig(lineAxis[argMin], 4), value: roundSig(min, 4) } : null,

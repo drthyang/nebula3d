@@ -5,7 +5,7 @@ import { fetchConsistencyCheck } from "../../../api/client";
 import { datasetLabel, safe } from "../../context/loadContext";
 import { SIGMA_OF } from "../../metrics/dpdf";
 import { num, oneOf } from "../shared/args";
-import { DPDF_PLANES, measureDpdf, measureRecip, NO_CELL_FACT, planeLabel, RECIP_PLANES } from "../shared/cuts";
+import { DPDF_PLANES, measureDpdf, measureRecip, noCellFact, planeLabel, RECIP_PLANES } from "../shared/cuts";
 import { r4 } from "../shared/figures";
 import { ToolArgError, type ChatTool } from "../types";
 
@@ -67,12 +67,13 @@ export const compare_datasets: ChatTool = {
       }),
     );
     // One label names the cut on every row: where some datasets record a cell
-    // and others none, it is in Å, and each row without one says so.
+    // and others none, it is in Å, and each row without one says so;
+    // where none records one, the result says it once.
     const noCell = inUnits.size > 0 && [...inUnits.values()].every(Boolean);
     const cut = planeLabel(plane, value, noCell);
-    const rows = measured.map((row, i) => (!noCell && inUnits.get(i) ? { ...row, no_cell: NO_CELL_FACT } : row));
+    const rows = measured.map((row, i) => (!noCell && inUnits.get(i) ? { ...row, ...noCellFact(true) } : row));
     // Each dataset's feature_snr is in its own section's σ.
     const sigma = kind === "dpdf" ? { sigma_of: SIGMA_OF.datasets } : {};
-    return { result: { cut, ...sigma, rows }, summary: `${cut} on ${rows.length} datasets` };
+    return { result: { cut, ...noCellFact(noCell), ...sigma, rows }, summary: `${cut} on ${rows.length} datasets` };
   },
 };

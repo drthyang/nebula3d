@@ -486,7 +486,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
     fields: optional(str),
   }),
 
-  measure_dpdf_cut: obj({ cut: str, delta_pdf: dpdfSection, sigma_of: str, fields: optional(str) }),
+  measure_dpdf_cut: obj({ cut: str, no_cell: optional(str), delta_pdf: dpdfSection, sigma_of: str, fields: optional(str) }),
 
   assess_stage: obj({
     rings: optional(stage(ringsEvaluation)),
@@ -542,6 +542,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
     obj({ verdict: maybeStr, not_tested: optional(arr(obj({ op: str, why: str }))) }),
     obj({
       sections: str,
+      no_cell: optional(str),
       operations: str,
       ops: arr(obj({ op: str, rms_difference: num, pairs: num, tested_on: str })),
       not_tested: optional(arr(obj({ op: str, why: str }))),
@@ -682,6 +683,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
     // The other two axes' coordinates the line passes through.
     through: obj({ H: optional(num), K: optional(num), L: optional(num), x: optional(num), y: optional(num), z: optional(num) }),
     units: oneOf("Å", "r.l.u.", "a", "b", "c"),
+    no_cell: optional(str),
     points: arr(tuple(num, maybeNum)),
     max: nullable(obj({ at: num, value: num })),
     min: nullable(obj({ at: num, value: num })),
@@ -718,6 +720,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
   // A dataset the cut could not be measured on is its label and the error (findings).
   compare_datasets: obj({
     cut: str,
+    no_cell: optional(str), // no dataset compared records a cell
     // kind=dpdf: which σ each row's feature_snr is in.
     sigma_of: optional(str),
     rows: arr(
@@ -863,7 +866,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
     }),
   ),
 
-  show_in_viewer: obj({ opened: str }),
+  show_in_viewer: obj({ opened: str, no_cell: optional(str) }),
 
   mark_region: obj({
     marked: str,
@@ -875,6 +878,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
       obj({ shape: oneOf("box", "ellipsoid"), center: v3, half_size: v3, unit: oneOf("r.l.u.", "Å", "a, b, c") }),
       obj({ shape: lit("points"), points: arr(v3), unit: oneOf("r.l.u.", "Å", "a, b, c") }),
     ),
+    no_cell: optional(str),
     clipped: optional(arr(str)),
     drawn_on: arr(obj({ view: str, stages: optional(arr(oneOf("raw", "rings", "punch", "backfill", "flatten"))), points: optional(num) })),
     not_on: optional(arr(str)),

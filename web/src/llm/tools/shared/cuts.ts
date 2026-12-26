@@ -24,6 +24,8 @@ export const XYZ = ["x", "y", "z"] as const;
 
 /** On a volume without a unit cell, beside positions and cuts in units of a, b, c. */
 export const NO_CELL_FACT = "This volume records no unit cell: ΔPDF positions and cuts are in units of a, b, c, not Å.";
+/** That fact, as a result's field, where the ΔPDF records no cell (absent with one). */
+export const noCellFact = (noCell: boolean): { no_cell?: string } => (noCell ? { no_cell: NO_CELL_FACT } : {});
 
 export const planeLabel = (plane: string, value: number, noCell = false): string => {
   const v = roundSig(value, 4);
@@ -42,12 +44,16 @@ export const recipRange = (meta: VolumeMeta, axis: number): [number, number] =>
 export const dpdfRange = (meta: DeltaPdfMeta, axis: number): [number, number] =>
   [meta.x_range, meta.y_range, meta.z_range][axis];
 
-export const checkInRange = (name: string, value: number, range: [number, number]) => {
+export const checkInRange = (name: string, value: number, range: [number, number], unit = "") => {
   const tol = 1e-6 * Math.max(1, Math.abs(range[1] - range[0]));
   if (value < range[0] - tol || value > range[1] + tol) {
-    throw new ToolArgError(`${name} = ${value} is outside the data range [${roundSig(range[0], 4)}, ${roundSig(range[1], 4)}]`);
+    throw new ToolArgError(`${name} = ${value} is outside the data range [${roundSig(range[0], 4)}, ${roundSig(range[1], 4)}]${unit && ` ${unit}`}`);
   }
 };
+
+/** A cut within the ΔPDF's range along x, y or z (0–2); the error names the unit where it is not Å. */
+export const checkDpdfCut = (meta: DeltaPdfMeta, axis: number, value: number) =>
+  checkInRange(XYZ[axis], value, dpdfRange(meta, axis), pdfHasNoCell(meta) ? axisUnit(XYZ[axis], true) : "");
 
 export async function recipMeta(dataset: Dataset): Promise<VolumeMeta> {
   const id = hklVolumeId(dataset);
@@ -102,7 +108,7 @@ export async function measureRecip(dataset: Dataset, plane: string, value: numbe
 
 export async function measureDpdf(dataset: Dataset, plane: string, value: number) {
   const meta = await dpdfMeta(dataset);
-  checkInRange(XYZ[DPDF_FIXED[plane]], value, dpdfRange(meta, DPDF_FIXED[plane]));
+  checkDpdfCut(meta, DPDF_FIXED[plane], value);
   const { context } = await loadPipelineContext(dataset, { recip: null, dpdf: { plane, value }, records: false });
   if (!context.delta_pdf) throw new Error("could not read that ΔPDF section");
   // The back-FFT check is volume-wide (consistency_details), not per section.

@@ -21,7 +21,7 @@ import { roundSig } from "../../metrics/sliceStats";
 import { skillsOn } from "../../skills";
 import { judge } from "../../verdicts/rules";
 import { num } from "../shared/args";
-import { dpdfMeta, dpdfView } from "../shared/cuts";
+import { dpdfMeta, dpdfView, noCellFact } from "../shared/cuts";
 import { described, description } from "../shared/describe";
 import type { ChatTool } from "../types";
 
@@ -150,6 +150,7 @@ export const symmetry_check: ChatTool = {
     return {
       result: {
         sections: where,
+        ...noCellFact(pdfHasNoCell(meta)),
         operations: tested!.from,
         ops,
         ...(sym.not_tested.length ? { not_tested: sym.not_tested } : {}),

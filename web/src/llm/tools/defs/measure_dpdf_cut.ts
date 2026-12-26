@@ -4,7 +4,7 @@
 
 import { SIGMA_OF } from "../../metrics/dpdf";
 import { num, oneOf } from "../shared/args";
-import { DPDF_PLANES, dpdfMeta, dpdfView, fieldsSent, measureDpdf } from "../shared/cuts";
+import { DPDF_PLANES, dpdfMeta, dpdfView, fieldsSent, measureDpdf, noCellFact } from "../shared/cuts";
 import { DPDF_FIELDS } from "../shared/fields";
 import type { ChatTool } from "../types";
 
@@ -25,11 +25,11 @@ export const measure_dpdf_cut: ChatTool = {
     const { dataset } = ctx;
     const plane = oneOf(args, "plane", DPDF_PLANES);
     const value = num(args, "value");
-    const { cut, delta_pdf: d } = await measureDpdf(dataset, plane, value);
+    const { cut, delta_pdf: d, noCell } = await measureDpdf(dataset, plane, value);
     // What the fields mean, once in a reply (arm C reads its definitions: call.ts).
     const fields = fieldsSent(ctx.replySteps, "measure_dpdf_cut") ? {} : { fields: DPDF_FIELDS.whole };
     return {
-      result: { cut, delta_pdf: d, sigma_of: SIGMA_OF.section, ...fields },
+      result: { cut, ...noCellFact(noCell), delta_pdf: d, sigma_of: SIGMA_OF.section, ...fields },
       summary: `${cut}: SNR ${d.feature_snr ?? "–"}, anisotropy ${d.anisotropy_ratio ?? "–"}`,
       view: dpdfView(await dpdfMeta(dataset), plane, value),
     };

@@ -12,7 +12,7 @@ import { dpdfVolume, outputProblem, placeMark, planMark, recipVolume, viewsNow, 
 import { remedy } from "../../inference";
 import { roundSig } from "../../metrics/sliceStats";
 import { keysOf } from "../facts";
-import { dpdfMeta, recipMeta } from "../shared/cuts";
+import { dpdfMeta, noCellFact, recipMeta } from "../shared/cuts";
 import { described, description } from "../shared/describe";
 import { ToolArgError, type Args, type ChatTool } from "../types";
 
@@ -134,6 +134,7 @@ export const mark_region: ChatTool = {
       where: mark.where,
       page: cleanup ? "Reciprocal cleanup" : "3D-ΔPDF",
       region: regionResult(mark),
+      ...noCellFact(mark.unit !== undefined),
       ...(plan.clipped.length ? { clipped: plan.clipped } : {}),
       drawn_on: plan.drawn.map((d) => ({
         view: d.view,
