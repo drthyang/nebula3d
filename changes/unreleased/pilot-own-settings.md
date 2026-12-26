@@ -23,9 +23,12 @@
   - **Resume** of an auto run after a saved session is loaded goes on with the
     run's own dataset, not the one that is open, nor the one of a run that was
     paused in the page before. When that dataset is not in the folder, Resume
-    is off.
-  - A tuning asked for in the chat writes only the settings it changed. An edit
-    of another setting made meanwhile is kept. One made in another browser tab
+    is off, unless the run was paused in this same page.
+  - A session loaded while an auto run waits for your answer no longer sets that
+    run going, or changes the session's own cards.
+  - A tuning asked for in the chat writes only the settings it changed, not one
+    it tried with the same value (0.04 for 0.040, or a blank field's default). An
+    edit of another setting made meanwhile is kept. One made in another browser tab
     is kept only while the dataset is not the one open in this tab.
   - A report's "Settings used" are now those the outputs were made with, as the
     server compares them with the record in each output file. Where that cannot
