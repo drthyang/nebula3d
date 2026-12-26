@@ -245,6 +245,34 @@ describe("another sample opened while auto mode works", () => {
     expect(useAutoStore.getState().run!.state).toBe("paused");
   });
 
+  it("the sensed settings that did better than the defaults are set again, B open since the sensing", async () => {
+    api.fetchBraggSense.mockImplementation(async (id: string) => {
+      open(B);
+      return braggSense(id);
+    });
+    const clean = outputs.tweak;
+    outputs.tweak = (stage, e, ranWith) => (stage === "punch" ? { ...e, leftover_at_nodes: ranWith.punchFootprint === "ellipsoid" ? 1 : 3 } : clean(stage, e, ranWith));
+    model.respond = (phase, round) => (phase.kind === "fix" ? fixWith("bragg-node-audit", null)(round) : say("Done."));
+    await start({ fixesPerStage: 1 });
+    expect(pipeline.runs.map((r) => r.with.punchFootprint).slice(0, 3)).toEqual(["ellipsoid", "", "ellipsoid"]);
+    expect(settingsOf(A)).toMatchObject({ ...TYPED_A, punchFootprint: "ellipsoid" });
+    expect(settingsOf(B)).toMatchObject(TYPED_B);
+  });
+
+  it("a fact the run asks shows its own sample's value, B open since the sensing", async () => {
+    live().patch({ symmetryLaue: "" });
+    const meta = api.fetchMeta.getMockImplementation()!;
+    api.fetchMeta.mockImplementation(async (id: string) => ({ ...(await meta(id)), ...(id.endsWith(".raw") ? { symmetry: null, symmetry_ops: null } : {}) }));
+    api.fetchBraggSense.mockImplementation(async (id: string) => {
+      open(B);
+      return braggSenseKeeping(id);
+    });
+    await start();
+    const pause = useAutoStore.getState().run!.pause;
+    const card = useDecisionStore.getState().proposals.find((p) => pause?.kind === "fact" && p.id === pause.proposal);
+    expect(card).toMatchObject({ dataset: A, status: "open", from: { symmetryLaue: "" } });
+  });
+
   // A page reload in the first run: the run's record is what the browser kept, and no run is under way.
   const other = { ...CTX.dataset, id: B, stem: B } as typeof CTX.dataset;
   const reloaded = async () => {
