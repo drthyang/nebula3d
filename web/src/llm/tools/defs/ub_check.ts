@@ -3,7 +3,7 @@
 
 import { fetchUbCheck } from "../../../api/client";
 import type { UbCheck } from "../../../api/types";
-import { usePipelineStore } from "../../../state/pipelineStore";
+import { settingsOf } from "../../../state/pipelineStore";
 import { hklVolumeId, stageVolumeId } from "../../context/loadContext";
 import { built, evidence, inference, joined } from "../../inference";
 import { skillsOn } from "../../skills";
@@ -66,7 +66,7 @@ export const ub_check: ChatTool = {
     if (qMax != null && !(qMax > 0)) throw new ToolArgError("q_max must be positive");
     const rawId = stageVolumeId(dataset, "raw") ?? hklVolumeId(dataset);
     if (!rawId) throw new Error("this dataset has no raw volume");
-    const s = usePipelineStore.getState();
+    const s = settingsOf(dataset.id);
     const cell = [s.punchSupercellH, s.punchSupercellK, s.punchSupercellL].map((v) => Number(v) || 1) as [number, number, number];
     const u = await fetchUbCheck(rawId, cell, qMax);
     const cellText = (c: number[]) => `${c.slice(0, 3).map((x) => x.toFixed(4)).join(", ")} Å; ${c.slice(3).map((x) => x.toFixed(3)).join("°, ")}°`;

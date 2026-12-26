@@ -60,7 +60,7 @@ import { discardSetAside, fetchDataset, restoreSetAside, setAsideOutputs } from 
 import { queryClient } from "../../api/queryClient";
 import type { Dataset } from "../../api/types";
 import { configOf } from "../../state/configMemory";
-import { enabledStages, formToParams, STAGES as PIPELINE_ORDER, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
+import { enabledStages, formToParams, settingsOf, STAGES as PIPELINE_ORDER, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
 import { clearsWithVolume } from "../../state/volumeReset";
 import { toolStepsIn, type AgentStep } from "../agent";
 import { changeText, dismissCard, applyOnClick, mergeIntoTwin, undoable, undoDecision, withdrawRunReasons } from "../apply/actions";
@@ -172,7 +172,9 @@ function runSettings(form: PipelineConfig): Partial<PipelineConfig> {
   for (const key of formOnly) delete settings[key as keyof PipelineConfig];
   return settings;
 }
-const settingsNow = () => runSettings(usePipelineStore.getState());
+// The settings of the dataset the run works on, whichever is in view.
+const runForm = () => settingsOf(session!.work.dataset.id);
+const settingsNow = () => runSettings(runForm());
 
 // The tools a fix reply holds: all but the run (the app runs from the change)
 // and the regrid (only the user asks for one). The report's: the reading
@@ -490,7 +492,7 @@ function retireStale(): void {
   // A card under way (its own Apply moves the form first) is never set aside.
   const r = useAutoStore.getState().run;
   if (!session || !r || useDecisionStore.getState().working) return;
-  const form = usePipelineStore.getState();
+  const form = runForm();
   const holds = (fields: Partial<PipelineConfig>) => Object.entries(fields).every(([k, v]) => form[k as keyof PipelineConfig] === v);
   for (const f of r.facts) {
     const p = useDecisionStore.getState().proposals.find((x) => x.id === f.proposal);
@@ -587,7 +589,7 @@ function settleFacts(): void {
     const applied = p.status === "applied";
     // A fact that changes nothing a run reads (no setting the run sends) owes no run: run
     // again, it would reuse every output (a Laue class set with the symmetry average off).
-    if (applied && ran && changesTheRun(d?.before ?? p.from, d?.after ?? p.fields)) {
+    if (applied && ran && changesTheRun(d?.before ?? p.from, d?.after ?? p.fields, runForm())) {
       const at = d?.runFrom ?? p.runFrom ?? stageOfFact(p);
       if (!from || RUN_STAGES.indexOf(at) < RUN_STAGES.indexOf(from)) from = at;
     }
@@ -602,8 +604,8 @@ function settleFacts(): void {
   }));
 }
 
-/** Whether settings `before` → `after` change what a run sends (formToParams, the flatten's switch), on the form as it is. */
-export function changesTheRun(before: Partial<PipelineConfig>, after: Partial<PipelineConfig>, form: PipelineConfig = usePipelineStore.getState()): boolean {
+/** Whether settings `before` → `after` change what a run sends (formToParams, the flatten's switch), on the form `form`. */
+export function changesTheRun(before: Partial<PipelineConfig>, after: Partial<PipelineConfig>, form: PipelineConfig): boolean {
   const sent = (s: PipelineConfig) => JSON.stringify([s.flatten, formToParams(s)]);
   return sent({ ...form, ...before }) !== sent({ ...form, ...after });
 }
@@ -630,7 +632,7 @@ function cardsFrom(steps: readonly AgentStep[]): void {
     turn: 0,
     steps,
     answer: "",
-    config: usePipelineStore.getState(),
+    config: runForm(),
     dataset: session!.work.dataset.id,
     firstId: nextProposalNumber(),
   }).filter((p) => !(p.kind !== "run" && mergeIntoTwin(p)) && !alreadyAsked(p));
@@ -769,7 +771,7 @@ async function applySensed(steps: readonly AgentStep[]): Promise<string | null> 
   // D-159 B and D-160 A): the sensing recommends own or the ellipsoid only
   // (nebula3d.analysis.bragg_sense), so it leaves a picked one alone, and the
   // fit's constraints with it (they act only with the ellipsoid).
-  if (userOwnsTail()) return null;
+  if (userOwnsTail(session!.work.dataset.id)) return null;
   const sense = steps.find((x) => x.name === "bragg_sense");
   const want = sensedChanges(sense);
   if (!sense || !want) return null;
@@ -851,14 +853,14 @@ async function judgeSensed(checks: AgentStep[]): Promise<AgentStep[]> {
     const want = sensedChanges(sense);
     if (!sense || !want) return defaults;
     // A Tail-following footprint the user picked meanwhile is left alone, and the fit's constraints with it, as before the run (applySensed).
-    if (userOwnsTail()) {
+    if (userOwnsTail(session!.work.dataset.id)) {
       patchRun({ sensed: { ...run().sensed!, tail: true } });
       patchRow("punch", { detail: "the sensed settings not set again: the Tail-following footprint you picked is kept" });
       return defaults;
     }
     // The outputs are the defaults' until the sensed settings' are back: a stop meanwhile owes the run.
     patchRun({ pendingRun: "punch" });
-    const form = usePipelineStore.getState();
+    const form = runForm();
     const { decisions: current } = useDecisionStore.getState();
     const changes = Object.fromEntries(Object.entries(want.changes).filter(([key]) =>
       cardSetting(key)?.fields.every((field) => undone.some((undo) =>
@@ -946,7 +948,7 @@ clearsWithVolume(() => void dropAside());
 async function putBack(stage: Stage, from: RunStage, undone: readonly Decision[], before: readonly AgentStep[]): Promise<AgentStep[] | null> {
   const s = session!;
   const dataset = s.work.dataset.id;
-  const form = usePipelineStore.getState();
+  const form = runForm();
   const out = await inTurn(() => restoreSetAside({ dataset_id: dataset, flatten_enabled: form.flatten, params: formToParams(form) }));
   aside = null; // the backend keeps none of it, whatever it answered
   // The outputs changed under every view, as after a run (pipelineStore.ts, runStages).
@@ -1098,7 +1100,7 @@ async function stageRow(stage: Stage): Promise<void> {
       const form = settingsNow();
       const adopted = changes.some((d) => Object.keys(d.after).some((k) => !d.superseded?.includes(k) && d.after[k as keyof PipelineConfig] === form[k as keyof PipelineConfig]));
       if (adopted) {
-        from = runStageFor(changes.flatMap((d) => Object.keys(d.after)), stage, usePipelineStore.getState() as PipelineConfig) ?? stage;
+        from = runStageFor(changes.flatMap((d) => Object.keys(d.after)), stage, runForm()) ?? stage;
         from = runFromForm(from);
         patchRun((x) => ({ pendingRun: x.pendingRun && RUN_STAGES.indexOf(x.pendingRun) < RUN_STAGES.indexOf(from) ? x.pendingRun : from }));
       } else changes = [];

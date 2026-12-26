@@ -14,7 +14,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { rememberConfig } from "../../state/configMemory";
-import { formToParams, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
+import { formToParams, settingsOf, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
 import type { AgentStep } from "../agent";
 import { reportDecisions, undoDecision } from "../apply/actions";
 import { addProposals, readDecisions, restoreDecisions, useDecisionStore } from "../apply/decisions";
@@ -174,7 +174,7 @@ describe("a fix that made its check worse, its outputs set aside", () => {
       await start({ fixesPerStage: 1 });
       expect(useDatasetStore.getState().datasetId).toBe(CTX.dataset.id + "-150K-a");
       expect(runsWith()).toEqual(["", "4", ""]);
-      expect(usePipelineStore.getState().punchMinSig).toBe("");
+      expect(settingsOf(CTX.dataset.id).punchMinSig).toBe("");
     } finally { off(); stop(); resetDataset(); }
   });
 
@@ -1397,7 +1397,7 @@ it.each(["round trip", "first visit"])("the next fix can replace auto's tail aft
   try {
     await start({ fixesPerStage: 2 });
     expect(run().steps.filter((s) => s.name === "update_settings").map((s) => s.status)).toEqual(["done", "done"]);
-    expect(usePipelineStore.getState().punchFootprint).toBe("");
+    expect(settingsOf(CTX.dataset.id).punchFootprint).toBe("");
     expect(JSON.stringify(model.sent)).not.toContain("punchFootprint stays at tail: the user picked it, and auto mode leaves it alone.");
   } finally { off(); useDatasetStore.getState().resetDataset(); vi.unstubAllGlobals(); }
 });

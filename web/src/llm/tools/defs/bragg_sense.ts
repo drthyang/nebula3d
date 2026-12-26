@@ -20,7 +20,7 @@
 
 import { fetchBraggSense } from "../../../api/client";
 import type { BraggSense, StageParamsIn } from "../../../api/types";
-import { formToParams, usePipelineStore } from "../../../state/pipelineStore";
+import { formToParams, settingsOf } from "../../../state/pipelineStore";
 import { hklVolumeId, stageVolumeId } from "../../context/loadContext";
 import { cleanupView, RECIP_FIXED, RECIP_PLANES, recipMeta, recipRange } from "../shared/cuts";
 import { settingTitle } from "../../apply/settingTitle";
@@ -100,7 +100,7 @@ export const bragg_sense: ChatTool = {
   run: async (_args, { dataset }) => {
     const rawId = stageVolumeId(dataset, "raw") ?? hklVolumeId(dataset);
     if (!rawId) throw new Error("no raw volume to sense");
-    const settings = usePipelineStore.getState();
+    const settings = settingsOf(dataset.id);
     const tailPicked = settings.punchFootprint === "tail";
     const sense = await fetchBraggSense(rawId, braggSenseParams(formToParams(settings)));
     // The peaks show on the sections through the origin: the first the grid holds.

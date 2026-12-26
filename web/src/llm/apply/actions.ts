@@ -23,11 +23,11 @@
 // change to what it reads (the edge trim, the Laue class).
 
 import { userOwnsTail, writeDecisionSettings } from "../../state/configWrites";
-import { useDatasetStore } from "../../state/datasetStore";
 import { queryClient } from "../../api/queryClient";
 import type { Dataset } from "../../api/types";
 import { noteAgentEdit } from "../../state/agentEdits";
-import { usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
+import { useDatasetStore } from "../../state/datasetStore";
+import { settingsOf, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
 import { ringOutputChanged, ringOutputMark } from "../../state/ringOutput";
 import { toolStepsIn, type AgentStep } from "../agent";
 import { useChatStore } from "../chatStore";
@@ -59,15 +59,14 @@ const tool = (name: string) => {
   return t;
 };
 
-const config = (): PipelineConfig => usePipelineStore.getState();
-
-const pick = (keys: readonly string[]): Partial<PipelineConfig> => {
-  const s = config();
+// The fields as `dataset`'s own settings hold them, whichever is in view.
+const pick = (keys: readonly string[], dataset: string | undefined): Partial<PipelineConfig> => {
+  const s = settingsOf(dataset);
   return Object.fromEntries(keys.map((k) => [k, s[k as keyof PipelineConfig]])) as Partial<PipelineConfig>;
 };
 
-const holds = (fields: Partial<PipelineConfig>): boolean => {
-  const s = config();
+const holds = (fields: Partial<PipelineConfig>, dataset: string | undefined): boolean => {
+  const s = settingsOf(dataset);
   return Object.entries(fields).every(([k, v]) => s[k as keyof PipelineConfig] === v);
 };
 
@@ -97,7 +96,7 @@ export function proposeFromReply(
     turn,
     steps,
     answer,
-    config: config(),
+    config: settingsOf(dataset),
     dataset,
     tune: useTuneStore.getState().stages,
     firstId: nextProposalNumber(),
@@ -132,7 +131,7 @@ const openTwin = (p: Proposal): Proposal | undefined =>
  * offered): covered, with no Apply left, never stale and waiting. Returns them.
  */
 export function retireCovered(dataset: string, except: string): Proposal[] {
-  const s = config();
+  const s = settingsOf(dataset);
   const covered = useDecisionStore
     .getState()
     .proposals.filter(
@@ -158,7 +157,7 @@ export type CardState =
 const staleWhy = (p: Proposal, datasetId: string | undefined): string | null => {
   if (p.status !== "open") return "";
   if (datasetId !== p.dataset) return "Stale: another dataset is open.";
-  if (p.kind !== "run" && !holds(p.from)) return "Stale: the settings changed since.";
+  if (p.kind !== "run" && !holds(p.from, p.dataset)) return "Stale: the settings changed since.";
   return null;
 };
 const busyWhy = (busy: boolean): string | null => {
@@ -303,8 +302,8 @@ async function applyChange(p: Proposal, ctx: ToolContext, edited: Record<string,
   setNote(p.id, null);
   useDecisionStore.setState({ working: p.id });
   try {
-    const before = pick(keys);
-    const autoTail = before.punchFootprint === "tail" && !userOwnsTail();
+    const before = pick(keys, p.dataset);
+    const autoTail = before.punchFootprint === "tail" && !userOwnsTail(p.dataset);
     let out: { result: unknown };
     // The app's own call: the card's context, and the click's grant where there is one.
     const call: AppCallContext = { ...ringContext(p, ctx), card: true, ...(grant ? { grant } : {}) };
@@ -320,11 +319,11 @@ async function applyChange(p: Proposal, ctx: ToolContext, edited: Record<string,
       if (!r.refused?.length) setNote(p.id, "Already set.");
       return;
     }
-    const after = pick(keys);
+    const after = pick(keys, p.dataset);
     const changedKeys = keys.filter((k) => before[k as keyof PipelineConfig] !== after[k as keyof PipelineConfig]);
     const b = Object.fromEntries(changedKeys.map((k) => [k, before[k as keyof PipelineConfig]])) as Partial<PipelineConfig>;
     const a = Object.fromEntries(changedKeys.map((k) => [k, after[k as keyof PipelineConfig]])) as Partial<PipelineConfig>;
-    const shown = edited ? { from: p.shown.from, to: shownTo(p, config()) } : p.shown;
+    const shown = edited ? { from: p.shown.from, to: shownTo(p, settingsOf(p.dataset)) } : p.shown;
     const runAt = runStageOf(p);
     logDecision({
       proposal: p.id,
@@ -359,7 +358,7 @@ export const changeText = (title: string, shown: { from: string; to: string }): 
 function runStageOf(p: Proposal): RunStage | undefined {
   const keys = Object.keys(p.change);
   const own = p.trial?.stage ?? TUNE_STAGES.find((st) => keys.some((k) => cardSetting(k)?.stage === st));
-  return runStageFor(keys, own, config());
+  return runStageFor(keys, own, settingsOf(p.dataset));
 }
 
 const asText = (v: unknown): string => (typeof v === "string" ? v : JSON.stringify(v));
@@ -523,16 +522,15 @@ export function undoDecision(d: Decision, event?: ClickEvent, by: Decision["by"]
   // Equal values can have different owners. A newer decision blocks Undo only while it stands.
   const datasetOf = (x: Decision) => history.proposals.find((p) => p.id === x.proposal)?.dataset;
   const dataset = datasetOf(d);
-  const selected = useDatasetStore.getState().datasetId;
   const covered = history.decisions.slice(index + 1).some((x) =>
     undoable(x) && datasetOf(x) === dataset && fields.some((k) => k in x.after && !x.superseded?.includes(k)));
-  if ((by !== "auto" && selected && dataset && selected !== dataset) || covered || !holds(after)) {
+  if (covered || !holds(after, dataset)) {
     setNote(d.id, "Changed since: undo on Configure.");
     return false;
   }
   // Auto can only replace its own tail. A card can replace either owner's.
-  writeDecisionSettings(before, d.by === "auto" || d.autoTail);
-  noteAgentEdit(Object.keys(before) as (keyof PipelineConfig)[]);
+  writeDecisionSettings(before, d.by === "auto" || d.autoTail, dataset);
+  noteAgentEdit(Object.keys(before) as (keyof PipelineConfig)[], dataset);
   const shown = fields.length === Object.keys(d.after).length
     ? { from: d.shown.to, to: d.shown.from || "before" }
     : { from: fields.map((k) => `${k} ${after[k as keyof PipelineConfig]}`).join(", "), to: fields.map((k) => `${k} ${before[k as keyof PipelineConfig]}`).join(", ") };
@@ -570,10 +568,16 @@ export function undoDecision(d: Decision, event?: ClickEvent, by: Decision["by"]
   return true;
 }
 
-/** Undo every change still standing, newest first (those a click made on the user's own click, `event`). */
+/** Undo every change still standing on the dataset in view, newest first (those a click made on the user's own click, `event`). */
 export function undoAll(event?: ClickEvent): void {
-  const ds = [...useDecisionStore.getState().decisions].reverse();
-  for (const d of ds) if (undoable(d)) undoDecision(d, event);
+  const { decisions, proposals } = useDecisionStore.getState();
+  const here = useDatasetStore.getState().datasetId;
+  for (const d of [...decisions].reverse()) {
+    if (!undoable(d)) continue;
+    const dataset = proposals.find((p) => p.id === d.proposal)?.dataset;
+    if (here && dataset && dataset !== here) setNote(d.id, "Changed since: undo on Configure.");
+    else undoDecision(d, event);
+  }
 }
 
 // --------------------------------------------------------------- the report

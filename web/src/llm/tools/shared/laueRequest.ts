@@ -6,14 +6,14 @@ import { compareLaueClasses } from "../../../api/client";
 import { PYODIDE_MODE } from "../../../api/pyodideEngine";
 import type { Dataset, StageParamsIn } from "../../../api/types";
 import { labelOf, laueCompareParams } from "../../../state/laueCompare";
-import { formToParams, usePipelineStore } from "../../../state/pipelineStore";
+import { formToParams, settingsOf } from "../../../state/pipelineStore";
 import { hklVolumeId, stageVolumeId } from "../../context/loadContext";
 
 /** The comparison's request: the raw volume, the run's settings the comparison reads (the page's), the form's custom class; null without a raw volume. */
 export function laueRequest(dataset: Dataset): { rawId: string; params: StageParamsIn; extra: string[] } | null {
   const rawId = stageVolumeId(dataset, "raw") ?? hklVolumeId(dataset);
   if (!rawId) return null;
-  const s = usePipelineStore.getState();
+  const s = settingsOf(dataset.id);
   // The form's custom class (generators no preset has) is compared too.
   const extra = labelOf(s.symmetryLaue) === "custom" ? [s.symmetryLaue.trim()] : [];
   return { rawId, params: laueCompareParams(formToParams(s)), extra };

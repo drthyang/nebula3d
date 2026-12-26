@@ -14,7 +14,7 @@
 
 import { fetchRingSurvey } from "../../../api/client";
 import type { RingSurvey } from "../../../api/types";
-import { edgeTrimLayers, usePipelineStore } from "../../../state/pipelineStore";
+import { edgeTrimLayers, settingsOf } from "../../../state/pipelineStore";
 import { hklVolumeId, stageVolumeId } from "../../context/loadContext";
 import { cleanupView, RECIP_FIXED, RECIP_PLANES, recipMeta, recipRange } from "../shared/cuts";
 import type { ChatTool } from "../types";
@@ -67,7 +67,7 @@ export const ring_survey: ChatTool = {
   run: async (_args, { dataset }) => {
     const rawId = stageVolumeId(dataset, "raw") ?? hklVolumeId(dataset);
     if (!rawId) throw new Error("no raw volume to survey");
-    const s = usePipelineStore.getState();
+    const s = settingsOf(dataset.id);
     const survey = await fetchRingSurvey(rawId, s.ringSliceAxis || "H", edgeTrimLayers(s));
     // The rings show on any plane through the origin: the first the grid holds.
     const meta = await recipMeta(dataset);

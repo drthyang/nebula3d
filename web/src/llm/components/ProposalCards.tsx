@@ -12,7 +12,7 @@
 import { useState, type SyntheticEvent } from "react";
 
 import { useDatasetStore } from "../../state/datasetStore";
-import { enabledStages, STAGES, usePipelineStore } from "../../state/pipelineStore";
+import { enabledStages, settingsOf, STAGES, usePipelineStore } from "../../state/pipelineStore";
 import {
   applyAnyway,
   applyCard,
@@ -54,14 +54,16 @@ const VIA_DETAIL: Record<Proposal["source"]["via"], string> = {
 };
 
 /** The card's fields as the settings hold them, as one string a store selector can compare. */
-const watched = (s: object, p: Proposal): string =>
-  Object.keys(p.from)
-    .map((k) => String((s as Record<string, unknown>)[k]))
+const watched = (p: Proposal): string => {
+  const s = settingsOf(p.dataset) as unknown as Record<string, unknown>;
+  return Object.keys(p.from)
+    .map((k) => String(s[k]))
     .join("\u0000");
+};
 
 /** The stages a run from `stage` recomputes, as the Configure page has them switched on. */
-function stagesFrom(stage: string): number {
-  const pipe = usePipelineStore.getState();
+function stagesFrom(stage: string, dataset: string): number {
+  const pipe = settingsOf(dataset);
   const at = STAGES.indexOf(stage as (typeof STAGES)[number]);
   return enabledStages(pipe).filter((s) => STAGES.indexOf(s as (typeof STAGES)[number]) >= at).length;
 }
@@ -103,7 +105,7 @@ function OpenCard({ p, ctx, pinned = false }: { p: Proposal; ctx: ToolContext | 
   usePipelineStore((s) => s.lastRun);
   usePipelineStore((s) => s.running);
   // The card's fields as they stand, so it goes stale as they move.
-  usePipelineStore((s) => watched(s, p));
+  usePipelineStore(() => watched(p));
   const [details, setDetails] = useState(false);
   const fields = editFields(p);
   const editable = fields.length > 0;
@@ -132,7 +134,7 @@ function OpenCard({ p, ctx, pinned = false }: { p: Proposal; ctx: ToolContext | 
         <Change p={p} />
         {p.kind === "run" ? (
           <span className="pc-note pc-count">
-            {stagesFrom(p.runFrom ?? "rings")} stage{stagesFrom(p.runFrom ?? "rings") === 1 ? "" : "s"}
+            {stagesFrom(p.runFrom ?? "rings", p.dataset)} stage{stagesFrom(p.runFrom ?? "rings", p.dataset) === 1 ? "" : "s"}
           </span>
         ) : (
           <button
@@ -341,7 +343,7 @@ export function TrialApply({ turn, stage, n, ctx }: { turn: number | null; stage
   const note = useDecisionStore((s) => (p ? s.notes[p.id] : undefined));
   const datasetId = useDatasetStore((s) => s.datasetId);
   const busy = useChatStore((s) => s.busy);
-  usePipelineStore((s) => (p ? watched(s, p) : ""));
+  usePipelineStore(() => (p ? watched(p) : ""));
   if (!p) return null;
   if (p.status === "applied" && decision) {
     return (
