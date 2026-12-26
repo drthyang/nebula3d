@@ -37,6 +37,9 @@
     list, the cut and the zoom they open are in units of a, b, c. An old
     highlight's label follows its vector; the line under an old Pilot answer
     keeps the Å it was written with.
+  - *Correlation lengths…* says what a typed length 1 % off does on such a file:
+    it puts the correlation length along it about 1 % off. An older ΔPDF whose
+    record of the radius band is damaged opens without that record.
   - NEBULA Pilot's list of the strongest ΔPDF features no longer groups them by
     equal length without a cell, which took a = b = c. Declared symmetry
     operations are applied as declared; with none, each ± pair is an entry of
@@ -69,8 +72,9 @@
   where the raw file had 0.077.
   - The regrid says "This volume records no unit cell: regridding needs one.
     Nothing was written." A regridded or symmetrised file made from such a
-    volume is refused too. The UB check gives no number and no verdict, and auto
-    mode and the checks before a run go on.
+    volume is refused too, and for that reason, before its turn is judged. The
+    UB check gives no number and no verdict, and auto mode and the checks before
+    a run go on.
   - *What is lost.* With no operations declared the regrid put the peaks on
     their nodes (on that crystal the fitted map was within 0.0001 r.l.u., the
     peaks in the written file within about 0.002), and only the cell it recorded
@@ -84,8 +88,8 @@
     or length of such a file, and none at all of one made with operations
     declared: reduce the data again with the UB recorded, and regrid that.
 - **Fix: a ΔPDF file whose axes' units are missing or contradict one another is
-  not read 2π off.** Without a cell, one missing unit is taken from the other
-  two axes; where they do not settle it, the file is refused, and the page and
-  NEBULA Pilot say why. A file that has lost both its units and NEBULA3D's own
+  not read 2π off.** Without a cell, an axis without a unit takes it from the
+  axes that have one; where they do not settle it, the file is refused, and the
+  page and NEBULA Pilot say why. A file that has lost both its units and NEBULA3D's own
   record is still read in Å. With a cell such an axis is read in Å, as before; only a file that names
   units of a, b, c beside a recorded cell is refused.

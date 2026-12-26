@@ -33,7 +33,7 @@ import { useCorrelationStore } from "../state/correlationStore";
 import { LAUE_PRESETS } from "../state/laue";
 import { CENTERINGS, type Centering } from "../structure/symops";
 import { CommitInput } from "./CommitInput";
-import { NO_CELL_CORRELATION, NO_CELL_WIDTHS } from "./lengthUnit";
+import { NO_CELL_CORRELATION, NO_CELL_REPEAT, NO_CELL_WIDTHS } from "./lengthUnit";
 import { Switch } from "./ui";
 
 const CENTERING_WORDS: Record<Centering, string> = {
@@ -205,7 +205,7 @@ export function CorrelationPanel({
               )}
             </div>
             <span className="struct-hint">
-              Where the features repeat. A cell 1 % off moves the far vectors off their features.
+              {noCell ? NO_CELL_REPEAT : "Where the features repeat. A cell 1 % off moves the far vectors off their features."}
             </span>
             {noCell && <span className="struct-hint">{NO_CELL_CORRELATION}</span>}
           </div>

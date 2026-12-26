@@ -606,16 +606,16 @@ this file: distances are in units of a, b, c, not Å." The three directions are
 drawn at right angles and a, b and c equally long, since nothing else is known,
 and no distance |r| is given. The one exception is the Q–R page's radius band,
 labelled "Radius, taking a = b = c". |Q| is as it was: read from the UB, the
-identity, so it is in units of a*, b*, c*. Widths of straight cuts along H, K or
-L are in reciprocal lattice units; if a, b and c are at right angles, multiply
+identity, so it is √(h² + k² + l²), with h, k and l in reciprocal lattice
+units. Widths of straight cuts along H, K or L are in reciprocal lattice units; if a, b and c are at right angles, multiply
 by 2π/a, 2π/b or 2π/c for Å⁻¹. NEBULA Pilot's results, its
 marks and highlights and the report use the same units. The UB check says that
 it was not done, and the [regrid](regrid.md) is refused: both need the cell.
 
 A ΔPDF file that NEBULA3D wrote without a cell and whose axes' units contradict
 one another, or are all missing, is refused with the reason: read wrongly it
-would be off by 2π. A single missing unit is taken from the other two axes. A
-file that has lost both its units and NEBULA3D's own record is read in Å, since
+would be off by 2π. An axis without a unit takes it from the axes that have
+one. A file that has lost both its units and NEBULA3D's own record is read in Å, since
 nothing in it says otherwise.
 
 A UB equal to the identity, to the last bit, is read as "no cell". A real cubic

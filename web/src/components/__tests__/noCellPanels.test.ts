@@ -25,6 +25,13 @@ describe("the correlation panel on a file without a cell", () => {
   const initial = useCorrelationStore.getInitialState();
   afterEach(() => void Object.assign(initial, { typed: null }));
 
+  it("says what a length 1 % off does: without a cell the vectors move with it", () => {
+    const [none, cell] = [panel(NONE, true), panel(CELL, false)];
+    expect(none).toContain("1 % off puts the correlation length along it about 1 % off");
+    expect(none).not.toContain("off their features");
+    expect(cell).toContain("A cell 1 % off moves the far vectors off their features.");
+  });
+
   it("says where its lengths come from; with a cell it does not", () => {
     expect(panel(NONE, true)).toContain(said);
     expect(panel(CELL, false)).not.toContain(said);
