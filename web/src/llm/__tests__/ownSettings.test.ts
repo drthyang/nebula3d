@@ -31,11 +31,11 @@ vi.mock("../tune/evaluate", async (importOriginal) => ({
 }));
 
 const A = "First-10K-a", A2 = "First-20K-b", B = "Second-20K-c";
-const FORM_A: Partial<PipelineConfig> = { edgeTrim: "2", ringPooledSectors: "36", punchMinSig: "7", punchMargin: "0.04", punchSupercellH: "2", backfillMethod: "local", flattenIon: "Mn2+", pdfQMax: "9" };
-const FORM_B: Partial<PipelineConfig> = { edgeTrim: "3", ringPooledSectors: "48", punchMinSig: "11", punchMargin: "0.2", punchSupercellH: "3", backfillMethod: "q_shell", flattenIon: "Tb3+", pdfQMax: "4" };
+const FORM_A: Partial<PipelineConfig> = { edgeTrim: "2", ringPooledSectors: "36", punchMinSig: "7", punchMargin: "0.04", punchSupercellH: "2", backfillMethod: "local", flattenIon: "Mn2+", pdfQMax: "9", pdfApod: "hann" };
+const FORM_B: Partial<PipelineConfig> = { edgeTrim: "3", ringPooledSectors: "48", punchMinSig: "11", punchMargin: "0.2", punchSupercellH: "3", backfillMethod: "q_shell", flattenIon: "Tb3+", pdfQMax: "4", pdfApod: "gaussian" };
 /** What the server must be sent for each, typed out. */
-const SENT_A = { edge_trim: 2, rings_pooled_sectors: 36, punch_min_significance: 7, punch_margin: 0.04, punch_supercell_h: 2, backfill_method: "local", flatten_ion: "Mn2+", pdf_q_max: 9 };
-const SENT_B = { edge_trim: 3, rings_pooled_sectors: 48, punch_min_significance: 11, punch_margin: 0.2, punch_supercell_h: 3, backfill_method: "q_shell", flatten_ion: "Tb3+", pdf_q_max: 4 };
+const SENT_A = { edge_trim: 2, rings_pooled_sectors: 36, punch_min_significance: 7, punch_margin: 0.04, punch_supercell_h: 2, backfill_method: "local", flatten_ion: "Mn2+", pdf_q_max: 9, pdf_apodization: "hann" };
+const SENT_B = { edge_trim: 3, rings_pooled_sectors: 48, punch_min_significance: 11, punch_margin: 0.2, punch_supercell_h: 3, backfill_method: "q_shell", flatten_ion: "Tb3+", pdf_q_max: 4, pdf_apodization: "gaussian" };
 
 const dataset = { id: A, stem: A, raw_name: "synthetic.nxs", temperature: "10K", stages: [] } as unknown as Dataset;
 const ctx = (): ToolContext => ({ dataset, datasets: [dataset], userMessage: "Run the pipeline." });
@@ -213,6 +213,26 @@ describe("a tuning asked for in the chat", () => {
     expect(form()).toMatchObject(FORM_A);
     open(A);
     expect(form()).toMatchObject({ ...FORM_A, punchMinSig: own });
+  });
+
+  // The other sample in view all along, its punch switched off and its min σ the value that wins; this one's backfill off.
+  it.each([["in the chat", false], ["by auto mode", true]])("another sample open from the start, a tuning %s: the stages, the trials, what is listed and what is kept are this sample's", async (_, auto) => {
+    patch({ backfillEnabled: false });
+    open(B);
+    patch({ punchEnabled: false });
+    llm.completeChat.mockResolvedValueOnce('{"candidates":[{"changes":{"punchMinSig":11}},{"changes":{"punchMinSig":8}}]}').mockResolvedValue('{"best":2,"why":"scripted"}');
+    await startTuning({ dataset, stages: ["punch"], trialsPerStage: 3, llm: { ...DEFAULT_SETTINGS, baseUrl: "http://scripted.invalid/v1", model: "scripted" }, skills: false, auto });
+    expect(sent.slice(0, 3).map((r) => [r.dataset_id, r.params.punch_min_significance, r.params.punch_margin])).toEqual([[A, 7, 0.04], [A, 11, 0.04], [A, 8, 0.04]]);
+    const stages = useTuneStore.getState().stages;
+    expect(stages.map((x) => [x.stage, x.status])).toEqual([["punch", "done"], ["backfill", "skipped"], ["flatten", "done"], ["pdf", "done"]]);
+    const listed = (stage: string, key: string) => stages.find((x) => x.stage === stage)!.trials.map((t) => t.settings[key]);
+    expect(listed("punch", "punchMinSig")).toEqual([7, 11, 8]);
+    expect(listed("punch", "punchMargin")).toEqual([0.04, 0.04, 0.04]);
+    expect(listed("pdf", "pdfApod")).toEqual(["hann"]);
+    if (auto) expect(stages[0].adopted).toEqual({ punchMinSig: 11 });
+    expect(form()).toMatchObject({ ...FORM_B, punchEnabled: false });
+    open(A);
+    expect(form()).toMatchObject({ ...FORM_A, punchMinSig: "11", backfillEnabled: false });
   });
 
   // The tuning writes punchMinSig alone; whatever else is edited meanwhile is the user's.
