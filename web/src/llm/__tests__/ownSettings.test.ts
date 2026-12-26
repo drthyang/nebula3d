@@ -162,8 +162,11 @@ describe("a tuning asked for in the chat", () => {
     expect(sent.every((r) => r.dataset_id === A)).toBe(true);
     expect(trials.length).toBeGreaterThanOrEqual(3);
     // Every request holds the sample's own settings, the tuned one apart.
-    for (const r of sent) expect(r.params).toMatchObject({ ...SENT_A, punch_min_significance: r.params.punch_min_significance });
-    expect(sent.slice(0, 3).map((r) => r.params.punch_min_significance)).toEqual([7, 5, 8]);
+    // The typed settings, the two proposals, then the later stages once on the winner.
+    const minSig = sent.map((r) => r.params.punch_min_significance);
+    expect(minSig).toEqual([7, 5, 8, ...Array(minSig.length - 3).fill(5)]);
+    expect(minSig.length).toBeGreaterThan(3);
+    for (const [i, r] of sent.entries()) expect(r.params).toMatchObject({ ...SENT_A, punch_min_significance: minSig[i] });
     // The trial kept (the second) is on the sample's form, and the other sample's is as typed.
     open(B);
     expect(form()).toMatchObject(FORM_B);
@@ -210,5 +213,46 @@ describe("a tuning asked for in the chat", () => {
     expect(form()).toMatchObject(FORM_A);
     open(A);
     expect(form()).toMatchObject({ ...FORM_A, punchMinSig: own });
+  });
+
+  // The tuning writes punchMinSig alone; whatever else is edited meanwhile is the user's.
+  const edits: [string, (then: () => void) => void][] = [
+    ["during a trial", (edit) => void (onRun = () => { if (sent.length === 2) edit(); })],
+    ["while the model judges", (edit) => void llm.completeChat.mockReset().mockResolvedValueOnce(PROPOSE).mockImplementation(async () => (edit(), '{"best":2,"why":"scripted"}'))],
+  ];
+  it.each(edits)("another setting of the stage edited %s stays", async (_, at) => {
+    llm.completeChat.mockResolvedValueOnce(PROPOSE).mockResolvedValue('{"best":2,"why":"scripted"}');
+    at(() => patch({ punchMargin: "0.09" }));
+    await tune();
+    expect(form()).toMatchObject({ ...FORM_A, punchMinSig: "5", punchMargin: "0.09" });
+    // Each trial ran with the settings it is listed and judged with: those the tuning started from, and its own change.
+    expect(sent.slice(0, 3).map((r) => [r.params.punch_min_significance, r.params.punch_margin])).toEqual([[7, 0.04], [5, 0.04], [8, 0.04]]);
+    const { trials } = useTuneStore.getState().stages.find((s) => s.stage === "punch")!;
+    expect(trials.map((t) => [t.settings.punchMinSig, t.settings.punchMargin])).toEqual([[7, 0.04], [5, 0.04], [8, 0.04]]);
+  });
+  it("such an edit stays with the winner the settings it had, and a temperature first opened then has it", async () => {
+    onRun = () => {
+      if (sent.length !== 3) return;
+      patch({ punchMargin: "0.09" });
+      open(A2);
+    };
+    llm.completeChat.mockResolvedValueOnce(PROPOSE).mockResolvedValue('{"best":1,"why":"scripted"}');
+    await tune();
+    expect(form()).toMatchObject({ ...FORM_A, punchMargin: "0.09" });
+    open(A);
+    expect(form()).toMatchObject({ ...FORM_A, punchMargin: "0.09" });
+  });
+  it("an edit made on the sample in another window stays", async () => {
+    const KEY = "nebula3d.configByDataset.v1";
+    onRun = () => {
+      if (sent.length !== 2) return;
+      open(B);
+      const saved = JSON.parse(storage.get(KEY)!);
+      storage.set(KEY, JSON.stringify({ ...saved, [A]: { ...saved[A], punchMargin: "0.09", pdfQMax: "8" } }));
+    };
+    llm.completeChat.mockResolvedValueOnce(PROPOSE).mockResolvedValue('{"best":2,"why":"scripted"}');
+    await tune();
+    open(A);
+    expect(form()).toMatchObject({ ...FORM_A, punchMinSig: "5", punchMargin: "0.09", pdfQMax: "8" });
   });
 });

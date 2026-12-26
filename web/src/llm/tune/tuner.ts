@@ -222,8 +222,8 @@ async function ask(messages: ChatMessage[], { llm, onUsage, maxTokens }: TuneMod
   return parseJsonReply(text);
 }
 
-// Run the stage as trial n of the run, with the form as it stands, into the
-// trial's own folder; measure it through the server's view of that trial.
+// Run the stage as trial n of the run, with `form` (else the settings as they
+// stand), into the trial's own folder; measure it through the server's view of that trial.
 async function runTrial(
   stage: TuneStage,
   n: number,
@@ -314,7 +314,14 @@ async function tuneStageTrials(
   const base = snapshot(stage, dataset.id);
   const edits = model.auto ? new Map(Object.keys(base).map((k) => [k, userWrite(k, dataset.id)])) : null;
   // The chat's trials are written to the form; auto mode's are not, and its fix has its own (auto/controller.ts).
-  if (!model.auto) startTrial(dataset.id, () => base);
+  // They write the settings they change and no other: an edit of another one meanwhile is the user's, and stays.
+  const tried = new Set<keyof PipelineConfig>();
+  const asBefore = (): Partial<PipelineConfig> => Object.fromEntries([...tried].map((k) => [k, base[k]]));
+  const putOnForm = (patch: Partial<PipelineConfig>) => {
+    for (const k of Object.keys(patch) as (keyof PipelineConfig)[]) tried.add(k);
+    patchSettingsOf(dataset.id, { ...asBefore(), ...patch });
+  };
+  if (!model.auto) startTrial(dataset.id, asBefore);
   let refusedTail = false;
   let proposed = false;
   const allowed = (changes: Record<string, unknown>): Record<string, unknown> => {
@@ -415,19 +422,17 @@ async function tuneStageTrials(
         outOfTime += 1;
         continue;
       }
+      if (model.auto && tailHeld(true, cand.settings, dataset.id)) {
+        setTrial(stage, i + 2, { status: "skipped", error: TAIL_REFUSAL });
+        continue;
+      }
+      // Run with the settings it is judged by: those the tuning started from, and its own change.
+      const form = { ...settingsOf(dataset.id), ...base, ...cand.patch };
       if (model.auto) {
-        if (tailHeld(true, cand.settings, dataset.id)) {
-          setTrial(stage, i + 2, { status: "skipped", error: TAIL_REFUSAL });
-          continue;
-        }
-        const form = { ...settingsOf(dataset.id), ...base, ...cand.patch };
         if (userOwnsTail(dataset.id)) form.punchFootprint = "tail";
         setTrial(stage, i + 2, { settings: currentStageSettings(stage, form) });
-        await runTrial(stage, i + 2, dataset, run, signal, form);
-      } else {
-        patchSettingsOf(dataset.id, { ...base, ...cand.patch });
-        await runTrial(stage, i + 2, dataset, run, signal);
-      }
+      } else putOnForm(cand.patch);
+      await runTrial(stage, i + 2, dataset, run, signal, form);
     }
     if (outOfTime) {
       setStage(stage, { message: `${outOfTime} of the ${accepted.length} proposed trials not run: auto mode's time for tuning this stage was spent` });
@@ -483,7 +488,7 @@ async function tuneStageTrials(
       const changes = getStage(stage).trials[best - 1].changes;
       adopted = Object.fromEntries(fields.map((k) => [k, changes[k]]));
       if (fields.length) writeAutoSettings(Object.fromEntries(fields.map((k) => [k, chosen[k]])), dataset.id);
-    } else patchSettingsOf(dataset.id, { ...base, ...chosen });
+    } else putOnForm(chosen);
     if (refusedTail && userOwnsTail(dataset.id)) why += ` ${TAIL_REFUSAL}`;
     // The page shows the settings the tuning kept (state/agentEdits.ts): UI only.
     noteAgentEdit(fields, dataset.id);
@@ -581,7 +586,7 @@ export async function startTuning({ dataset, stages, trialsPerStage, llm, onUsag
       const kept = useTuneStore.getState().stages.find((r) => r.stage === stage);
       const best = kept?.best ?? 1;
       if (best !== 1) changed = true;
-      earlier[stage] = auto && kept ? kept.trials[best - 1].settings : currentStageSettings(stage, settingsOf(dataset.id));
+      earlier[stage] = kept ? kept.trials[best - 1].settings : currentStageSettings(stage, settingsOf(dataset.id));
     }
     useTuneStore.setState({
       finishedNote: changed
