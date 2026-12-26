@@ -1,8 +1,9 @@
 // The Slice tab: which volume, which cut of it, and the region the figure shows.
 
 import { datasetName } from "../../api/datasetName";
+import { openingHalf, viewSizeText } from "../../components/lengthUnit";
 import { useFigureStore } from "../../state/figureStore";
-import { AXIS_NAME, isOblique, PLANES, UNIT, type FrameKind, type Region } from "../geometry";
+import { AXIS_NAME, isOblique, PLANES, type FrameKind, type Region } from "../geometry";
 import { cutIndex, stageLabel, type FigureModel } from "../useFigure";
 import { Check, Choice, NumField, Row, Section } from "./controls";
 
@@ -10,7 +11,7 @@ export function SlicePanel({ fig }: { fig: FigureModel }) {
   const st = useFigureStore();
   const { kind, plane, axis, value, region, geom, style } = { ...fig, style: st.style };
   const names = AXIS_NAME[kind];
-  const unit = UNIT[kind];
+  const [unitH, unitV, unitCut] = [plane.h, plane.v, plane.cut].map((a) => fig.units[a]);
   const interp = kind === "hkl" && st.interp;
   const idx = axis ? cutIndex(axis, value) : 0;
   const setCut = (v: number) => st.setCut(fig.cutKey, v);
@@ -53,7 +54,7 @@ export function SlicePanel({ fig }: { fig: FigureModel }) {
         </Row>
         <Row label={`${names[plane.cut]} =`}>
           <NumField
-            label={`Position along ${names[plane.cut]} (${unit})`}
+            label={`Position along ${names[plane.cut]} (${unitCut})`}
             value={value}
             min={axis?.min}
             max={axis?.max}
@@ -61,7 +62,7 @@ export function SlicePanel({ fig }: { fig: FigureModel }) {
             disabled={!axis}
             onChange={setCut}
           />
-          <span className="fig-unit">{unit}</span>
+          <span className="fig-unit">{unitCut}</span>
           <span className="fig-steps">
             <button type="button" className="fig-btn" disabled={!axis || idx <= 0} title="The plane before ( [ )" aria-label="The plane before" onClick={() => axis && setCut(axis.min + (idx - 1) * axis.step)}>‹</button>
             <button type="button" className="fig-btn" disabled={!axis || axis.min > 0 || axis.max < 0} title="The plane through the origin" aria-label="The plane through the origin" onClick={() => setCut(0)}>0</button>
@@ -89,16 +90,16 @@ export function SlicePanel({ fig }: { fig: FigureModel }) {
 
       <Section title="Region shown" hint="What the figure shows, along the two axes; drag, zoom or box on the figure to set it by hand. On an oblique cell the frame is either the cell's own parallelogram, with ticks along both axes, or an upright rectangle, whose width is read along the middle of its height.">
         <Row label={names[plane.h]}>
-          <NumField label={`${names[plane.h]} from (${unit})`} value={region?.x0 ?? 0} digits={3} step={Number((spanX / 20).toPrecision(1))} disabled={!region} onChange={(v) => setSide("x0", v)} />
+          <NumField label={`${names[plane.h]} from (${unitH})`} value={region?.x0 ?? 0} digits={3} step={Number((spanX / 20).toPrecision(1))} disabled={!region} onChange={(v) => setSide("x0", v)} />
           <span className="fig-unit">to</span>
-          <NumField label={`${names[plane.h]} to (${unit})`} value={region?.x1 ?? 0} digits={3} step={Number((spanX / 20).toPrecision(1))} disabled={!region} onChange={(v) => setSide("x1", v)} />
-          <span className="fig-unit">{unit}</span>
+          <NumField label={`${names[plane.h]} to (${unitH})`} value={region?.x1 ?? 0} digits={3} step={Number((spanX / 20).toPrecision(1))} disabled={!region} onChange={(v) => setSide("x1", v)} />
+          <span className="fig-unit">{unitH}</span>
         </Row>
         <Row label={names[plane.v]}>
-          <NumField label={`${names[plane.v]} from (${unit})`} value={region?.y0 ?? 0} digits={3} step={Number((spanY / 20).toPrecision(1))} disabled={!region} onChange={(v) => setSide("y0", v)} />
+          <NumField label={`${names[plane.v]} from (${unitV})`} value={region?.y0 ?? 0} digits={3} step={Number((spanY / 20).toPrecision(1))} disabled={!region} onChange={(v) => setSide("y0", v)} />
           <span className="fig-unit">to</span>
-          <NumField label={`${names[plane.v]} to (${unit})`} value={region?.y1 ?? 0} digits={3} step={Number((spanY / 20).toPrecision(1))} disabled={!region} onChange={(v) => setSide("y1", v)} />
-          <span className="fig-unit">{unit}</span>
+          <NumField label={`${names[plane.v]} to (${unitV})`} value={region?.y1 ?? 0} digits={3} step={Number((spanY / 20).toPrecision(1))} disabled={!region} onChange={(v) => setSide("y1", v)} />
+          <span className="fig-unit">{unitV}</span>
         </Row>
         <Row label="">
           <button type="button" className="fig-btn" disabled={!st.regions[fig.regionKey]} onClick={() => fig.setRegion(null)}>
@@ -108,7 +109,7 @@ export function SlicePanel({ fig }: { fig: FigureModel }) {
             <button
               type="button"
               className="fig-btn"
-              title="The whole section, past the ±40 Å the views open at"
+              title={`The whole section, past the ${fig.noCell ? viewSizeText(openingHalf(true), unitH, unitV) : "±40 Å"} the views open at`}
               onClick={() => {
                 const { x_axis, y_axis } = fig.slice!.header;
                 fig.setRegion({ x0: x_axis[0], x1: x_axis[x_axis.length - 1], y0: y_axis[0], y1: y_axis[y_axis.length - 1] });

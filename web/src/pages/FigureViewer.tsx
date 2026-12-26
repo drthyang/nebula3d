@@ -15,7 +15,8 @@ import { NumField } from "../figure/components/controls";
 import { SlicePanel } from "../figure/components/SlicePanel";
 import { VisualPanel } from "../figure/components/VisualPanel";
 import { download } from "../figure/download";
-import { AXIS_NAME, UNIT } from "../figure/geometry";
+import { NoCellNotice } from "../components/NoCellNotice";
+import { AXIS_NAME } from "../figure/geometry";
 import { svgToPng } from "../figure/png";
 import { canvasOk, LIMITS } from "../figure/style";
 import { pngSize } from "../figure/svg";
@@ -124,13 +125,14 @@ export function FigureViewer() {
           {notice && <button type="button" className="fig-plain" title="Dismiss" aria-label="Dismiss" onClick={() => setNotice("")}>×</button>}
         </div>
       )}
+      {fig.noCell && <NoCellNotice />}
       <div className="fig-work">
         <section className="fig-stage" aria-label="The figure">
           <div className="fig-stage-head">
             <b>{fig.dataset?.stem ?? ""}</b>
             <span>
               {fig.stage ? stageLabel(fig.stage) : ""}
-              {fig.axis ? ` · ${names[fig.plane.cut]} = ${cutText(fig.value)} ${UNIT[fig.kind]}` : ""}
+              {fig.axis ? ` · ${names[fig.plane.cut]} = ${cutText(fig.value)} ${fig.units[fig.plane.cut]}` : ""}
             </span>
           </div>
           <FigureStage fig={fig} onFrame={onFrame} />
