@@ -15,7 +15,6 @@ import json
 import h5py
 import numpy as np
 import pytest
-from fastapi.testclient import TestClient
 from scipy.spatial.transform import Rotation
 
 import nebula3d
@@ -23,7 +22,6 @@ from nebula3d import webbridge
 from nebula3d.analysis.ub_refine import check_ub
 from nebula3d.analysis.ub_regrid import NO_CELL, TARGET_EXISTS, regrid_dataset
 from nebula3d.core import HKLVolume
-from nebula3d.server.app import create_app
 from nebula3d.server.config import ServerConfig
 from nebula3d.server.schemas import UbCheckOut
 from nebula3d.symmetry import GridSymmetry, laue_group, symmetry_average
@@ -116,6 +114,10 @@ def test_a_file_an_earlier_version_regridded_from_one_without_a_cell_is_refused(
 
 
 def test_the_ub_check_says_it_was_not_done_and_gives_no_number(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from nebula3d.server.app import create_app
+
     _saved(tmp_path, _volume(np.eye(3)))
     client = TestClient(create_app(ServerConfig(data_root=tmp_path)))
     r = client.get("/api/volumes/crystal.raw/ub")
@@ -140,6 +142,10 @@ def test_the_browser_bridge_answers_the_same(tmp_path):
 
 
 def test_with_a_cell_the_answer_has_the_fields_it_had(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from nebula3d.server.app import create_app
+
     _saved(tmp_path, _volume(UB))
     client = TestClient(create_app(ServerConfig(data_root=tmp_path)))
     out = client.get("/api/volumes/crystal.raw/ub").json()
