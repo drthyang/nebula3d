@@ -35,7 +35,7 @@ from scipy import ndimage
 from nebula3d.analysis.bragg import BraggRemover
 from nebula3d.core import HKLVolume
 from nebula3d.utils.counting import bincount
-from nebula3d.utils.reciprocal_space import reciprocal_axes_orthogonal
+from nebula3d.utils.reciprocal_space import no_cell, reciprocal_axes_orthogonal
 
 #: Ring edges (Å⁻¹) outside each hole: ~one voxel per ring on CORELLI grids,
 #: the last ring is the local reference level.
@@ -534,6 +534,7 @@ def refill_test(
     - with *delta_pdf*: the ΔPDF of the error field (fill − data on the test
       voxels, zero elsewhere) per |r| band (:data:`PDF_BANDS_A`): RMS at the
       lattice vectors and over the band.  Compare these with the real ΔPDF's.
+      Empty for a volume without a unit cell: its distances in Å are unknown.
     """
     from nebula3d.analysis.bragg_fill import backfill_bragg
 
@@ -560,7 +561,9 @@ def refill_test(
         "hole_bias_sigma_abs_median": float(np.median(np.abs(mean_err[ok]) / s0)),
         "hole_z_abs_median": float(np.median(np.abs(mean_err[ok] / np.maximum(sem[ok], 1e-300)))),
     }
-    if delta_pdf:
+    if delta_pdf and no_cell(vol.ub_matrix):
+        out["pdf_error"] = {}
+    elif delta_pdf:
         from nebula3d.analysis.delta_pdf import compute_delta_pdf, real_space_radius
 
         err = np.zeros(vol.shape, dtype=np.float64)

@@ -56,6 +56,7 @@ from nebula3d.analysis.bragg_qa import (
 )
 from nebula3d.io import load_delta_pdf
 from nebula3d.pipeline import _read_punched  # noqa: PLC2701 - the stage's own record
+from nebula3d.utils.reciprocal_space import no_cell
 
 PROC = Path("data/processed")
 
@@ -80,6 +81,10 @@ def main() -> None:
     if punched is None:
         raise SystemExit("this file has no punch record (/entry/punched)")
     report: dict = {"punched_file": str(path)}
+    bare = no_cell(vol.ub_matrix)
+    q_unit = "(units of a*, b*, c*)" if bare else "Å⁻¹"
+    if bare:
+        print("no unit cell in this file: |Q| and the shells are in units of a*, b*, c*")
 
     # --- detections ------------------------------------------------------
     prof_path = Path(os.environ.get("PROFILE", f"{stem}_profile.json"))
@@ -105,12 +110,12 @@ def main() -> None:
                     zip((10, 50, 90), np.percentile(q[sel][low], [10, 50, 90]))}
             det[name] = row
             where = (f"; their |Q| p10/50/90 = "
-                     f"{np.round(list(row['below_min_z_q_percentiles'].values()), 2)} Å⁻¹"
+                     f"{np.round(list(row['below_min_z_q_percentiles'].values()), 2)} {q_unit}"
                      if low.any() else "")
             print(f"  {name:7s} n={row['n']:6d}  z p10/50/90 = "
                   f"{np.round(list(row['z_percentiles'].values()), 1)}  "
                   f"below {min_z:g}σ: {row['below_min_z']} ({low.mean():.1%}){where}")
-        print(f"  (all |Q|: p10/50/90 = {np.round(np.percentile(q, [10, 50, 90]), 2)} Å⁻¹)")
+        print(f"  (all |Q|: p10/50/90 = {np.round(np.percentile(q, [10, 50, 90]), 2)} {q_unit})")
         report["detections"] = det
     else:
         print(f"(no profile JSON at {prof_path}; detections skipped)")
@@ -134,7 +139,7 @@ def main() -> None:
           f" — σ = scatter of the outermost shell")
     summary = summarise_rings(hole_rings(vol, punched, filled))
     report["rings"] = summary
-    print(f"  shell centres (Å⁻¹): {np.round(summary['ring_centres_q'], 2)}")
+    print(f"  shell centres ({q_unit.strip('()')}): {np.round(summary['ring_centres_q'], 2)}")
     for b in summary["bins"]:
         lo, hi = b["peak_over_noise"]
         fill = (f" | fill−shell1 {b['fill_minus_ring1']:+.2f}σ, fill−level "
@@ -151,7 +156,7 @@ def main() -> None:
     # --- refill test -----------------------------------------------------
     methods = [m for m in os.environ.get("REFILL", "").split(",") if m.strip()]
     if methods:
-        ref = _lattice_reference(Path(f"{stem}_backfilled_delta_pdf.h5"), vol)
+        ref = {} if bare else _lattice_reference(Path(f"{stem}_backfilled_delta_pdf.h5"), vol)
         print("\nrefill test: the holes moved half a node step along K, filled, "
               "compared with the data there")
         report["refill"] = {}
@@ -162,11 +167,12 @@ def main() -> None:
             share = (", ".join(f"{k} Å {pe[k]['lattice_rms'] / ref[k]:.1%}" for k in pe
                                if ref.get(k)) if ref else
                      ", ".join(f"{k} Å {pe[k]['lattice_rms']:.3g}" for k in pe))
+            by_r = (" | ΔPDF error by |r| left out: this file records no unit cell" if bare else
+                    f" | ΔPDF error at the lattice vectors"
+                    f"{' / real ΔPDF there' if ref else ''}: {share}")
             print(f"  {m:8s} {r['n_holes']} holes: per-hole mean error median "
                   f"{r['hole_bias_sigma_median']:+.3f}σ "
-                  f"(|·| {r['hole_bias_sigma_abs_median']:.3f}σ)"
-                  f" | ΔPDF error at the lattice vectors"
-                  f"{' / real ΔPDF there' if ref else ''}: {share}")
+                  f"(|·| {r['hole_bias_sigma_abs_median']:.3f}σ){by_r}")
 
     out = os.environ.get("OUT_JSON")
     if out:
@@ -181,8 +187,6 @@ def _lattice_reference(pdf_path: Path, vol: nebula3d.HKLVolume) -> dict:
     d = load_delta_pdf(pdf_path)
     lens = np.linalg.norm(2 * np.pi * np.linalg.inv(vol.ub_matrix).T, axis=0)
     x, y, z = d.x_axis, d.y_axis, d.z_axis
-    if d.units == ("a", "b", "c"):  # no cell: the bands take 1 cell as 2π Å
-        x, y, z = x * lens[0], y * lens[1], z * lens[2]
     pts = lattice_points(d.data.shape, (x / lens[0], y / lens[1], z / lens[2]))
     r = np.sqrt(x[pts[0]] ** 2 + y[pts[1]] ** 2 + z[pts[2]] ** 2)
     v = d.data[pts]

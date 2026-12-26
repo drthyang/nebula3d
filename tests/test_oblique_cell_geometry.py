@@ -14,18 +14,25 @@ cell the result stays bit for bit what it was.
 from __future__ import annotations
 
 import dataclasses
+import os
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
+import h5py
 import numpy as np
 import pytest
 
-from nebula3d.analysis import bragg_sense
+import nebula3d
+from nebula3d.analysis import bragg_sense, compute_delta_pdf
 from nebula3d.analysis.bragg import BraggRemover
 from nebula3d.analysis.bragg_qa import refill_test
 from nebula3d.analysis.bragg_sense import sense_bragg
 from nebula3d.analysis.footprint import Footprint, Footprints, Place, spherical_frame
 from nebula3d.analysis.tail_sweep import sweep_tails, voxel_q
 from nebula3d.core import HKLVolume
+from nebula3d.io import save_delta_pdf
 from nebula3d.pipeline import PunchParams, bragg_profile_from_records
 from nebula3d.utils import reciprocal_axes_cubic, reciprocal_axes_orthogonal, ub_from_lattice
 
@@ -114,6 +121,38 @@ def test_refill_bands_on_an_orthogonal_cell_end_where_they_did():
     out = refill_test(_noise_volume(ORTHORHOMBIC), _holes(), shift=(0, 12, 0), method="laplace")
     assert np.isnan(out["pdf_error"]["40-80"]["rms"])
     assert np.isfinite(out["pdf_error"]["20-40"]["rms"])
+
+
+def test_refill_gives_no_bands_in_angstrom_without_a_cell():
+    """Its |r| bands are in Å; how well the holes were filled is judged as before."""
+    vol = dataclasses.replace(_noise_volume(ORTHORHOMBIC), ub_matrix=np.eye(3))
+    with_pdf, without = (refill_test(vol, _holes(), shift=(0, 12, 0), method="laplace",
+                                     delta_pdf=wanted) for wanted in (True, False))
+    assert with_pdf == {**without, "pdf_error": {}}
+
+
+def test_the_punch_qa_script_prints_no_length_in_angstrom_without_a_cell(tmp_path):
+    """examples/qa_punch_fill.py on a small punched run, with a ΔPDF beside it."""
+    vol, holes = _noise_volume(ORTHORHOMBIC), _holes()
+    said = {}
+    for name, ub in (("cell", vol.ub_matrix), ("none", np.eye(3))):
+        folder = tmp_path / name
+        folder.mkdir()
+        path = folder / "made_up_braggpunched.h5"
+        run = dataclasses.replace(vol, ub_matrix=ub, mask=vol.mask & ~holes)
+        nebula3d.save(run, path)
+        with h5py.File(path, "a") as f:
+            f["/entry/punched"] = holes
+        pdf = compute_delta_pdf(run)
+        save_delta_pdf(folder / "made_up_braggpunched_backfilled_delta_pdf.h5", pdf.data,
+                       pdf.x_axis, pdf.y_axis, pdf.z_axis, ub_matrix=ub)
+        said[name] = subprocess.run(
+            [sys.executable, str(Path(__file__).parents[1] / "examples/qa_punch_fill.py")],
+            check=True, capture_output=True, text=True,
+            env={**os.environ, "PUNCHED": str(path), "REFILL": "laplace"}).stdout
+    assert " Å " in said["cell"] and "no unit cell" not in said["cell"]
+    assert "ΔPDF error by |r| left out: this file records no unit cell" in said["none"]
+    assert " Å " not in said["none"]
 
 
 # ---------------------------------------------------------------------------

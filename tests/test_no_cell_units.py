@@ -188,7 +188,8 @@ def test_read_and_written_again_a_file_keeps_its_units(tmp_path):
     logs = {"r_band": "0.5,2"}
     save_delta_pdf(tmp_path / "none.h5", data, ax, ax, ax, ub_matrix=np.eye(3), logs=logs)
     # A copy by another program: without NEBULA3D's own group, and one without a UB either.
-    for name, drop in (("other.h5", ["nebula3d"]), ("no_ub.h5", ["nebula3d", "experiment0/sample"])):
+    for name, drop in (("other.h5", ["nebula3d"]),
+                       ("no_ub.h5", ["nebula3d", "experiment0/sample"])):
         shutil.copy(tmp_path / "none.h5", tmp_path / name)
         with h5py.File(tmp_path / name, "a") as f:
             for group in drop:
