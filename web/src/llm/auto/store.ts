@@ -81,7 +81,8 @@ export interface AutoRun {
   // The method settings the pre-run Bragg sensing recommended, applied before
   // the run as auto mode's own (controller.ts, applySensed): their decisions,
   // and whether the punch's row has judged them against the defaults yet.
-  sensed?: { decisions: string[]; judged: boolean };
+  sensed?: { decisions: string[]; judged: boolean; worse?: boolean; tail?: boolean };
+  fixEdits?: { turn: number; changes: { title: string; from: string; to: string }[]; judged: boolean }[];
   // The tuning time each stage took in the run's fixes, ms (AUTO_TUNING's budget), kept across a Resume.
   tuneSpentMs?: Partial<Record<TuneStage, number>>;
 }
@@ -277,7 +278,7 @@ function readPause(v: unknown): AutoPause | null {
  * parts, each of its type; a step from a file is marked restored. Null when
  * it is no record.
  */
-const isSensed = (v: unknown): v is { decisions: string[]; judged: boolean } =>
+const isSensed = (v: unknown): v is { decisions: string[]; judged: boolean; worse?: boolean; tail?: boolean } =>
   !!v && typeof v === "object" && Array.isArray((v as { decisions?: unknown }).decisions) && (v as { decisions: unknown[] }).decisions.every((d) => typeof d === "string") && typeof (v as { judged?: unknown }).judged === "boolean";
 
 export function readAutoRun(v: unknown, { fromFile }: { fromFile: boolean }): AutoRun | null {
@@ -321,6 +322,7 @@ export function readAutoRun(v: unknown, { fromFile }: { fromFile: boolean }): Au
     ...(Array.isArray(v.problems) ? { problems: strings(v.problems) } : v.problems === null ? { problems: null } : {}),
     pendingRun: oneOf(v.pendingRun, RUN_STAGES) ? v.pendingRun : null,
     seedForm: oneOf(v.seedForm, ["round", "message"] as const) ? v.seedForm : null,
-    ...(isSensed(v.sensed) ? { sensed: { decisions: [...v.sensed.decisions], judged: v.sensed.judged } } : {}),
+    ...(Array.isArray(v.fixEdits) ? { fixEdits: v.fixEdits.flatMap((f) => isObj(f) && isNum(f.turn) && Array.isArray(f.changes) ? [{ turn: f.turn, judged: f.judged === true, changes: f.changes.flatMap((c) => isObj(c) && isStr(c.title) && isStr(c.from) && isStr(c.to) ? [{ title: c.title, from: c.from, to: c.to }] : []) }] : []) } : {}),
+    ...(isSensed(v.sensed) ? { sensed: { decisions: [...v.sensed.decisions], judged: v.sensed.judged, ...(v.sensed.worse === true ? { worse: true } : {}), ...(v.sensed.tail === true ? { tail: true } : {}) } } : {}),
   };
 }

@@ -17,6 +17,8 @@
 // ion). A model's call never carries one, so for the model nothing here
 // changes: the same refusals, in the same words.
 
+import { writeDecisionSettings } from "../../../state/configWrites";
+import { tailHeld, TAIL_REFUSAL, writeAutoSettings } from "../../auto/settingsWrites";
 import { noteAgentEdit } from "../../../state/agentEdits";
 import { usePipelineStore, type PipelineConfig } from "../../../state/pipelineStore";
 import {
@@ -166,13 +168,14 @@ export const update_settings: ChatTool = {
     // left or dented, unless the user names it (shared/ringGate.ts).
     const ringHeld = (key: string): boolean => RING_SETTINGS.includes(key) && !namesRingSetting(message) && !ringVerdictAllowsChange(ctx);
     // A click grant lifts each guard for the change it approved, and for no other.
+    const tail = tailHeld(ctx.auto, changes as Record<string, unknown>);
     const refused = Object.keys(changes).filter(
       (key) =>
         !clicked(key) &&
-        (userSets(key) || (isSampleFact(key) && !namesSampleFact(message, key)) || (isUserChoice(key) && !namesUserChoice(message, key)) || ringHeld(key)),
+        ((tail && key === "punchFootprint") || userSets(key) || (isSampleFact(key) && !namesSampleFact(message, key)) || (isUserChoice(key) && !namesUserChoice(message, key)) || ringHeld(key)),
     );
     const why = (key: string): string =>
-      userSets(key) ? symmetryAverageRefusal(key) : isUserChoice(key) ? userChoiceRefusal(key) : RING_SETTINGS.includes(key) ? ringEvidenceRefusal(key) : sampleFactRefusal(key);
+      tail && key === "punchFootprint" ? TAIL_REFUSAL : userSets(key) ? symmetryAverageRefusal(key) : isUserChoice(key) ? userChoiceRefusal(key) : RING_SETTINGS.includes(key) ? ringEvidenceRefusal(key) : sampleFactRefusal(key);
     const asked = Object.entries(changes).filter(([key]) => !refused.includes(key));
     if (!asked.length) throw new Error(refused.map(why).join(" "));
     // Each setting's fields as the change asks for them, checked.
@@ -199,7 +202,9 @@ export const update_settings: ChatTool = {
         throw new ToolArgError((e as Error).message);
       }
     }
-    before.patch(patch);
+    if (ctx.auto) writeAutoSettings(patch);
+    else if (ctx.card) writeDecisionSettings(patch);
+    else before.patch(patch);
     // The page shows the fields the agent changed (state/agentEdits.ts): UI only.
     noteAgentEdit(Object.keys(patch) as (keyof PipelineConfig)[]);
     const after = usePipelineStore.getState();

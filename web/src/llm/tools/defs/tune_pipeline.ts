@@ -102,6 +102,7 @@ export const tune_pipeline: ChatTool = {
       // the run (ctx.model); in the app, to the model on the console's settings.
       await startTuning({
         dataset: ctx.dataset,
+        auto: ctx.auto,
         stages,
         trialsPerStage: trials,
         llm: ctx.model?.settings ?? loadSettings(),
@@ -127,7 +128,7 @@ export const tune_pipeline: ChatTool = {
           ...(best && {
             chosen_trial: best.n,
             of: r.trials.length,
-            changes: best.changes,
+            changes: r.adopted ?? best.changes,
             result: headline(r.stage, best.evaluation),
           }),
           // Every trial, so the comparison can be quoted rather than recalled.

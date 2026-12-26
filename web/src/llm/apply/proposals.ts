@@ -90,6 +90,7 @@ export interface Proposal {
 
 /** A setting the cards change: one of update_settings' (the catalog's method choices and thresholds, the sample's facts, the edge trim). */
 interface CardSetting {
+  fields: readonly (keyof PipelineConfig)[];
   key: string;
   stage: TuneStage | null; // null: the symmetry average's, which a whole run recomputes (no Run card)
   title: string;
@@ -107,6 +108,7 @@ const factTitle = (key: string): string => (key === "modulation" ? "Modulation" 
 const SETTINGS: CardSetting[] = [
   ...TUNE_PARAMS.map((p): CardSetting => ({
     key: p.key,
+    fields: [p.key],
     stage: p.stage,
     title: methodTitle(p.key, p.stage),
     read: (s) => displayValue(p, s[p.key]),
@@ -114,6 +116,7 @@ const SETTINGS: CardSetting[] = [
   })),
   ...[...SAMPLE_PARAMS, ...USER_CHOICE_PARAMS].map((p): CardSetting => ({
     key: p.key,
+    fields: p.fields,
     stage: p.stage,
     title: factTitle(p.key),
     read: p.read,
@@ -123,7 +126,7 @@ const SETTINGS: CardSetting[] = [
 
 // The settings only the user sets, which update_settings writes under a click
 // grant alone (tune/userSettings.ts): a card reads and checks them the same way.
-const USER_CARD_SETTINGS: CardSetting[] = USER_SETTINGS.map((u) => ({ key: u.key, stage: u.stage, title: factTitle(u.key), read: u.read, write: u.write }));
+const USER_CARD_SETTINGS: CardSetting[] = USER_SETTINGS.map((u) => ({ ...u, title: factTitle(u.key) }));
 
 /** A setting the cards may change, by the name update_settings takes. */
 export const cardSetting = (key: string): CardSetting | undefined => SETTINGS.find((s) => s.key === key) ?? USER_CARD_SETTINGS.find((s) => s.key === key);
