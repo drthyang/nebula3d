@@ -279,6 +279,20 @@ describe("without a unit cell", () => {
     expect([p.X, p.Y]).toEqual([expect.closeTo(2, 10), expect.closeTo(1, 10)]);
   });
 
+  it("a line profile's line is drawn where it was read; one from before, in Å at 2π to a cell, on the same line", async () => {
+    backend(() => true);
+    const view = { stage: "delta_pdf", plane: "xy", cut: 0, cutStep: 1 / 8, sx: 1, sy: 1, slice: { header: { x_axis: [-3, 3], y_axis: [-3, 3] } } };
+    const lines = (step: AgentStep, noCell: boolean) => viewDraw(overlaysOf(step)!, { ...view, noCell } as unknown as Parameters<typeof viewDraw>[1]).lines ?? [];
+    const { step, json } = await call("line_profile", { stage: "delta_pdf", along: "x", at: { y: 1, z: 0 } });
+    const now = lines(step, true);
+    expect(now.map((l) => [l.Y0, l.Y1])).toEqual([[1, 1]]);
+    const T = 2 * Math.PI;
+    const old = { ...step, result: JSON.stringify({ ...json, units: "Å", through: { y: 6.283, z: 0 } }) };
+    expect(lines(old, true).map((l) => [l.Y0, l.Y1])).toEqual([[expect.closeTo(6.283 / T, 12), expect.closeTo(6.283 / T, 12)]]);
+    // With a cell, Å are Å: off this slice.
+    expect(lines(old, false)).toEqual([]);
+  });
+
   it("the context leaves the cell out; the report says there is none, and draws and names its figures in a, b, c", async () => {
     backend(() => true);
     expect((await loadPipelineContext(DATASET)).context).not.toHaveProperty("lattice_A");

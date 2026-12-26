@@ -100,7 +100,7 @@ export type OverlayItem =
   // A lattice's nodes n (integers), at H K L = map · n.
   | { kind: "lattice"; cls: ClassId; map: M3 }
   // A line along one axis (0–2) through `through` (the other two coordinates).
-  | { kind: "line"; cls: ClassId; along: number; through: V3 }
+  | { kind: "line"; cls: ClassId; along: number; through: V3; inUnits?: true }
   // A |Q| shell; `label` is its chip's words in place of its class's code
   // (the survey's "AL 111", "Bi 012", "? 3.60").
   | { kind: "shell"; cls: ClassId; q: number; tick?: "up" | "down"; label?: string }
@@ -841,13 +841,14 @@ const lineProfile: Mapper = (r) => {
   const at = [0, 0, 0] as V3;
   for (let i = 0; i < 3; i++) if (i !== a) at[i] = num(through[axes[i]]) ?? 0;
   const max = isObj(r.max) ? r.max : null;
+  const inUnits = r.units === "a" || r.units === "b" || r.units === "c";
   return {
     title: "A line profile",
     where: `${stage} along ${along} at ${axes.filter((_x, i) => i !== a).map((x, i2) => `${x} = ${at[[0, 1, 2].filter((i) => i !== a)[i2]]}`).join(", ")}${max && num(max.value) != null ? ` · max ${max.value} at ${max.at}` : ""}`,
     help: ["The line the profile read, in a dashed band, on the view of its stage."],
     measured: [stage],
     views: { [stage]: "primary" },
-    items: [{ kind: "line", cls: "line", along: a, through: at }],
+    items: [{ kind: "line", cls: "line", along: a, through: at, ...(inUnits ? { inUnits: true as const } : {}) }],
     classViews: { line: { [stage]: "full" } },
   };
 };

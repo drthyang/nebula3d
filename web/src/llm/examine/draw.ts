@@ -306,6 +306,8 @@ function computeDraw(set: OverlaySet, v: ViewContext): ViewDraw {
   const lim = xs.length && ys.length ? { x0: Math.min(xs[0], xs[xs.length - 1]), x1: Math.max(xs[0], xs[xs.length - 1]), y0: Math.min(ys[0], ys[ys.length - 1]), y1: Math.max(ys[0], ys[ys.length - 1]) } : null;
   const shell = (q: number): DisplayEllipse | null => (plane && v.lattice ? qShellEllipseForPlane(plane, q, v.lattice, v.ub, v.cut) : null);
   const tol = v.cutStep / 2 + 1e-9;
+  // A result from when a file without a cell still gave its axes in Å (2π to each a, b, c) has no inUnits.
+  const placed = (at: readonly number[], inUnits?: true) => (v.noCell && !inUnits ? at.map((x) => pageLength(x, true)) : at);
   // The peaks and spots, each with its name where it has one (for the legend's counts).
   const peaks: { p: DrawnPeak; key?: string }[] = [];
   const ellipses: DrawnEllipse[] = [];
@@ -323,8 +325,7 @@ function computeDraw(set: OverlaySet, v: ViewContext): ViewDraw {
         break;
       }
       case "spot": {
-        // A list made when a file without a cell still gave its axes in Å (2π to each a, b, c).
-        const at = v.noCell && !item.inUnits ? item.at.map((x) => pageLength(x, true)) : item.at;
+        const at = placed(item.at, item.inUnits);
         if (Math.abs(at[ic] - v.cut) > v.cutStep * (item.tolVoxels ?? 0.5) + 1e-9) break;
         const [X, Y] = sliceToDisplay(at[ix], at[iy], g);
         if (!inBox(X, Y)) break;
@@ -418,9 +419,10 @@ function computeDraw(set: OverlaySet, v: ViewContext): ViewDraw {
       case "line": {
         if (!lim) break;
         // On this plane when it runs along one of its axes, at its cut.
-        if (Math.abs(item.through[ic] - v.cut) > tol || (item.along !== ix && item.along !== iy)) break;
+        const through = placed(item.through, item.inUnits);
+        if (Math.abs(through[ic] - v.cut) > tol || (item.along !== ix && item.along !== iy)) break;
         const alongX = item.along === ix;
-        const at = alongX ? item.through[iy] : item.through[ix];
+        const at = alongX ? through[iy] : through[ix];
         if (alongX ? at < lim.y0 || at > lim.y1 : at < lim.x0 || at > lim.x1) break;
         const [X0, Y0] = alongX ? sliceToDisplay(lim.x0, at, g) : sliceToDisplay(at, lim.y0, g);
         const [X1, Y1] = alongX ? sliceToDisplay(lim.x1, at, g) : sliceToDisplay(at, lim.y1, g);
