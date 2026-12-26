@@ -557,6 +557,8 @@ export interface DeltaPdfMeta {
   y_range: [number, number];
   z_range: [number, number];
   lattice: Lattice;
+  // Of the three ranges: "Å", or "a, b, c" (one per axis) for a file without a cell.
+  length_unit?: string;
   q_max: number | null;
   planes: string[];
   // The transform's window from the ΔPDF's provenance: "ellipsoid" or

@@ -34,6 +34,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useWorkspaceStore } from "../state/workspaceStore";
 import { Kbd } from "./Kbd";
+import { viewSizeText } from "./lengthUnit";
 import { CLICK_PX, isViewClick } from "./viewClick";
 import { IS_MAC } from "./usePlatform";
 import { ViewSizeContext, type ViewSize } from "./viewSize";
@@ -93,6 +94,7 @@ export interface AxisSpec {
   yLabel: string;
   unit: string; // tick unit, e.g. "r.l.u." or "Å"
   fovUnit: string; // display unit for the field-of-view chip, e.g. "Å⁻¹"
+  fovUnitY?: string; // the vertical axis's, where it is another one (a file without a cell: a, b, c)
 }
 
 interface Props {
@@ -433,7 +435,7 @@ export function ViewFrame({
           <Overlay viewport={viewport} w={dims.w} h={dims.h} axes={axes} cursor={cursor} box={box} />
         </ViewSizeContext.Provider>
       )}
-      <span className="vf-fov">±{fmtHalf(viewport.half)} {axes.fovUnit}</span>
+      <span className="vf-fov">{viewSizeText(viewport.half, axes.fovUnit, axes.fovUnitY)}</span>
       {Math.min(dims.w, dims.h) >= 160 && (
         <div className="vf-zoom" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
           <button type="button" className="vf-zoom-in" title="Zoom in (+)" aria-label="Zoom in" onClick={() => zoomCentre(0.5)}>
@@ -451,10 +453,6 @@ export function ViewFrame({
       )}
     </div>
   );
-}
-
-function fmtHalf(h: number): string {
-  return h >= 100 ? h.toFixed(0) : h >= 1 ? h.toFixed(1) : h.toPrecision(2);
 }
 
 /** A view under this many px on its shorter side is small: fewer ticks, and no axis names from the frame. */

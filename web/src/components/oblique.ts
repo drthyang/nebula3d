@@ -97,8 +97,9 @@ export function unitCellSegments(
   return gridSegments({ x0: -half, x1: half, y0: -half, y1: half }, latX, latY, angleDeg);
 }
 
-/** "a=… b=… c=… Å", plus "· α=… β=… γ=…°" when the cell angles are known. */
+/** "a=… b=… c=… Å", plus "· α=… β=… γ=…°" when the cell angles are known; "none in this file" without a cell. */
 export function latticeLabel(lat: Lattice): string {
+  if (lat.a == null && lat.b == null && lat.c == null) return "none in this file";
   const len = `a=${lat.a?.toFixed(2)}  b=${lat.b?.toFixed(2)}  c=${lat.c?.toFixed(2)} Å`;
   const { alpha, beta, gamma } = lat;
   if (alpha == null || beta == null || gamma == null) return len;
