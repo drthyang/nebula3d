@@ -96,6 +96,7 @@ tests/test_ub_workers.py
 # File times: Node's file system as Pyodide mounts it keeps whole seconds, so
 # a file rewritten within the second reads as unchanged.
 tests/test_pipeline_orchestration.py::test_real_pdf_older_than_its_input_is_recomputed
+tests/test_text_file_mask.py::test_the_scan_is_made_again_for_a_file_of_the_same_size_and_date[written in place]
 tests/test_server_cache_versions.py::test_a_new_delta_pdf_replaces_the_old_one
 tests/test_server_cache_versions.py::test_a_restored_file_loads_and_the_version_cached_meanwhile_goes
 tests/test_webbridge_read_once.py::test_a_version_never_names_two_contents
