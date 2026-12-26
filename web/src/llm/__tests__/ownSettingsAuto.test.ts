@@ -1,0 +1,169 @@
+// Auto mode with another dataset opened while it works: every run, fix, fact
+// and Undo is on the settings of the run's own dataset, and the other's form
+// stays as its user left it. The values are typed by hand, all different.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { rememberConfig } from "../../state/configMemory";
+import { useDatasetStore } from "../../state/datasetStore";
+import { settingsOf, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
+import { undoDecision } from "../apply/actions";
+import { useDecisionStore } from "../apply/decisions";
+import { autoLoop, startAuto, undoAutoRun } from "../auto/controller";
+import { useAutoStore } from "../auto/store";
+import { clock, CTX, fixWith, freshAuto, model, outputs, pipeline, say, SCRIPTED, scriptedStream } from "./autoHarness";
+import { braggSense, braggSenseKeeping, installBackend } from "./syntheticCrystal";
+
+const api = vi.hoisted(() => ({
+  startTuningRun: vi.fn(), promoteTrial: vi.fn(), fetchBraggProfile: vi.fn(), fetchConsistencyCheck: vi.fn(),
+  fetchDataset: vi.fn(), fetchDpdfFeatures: vi.fn(), fetchDpdfMeta: vi.fn(), fetchDpdfSlice: vi.fn(), fetchMeta: vi.fn(),
+  fetchProtectedLabels: vi.fn(), fetchRingDiagnostics: vi.fn(), fetchRingSurvey: vi.fn(), fetchBraggSense: vi.fn(),
+  fetchRingIsotropy: vi.fn(), fetchShellFloors: vi.fn(), fetchSlice: vi.fn(), fetchUbCheck: vi.fn(), compareLaueClasses: vi.fn(),
+  fetchVolumeCoverage: vi.fn(), fetchVolumeTexture: vi.fn(), setAsideOutputs: vi.fn(), restoreSetAside: vi.fn(), discardSetAside: vi.fn(),
+}));
+vi.mock("../../api/client", () => api);
+const stream = vi.hoisted(() => ({ fn: vi.fn() }));
+vi.mock("../provider/client", async (original) => ({ ...(await original<typeof import("../provider/client")>()), streamChat: stream.fn }));
+vi.mock("../tune/evaluate", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../tune/evaluate")>();
+  const { outputs: o } = await import("./autoOutputs");
+  return { ...original, evaluateStage: async (...args: Parameters<typeof original.evaluateStage>) => o.tweak(args[0], await original.evaluateStage(...args), o.ranWith) };
+});
+
+const A = CTX.dataset.id;
+const B = "Other-60K-b";
+const TYPED_A: Partial<PipelineConfig> = { symmetryLaue: "4/mmm", pdfQMin: "0.25", pdfQMax: "4.4", punchMinSig: "7", ringSliceAxis: "K" };
+const TYPED_B: Partial<PipelineConfig> = { symmetryLaue: "mmm", pdfQMin: "0.5", pdfQMax: "3.1", punchMinSig: "11", punchFootprint: "tail", ringSliceAxis: "L" };
+const open = (id: string) => useDatasetStore.getState().setDataset(id);
+const live = () => usePipelineStore.getState();
+const start = async (limits = {}) => {
+  await startAuto({ ctx: CTX, settings: SCRIPTED, limits, now: clock.now });
+  await (autoLoop() ?? Promise.resolve());
+};
+let stop = () => {};
+
+beforeEach(() => {
+  installBackend(api);
+  api.setAsideOutputs.mockResolvedValue({ set_aside: false, reason: "", files: [], bytes: 0 });
+  api.restoreSetAside.mockResolvedValue({ restored: false, reason: "", files: [] });
+  api.discardSetAside.mockResolvedValue({ discarded: false });
+  api.fetchBraggSense.mockImplementation(async (id: string) => braggSenseKeeping(id));
+  freshAuto();
+  stream.fn.mockImplementation(scriptedStream);
+  open(B);
+  stop = rememberConfig();
+  live().patch(TYPED_B);
+  open(A);
+  live().patch(TYPED_A);
+  outputs.tweak = (stage, e) => (stage === "rings" ? { ...e, max_ring_left: 0, max_ring_dent: 0 } : e);
+  model.respond = (phase, round) => (phase.kind === "fix" && phase.stage === "punch" ? fixWith("bragg-node-audit", { punchMinSig: 6 })(round) : say("Done."));
+});
+afterEach(() => {
+  stop();
+  useDatasetStore.getState().resetDataset();
+});
+
+/** The first run on A's typed values, the fix's with its one change; B's form as typed. */
+function holdsForBoth(): void {
+  expect(pipeline.runs.map((r) => r.with)).toMatchObject([TYPED_A, { ...TYPED_A, punchMinSig: "6" }]);
+  expect(settingsOf(B)).toMatchObject(TYPED_B);
+  expect(settingsOf(A)).toMatchObject({ ...TYPED_A, punchMinSig: "6" });
+}
+
+describe("another sample opened while auto mode works", () => {
+  it("nowhere: the reference", async () => {
+    await start({ fixesPerStage: 1 });
+    holdsForBoth();
+  });
+
+  it("before the first run", async () => {
+    api.fetchBraggSense.mockImplementation(async (id: string) => {
+      open(B);
+      return braggSenseKeeping(id);
+    });
+    await start({ fixesPerStage: 1 });
+    expect(useDatasetStore.getState().datasetId).toBe(B);
+    holdsForBoth();
+  });
+
+  it("before the first run, the sensing's own change with it", async () => {
+    api.fetchBraggSense.mockImplementation(async (id: string) => {
+      open(B);
+      return braggSense(id);
+    });
+    await start({ fixesPerStage: 1 });
+    expect(pipeline.runs[0].with).toMatchObject({ ...TYPED_A, punchFootprint: "ellipsoid" });
+    expect(settingsOf(B)).toMatchObject(TYPED_B);
+  });
+
+  it("during the first run", async () => {
+    const off = usePipelineStore.subscribe((s) => { if (s.running) open(B); });
+    await start({ fixesPerStage: 1 }).finally(off);
+    holdsForBoth();
+  });
+
+  it("between a fix's write and its run, edited there", async () => {
+    const fix = model.respond;
+    model.respond = (phase, round, req) => {
+      if (phase.kind === "fix" && round === 2) {
+        open(B);
+        live().patch({ backfillMethod: "edited-on-b" });
+      }
+      return fix(phase, round, req);
+    };
+    await start({ fixesPerStage: 1 });
+    holdsForBoth();
+    expect(pipeline.runs.map((r) => r.with.backfillMethod)).toEqual(["", ""]);
+    expect(settingsOf(B).backfillMethod).toBe("edited-on-b");
+  });
+
+  it("an edit on the run's own dataset reaches its next run, from there and back", async () => {
+    const fix = model.respond;
+    model.respond = (phase, round, req) => {
+      if (phase.kind === "fix" && round === 2) {
+        open(B);
+        open(A);
+        live().patch({ ringSliceAxis: "H" });
+        open(B);
+      }
+      return fix(phase, round, req);
+    };
+    await start({ fixesPerStage: 1 });
+    expect(pipeline.runs[1].with).toMatchObject({ ...TYPED_A, punchMinSig: "6", ringSliceAxis: "H" });
+    expect(settingsOf(B)).toMatchObject(TYPED_B);
+  });
+
+  it("Undo auto changes puts back the run's dataset, B in view and left alone", async () => {
+    await start({ fixesPerStage: 1 });
+    open(B);
+    expect(undoAutoRun()).toBe(1);
+    expect(live()).toMatchObject(TYPED_B);
+    expect(settingsOf(A)).toMatchObject(TYPED_A);
+    open(A);
+    expect(live()).toMatchObject(TYPED_A);
+  });
+
+  it("Undo refuses still where the value really changed since", async () => {
+    await start({ fixesPerStage: 1 });
+    live().patch({ punchMinSig: "5" });
+    open(B);
+    const d = useDecisionStore.getState().decisions.find((x) => x.after.punchMinSig === "6")!;
+    expect(undoDecision(d)).toBe(false);
+    expect(undoAutoRun()).toBe(0);
+    expect(settingsOf(A).punchMinSig).toBe("5");
+    expect(settingsOf(B)).toMatchObject(TYPED_B);
+  });
+
+  it("the other sample's form does not dismiss a fact the run waits for", async () => {
+    live().patch({ symmetryLaue: "" });
+    const meta = api.fetchMeta.getMockImplementation()!;
+    api.fetchMeta.mockImplementation(async (id: string) => ({ ...(await meta(id)), ...(id.endsWith(".raw") ? { symmetry: null, symmetry_ops: null } : {}) }));
+    await start();
+    const pause = useAutoStore.getState().run!.pause;
+    expect(pause).toMatchObject({ kind: "fact" });
+    const card = () => useDecisionStore.getState().proposals.find((p) => pause?.kind === "fact" && p.id === pause.proposal);
+    open(B);
+    live().patch({ symmetryLaue: "6/mmm" });
+    expect(card()?.status).toBe("open");
+    expect(useAutoStore.getState().run!.state).toBe("paused");
+  });
+});
