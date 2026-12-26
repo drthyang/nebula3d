@@ -719,6 +719,13 @@ def test_a_normal_tuning_run_is_not_refused(tmp_path):
 # ---------------------------------------------------------------------------
 # The same review: the backfill's values, read once per version of its file
 # ---------------------------------------------------------------------------
+def _whole_second(path, second=1_700_000_000):
+    """Give *path* a date that every file system can put back: Pyodide's
+    os.utime cuts a date to the second."""
+    os.utime(path, (second, second))
+    return path.stat()
+
+
 def _small_backfill(path, value):
     """An output's signal and mask, one measured voxel holding *value*."""
     data = np.ones((4, 5, 6))
@@ -740,7 +747,7 @@ def test_infinity_marked_measured_is_the_same_fault(tmp_path, value):
 def test_a_file_changed_at_the_same_path_is_read_again(tmp_path, replaced):
     """Same size, and the date put back: still not the file that was read."""
     path = _small_backfill(tmp_path / "b.h5", 2.0)
-    st = path.stat()
+    st = _whole_second(path)
     assert pipeline._backfill_without_nan(path) is True
     other = _small_backfill(tmp_path / "other.h5", np.nan)
     assert other.stat().st_size == st.st_size
@@ -757,11 +764,14 @@ def test_a_file_changed_at_the_same_path_is_read_again(tmp_path, replaced):
 def test_a_backfill_with_a_damaged_part_is_made_again(tmp_path, monkeypatch, name):
     """One compressed chunk that does not read, of the values or of the mask."""
     raw = _raw(tmp_path, ORTHORHOMBIC, n=33)
+    _whole_second(raw)
     proc = tmp_path / "processed"
     with monkeypatch.context() as old:
         old.setitem(stages.STAGE, "backfill",
                     dataclasses.replace(stages.STAGE["backfill"], calculation=1))
         paths = run_pipeline(raw, _params(), proc_dir=proc)
+    for output in proc.iterdir():  # one date: none is older than its input
+        _whole_second(output)
     dates = paths.backfilled.stat()
     keep_date = dict(ns=(dates.st_atime_ns, dates.st_mtime_ns))
     at = f"MDHistoWorkspace/data/{name}"
@@ -774,9 +784,13 @@ def test_a_backfill_with_a_damaged_part_is_made_again(tmp_path, monkeypatch, nam
     assert resume_plan(raw, _params(), proc_dir=proc) == {}
     with h5py.File(paths.backfilled, "r") as fh:
         chunk = fh[at].id.get_chunk_info(3)
-    with paths.backfilled.open("r+b") as fh:
-        fh.seek(chunk.byte_offset)
-        fh.write(b"\xff" * min(64, chunk.size))
+    damaged = bytearray(paths.backfilled.read_bytes())
+    n = min(64, chunk.size)
+    damaged[chunk.byte_offset:chunk.byte_offset + n] = b"\xff" * n
+    # Put in its place, not written into it: with the date put back, Pyodide
+    # cannot tell a file from itself rewritten.
+    (tmp_path / "damaged.h5").write_bytes(damaged)
+    os.replace(tmp_path / "damaged.h5", paths.backfilled)
     os.utime(paths.backfilled, **keep_date)
     with h5py.File(paths.backfilled, "r") as fh, pytest.raises(OSError):
         fh[at][()]

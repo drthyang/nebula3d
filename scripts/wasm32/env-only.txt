@@ -100,6 +100,10 @@ tests/test_server_cache_versions.py::test_a_new_delta_pdf_replaces_the_old_one
 tests/test_server_cache_versions.py::test_a_restored_file_loads_and_the_version_cached_meanwhile_goes
 tests/test_webbridge_read_once.py::test_a_version_never_names_two_contents
 tests/test_webbridge_read_once.py::test_no_stale_slice_after_a_set_aside_and_a_restore
+# Pyodide's in-memory file system: a write is dated to the millisecond, but
+# os.utime cuts both the date and the change time to the second, so a file
+# rewritten in place whose date is put back has nothing left to tell it by.
+tests/test_stage_calculation.py::test_a_file_changed_at_the_same_path_is_read_again[written in place]
 
 # Off-browser behaviour: under Emscripten the package writes its working files
 # with LZF + shuffle, as the browser build does (io.mantid_nxs.working_compression).
