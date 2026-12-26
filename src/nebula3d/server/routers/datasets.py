@@ -226,7 +226,8 @@ def get_dataset(dataset_id: str, cfg: ServerConfig = Depends(get_config)) -> Dat
     return _dataset_out(ds)
 
 
-@router.post("/datasets/{dataset_id}/regrid", response_model=RegridOut)
+@router.post("/datasets/{dataset_id}/regrid", response_model=RegridOut,
+             response_model_exclude_unset=True)
 def regrid_dataset(dataset_id: str, req: RegridIn,
                    cfg: ServerConfig = Depends(get_config)) -> RegridOut:
     """Regrid the dataset's raw volume onto its refined UB (the UB check's

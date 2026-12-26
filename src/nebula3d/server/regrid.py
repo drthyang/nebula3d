@@ -100,7 +100,8 @@ def regrid_out(dataset_id: str, r: Regridded, *, cfg: ServerConfig, ops: Ops | N
     return {
         "id": dataset_id,
         "written": r.written,
-        "no_cell": None if check is None else check.no_cell,
+        # Only without a cell: with one the answer is as it was, to the byte.
+        **({"no_cell": True} if check is not None and check.no_cell else {}),
         "refusal": (None if r.refusal is None
                     else {"code": r.refusal.code, "reason": r.refusal.reason}),
         "dataset_id": _ds.dataset_id_for(cfg, r.target.stem) if present else None,

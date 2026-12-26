@@ -748,8 +748,8 @@ def _ub_check_in_turn(path: Path, cell: tuple[int, int, int], q_max: float | Non
     bare = checked.no_cell
     out = {
         "fit": fit,
-        "no_cell": bare,
-        "moved": f.moved if bare else None,
+        # Only without a cell: with one the answer is as it was, to the byte.
+        **({"no_cell": True, "moved": f.moved} if bare else {}),
         "cell_nodes": list(cell),
         "operations": None if ops is None else len(ops),
         "operations_from": ops_from,

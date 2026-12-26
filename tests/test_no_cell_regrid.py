@@ -250,6 +250,9 @@ def test_with_a_cell_every_number_is_what_it_was(tmp_path):
     r = regrid_dataset(raw, data_root=tmp_path, ops=laue_group(laue).ops, ops_from="x.nxs")
     f = r.check.refinement.fit
     assert not r.check.no_cell and r.written
+    # The answers have the fields they had: what is new is there only without a cell.
+    assert not {"no_cell", "moved"} & vol_mod.volume_ub_check(raw).keys()
+    assert "no_cell" not in regrid_dataset_out(ServerConfig(data_root=tmp_path), "crystal")
     assert f.angle_deg == pytest.approx(0.5009029342434806, rel=1e-7)
     assert f.rms == pytest.approx(0.0020228025409623047, rel=1e-6)
     assert f.cell == pytest.approx((4.000007012957337, 4.000007012957337, 11.98301561249097,
