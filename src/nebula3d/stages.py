@@ -178,7 +178,7 @@ STAGE_TABLE: tuple[Stage, ...] = (
     Stage("backfill", "backfill",
           output=StageFile("backfilled", "braggpunched", "_backfilled.h5"),
           switch="backfill_enabled", cleanup=True, left_undone="no punched voxels filled",
-          record="stage", tune="backfill", listing="hkl"),
+          record="stage", tune="backfill", listing="hkl", calculation=2),
     Stage("flatten", "flatten",
           output=StageFile("flattened", "backfilled", "_flattened.h5"),
           switch="flatten_enabled", cleanup=True, left_undone="no background removed",
@@ -207,6 +207,9 @@ CALCULATION_HISTORY: dict[tuple[str, int], str] = {
                 "lattice maps onto each other, on a box whose extents along them differ, a "
                 "tetragonal or cubic box cropped unequally (THY-113 P2-A, pull request "
                 "247): every other ΔPDF kept every bit",
+    ("backfill", 2): "masked voxels stored as NaN or infinity are filled like the others "
+                     "(pull request 267); they were skipped and marked as measured: a "
+                     "volume with none under its mask kept every bit",
 }
 
 #: Each stage by name.

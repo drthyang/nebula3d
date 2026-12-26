@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import dataclasses
+import functools
 import json
 import os
 import sys
@@ -82,6 +83,7 @@ from nebula3d.analysis.regrid_noise import ESTIMATED, PROPAGATED, RegridNoise
 from nebula3d.analysis.tail_sweep import TailSweep
 from nebula3d.core import HKLVolume, sigma_note
 from nebula3d.io.delta_pdf_file import load_delta_pdf, save_delta_pdf
+from nebula3d.io.hkl_reader import text_mask_digest
 from nebula3d.io.mantid_nxs import (
     NEBULA3D_GROUP,
     Compression,
@@ -1156,12 +1158,58 @@ def _stage_settings(stage: str, p: PipelineParams) -> dict[str, Any]:
     return settings
 
 
+#: The entry a record adds to a raw text input's identity when the file marks
+#: voxels rejected that versions before took as measured: a digest of its last
+#: column, read as the mask.  Those versions wrote no such entry, so their
+#: results are made again; so are those made with another mask, which the
+#: file's size and samples (:func:`_raw_identity`) can miss.  No other input
+#: gets it: its records stay as they were.
+_MASK_COLUMN = "mask_column"
+
+_MASK_COLUMNS: dict[tuple[str | int, ...], str | None] = {}
+
+
+def _file_version(path: Path) -> tuple[int, ...]:
+    """What tells one version of the file *path* from another without reading
+    it: the inode and the change time too, since a file put in this one's place
+    can have its size and its date."""
+    st = path.stat()
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def _mask_column(path: Path) -> str | None:
+    """The digest of the mask column of the raw input *path*
+    (:func:`nebula3d.io.hkl_reader.text_mask_digest`); None when it has none
+    or cannot be read, which the load then reports."""
+    try:
+        key: tuple[str | int, ...] = (str(path), *_file_version(path))
+        if key not in _MASK_COLUMNS:
+            _MASK_COLUMNS[key] = text_mask_digest(path)
+        return _MASK_COLUMNS[key]
+    except (OSError, ValueError):
+        return None
+
+
+def _mask_reason(name: str) -> str:
+    return f"{name} marks rejected voxels, and it was made with them taken as measured"
+
+
 def _source_identity(src: Path, p: PipelineParams, paths: PipelinePaths) -> dict[str, Any]:
     """What a stage records of its input *src*: the raw input's identity,
-    with the edge trim the load takes off it; or the stage output's."""
+    with the edge trim the load takes off it and :data:`_MASK_COLUMN`; or the
+    stage output's."""
     if src == paths.input:
-        return {"raw": _raw_identity(src), "edge_trim": int(p.edge_trim)}
+        identity: dict[str, Any] = {"raw": _raw_identity(src), "edge_trim": int(p.edge_trim)}
+        if (mask := _mask_column(src)) is not None:
+            identity[_MASK_COLUMN] = mask
+        return identity
     return _output_identity(src)
+
+
+def _without_mask_column(source: Mapping[str, Any]) -> dict[str, Any]:
+    """*source* (:func:`_source_identity`) as versions recorded it that did
+    not read a text file's mask."""
+    return {k: v for k, v in source.items() if k != _MASK_COLUMN}
 
 
 def stage_record(stage: str, p: PipelineParams, src: str | Path,
@@ -1215,6 +1263,8 @@ def _record_difference(recorded: Mapping[str, Any], expected: Mapping[str, Any],
         return (f"it was made with edge trim {recorded.get('edge_trim')}, "
                 f"now {expected.get('edge_trim')}")
     if src.exists() and recorded.get("source") != expected.get("source"):
+        if recorded.get("source") == _without_mask_column(expected.get("source") or {}):
+            return _mask_reason(src.name)
         return f"{src.name} changed since it was made"
     if recorded.get("symmetry") != expected.get("symmetry"):
         return "it was made with another symmetry setting"
@@ -1351,13 +1401,51 @@ def _auto_window_kept(path: Path, source: Path | None = None) -> bool:
     return unequal_axes_window_note((axes[0], axes[1], axes[2]), ub) is None
 
 
+def _backfill_without_nan(path: Path, _source: Path | None = None) -> bool:
+    """A backfill made by number 1 that the fill of masked NaN left as it was:
+    every voxel its mask calls measured holds a number.
+
+    Number 1 skipped a masked voxel stored as NaN or infinity and marked it as
+    measured, so the fault shows in its output: nothing after the fill (the
+    symmetry sharing writes finite voxels only) replaces such a value, and the
+    file stores it as it is, whatever the run's precision.  The direct-beam
+    fill does replace it, with what number 2 writes there.  A file with none
+    was therefore made as number 2 makes it.  The converse does not hold: NaN
+    the raw input itself calls measured (an HDF5 file without a mask) stays,
+    outside the punched holes, with either number, and looks the same here.
+    Such a backfill is made again once, with the same result.  The values and
+    the mask are read, a chunk's worth of planes at a time, once per version of
+    the file; a file where either does not read is made again."""
+    try:
+        return not _nan_marked_measured(path, _file_version(path))
+    except Exception:
+        return False
+
+
+@functools.lru_cache(maxsize=256)
+def _nan_marked_measured(path: Path, _version: tuple[int, ...]) -> bool:
+    """Whether the volume file *path*, in this version of it, holds a NaN or an
+    infinity at a voxel its mask calls measured."""
+    import h5py
+
+    with h5py.File(path, "r") as fh:
+        signal, mask = (fh[f"MDHistoWorkspace/data/{name}"] for name in ("signal", "mask"))
+        step = signal.chunks[0] if signal.chunks else 1
+        for lo in range(0, signal.shape[0], step):
+            measured = mask[lo:lo + step] == 0
+            if (measured & ~np.isfinite(signal[lo:lo + step])).any():
+                return True
+    return False
+
+
 #: Raises of a stage's number that left some of its earlier outputs as they
 #: were, bit for bit: (stage, the number raised to) → whether the output at a
 #: path, made from the input at the second path when the caller knows it, is
 #: one of them.  An output made by an earlier number stays valid when every
-#: raise since passes its test (read from the files' metadata, cheaply); else
-#: it is made again.  Each entry's claim is checked by the hashes of the pull
-#: request that raised the number (:data:`nebula3d.stages.CALCULATION_HISTORY`).
+#: raise since passes its test (read from the files' metadata, cheaply, but for
+#: the backfill's, which reads the values once); else it is made again.  Each
+#: entry's claim is checked by the hashes of the pull request that raised the
+#: number (:data:`nebula3d.stages.CALCULATION_HISTORY`).
 _RAISES_THAT_KEPT: dict[tuple[str, int], Callable[[Path, Path | None], bool]] = {
     # Pull request 241 changed the own-width footprint on oblique cells only.
     # (Nor a punch made with another footprint than "own"; but no hashes were
@@ -1365,6 +1453,8 @@ _RAISES_THAT_KEPT: dict[tuple[str, int], Callable[[Path, Path | None], bool]] = 
     ("punch", 2): lambda out, _source: _right_angled_punch_since_215(out),
     # THY-113 P2-A changed the automatic window on unequally extended boxes only.
     ("pdf", 2): _auto_window_kept,
+    # Masked voxels stored as NaN are filled: nothing else moved.
+    ("backfill", 2): _backfill_without_nan,
 }
 
 
@@ -3563,12 +3653,16 @@ def _passed_through_notice(p: PipelineParams, stage: str, src: Path) -> str | No
     return f"{_stage_names(off)} disabled: the {_STAGE_NAMES[stage]} reads {Path(src).name}"
 
 
-def _pdf_source_record(src: Path, p: PipelineParams, paths: PipelinePaths) -> str:
+def _pdf_source_record(src: Path, p: PipelineParams, paths: PipelinePaths, *,
+                       mask_column: bool = True) -> str:
     """The ΔPDF's record of its input *src* (its ``source_record`` log): a
     digest of the input's identity as a cleanup stage records it
     (:func:`stage_record`), with the symmetry setting when it is the raw input,
-    whose load trims the coverage edge across symmetry orbits."""
-    identity: dict[str, Any] = {"source": _source_identity(src, p, paths)}
+    whose load trims the coverage edge across symmetry orbits.  Without
+    *mask_column*: as versions recorded it that did not read a text file's mask."""
+    source = _source_identity(src, p, paths)
+    identity: dict[str, Any] = {
+        "source": source if mask_column else _without_mask_column(source)}
     if src == paths.input:
         identity["symmetry"] = _symmetry_setting(p)
     return _digest(json.dumps(_canonical(identity), sort_keys=True))
@@ -3577,6 +3671,7 @@ def _pdf_source_record(src: Path, p: PipelineParams, paths: PipelinePaths) -> st
 def _pdf_staleness(pdf_path: Path, expected_src: str, expected_config: str,
                    src_path: Path | None = None, *,
                    expected_record: str | None = None,
+                   maskless_record: str | None = None,
                    edge_trim: int | None = None,
                    precision: str | None = None) -> str | None:
     """Why the existing ΔPDF *pdf_path* would not follow from its input (None
@@ -3585,12 +3680,13 @@ def _pdf_staleness(pdf_path: Path, expected_src: str, expected_config: str,
     read; either file layout); older than its input *src_path* (made from
     what the input held before a stage upstream last ran, the ΔPDF switched
     off then); or, given the *expected_record* of its input
-    (:func:`_pdf_source_record`), recording another one, or none.  The raw
-    input's *edge_trim*, when it transforms the raw input, names an edge trim
-    that changed.  An input that is not there is not compared.  Given the
-    run's *precision*, it is also made by this version's number of the ΔPDF's
-    calculation (its ``calculation`` log; none recorded: 1) and stored in that
-    precision."""
+    (:func:`_pdf_source_record`), recording another one, or none;
+    *maskless_record* is the one of a version that took the voxels the input
+    rejects as measured.  The raw input's *edge_trim*, when it transforms the
+    raw input, names an edge trim that changed.  An input that is not there is
+    not compared.  Given the run's *precision*, it is also made by this
+    version's number of the ΔPDF's calculation (its ``calculation`` log; none
+    recorded: 1) and stored in that precision."""
     if not pdf_path.exists():
         return "it is missing"
     try:
@@ -3628,6 +3724,8 @@ def _pdf_staleness(pdf_path: Path, expected_src: str, expected_config: str,
         return NO_RECORD_REASON
     if src_path is not None and not src_path.exists():
         return None
+    if str(logs.get("source_record")) == maskless_record != expected_record:
+        return _mask_reason(src_path.name if src_path is not None else expected_src)
     if edge_trim is not None and str(logs.get("edge_trim", "")) != str(edge_trim):
         return f"it was made with edge trim {logs.get('edge_trim', 'unrecorded')}, now {edge_trim}"
     if str(logs.get("source_record")) != expected_record:
@@ -3769,8 +3867,9 @@ def _pdf_reason(p: PipelineParams, paths: PipelinePaths, pdf_input: Path,
     settings (None when it does, made with one of the transform *configs*)."""
     raw = pdf_input == paths.input
     record = _pdf_source_record(pdf_input, p, paths)
+    maskless = _pdf_source_record(pdf_input, p, paths, mask_column=False)
     reasons = [_pdf_staleness(paths.delta_pdf, pdf_input.name, config, pdf_input,
-                              expected_record=record,
+                              expected_record=record, maskless_record=maskless,
                               edge_trim=int(p.edge_trim) if raw else None,
                               precision=p.precision)
                for config in configs]
@@ -3877,8 +3976,8 @@ def resume_plan(
 #: The start of the reason :func:`resume_plan` gives the first stage of a run
 #: that would read a saved output it does not make again, and that output, or
 #: one it was made from, is out of date (another number of its stage's
-#: calculation, another precision, or no record to check); :func:`run_pipeline`
-#: refuses such a run (:class:`StaleInputError`).
+#: calculation, another precision, or its own input made again since);
+#: :func:`run_pipeline` refuses such a run (:class:`StaleInputError`).
 INPUT_OUT_OF_DATE = "its input is out of date"
 
 
@@ -3894,17 +3993,37 @@ def _stage_of_file(path: Path) -> str | None:
     return None
 
 
+def _made_from(recorded: object, source: Path, *, pdf: bool) -> bool | None:
+    """Whether the output that recorded *recorded* of its input (a stage
+    record's ``source``; the ΔPDF's ``source_record`` with *pdf*) was made
+    from the stage output that lies at *source* now: the identity a resumed
+    run compares (:func:`_source_identity`).  None when it cannot be told:
+    nothing was recorded, or the file at *source* records nothing (it was
+    known by its size and date, and a copy has another date)."""
+    if not recorded or _read_text_attr(source, _STAGE_RECORD_ATTR) is None:
+        return None
+    now: object = _output_identity(source)
+    if pdf:
+        now = _digest(json.dumps(_canonical({"source": now}), sort_keys=True))
+    return bool(recorded == now)
+
+
 def _out_of_date_from(start: Path, raw: Path, p: PipelineParams,
                       pdf_input: tuple[Path, Path] | None = None,
+                      inputs: Mapping[str, Path] | None = None,
                       ) -> tuple[tuple[str, Path, str] | None, Path | None]:
     """The earliest output out of date among *start* and the outputs it was
     made from, back to the raw input *raw* (its stage, the file, why); None
     when every one is this version's.
 
-    Each file's record names its source (``source_file``, in the file's own
-    folder; the ΔPDF's run log alike).  A file is out of date when another
-    number of its stage's calculation made it, when it was written in another
-    precision than the run's.  A stage output that records nothing (one an
+    Each file's record names its source (``source_file``; the ΔPDF's run log
+    alike), which lies in the file's own folder or is one of the run's
+    *inputs* (a tuning trial's: a chosen flatten in the tuning run, its
+    backfill in ``processed/``): the one it was made from, by the identity it
+    recorded (:func:`_made_from`).  A file is out of date when another number
+    of its stage's calculation made it, when it was written in another
+    precision than the run's, or when the output it was made from has been
+    made again since (none that lies there is the one).  A stage output that records nothing (one an
     earlier version wrote, or one put there by hand) cannot be checked: the
     walk stops there and returns it as the second value, read as it is.  The
     raw input is never judged: what the user gives as the input is the input,
@@ -3922,6 +4041,8 @@ def _out_of_date_from(start: Path, raw: Path, p: PipelineParams,
             break
         record = read_stage_record(current)
         source: object = None
+        made_from: object = None
+        stage: object = None
         if record is not None:
             stage = record.get("stage")
             if isinstance(stage, str) and stage in STAGE:
@@ -3929,22 +4050,37 @@ def _out_of_date_from(start: Path, raw: Path, p: PipelineParams,
                        or precision_difference(current, p))
                 if why is not None:
                     found = (stage, current, why)
-            source = record.get("source_file")
+            source, made_from = record.get("source_file"), record.get("source")
         elif _stage_of_file(current) == "pdf":
+            stage = "pdf"
             why = _pdf_own_difference(
                 current, p, pdf_input[1] if pdf_input and pdf_input[0] == current else None)
             if why is not None:
                 found = ("pdf", current, why)
             try:
-                source = load_delta_pdf(current, read_data=False).logs.get("source_file")
+                logs = load_delta_pdf(current, read_data=False).logs
+                source, made_from = logs.get("source_file"), logs.get("source_record")
             except Exception:
                 source = None
         else:
             if _stage_of_file(current) is not None:
                 unchecked = current
             break  # nothing recorded: neither checked, nor followed further
-        current = (current.parent / source
-                   if isinstance(source, str) and source else None)
+        if not isinstance(source, str) or not source or source == raw.name:
+            break
+        there = [f for f in dict.fromkeys((*(inputs or {}).values(), current.parent / source))
+                 if f.name == source and f.exists()]
+        if not there:
+            break
+        is_it = [_made_from(made_from, f, pdf=stage == "pdf") for f in there]
+        if True in is_it:
+            current = there[is_it.index(True)]
+        elif None in is_it:
+            current = there[is_it.index(None)]
+        else:
+            if isinstance(stage, str) and stage in STAGE:
+                found = (stage, current, f"{source} changed since it was made")
+            current = there[0]
     return found, unchecked
 
 
@@ -3979,7 +4115,8 @@ def _out_of_date_reads(p: PipelineParams, paths: PipelinePaths, plan: Mapping[st
         for src in reads:
             if src in made_again or src == paths.input:
                 continue
-            found, blank = _out_of_date_from(src, paths.input, p, (paths.delta_pdf, pdf_in))
+            found, blank = _out_of_date_from(
+                src, paths.input, p, (paths.delta_pdf, pdf_in), inputs)
             if blank is not None and blank not in unchecked:
                 unchecked.append(blank)
             if found is None:
@@ -4014,7 +4151,8 @@ def _pdf_own_difference(pdf_path: Path, p: PipelineParams,
 class StaleInputError(ValueError):
     """A run reads an output it does not make again, and that output is out of
     date: another number of its stage's calculation, or another precision,
-    made it (:data:`INPUT_OUT_OF_DATE`).  Run from that stage."""
+    made it, or the output it was made from has been made again since
+    (:data:`INPUT_OUT_OF_DATE`).  Run from that stage."""
 
 
 def refuse_out_of_date_inputs(plan: Mapping[str, str]) -> None:

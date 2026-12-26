@@ -109,20 +109,22 @@ def test_a_base_from_before_the_numbers_against_the_head(raw, head, tmp_path, mo
     assert found.verdict == "declared", found.report()
     assert found.exit_code == 0 and not found.identical
     assert "DECLARED" in found.report() and "IDENTICAL" not in found.report()
-    # every number raised since the numbers came in (the punch's for 241, the ΔPDF's for P2-A)
+    # every number raised since the numbers came in (the punch's for 241, the ΔPDF's for P2-A,
+    # the backfill's for masked NaN)
     assert found.numbers == {s.name: (1, s.calculation)
                              for s in stages.STAGE_TABLE if s.calculation > 1}
-    assert set(found.numbers) >= {"punch", "pdf"}
+    assert set(found.numbers) >= {"punch", "pdf", "backfill"}
     assert found.declared and all(same_bits._is_record_field(d) for d in found.declared)
 
 
 def test_a_raised_number_alone_declares_its_records(raw, head, tmp_path, monkeypatch):
     """A number raised where the stage's output did not move (this data does not
     reach the change): its records differ, the computed values do not."""
-    _number(monkeypatch, "backfill", 2)
+    now = stages.STAGE["backfill"].calculation
+    _number(monkeypatch, "backfill", now + 1)
     found = same_bits.compare(head, _run(raw, tmp_path))
     assert found.verdict == "declared", found.report()
-    assert found.numbers == {"backfill": (1, 2)}
+    assert found.numbers == {"backfill": (now, now + 1)}
     assert found.declared and all(same_bits._is_record_field(d) for d in found.declared)
 
 
@@ -142,10 +144,11 @@ def test_a_forgotten_number_fails_the_gate(raw, head, tmp_path, monkeypatch):
 
 def test_a_raised_number_declares_its_moved_output(raw, head, tmp_path, monkeypatch):
     _moved_backfill(monkeypatch)
-    _number(monkeypatch, "backfill", 2)
+    now = stages.STAGE["backfill"].calculation
+    _number(monkeypatch, "backfill", now + 1)
     found = same_bits.compare(head, _run(raw, tmp_path))
     assert found.verdict == "declared", found.report()
-    assert found.numbers == {"backfill": (1, 2)} and not found.forgotten
+    assert found.numbers == {"backfill": (now, now + 1)} and not found.forgotten
     # the stages after it moved with it: declared, their own numbers not checked
     assert any("flatten" in place for place in found.unchecked), found.report()
     assert "not checked:" in found.report()
