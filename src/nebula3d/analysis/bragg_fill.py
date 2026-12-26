@@ -271,7 +271,7 @@ def _local_background_fill(
 
     *exterior*: unmeasured voxels to leave masked (see :func:`_open_unmeasured`).
     """
-    holes = (~vol.mask) & np.isfinite(vol.data)
+    holes = ~vol.mask  # whatever is stored under the mask: zero, the peak, NaN
     if exterior is not None:
         holes &= ~exterior
     if not holes.any():
@@ -430,7 +430,7 @@ def _laplace_fill(
     gets the ``local`` fill afterwards.  Voxels in *exterior* are never
     filled and stay masked (see :func:`_open_unmeasured`).
     """
-    holes = (~vol.mask) & np.isfinite(vol.data)
+    holes = ~vol.mask  # whatever is stored under the mask: zero, the peak, NaN
     if exterior is not None:
         holes &= ~exterior
     if not holes.any():
