@@ -39,11 +39,12 @@
   to run from. A tuning trial does the same when the output chosen in its tuning
   run was made from a file in the processed folder that is out of date or has
   been made again. Whole runs made these outputs again before too.
-  - After an update, a saved backfill without NaN is kept. If you make it again
-    by itself, a run of the later stages alone then asks for the flatten,
-    although no number changed. Running from the flatten, or the whole run,
-    settles it.
+  - After an update, a saved backfill without measured NaN or infinity is kept.
+    If you make it again by itself, a run of the later stages alone then asks
+    for the flatten, although no number changed. Running from the flatten, or
+    the whole run, settles it.
   - Not covered: a run of chosen stages that leaves out one in between. With the
-    flatten switched on, a run of the backfill and the ΔPDF still reads or keeps
-    what the old flatten gave, and does not say so. Include every stage in
+    flatten switched on, a run of the backfill and the ΔPDF can still read or
+    keep what the old flatten gave without saying so. (An affected old backfill
+    is refused even there, unless its file was deleted.) Include every stage in
     between, or do a whole run.
