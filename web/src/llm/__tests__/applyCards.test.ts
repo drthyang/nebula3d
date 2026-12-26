@@ -12,9 +12,11 @@ import { useAgentEdits } from "../../state/agentEdits";
 import { usePipelineStore } from "../../state/pipelineStore";
 import type { AgentStep } from "../agent";
 import { applyCard, cardState, decisionLine, dismissCard, HELD_NOTE, offerRun, reportDecisions, undoAll, undoDecision } from "../apply/actions";
-import { addProposals, clearDecisions, readDecisions, useDecisionStore } from "../apply/decisions";
+import { addProposals, clearDecisions, logDecision, readDecisions, restoreDecisions, useDecisionStore } from "../apply/decisions";
 import { buildProposals, type Proposal } from "../apply/proposals";
+import { setPipelineBand } from "../apply/qrBand";
 import { useChatStore } from "../chatStore";
+import { writeAutoSettings } from "../auto/settingsWrites";
 import { CHAT_TOOLS, type ToolContext } from "../tools";
 
 const DATASET = { id: "demo", stem: "demo", stages: [] } as unknown as Dataset;
@@ -193,6 +195,115 @@ describe("Dismiss and Undo", () => {
     expect(undoDecision(d)).toBe(false);
     expect(usePipelineStore.getState().punchMinSig).toBe("8");
     expect(state().notes[d.id]).toBe("Changed since: undo on Configure.");
+  });
+
+  it("Undo of an auto setting with several fields restores only fields still owned by auto", () => {
+    usePipelineStore.getState().patch({ modulationK: "1/3, 0, 0", modulationHalfWidth: "0.03" });
+    const d = logDecision({ proposal: "P1", kind: "setting", title: "Modulation", shown: { from: "none", to: "thirds, width 0.03" }, action: "apply", by: "auto", at: 1, before: { modulationK: "", modulationHalfWidth: "" }, after: { modulationK: "1/3, 0, 0", modulationHalfWidth: "0.03" } });
+    usePipelineStore.getState().patch({ modulationHalfWidth: "0.04" });
+    expect(undoDecision(d)).toBe(true);
+    expect(usePipelineStore.getState()).toMatchObject({ modulationK: "", modulationHalfWidth: "0.04" });
+    expect(state().decisions[1]).toMatchObject({ before: { modulationK: "1/3, 0, 0" }, after: { modulationK: "" } });
+    expect(state().decisions[1].shown).toEqual({ from: "modulationK 1/3, 0, 0", to: "modulationK " });
+  });
+
+  const auto = (to: string) => {
+    const from = usePipelineStore.getState().punchMinSig;
+    const [p] = propose(`Try punchMinSig ${to}.`);
+    writeAutoSettings({ punchMinSig: to });
+    return logDecision({ proposal: p.id, kind: "setting", title: p.title, shown: p.shown, action: "apply", by: "auto", at: 1, before: { punchMinSig: from }, after: { punchMinSig: to } });
+  };
+
+  it.each([false, true])("Undo all unwinds a card and the auto value underneath (saved: %s)", async (saved) => {
+    auto("6");
+    await applyCard(propose("Try punchMinSig 8.")[0], ctx);
+    expect(usePipelineStore.getState().punchMinSig).toBe("8");
+    if (saved) restoreDecisions(readDecisions(JSON.parse(JSON.stringify(state()))));
+    undoAll();
+    expect(usePipelineStore.getState().punchMinSig).toBe("");
+  });
+
+  it("a standing decision blocks an earlier equal value until the intervening decisions are undone", () => {
+    const first = auto("6");
+    const second = auto("8");
+    const third = auto("6");
+    expect(undoDecision(first)).toBe(false);
+    expect(undoDecision(third)).toBe(true);
+    expect(undoDecision(second)).toBe(true);
+    expect(undoDecision(first)).toBe(true);
+  });
+
+  it("hand edits before and after a card survive Undo all, even back at the same value", async () => {
+    const first = auto("6");
+    usePipelineStore.getState().patch({ punchMinSig: "7" });
+    usePipelineStore.getState().patch({ punchMinSig: "6" });
+    await applyCard(propose("Try punchMinSig 8.")[0], ctx);
+    undoAll();
+    expect(usePipelineStore.getState().punchMinSig).toBe("6");
+    await applyCard(propose("Try punchMinSig 8.")[0], ctx);
+    usePipelineStore.getState().patch({ punchMinSig: "9" });
+    usePipelineStore.getState().patch({ punchMinSig: "8" });
+    undoAll();
+    expect(undoDecision(first)).toBe(false);
+    expect(usePipelineStore.getState().punchMinSig).toBe("8");
+  });
+
+  it("Undo all unwinds a Q–R page decision above an auto setting", () => {
+    const click = { isTrusted: true };
+    writeAutoSettings({ pdfQMax: "4.00" });
+    logDecision({ proposal: "P0", kind: "setting", title: "pdfQMax", shown: { from: "full", to: "4" }, action: "apply", by: "auto", at: 1, before: { pdfQMax: "" }, after: { pdfQMax: "4.00" } });
+    expect(setPipelineBand({ min: 1, max: 5 }, 9, "demo", click).ok).toBe(true);
+    undoAll(click);
+    expect(usePipelineStore.getState().pdfQMax).toBe("");
+  });
+
+  it("undoing a multi-field change gives back only the fields untouched by hand", () => {
+    const change = (k: string, width: string) => {
+      const { modulationK, modulationHalfWidth } = usePipelineStore.getState();
+      const after = { modulationK: k, modulationHalfWidth: width };
+      writeAutoSettings(after);
+      return logDecision({ proposal: "P1", kind: "setting", title: "Modulation", shown: { from: modulationK, to: k }, action: "apply", by: "auto", at: 1, before: { modulationK, modulationHalfWidth }, after });
+    };
+    const a = change("1/3, 0, 0", "0.03");
+    const b = change("1/4, 0, 0", "0.04");
+    usePipelineStore.getState().patch({ modulationHalfWidth: "0.05" });
+    usePipelineStore.getState().patch({ modulationHalfWidth: "0.04" });
+    expect(undoDecision(b)).toBe(true);
+    expect(undoDecision(a)).toBe(true);
+    expect(usePipelineStore.getState()).toMatchObject({ modulationK: "", modulationHalfWidth: "0.04" });
+  });
+
+  it("matches a stack of reversible edits reset by each hand edit", async () => {
+    let seed = 262;
+    const draw = (n: number) => (seed = seed * 16807 % 2147483647) % n;
+    let value = "";
+    const stack: { before: string; id: string }[] = [];
+    for (let i = 0; i < 100; i++) {
+      const op = draw(5);
+      const next = String(6 + draw(3));
+      if (op === 4) {
+        undoAll();
+        value = stack[0]?.before ?? value;
+        stack.length = 0;
+      } else if (op === 3) {
+        const last = stack.pop();
+        if (last) {
+          expect(undoDecision(state().decisions.find((d) => d.id === last.id)!)).toBe(true);
+          value = last.before;
+        }
+      } else if (next !== value) {
+        if (op === 0) {
+          usePipelineStore.getState().patch({ punchMinSig: next });
+          stack.length = 0;
+        } else {
+          if (op === 1) auto(next);
+          else await applyCard(propose(`Try punchMinSig ${next}.`)[0], ctx);
+          stack.push({ before: value, id: state().decisions[state().decisions.length - 1].id });
+        }
+        value = next;
+      }
+      expect(usePipelineStore.getState().punchMinSig, `operation ${i}`).toBe(value);
+    }
   });
 
   it("Undo all puts back every change still standing, newest first", async () => {

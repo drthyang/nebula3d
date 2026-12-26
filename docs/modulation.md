@@ -94,7 +94,7 @@ record's `declared` changes, to null. Arm A on dev is as before.
 **The legacy fields.** `PunchParams.search_exclude_h_centers`,
 `search_exclude_h_fractions` (None by default) and
 `search_exclude_h_half_width` still protect the H planes they name, and their
-symmetry images, added to the declaration. A request's
+symmetry images, added to the declaration. With the Tail-following footprint and no declared modulation, the integer-H guard is off, so holes at Bragg nodes can reach these planes; declare the modulation to keep the guard. A request's
 `punch_search_protect_h` and `punch_search_protect_half_width`, from a console
 that knows only them, keep their meaning:
 

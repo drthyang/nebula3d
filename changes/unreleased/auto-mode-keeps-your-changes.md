@@ -1,0 +1,1 @@
+Auto mode could take credit for settings you edited while it waited for a fix, then undo them. It now records and undoes only its own changes, and tells you when a fix was judged with your change in place. Runs include your edits; old outputs are restored only when they match the form. A Tail-following footprint you picked stays selected, including during tuning.

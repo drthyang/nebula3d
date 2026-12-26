@@ -18,6 +18,7 @@
 // The |R| band does not carry over: it masks the ΔPDF after the transform,
 // a step the pipeline does not have. Save keeps both bands in its own file.
 
+import { writeDecisionSettings } from "../../state/configWrites";
 import { pdfQBandPatch } from "../../state/pdfBand";
 import { useNavStore } from "../../state/navStore";
 import { runFrom, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
@@ -82,7 +83,7 @@ export function setPipelineBand(band: QBand | null, spanMax: number, datasetId: 
   const keys = (Object.keys(fields) as (keyof BandFields)[]).filter((k) => before[k] !== fields[k]);
   const b = Object.fromEntries(keys.map((k) => [k, before[k]])) as Partial<PipelineConfig>;
   const a = Object.fromEntries(keys.map((k) => [k, fields[k]])) as Partial<PipelineConfig>;
-  usePipelineStore.getState().patch(fields);
+  writeDecisionSettings(fields);
   const shown = { from: bandText(before), to: bandText(fields) };
   const id = `P${nextProposalNumber()}`;
   addProposals([
@@ -128,7 +129,7 @@ export function standingBand(datasetId: string | undefined): Decision | null {
   const { proposals, decisions } = useDecisionStore.getState();
   const mine = new Set(proposals.filter((p) => p.dataset === datasetId && p.source.via === "qr").map((p) => p.id));
   const d = [...decisions].reverse().find((x) => x.page === "qr" && mine.has(x.proposal) && x.action === "apply");
-  if (!d || d.undoneBy) return null;
+  if (!d || d.undoneBy || d.superseded?.length) return null;
   const s = usePipelineStore.getState();
   return Object.entries(d.after).every(([k, v]) => s[k as keyof PipelineConfig] === v) ? d : null;
 }

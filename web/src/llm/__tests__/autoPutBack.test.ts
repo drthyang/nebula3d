@@ -13,23 +13,29 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { configOf } from "../../state/configMemory";
-import { usePipelineStore } from "../../state/pipelineStore";
+import { rememberConfig } from "../../state/configMemory";
+import { formToParams, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
 import type { AgentStep } from "../agent";
-import { addProposals, useDecisionStore } from "../apply/decisions";
+import { reportDecisions, undoDecision } from "../apply/actions";
+import { addProposals, readDecisions, restoreDecisions, useDecisionStore } from "../apply/decisions";
 import { runProposal } from "../apply/proposals";
 import { sinceLine } from "../apply/since";
-import { autoLoop, endAuto, resumeAuto, startAuto, stopAuto } from "../auto/controller";
+import { autoLoop, endAuto, resumeAuto, startAuto, stopAuto, undoAutoRun } from "../auto/controller";
+import { userOwnsTail, writeAutoSettings } from "../auto/settingsWrites";
+import { useDatasetStore } from "../../state/datasetStore";
 import { sameChecks } from "../auto/plan";
 import { useAutoStore, type AutoRun } from "../auto/store";
 import { isAppStep } from "../auto/transcript";
+import { loadPipelineContext } from "../context/loadContext";
 import { recomputedAt } from "../evidence";
 import { isPutBackMark } from "../putBackMark";
 import { activityNow } from "../auto/activity";
-import { clock, CTX, fixWith, freshAuto, holdRuns, model, outputs, phaseOf, pipeline, say, SCRIPTED, scriptedStream } from "./autoHarness";
+import { call, clock, CTX, fixWith, freshAuto, holdRuns, model, outputs, phaseOf, pipeline, say, SCRIPTED, scriptedStream } from "./autoHarness";
 import { braggSense, braggSenseKeeping, installBackend } from "./syntheticCrystal";
 
 const api = vi.hoisted(() => ({
+  startTuningRun: vi.fn(),
+  promoteTrial: vi.fn(),
   fetchBraggProfile: vi.fn(),
   fetchConsistencyCheck: vi.fn(),
   fetchDataset: vi.fn(),
@@ -54,10 +60,11 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("../../api/client", () => api);
 
-const stream = vi.hoisted(() => ({ fn: vi.fn() }));
+const stream = vi.hoisted(() => ({ fn: vi.fn(), complete: vi.fn() }));
 vi.mock("../provider/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../provider/client")>()),
   streamChat: stream.fn,
+  completeChat: stream.complete,
 }));
 
 // The evaluations follow the settings the outputs were last run with (autoHarness.ts, outputs).
@@ -102,8 +109,8 @@ function installSetAside(): void {
     if (!held || backend.refuse === "restore") return { restored: false, reason: "nothing was set aside", files: [] };
     if (backend.restoreWrong) return { restored: true, reason: null, files: [] };
     // Restored only when a run with the settings now in place would compute nothing: they are the ones set aside.
-    const now = configOf(usePipelineStore.getState());
-    if (JSON.stringify(now) !== JSON.stringify(held.ranWith)) return { restored: false, reason: "a run would still compute punch", files: [] };
+    const inputs = (s: Partial<PipelineConfig>) => JSON.stringify([s.flatten, formToParams(s as PipelineConfig)]);
+    if (inputs(usePipelineStore.getState()) !== inputs(held.ranWith)) return { restored: false, reason: "a run would still compute punch", files: [] };
     outputs.ranWith = held.ranWith;
     return { restored: true, reason: null, files: ["x_braggpunched.h5"] };
   });
@@ -142,6 +149,9 @@ function worseFix(): void {
 beforeEach(() => {
   installBackend(api);
   installSetAside();
+  api.startTuningRun.mockResolvedValue({ run_id: "synthetic-tune", dataset_id: CTX.dataset.id });
+  api.promoteTrial.mockResolvedValue({});
+  stream.complete.mockReset();
   api.fetchBraggSense.mockImplementation(async (id: string) => braggSenseKeeping(id));
   freshAuto();
   stream.fn.mockImplementation(scriptedStream);
@@ -151,6 +161,23 @@ beforeEach(() => {
 // ---------------------------------------------------------------- put back by restoring
 
 describe("a fix that made its check worse, its outputs set aside", () => {
+  it("puts a worse fix back after switching to another temperature during its run", async () => {
+    worseFix();
+    backend.refuse = "set-aside"; // the undo needs a run
+    const { setDataset, resetDataset } = useDatasetStore.getState();
+    setDataset(CTX.dataset.id);
+    const stop = rememberConfig();
+    const off = usePipelineStore.subscribe((s) => {
+      if (s.running && s.punchMinSig === "4") setDataset(CTX.dataset.id + "-150K-a");
+    });
+    try {
+      await start({ fixesPerStage: 1 });
+      expect(useDatasetStore.getState().datasetId).toBe(CTX.dataset.id + "-150K-a");
+      expect(runsWith()).toEqual(["", "4", ""]);
+      expect(usePipelineStore.getState().punchMinSig).toBe("");
+    } finally { off(); stop(); resetDataset(); }
+  });
+
   it("is put back by restoring them: no second run, the checks as before the fix, no run owed", async () => {
     worseFix();
     await start();
@@ -467,6 +494,39 @@ describe("the sensed settings judged against the defaults, their outputs set asi
   /** The sensed settings no worse than the defaults: kept. */
   const sensedWin = (onPunchCheck?: (w: W) => void) => judged(1, 3, onPunchCheck);
 
+  it.each(["before sensing", "during comparison"])("sensing replaces auto's tail only before comparison: written %s", async (when) => {
+    let written = false;
+    sensedWin((w) => {
+      if (when === "during comparison" && !sensed(w) && !written) {
+        written = true;
+        writeAutoSettings({ punchFootprint: "tail" });
+      }
+    });
+    if (when === "before sensing") api.fetchBraggSense.mockImplementation(async (id: string) => {
+      writeAutoSettings({ punchFootprint: "tail" });
+      return braggSense(id);
+    });
+    await start();
+    expect(form()).toEqual([when === "before sensing" ? "ellipsoid" : "tail", true]);
+    expect(run().sensed?.tail).not.toBe(true);
+  });
+
+  it.each(["before undo", "after undo"])("respects a changed footprint %s even without superseded in the record", async (when) => {
+    const footprint = when === "before undo" ? "" : "profile";
+    let changed = false;
+    sensedWin((w) => {
+      if (changed || sensed(w) !== (when === "before undo")) return;
+      changed = true;
+      usePipelineStore.getState().patch({ punchFootprint: footprint });
+      const record = useDecisionStore.getState();
+      restoreDecisions(readDecisions(JSON.parse(JSON.stringify(record, (key, v) => key === "superseded" ? undefined : v))));
+    });
+    await start();
+    expect(changed).toBe(true);
+    expect(form()).toEqual([footprint, true]);
+    expect(decisions().filter((d) => d.action === "undo" && "punchFootprint" in d.after)).toHaveLength(when === "before undo" ? 0 : 1);
+  });
+
   it("kept: their outputs are restored in place of the second run, the checks as before the defaults' run", async () => {
     sensedWin();
     await start();
@@ -523,6 +583,20 @@ describe("the sensed settings judged against the defaults, their outputs set asi
     expect(JSON.stringify(model.sent)).not.toContain("outputs_put_back");
   });
 
+  it("puts worse sensed settings back while viewing another dataset throughout the comparison", async () => {
+    judged(4, 2);
+    api.fetchBraggSense.mockImplementation(async (id: string) => {
+      useDatasetStore.getState().setDataset("demo~viewed");
+      return braggSense(id);
+    });
+    try {
+      await start();
+      expect(runsSensed()).toEqual([true, false]);
+      expect(form()).toEqual(["", false]);
+      expect(run().sensed?.worse).toBe(true);
+    } finally { useDatasetStore.getState().resetDataset(); }
+  });
+
   it("the defaults better: what was set aside is deleted, never restored, and the run goes as before", async () => {
     judged(4, 2);
     await start();
@@ -577,6 +651,7 @@ describe("the sensed settings judged against the defaults, their outputs set asi
       leftAlone();
       expect(pipeline.runs.map((r) => r.with.punchFootprint)).toEqual(["ellipsoid", "tail"]);
       expect(detail).toBe(KEPT);
+      expect(activityNow()!.rows.find((r) => r.title.startsWith("Set "))!.line).toMatch(/\(not set again: you picked the Tail-following footprint\)$/);
     });
 
     it("picked during the comparison run's check", async () => {
@@ -584,6 +659,7 @@ describe("the sensed settings judged against the defaults, their outputs set asi
       leftAlone();
       expect(pipeline.runs.map((r) => r.with.punchFootprint)).toEqual(["ellipsoid", ""]);
       expect(detail).toBe(KEPT);
+      expect(activityNow()!.rows.find((r) => r.title.startsWith("Set "))!.line).toMatch(/\(not set again: you picked the Tail-following footprint\)$/);
     });
   });
 
@@ -654,6 +730,21 @@ describe("the sensed settings judged against the defaults, their outputs set asi
       expect(run().pendingRun).toBeNull();
       expect(backend.held).toBeNull();
     });
+  });
+
+  it("does not set a sensed field again over a user edit during the comparison", async () => {
+    let changed = false;
+    sensedWin((w) => {
+      if (!sensed(w) && !changed) {
+        changed = true;
+        usePipelineStore.getState().patch({ punchFootprint: "profile", pdfQMax: "4.1" });
+      }
+    });
+    await start();
+    expect(form()[0]).toBe("profile");
+    expect(decisions().some((d) => "pdfQMax" in d.after)).toBe(false);
+    undoAutoRun();
+    expect(usePipelineStore.getState()).toMatchObject({ punchFootprint: "profile", pdfQMax: "4.1" });
   });
 
   it("Stop while their outputs are being set aside: deleted, the defaults' run owed, and Resume makes it", async () => {
@@ -825,4 +916,548 @@ describe("sameChecks: the stage's checks read exactly as before", () => {
     expect(sameChecks("punch", [whole(1)], [whole(1)])).toBe(true);
     expect(sameChecks("punch", [whole(1)], [whole(2)])).toBe(false);
   });
+});
+
+
+describe("the user owns edits made during a fix", () => {
+  const fixRow = () => activityNow()!.rows.find((r) => r.title.startsWith("Fix the Bragg punch, first of "))!;
+  const settings = () => decisions().filter((d) => d.kind === "setting" && d.action === "apply");
+
+  const editDuringFix = async (edit: (round: number) => void, expected = ["", "6"]) => {
+    outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+    model.respond = (phase, round) => {
+      if (phase.kind !== "fix" || phase.stage !== "punch") return say("Done.");
+      edit(round);
+      return fixWith("bragg-node-audit", { punchMinSig: 6 })(round);
+    };
+    await start({ fixesPerStage: 1 });
+    expect(runsWith()).toEqual(expected);
+    return fixRow().line;
+  };
+
+  it.each(["", "0.3"])("reports only the net margin edit ending at %j", async (end) => {
+    const line = await editDuringFix((round) => {
+      if (round === 0) usePipelineStore.getState().patch({ punchMargin: "0.1" });
+      if (round === 2) usePipelineStore.getState().patch({ punchMargin: end });
+    });
+    if (end) expect(line).toContain("You changed Punch margin 0.02 → 0.3 meanwhile: it stands");
+    else {
+      expect(line).not.toContain("meanwhile: it stands");
+      expect(line).not.toContain("judged with your change in place");
+    }
+  });
+
+  it.each([["", "5"], ["8", "8"]])("reports an override of auto's 6 ending at %j", async (end, shown) => {
+    const line = await editDuringFix((round) => {
+      if (round === 0) usePipelineStore.getState().patch({ punchMinSig: "7" });
+      if (round === 2) usePipelineStore.getState().patch({ punchMinSig: end });
+    }, [""]);
+    expect(line).toContain(`You changed Punch min σ 6 → ${shown} meanwhile: it stands`);
+  });
+
+  it.each([
+    [{ ringGlobalSubtraction: "diagnose_only" }, "mean → diagnose_only"],
+    [{ pdfQMax: "." }, "4.1 → ."],
+    [{ punchSearchFloor: "  " }, "30 → 27"],
+  ] as const)("shows the form value or its cleared default for %j", async (edit, shown) => {
+    usePipelineStore.getState().patch({ ringModel: "global_v2", ringGlobalSubtraction: "mean", pdfQMax: "4.1", punchSearchFloor: "30" });
+    const line = await editDuringFix((round) => {
+      if (round === 1) usePipelineStore.getState().patch(edit);
+    });
+    expect(line).toContain(`${shown} meanwhile: it stands`);
+  });
+
+  it("omits an unused modulation width with no wave vector", async () => {
+    const line = await editDuringFix((round) => {
+      if (round === 1) usePipelineStore.getState().patch({ modulationHalfWidth: "0.04" });
+    });
+    expect(line).not.toContain("You changed");
+    expect(line).not.toContain("judged with your change in place");
+    expect(settings().map((d) => Object.keys(d.after))).toEqual([["punchMinSig"]]);
+    undoAutoRun();
+    expect(usePipelineStore.getState().modulationHalfWidth).toBe("0.04");
+  });
+
+  it.each(["user", "auto"])("uses the settings' displayed defaults when cleared by %s", async (who) => {
+    usePipelineStore.getState().patch({ pdfQMax: "4.1", flattenIon: "Mn2+", punchFootprint: "profile", punchSearchMaxWidth: "2", edgeTrim: "2", modulationK: "none" });
+    const clear = who === "auto" ? writeAutoSettings : usePipelineStore.getState().patch;
+    await editDuringFix((round) => {
+      if (round === 1) clear({ pdfQMax: "", pdfQMin: "", symmetryLaue: "", flattenIon: "", punchFootprint: "", punchSearchMaxWidth: "", edgeTrim: "", modulationK: "" });
+    });
+    const changes = who === "auto" ? settings().map((d) => ({ title: d.title, ...d.shown })) : run().fixEdits![0].changes;
+    expect(Object.fromEntries(changes.map((c) => [c.title, [c.from, c.to]]))).toMatchObject({
+      pdfQMax: ["4.1", "full"], pdfQMin: ["0.25", "0"], "Laue class": ["4/mmm", "none"],
+      "Magnetic ion": ["Mn2+", "none"], "Punch footprint": ["profile", "own"],
+      "Edge trim": ["2", "1"], Modulation: ["none", "default"], "Punch search width ×Bragg": ["2", "0"],
+    });
+  });
+
+  it("attributes only the last writer even when auto returns to the user's value", async () => {
+    const line = await editDuringFix((round) => {
+      if (round === 0) usePipelineStore.getState().patch({ punchMargin: "0.3" });
+      if (round === 1) writeAutoSettings({ punchMargin: "0.1", punchSearchFloor: "30" });
+      if (round === 2) {
+        writeAutoSettings({ punchMargin: "0.3" });
+        usePipelineStore.getState().patch({ punchSearchFloor: "31" });
+      }
+    });
+    expect(line).not.toContain("You changed Punch margin");
+    expect(run().fixEdits![0].changes.map((c) => [c.from, c.to])).toEqual([["30", "31"]]);
+  });
+
+  it("does not attach edits from a stopped context load to the preceding fix", async () => {
+    outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+    model.respond = (phase, round) => phase.kind === "fix" ? fixWith("bragg-node-audit", { punchMinSig: 6 })(round) : say("Done.");
+    await startAuto({ ctx: CTX, settings: SCRIPTED, now: clock.now, loadContext: async (dataset) => {
+      if (run().plan.find((r) => r.id === "punch")?.tries === 2) {
+        usePipelineStore.getState().patch({ punchMargin: "0.3" });
+        stopAuto();
+      }
+      return (await loadPipelineContext(dataset)).context;
+    } });
+    await autoLoop();
+    expect(run().state).toBe("stopped");
+    expect(usePipelineStore.getState().punchMargin).toBe("0.3");
+    expect(fixRow().line).not.toContain("meanwhile");
+    expect(run().fixEdits ?? []).toEqual([]);
+  });
+
+  it.each([{ punchFootprint: "tail" }, { punchMargin: "0.3" }, { pdfQMax: "4.1" }])("puts back only the worse fix beside %j, and runs matching outputs", async (edit) => {
+    worseFix();
+    const respond = model.respond;
+    let edited = false;
+    model.respond = (phase, round, request) => {
+      if (phase.kind === "fix" && round === 1 && !edited) {
+        edited = true;
+        usePipelineStore.getState().patch(edit);
+      }
+      return respond(phase, round, request);
+    };
+    await start();
+    expect(usePipelineStore.getState()).toMatchObject(edit);
+    expect(outputs.ranWith).toMatchObject(edit);
+    expect(settings().map((d) => Object.keys(d.after))).toEqual([["punchMinSig"]]);
+    expect(runsWith()).toEqual(["", "4", ""]);
+    expect(fixRow().line).toContain("meanwhile: it stands");
+    expect(fixRow().line).toContain("judged with your change in place");
+  });
+
+  it("keeps the user's change out of Undo auto changes and the report digest", async () => {
+    outputs.tweak = (stage, e, w) => stage === "rings" ? cleanRings(e) : stage === "punch" && w.punchMinSig === "6" ? cleanPunch(e) : e;
+    model.respond = (phase, round) => {
+      if (phase.kind !== "fix") return say("Done.");
+      if (round === 1) usePipelineStore.getState().patch({ punchFootprint: "tail" });
+      return fixWith("bragg-node-audit", { punchMinSig: 6 })(round);
+    };
+    await start();
+    expect(fixRow().line).toContain("You changed Punch footprint own → tail meanwhile: it stands");
+    const report = model.sent.find((r) => phaseOf(r.messages).kind === "report")!;
+    const digest = report.messages.map((m) => String(m.content)).join("\n").split("\n").find((l) => l.startsWith("- in this auto run"))!;
+    expect(reportDecisions(CTX.dataset.id).filter((d) => d.by === "auto mode").map((d) => d.decision).join("\n")).not.toContain("footprint");
+    expect(digest).not.toContain("applied punchFootprint");
+    expect(digest).toContain("applied punchMinSig 5 → 6");
+    expect(undoAutoRun()).toBe(1);
+    expect(usePipelineStore.getState()).toMatchObject({ punchFootprint: "tail", punchMinSig: "" });
+  });
+
+  it("adopts no change and starts no run for a user edit alone", async () => {
+    outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+    model.respond = (phase, round) => {
+      if (phase.kind === "fix" && round === 0) usePipelineStore.getState().patch({ punchMargin: "0.3" });
+      return say("No change.");
+    };
+    await start();
+    expect(pipeline.runs).toHaveLength(1);
+    expect(settings()).toEqual([]);
+    expect(fixRow().line).toContain("No change adopted");
+    expect(fixRow().line).not.toContain("judged with your change in place");
+  });
+
+  it.each(["before", "between", "after", "away and back", "by hand"])("honours the last writer to the same field: %s", async (when) => {
+    outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+    model.respond = (phase, round) => {
+      if (phase.kind !== "fix") return say("Done.");
+      if (round === 0) return call("read_skill", { name: "bragg-node-audit" });
+      if (round === 1) {
+        if (when === "before") usePipelineStore.getState().patch({ punchMinSig: "7" });
+        return call("update_settings", { changes: { punchMinSig: 6 } });
+      }
+      if (round === 2) {
+        if (when === "between") {
+          usePipelineStore.getState().patch({ punchMinSig: "7" });
+          return call("update_settings", { changes: { punchMinSig: 8 } });
+        }
+        if (when === "after") usePipelineStore.getState().patch({ punchMinSig: "7" });
+        if (when === "away and back") {
+          usePipelineStore.getState().patch({ punchMinSig: "7" });
+          usePipelineStore.getState().patch({ punchMinSig: "6" });
+        }
+        if (when === "by hand") usePipelineStore.getState().patch({ punchMinSig: "" });
+      }
+      return say("Done.");
+    };
+    await start({ fixesPerStage: 1 });
+    if (when === "before" || when === "between") expect(settings()[settings().length - 1].before.punchMinSig).toBe("7");
+    if (when === "by hand") expect(settings().map((d) => d.after)).toEqual([{ punchMinSig: "6" }]);
+    undoAutoRun();
+    expect(usePipelineStore.getState().punchMinSig).toBe(when === "away and back" ? "6" : when === "by hand" ? "" : "7");
+  });
+
+  it.each(["stopped", "failed", "limited"])("records only actual auto writes when a reply is %s; Resume preserves the user", async (ending) => {
+    outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+    let ended = false;
+    model.respond = (phase, round) => {
+      if (phase.kind !== "fix") return say("Done.");
+      if (ending === "limited" && round === 2) return call("update_settings", { changes: { punchMinSig: 8 } });
+      if (ended) return say("Done.");
+      if (round === (ending === "limited" ? 1 : 2)) {
+        usePipelineStore.getState().patch({ punchMargin: "0.3" });
+        ended = true;
+        if (ending === "stopped") stopAuto();
+        if (ending === "failed") throw new Error("synthetic reply failed");
+      }
+      return fixWith("bragg-node-audit", { punchMinSig: 6 })(round);
+    };
+    await start(ending === "limited" ? { fixRounds: 2, fixesPerStage: 1 } : {});
+    if (ending === "limited") {
+      expect(fixRow().detail.join(" ")).toContain("Stopped after 2 rounds of tool calls");
+      expect(usePipelineStore.getState().punchMinSig).toBe("6");
+    }
+    expect(ended).toBe(true);
+    expect(fixRow().line).toContain("meanwhile: it stands");
+    expect(settings().map((d) => Object.keys(d.after))).toEqual([["punchMinSig"]]);
+    if (ending !== "limited") {
+      await resumeAuto();
+      await (autoLoop() ?? Promise.resolve());
+      expect(outputs.ranWith.punchMargin).toBe("0.3");
+    }
+    undoAutoRun();
+    expect(usePipelineStore.getState().punchMargin).toBe("0.3");
+  });
+
+  it("runs from the user's earlier changed stage when a fix adopts a change", async () => {
+    await editDuringFix((round) => {
+      if (round === 1) usePipelineStore.getState().patch({ ringGlobalMinSnr: "6" });
+    });
+    expect(run().steps.filter((s) => s.name === "run_pipeline")[1].args).toEqual({ from_stage: "rings" });
+    expect(settings().map((d) => Object.keys(d.after))).toEqual([["punchMinSig"]]);
+  });
+
+  it("attributes setSensed at its write, even if a user edits synchronously afterwards", async () => {
+    api.fetchBraggSense.mockImplementation(async (id: string) => braggSense(id));
+    const unsubscribe = usePipelineStore.subscribe((s, prev) => {
+      if (s.punchFootprint === "ellipsoid" && prev.punchFootprint !== "ellipsoid") s.patch({ pdfQMax: "4.1" });
+    });
+    try {
+      await start({ fixesPerStage: 1 });
+      expect(settings().some((d) => "pdfQMax" in d.after)).toBe(false);
+      undoAutoRun();
+      expect(usePipelineStore.getState().pdfQMax).toBe("4.1");
+    } finally { unsubscribe(); }
+  });
+
+  it.each([1, 2])("attributes tune_pipeline's adopted trial only (best %s)", async (best) => {
+    api.fetchDataset.mockResolvedValue(CTX.dataset);
+    outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+    stream.complete.mockImplementationOnce(async () => {
+      usePipelineStore.getState().patch({ punchMargin: "0.3" });
+      return '{"candidates": [{"changes": {"punchMinSig": 6}}]}';
+    }).mockResolvedValueOnce(JSON.stringify({ best, why: "synthetic" }));
+    model.respond = (phase, round) => phase.kind !== "fix" ? say("Done.") : round === 0 ? call("read_skill", { name: "bragg-node-audit" }) : round === 1 ? call("tune_pipeline", { stages: ["punch"], trials_per_stage: 2 }) : say("Done.");
+    await start({ fixesPerStage: 1 });
+    expect(run().state).toBe("done");
+    expect(run().steps.find((s) => s.name === "tune_pipeline")?.status, run().steps.find((s) => s.name === "tune_pipeline")?.summary).toBe("done");
+    expect(settings().map((d) => Object.keys(d.after))).toEqual(best === 1 ? [] : [["punchMinSig"]]);
+    expect(run().steps.filter((s) => s.name === "run_pipeline")).toHaveLength(best === 1 ? 1 : 2);
+    expect(fixRow().line).toContain("meanwhile: it stands");
+    undoAutoRun();
+    expect(usePipelineStore.getState()).toMatchObject({ punchMargin: "0.3", punchMinSig: "" });
+  });
+
+  it("reports no tuning changes after the user picks tail during judging", async () => {
+    api.fetchDataset.mockResolvedValue(CTX.dataset);
+    outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+    stream.complete.mockResolvedValueOnce('{"candidates": [{"changes": {"punchFootprint": "ellipsoid", "punchMinSig": 6}}]}')
+      .mockImplementationOnce(async () => {
+        usePipelineStore.getState().patch({ punchFootprint: "tail" });
+        return '{"best": 2, "why": "synthetic"}';
+      });
+    model.respond = (phase, round) => phase.kind !== "fix" ? say("Done.") : round === 0 ? call("read_skill", { name: "bragg-node-audit" }) : round === 1 ? call("tune_pipeline", { stages: ["punch"], trials_per_stage: 2 }) : say("Done.");
+    await start({ fixesPerStage: 1 });
+    const result = JSON.parse(run().steps.find((s) => s.name === "tune_pipeline")!.result!);
+    expect(result.stages[0].changes).toEqual({});
+    expect(result.stages[0].why).toContain("punchFootprint stays at tail: the user picked it, and auto mode leaves it alone.");
+    expect(usePipelineStore.getState().punchFootprint).toBe("tail");
+  });
+
+  it("Undo auto changes unwinds both fixes, or the first after an individual Undo", async () => {
+    outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+    let fixes = 0;
+    model.respond = (phase, round) => {
+      if (phase.kind !== "fix" || phase.stage !== "punch") return say("Done.");
+      if (!round) fixes++;
+      return fixWith("bragg-node-audit", { punchMinSig: fixes === 1 ? 6 : 8 })(round);
+    };
+    await start({ fixesPerStage: 2 });
+    expect(runsWith()).toEqual(["", "6", "8"]);
+    const saved = readDecisions(JSON.parse(JSON.stringify(useDecisionStore.getState())));
+    expect(undoAutoRun()).toBe(2);
+    expect(usePipelineStore.getState().punchMinSig).toBe("");
+    writeAutoSettings({ punchMinSig: "8" });
+    restoreDecisions(saved);
+    expect(undoDecision(settings()[1])).toBe(true);
+    expect(undoAutoRun()).toBe(1);
+    expect(usePipelineStore.getState().punchMinSig).toBe("");
+  });
+
+  it("runs with the final threshold after tuning adopted 6 and the same reply set 5", async () => {
+    usePipelineStore.getState().patch({ punchMinSig: "5" });
+    api.fetchDataset.mockResolvedValue(CTX.dataset);
+    outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+    stream.complete.mockResolvedValueOnce('{"candidates":[{"changes":{"punchMinSig":6}}]}').mockResolvedValueOnce('{"best":2}');
+    model.respond = (phase, round) => {
+      if (phase.kind !== "fix" || phase.stage !== "punch") return say("Done.");
+      if (round === 1) return call("tune_pipeline", { stages: ["punch"], trials_per_stage: 2 });
+      if (round === 2) return call("update_settings", { changes: { punchMinSig: 5 } });
+      return fixWith("bragg-node-audit", null)(round);
+    };
+    await start({ fixesPerStage: 1 });
+    expect(settings().map((d) => d.after.punchMinSig)).toEqual(["6", "5"]);
+    expect(usePipelineStore.getState().punchMinSig).toBe("5");
+    expect(runsWith().slice(-1)).toEqual(["5"]);
+  });
+
+  it("keeps ownership after saving and restoring decisions", async () => {
+    outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+    model.respond = (phase, round) => phase.kind === "fix" ? fixWith("bragg-node-audit", { punchMinSig: 6 })(round) : say("Done.");
+    await start({ fixesPerStage: 1 });
+    usePipelineStore.getState().patch({ punchMinSig: "7" });
+    usePipelineStore.getState().patch({ punchMinSig: "6" });
+    restoreDecisions(readDecisions(JSON.parse(JSON.stringify(useDecisionStore.getState()))));
+    expect(undoAutoRun()).toBe(0);
+    expect(usePipelineStore.getState().punchMinSig).toBe("6");
+  });
+
+  it.each([true, false])("leaves a preselected tail alone, with other changes = %s", async (mixed) => {
+    usePipelineStore.getState().patch({ punchFootprint: "tail" });
+    outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+    model.respond = (phase, round) => phase.kind === "fix" ? fixWith("bragg-node-audit", { punchFootprint: "own", ...(mixed ? { punchMinSig: 6 } : {}) })(round) : say("Done.");
+    await start({ fixesPerStage: 1 });
+    expect(usePipelineStore.getState().punchFootprint).toBe("tail");
+    expect(usePipelineStore.getState().punchMinSig).toBe(mixed ? "6" : "");
+    expect(JSON.stringify(model.sent)).toContain("punchFootprint stays at tail: the user picked it, and auto mode leaves it alone.");
+    const step = run().steps.find((s) => s.name === "update_settings")!;
+    expect(step.status).toBe(mixed ? "done" : "error");
+  });
+});
+
+
+describe("auto's own tail can be replaced", () => {
+  it.each(["one reply", "next fix", "Stop and Resume"])("update_settings replaces auto's tail in %s", async (when) => {
+    outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+    let fixes = 0, stoppedOnce = false;
+    model.respond = (phase, round) => {
+      if (phase.kind !== "fix" || phase.stage !== "punch") return say("Done.");
+      if (round === 0) { fixes += 1; return call("read_skill", { name: "bragg-node-audit" }); }
+      if (round === 1) return call("update_settings", { changes: { punchFootprint: fixes === 1 ? "tail" : "own" } });
+      if (round === 2 && fixes === 1) {
+        if (when === "one reply") return call("update_settings", { changes: { punchFootprint: "own" } });
+        if (when === "Stop and Resume" && !stoppedOnce) { stoppedOnce = true; stopAuto(); }
+      }
+      return say("Done.");
+    };
+    await start({ fixesPerStage: when === "one reply" ? 1 : 2 });
+    if (when === "Stop and Resume") { await resumeAuto(); await (autoLoop() ?? Promise.resolve()); }
+    const steps = run().steps.filter((s) => s.name === "update_settings");
+    expect(steps.map((s) => s.status)).toEqual(when === "Stop and Resume" ? ["done"] : ["done", "done"]);
+    expect(usePipelineStore.getState().punchFootprint).toBe("");
+    expect(JSON.stringify(model.sent)).not.toContain("punchFootprint stays at tail: the user picked it, and auto mode leaves it alone.");
+    if (when === "one reply") {
+      // An earlier run's auto provenance cannot override this run's starting form.
+      writeAutoSettings({ punchFootprint: "tail" });
+      await start({ fixesPerStage: 1 });
+      expect(usePipelineStore.getState().punchFootprint).toBe("tail");
+      expect(run().steps.find((s) => s.name === "update_settings")?.status).toBe("error");
+    }
+
+  });
+});
+
+
+it("another dataset's edit during a reply neither supersedes nor reports this fix", async () => {
+  useDatasetStore.getState().setDataset(CTX.dataset.id);
+  outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+  model.respond = (phase, round) => {
+    if (phase.kind !== "fix") return say("Done.");
+    if (round === 0) return call("read_skill", { name: "bragg-node-audit" });
+    if (round === 1) return call("update_settings", { changes: { punchMinSig: 6 } });
+    if (round === 2) {
+      useDatasetStore.getState().setDataset("another-synthetic-dataset");
+      usePipelineStore.getState().patch({ punchMinSig: "7" });
+      usePipelineStore.getState().patch({ punchMinSig: "6" });
+      useDatasetStore.getState().setDataset(CTX.dataset.id);
+    }
+    return say("Done.");
+  };
+  try {
+    await start({ fixesPerStage: 1 });
+    const d = decisions().find((d) => d.after.punchMinSig === "6")!;
+    expect(d.superseded).toEqual([]);
+    expect(run().fixEdits ?? []).toEqual([]);
+    expect(undoAutoRun()).toBe(1);
+    expect(usePipelineStore.getState().punchMinSig).toBe("");
+  } finally { useDatasetStore.getState().resetDataset(); }
+});
+
+
+describe("auto writes while viewing another dataset", () => {
+  it.each(["undo", "before logging", "after logging", "other dataset"])("keeps the run's decision and ownership: %s", async (edit) => {
+    useDatasetStore.getState().setDataset(CTX.dataset.id);
+    // Unequal counters make sampling the selected dataset's history detectable.
+    usePipelineStore.getState().patch({ punchMinSig: "7" });
+    usePipelineStore.getState().patch({ punchMinSig: "" });
+    outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+    const takeOver = () => {
+      usePipelineStore.getState().patch({ punchMinSig: "7" });
+      usePipelineStore.getState().patch({ punchMinSig: "6" });
+    };
+    model.respond = (phase, round) => {
+      if (phase.kind !== "fix" || phase.stage !== "punch") return say("Done.");
+      if (round === 0) {
+        useDatasetStore.getState().setDataset("demo~viewed");
+        return call("read_skill", { name: "bragg-node-audit" });
+      }
+      if (round === 1) return call("update_settings", { changes: { punchMinSig: 6 } });
+      if (round === 2 && edit === "before logging") useDatasetStore.getState().setDataset(CTX.dataset.id);
+      if (round === 2 && (edit === "before logging" || edit === "other dataset")) takeOver();
+      return say("Done.");
+    };
+    try {
+      await start({ fixesPerStage: 1 });
+      const d = decisions().find((d) => d.kind === "setting" && d.after.punchMinSig === "6");
+      expect(d).toBeDefined();
+      expect(useDecisionStore.getState().proposals.find((p) => p.id === d!.proposal)?.dataset).toBe(CTX.dataset.id);
+      expect(pipeline.runs).toHaveLength(edit === "before logging" ? 1 : 2);
+      useDatasetStore.getState().setDataset(CTX.dataset.id);
+      if (edit === "after logging") takeOver();
+      const taken = edit === "before logging" || edit === "after logging";
+      expect(decisions().find((x) => x.id === d!.id)?.superseded).toEqual(taken ? ["punchMinSig"] : []);
+      expect(undoAutoRun()).toBe(taken ? 0 : 1);
+      expect(usePipelineStore.getState().punchMinSig).toBe(taken ? "6" : "");
+      if (edit === "other dataset") expect(run().fixEdits ?? []).toEqual([]);
+    } finally { useDatasetStore.getState().resetDataset(); }
+  });
+
+  it("sensed writes use the run's user history before they are logged", async () => {
+    useDatasetStore.getState().setDataset(CTX.dataset.id);
+    outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : stage === "punch" ? cleanPunch(e) : e;
+    api.fetchBraggSense.mockImplementation(async (id: string) => {
+      useDatasetStore.getState().setDataset("demo~viewed");
+      return braggSense(id);
+    });
+    let edited = false;
+    const off = usePipelineStore.subscribe((s) => {
+      if (edited || s.punchFootprint !== "ellipsoid") return;
+      edited = true;
+      useDatasetStore.getState().setDataset(CTX.dataset.id);
+      s.patch({ punchFootprint: "profile" });
+      s.patch({ punchFootprint: "ellipsoid" });
+    });
+    try {
+      await start({ fixesPerStage: 1 });
+      const d = decisions().find((d) => d.action === "apply" && d.after.punchFootprint === "ellipsoid")!;
+      expect(d.superseded).toEqual(["punchFootprint"]);
+      expect(useDecisionStore.getState().proposals.find((p) => p.id === d.proposal)?.dataset).toBe(CTX.dataset.id);
+      expect(undoAutoRun()).toBe(1); // Only the fit constraints remain auto's.
+      expect(usePipelineStore.getState()).toMatchObject({ punchFootprint: "ellipsoid", punchFitUnconstrained: false });
+    } finally { off(); useDatasetStore.getState().resetDataset(); }
+  });
+});
+
+it.each(["round trip", "first visit"])("the next fix can replace auto's tail after a dataset %s", async (visit) => {
+  const saved = new Map<string, string>();
+  vi.stubGlobal("localStorage", { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => saved.set(k, v) });
+  useDatasetStore.getState().setDataset(CTX.dataset.id);
+  const off = rememberConfig();
+  outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+  let fixes = 0;
+  model.respond = (phase, round) => {
+    if (phase.kind !== "fix" || phase.stage !== "punch") return say("Done.");
+    if (round === 0) { fixes += 1; return call("read_skill", { name: "bragg-node-audit" }); }
+    if (round === 1) return call("update_settings", { changes: { punchFootprint: fixes === 1 ? "tail" : "own" } });
+    if (round === 2 && fixes === 1) {
+      if (visit === "first visit") useDatasetStore.getState().setDataset(CTX.dataset.id + "-150K-a");
+      else {
+        useDatasetStore.getState().setDataset("Other-150K-hex");
+        useDatasetStore.getState().setDataset(CTX.dataset.id);
+      }
+    }
+    return say("Done.");
+  };
+  try {
+    await start({ fixesPerStage: 2 });
+    expect(run().steps.filter((s) => s.name === "update_settings").map((s) => s.status)).toEqual(["done", "done"]);
+    expect(usePipelineStore.getState().punchFootprint).toBe("");
+    expect(JSON.stringify(model.sent)).not.toContain("punchFootprint stays at tail: the user picked it, and auto mode leaves it alone.");
+  } finally { off(); useDatasetStore.getState().resetDataset(); vi.unstubAllGlobals(); }
+});
+
+it("starts with user-owned tail on every remembered dataset", async () => {
+  const memory = new Map<string, string>();
+  vi.stubGlobal("localStorage", { getItem: (k: string) => memory.get(k) ?? null, setItem: (k: string, v: string) => memory.set(k, v) });
+  const { setDataset, resetDataset } = useDatasetStore.getState();
+  setDataset(CTX.dataset.id);
+  const stop = rememberConfig();
+  try {
+    writeAutoSettings({ punchFootprint: "tail" });
+    setDataset(CTX.dataset.id + "-150K-a");
+    setDataset("Other-60K-a");
+    writeAutoSettings({ punchFootprint: "tail" });
+    outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+    model.respond = (phase, round) => {
+      if (phase.kind !== "fix") return say("Done.");
+      if (round === 0) {
+        expect(userOwnsTail()).toBe(true);
+        setDataset(CTX.dataset.id);
+      }
+      return fixWith("bragg-node-audit", { punchFootprint: "own" })(round);
+    };
+    await start({ fixesPerStage: 1 });
+    expect(run().steps.find((s) => s.name === "update_settings")?.status).toBe("error");
+    expect(usePipelineStore.getState().punchFootprint).toBe("tail");
+    setDataset("Other-60K-a");
+    expect(userOwnsTail()).toBe(true);
+    setDataset(CTX.dataset.id + "-150K-a");
+    expect(userOwnsTail()).toBe(true);
+  } finally { stop(); resetDataset(); vi.unstubAllGlobals(); }
+});
+
+it.each([{ punchCutH: 1, punchCutK: 2, punchCutL: 3 }, { force: true }])("%j does not move a PDF fix earlier or appear as an edit", async (edit) => {
+  outputs.tweak = (stage, e) => {
+    if (stage === "rings") return cleanRings(e);
+    if (stage === "punch") return cleanPunch(e);
+    return stage === "pdf" ? { ...e, window_weight_on_unmeasured: 0.05, back_fft_pearson_r_even: 0.5 } : e;
+  };
+  model.respond = (phase, round) => {
+    if (phase.kind !== "fix" || phase.stage !== "pdf") return say("Done.");
+    if (round === 1) usePipelineStore.getState().patch(edit);
+    return fixWith("delta-pdf-interpretation", { pdfApod: "hann" })(round);
+  };
+  await start({ fixesPerStage: 1 });
+  expect(run().steps.filter((s) => s.name === "run_pipeline")[1]?.args).toEqual({ from_stage: "pdf" });
+  expect(run().fixEdits ?? []).toEqual([]);
+});
+
+it.each([{ punchCutK: 2 }, { force: true }])("%j still allows a worse fix to be put back", async (edit) => {
+  worseFix();
+  const respond = model.respond;
+  model.respond = (phase, round, request) => {
+    if (phase.kind === "fix" && round === 1) usePipelineStore.getState().patch(edit);
+    return respond(phase, round, request);
+  };
+  backend.onRestore = () => usePipelineStore.getState().patch({ punchCutL: 3 });
+  await start({ fixesPerStage: 1 });
+  expect(backend.calls).toContain("restore");
+  expect(runsWith()).toEqual(["", "4"]);
+  expect(usePipelineStore.getState()).toMatchObject({ ...edit, punchCutL: 3 });
 });

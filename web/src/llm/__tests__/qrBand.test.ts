@@ -110,6 +110,13 @@ describe("Use in pipeline", () => {
     expect(state().notes[r.decision.id]).toBe("Changed since: undo on Configure.");
   });
 
+  it("stops offering Undo when a band edge is edited away and back", () => {
+    expect(setPipelineBand({ min: 1, max: 5 }, SPAN, "demo", TRUSTED).ok).toBe(true);
+    store().patch({ pdfQMax: "6.00" });
+    store().patch({ pdfQMax: "5.00" });
+    expect(standingBand("demo")).toBeNull();
+  });
+
   it("is never told to the model: the since line leaves it and its Undo out", () => {
     const r = setPipelineBand({ min: 1, max: 5 }, SPAN, "demo", TRUSTED);
     if (!r.ok) throw new Error(r.why);

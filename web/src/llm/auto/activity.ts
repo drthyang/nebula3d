@@ -154,7 +154,7 @@ function stepRow(s: AgentStep, i: number, a: ActivityInput): ActivityRow {
         key: s.id,
         status: "done",
         title: `Set ${ps.map((p) => `${lower(p.title)} to ${p.shown.to}`).join(", ")}`,
-        line: `${why || (s.summary ?? "")}${putBack ? " (it made the punch's check worse: put back)" : ""}`,
+        line: `${why || (s.summary ?? "")}${putBack && a.run.sensed?.worse ? " (it made the punch's check worse: put back)" : a.run.sensed?.tail ? " (not set again: you picked the Tail-following footprint)" : ""}`,
         detail: [...ps.map((p) => `${p.title}: ${p.shown.from} → ${p.shown.to}`), ...ps.flatMap((p) => p.evidence.map((e) => `${e.label}, step ${e.n}: ${e.text}`)), `Step ${i + 1} of the run, by the app; Undo auto changes puts it back`],
         step: s.id,
       };
@@ -188,7 +188,9 @@ function replyLine(turn: number, a: ActivityInput, report: boolean): { line: str
   if (report) return { line: t?.note ? `Written, kept with marks: ${t.note}` : "Written", detail };
   // A tuning that adopted something changed a setting, which `changed` lists; one that kept the settings changed none.
   const line = changed.length ? `Changed ${changed.join("; ")}` : asked.length ? `Asked you: ${asked.join("; ")} (a fact about the sample)` : steps.some((s) => s.startsWith(factsOf("tune_pipeline").label)) ? NO_CHANGE_TUNED : NO_CHANGE;
-  return { line, detail };
+  const edits = a.run.fixEdits?.find((f) => f.turn === turn);
+  const meanwhile = edits?.changes.map((c) => `You changed ${c.title} ${c.from} → ${c.to} meanwhile: it stands`) ?? [];
+  return { line: [line, ...meanwhile, ...(edits?.judged ? ["judged with your change in place"] : [])].join("; "), detail };
 }
 
 /** The activity log, in the order things happened. */

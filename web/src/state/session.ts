@@ -37,6 +37,7 @@ import { mapKindOr, type MapKind } from "../structure/signal";
 import { configOf } from "./configMemory";
 import { readMarks, useMarkStore, type Mark } from "./markStore";
 import { useDatasetStore } from "./datasetStore";
+import { restoreSettings } from "./configWrites";
 import { enabledStages, formToParams, pipelineBusy, STAGE_LABELS, STAGES, usePipelineStore, type PipelineConfig, type RunRecord } from "./pipelineStore";
 import { fillAboveOr, useStructureStore, type StructureDef } from "./structureStore";
 
@@ -378,7 +379,7 @@ export function restoreSession(session: Session, datasets: readonly Dataset[], l
   const pipeline = usePipelineStore.getState();
   if (dataset) {
     // Only the settings the form still has, of the type it keeps them in.
-    pipeline.patch(knownSettings(session.settings as Record<string, unknown>));
+    restoreSettings(knownSettings(session.settings as Record<string, unknown>));
     restored.push("the settings");
   } else {
     // Saved with no dataset: it has no input, and its settings would land on

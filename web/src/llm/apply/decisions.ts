@@ -16,6 +16,8 @@
 
 import { create } from "zustand";
 
+import { watchSettings } from "../auto/settingsWrites";
+
 import { resetsWithVolume } from "../../state/volumeReset";
 import type { PipelineConfig, RunRecord } from "../../state/pipelineStore";
 import type { RingOutputMark } from "../../state/ringOutput";
@@ -36,6 +38,8 @@ export interface Decision {
   at: number; // ms
   before: Partial<PipelineConfig>;
   after: Partial<PipelineConfig>;
+  autoTail?: true; // a card replaced an auto-owned Tail-following footprint
+  superseded?: string[]; // fields edited by hand after this change; kept in session files
   runFrom?: RunStage;
   undoes?: string; // an undo: the decision it put back
   undoneBy?: string; // put back by this undo
@@ -88,6 +92,18 @@ const restore = (): Pick<DecisionState, "proposals" | "decisions" | "told"> => {
 const FRESH = { working: null, checking: null, notes: {}, ringChecks: {} };
 
 export const useDecisionStore = create<DecisionState>(() => ({ ...restore(), ...FRESH }));
+
+// A hand edit owns its fields permanently, even after typing the same value again.
+watchSettings((write) => {
+  if (write.auto) return;
+  useDecisionStore.setState((s) => ({ decisions: s.decisions.map((d) => {
+    if (d.action !== "apply" && d.action !== "edit-apply") return d;
+    const dataset = s.proposals.find((p) => p.id === d.proposal)?.dataset;
+    if (dataset !== undefined && write.dataset !== undefined && dataset !== write.dataset) return d;
+    const fields = write.fields.filter((k) => k in d.after);
+    return fields.length ? { ...d, superseded: [...new Set([...(d.superseded ?? []), ...fields])] } : d;
+  }) }));
+});
 
 useDecisionStore.subscribe((s, prev) => {
   if (s.proposals === prev.proposals && s.decisions === prev.decisions && s.told === prev.told) return;
@@ -262,6 +278,8 @@ function readDecision(v: unknown): Decision | null {
     at: v.at,
     before,
     after,
+    ...(v.autoTail === true ? { autoTail: true as const } : {}),
+    ...(Array.isArray(v.superseded) ? { superseded: v.superseded.filter(isStr) } : {}),
     ...(oneOf(v.runFrom, RUN_STAGES) ? { runFrom: v.runFrom } : {}),
     ...(isStr(v.undoes) ? { undoes: v.undoes } : {}),
     ...(isStr(v.undoneBy) ? { undoneBy: v.undoneBy } : {}),
