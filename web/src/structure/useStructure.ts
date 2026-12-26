@@ -50,7 +50,8 @@ export interface StructureModel {
   // are placed: the ΔPDF's cell when the CIF's fits it (a slightly different
   // cell, another temperature, does not shift the markers), else the CIF's own
   // (permuted) lengths, so each pair sits at its real distance.  Null before
-  // the ΔPDF's cell is known.
+  // the ΔPDF's cell is known; 1, 1, 1 for a ΔPDF without a cell, whose axes
+  // are in units of a, b, c.
   drawLat: Vec3 | null;
   tooMany: boolean; // more than MAX_PAIR_ATOMS atoms per cell: nothing is drawn
   density: number | null; // atoms per Å³ (on the CIF's cell, else the ΔPDF's)
@@ -109,8 +110,10 @@ export function latticeCell(lat: Lattice | undefined): Cell | null {
  * ΔPDF cell to place them on, no more than MAX_PAIR_ATOMS atoms and no more
  * than MAX_ATOM_DENSITY atoms per Å³.  A CIF cell that differs from the
  * ΔPDF's still draws, at its own lengths (drawLat), flagged as a mismatch.
+ * With `noCell` the ΔPDF has no cell: the pairs are drawn at their fractions,
+ * and there is nothing to compare the CIF's cell with.
  */
-export function buildModel(def: StructureDef, perm: number, data: Cell | null): StructureModel {
+export function buildModel(def: StructureDef, perm: number, data: Cell | null, noCell = false): StructureModel {
   let error: string | null = null;
   let ops = symmetryGroup("");
   try {
@@ -129,11 +132,11 @@ export function buildModel(def: StructureDef, perm: number, data: Cell | null): 
   const vol = def.cell ?? data ? cellVolume((def.cell ?? data)!) : 0;
   const density = vol > 0 ? atoms.length / vol : null;
   const tooDense = density !== null && density > MAX_ATOM_DENSITY;
-  const diffs = data && !tooMany && !tooDense ? pairDifferences(atoms) : [];
+  const diffs = (data || noCell) && !tooMany && !tooDense ? pairDifferences(atoms) : [];
   const vectors = pairVectors(diffs);
   const cif = def.cell ? [def.cell.a, def.cell.b, def.cell.c] : null;
   const drawLat: Vec3 | null = !data
-    ? null
+    ? noCell ? [1, 1, 1] : null
     : mismatch && cif
       ? [cif[p[0]], cif[p[1]], cif[p[2]]]
       : [data.a, data.b, data.c];
@@ -190,14 +193,17 @@ export function structureWarningText(model: StructureModel, where = "in Edit str
   );
 }
 
-/** The stored structure against the ΔPDF's cell; null when none is loaded. */
-export function useStructureModel(lattice: Lattice | undefined): StructureModel | null {
+/**
+ * The stored structure against the ΔPDF's cell; with `noCell` (its axes are in
+ * units of a, b, c) at its fractions. Null when none is loaded.
+ */
+export function useStructureModel(lattice: Lattice | undefined, noCell: boolean): StructureModel | null {
   const def = useStructureStore((s) => s.def);
   const perm = useStructureStore((s) => s.perm);
   const data = latticeCell(lattice);
-  const key = data ? `${data.a},${data.b},${data.c},${data.alpha},${data.beta},${data.gamma}` : "";
+  const key = noCell ? "none" : data ? `${data.a},${data.b},${data.c},${data.alpha},${data.beta},${data.gamma}` : "";
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for `data`
-  return useMemo(() => (def ? buildModel(def, perm, data) : null), [def, perm, key]);
+  return useMemo(() => (def ? buildModel(def, perm, data, noCell) : null), [def, perm, key]);
 }
 
 /** The origin site to filter on, or null when none is set or the site no longer exists. */

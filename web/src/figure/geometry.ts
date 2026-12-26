@@ -15,6 +15,7 @@
 //          along the line through the middle of the y range.
 
 import type { Lattice, Slice, VolumeKind } from "../api/types";
+import { axisUnit } from "../components/lengthUnit";
 import { axesTrig } from "../components/oblique";
 import { metricFromUb, reciprocalMetric } from "../components/reciprocal";
 import { displayToSlice, sliceToDisplay, type SliceGeom } from "../components/viewport";
@@ -50,11 +51,19 @@ export const AXIS_NAME: Record<VolumeKind, readonly [string, string, string]> = 
   hkl: ["H", "K", "L"],
   delta_pdf: ["x", "y", "z"],
 };
-export const AXIS_LETTERING: Record<VolumeKind, readonly [string, string, string]> = {
+const AXIS_LETTERING: Record<VolumeKind, readonly [string, string, string]> = {
   hkl: ["*H*", "*K*", "*L*"],
   delta_pdf: ["*x*_{H}", "*y*_{K}", "*z*_{L}"],
 };
-export const UNIT: Record<VolumeKind, string> = { hkl: "r.l.u.", delta_pdf: "Å" };
+const UNIT: Record<VolumeKind, string> = { hkl: "r.l.u.", delta_pdf: "Å" };
+
+/** The three axes as figure lettering; without a cell a ΔPDF's are plain x, y, z. */
+export const axisLettering = (kind: VolumeKind, noCell = false): readonly [string, string, string] =>
+  noCell && kind === "delta_pdf" ? ["*x*", "*y*", "*z*"] : AXIS_LETTERING[kind];
+
+/** The three axes' units: one for all, or a, b, c for a ΔPDF without a cell (components/lengthUnit.ts). */
+export const axisUnits = (kind: VolumeKind, noCell = false): readonly [string, string, string] =>
+  noCell && kind === "delta_pdf" ? [axisUnit("x", true), axisUnit("y", true), axisUnit("z", true)] : [UNIT[kind], UNIT[kind], UNIT[kind]];
 
 export function planeSpec(kind: VolumeKind, id: PlaneId | undefined): PlaneSpec {
   return PLANES[kind].find((p) => p.id === id) ?? PLANES[kind][2];

@@ -39,7 +39,7 @@ from nebula3d.core import HKLVolume, sigma_note
 from nebula3d.run_policy import current_policy
 from nebula3d.server.singleflight import SingleFlight
 from nebula3d.server.versions import drop_other_versions, is_current
-from nebula3d.utils.reciprocal_space import direct_cell
+from nebula3d.utils.reciprocal_space import direct_cell, no_cell
 from nebula3d.visualization import extract_slice
 from nebula3d.visualization.slices import _ALIASES, _PLANE, SliceData
 
@@ -439,7 +439,10 @@ _CELL_KEYS = ("a", "b", "c", "alpha", "beta", "gamma")
 
 def lattice_parameters(vol: HKLVolume | VolumeFacts) -> dict[str, float | None]:
     """Direct cell ``a/b/c`` (Å) and ``alpha/beta/gamma`` (degrees) from the UB
-    matrix; every value ``None`` if the UB is singular."""
+    matrix; every value ``None`` if the UB is singular or says that no cell is
+    known (:func:`~nebula3d.utils.no_cell`)."""
+    if no_cell(vol.ub_matrix):
+        return dict.fromkeys(_CELL_KEYS)
     try:
         cell = direct_cell(vol.ub_matrix)
     except np.linalg.LinAlgError:
@@ -671,6 +674,10 @@ def voxel_q(vol: HKLVolume) -> float:
     return float(min(np.linalg.norm(ub[:, i]) * abs(steps[i]) for i in range(3)))
 
 
+NO_CELL_UB = ("The volume records no unit cell: neither its UB nor the origin of its HKL "
+              "grid was checked.")
+
+
 def volume_ub_check(path: Path, cell: tuple[int, int, int] = (1, 1, 1),
                     q_max: float | None = None) -> dict:
     """Whether the volume's UB puts its Bragg peaks on their nodes
@@ -709,6 +716,9 @@ def _ub_check_in_turn(path: Path, cell: tuple[int, int, int], q_max: float | Non
 
     mtime = path.stat().st_mtime
     cached = load_volume(path)
+    if no_cell(cached.ub_matrix):
+        # Nothing to fit: the identity stands for a cell nobody recorded.
+        return {"no_cell": True, "reason": NO_CELL_UB}
 
     def own() -> HKLVolume:
         return working_copy(cached)

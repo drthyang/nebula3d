@@ -2,8 +2,9 @@
 // cell, and the other datasets compare_datasets can read.
 
 import { fetchDpdfMeta, fetchMeta } from "../../../api/client";
+import { latticeMissing, pdfHasNoCell } from "../../../components/lengthUnit";
 import { datasetLabel, dpdfVolumeId, hklVolumeId, safe } from "../../context/loadContext";
-import { DPDF_PLANES, RECIP_PLANES } from "../shared/cuts";
+import { DPDF_PLANES, NO_CELL_FACT, RECIP_PLANES } from "../shared/cuts";
 import { r4, range4 } from "../shared/figures";
 import type { ChatTool } from "../types";
 
@@ -20,6 +21,8 @@ export const describe_dataset: ChatTool = {
       hklId ? safe(fetchMeta(hklId)) : null,
       dId ? safe(fetchDpdfMeta(dId)) : null,
     ]);
+    const lattice = meta?.lattice ?? dmeta?.lattice ?? null;
+    const noCell = dmeta ? pdfHasNoCell(dmeta) : latticeMissing(lattice);
     const stages = dataset.stages.filter((s) => s.exists).map((s) => s.name);
     const result = {
       dataset: datasetLabel(dataset, datasets),
@@ -32,7 +35,8 @@ export const describe_dataset: ChatTool = {
         L: range4(meta.l_range),
         planes: RECIP_PLANES,
       },
-      cell: meta?.lattice ?? dmeta?.lattice ?? null,
+      cell: latticeMissing(lattice) ? null : lattice,
+      ...(noCell ? { no_cell: NO_CELL_FACT } : {}),
       // Whether σ came with the data; the note says when √|I| makes the
       // punch's significance test count nothing fixed.
       sigma: meta?.sigma ?? null,

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
+from nebula3d.io.delta_pdf_file import DeltaPdfUnitsError
 from nebula3d.server.config import ServerConfig
 from nebula3d.server.datasets import StageStatus, resolve_volume, symmetry_declared_by
 from nebula3d.server.deltapdf import (
@@ -48,8 +49,9 @@ def meta(volume_id: str, cfg: ServerConfig = Depends(get_config)) -> DeltaPdfMet
     m = dpdf_meta(stage.path)
     return DeltaPdfMetaOut(
         id=volume_id, shape=m["shape"], x_range=m["x_range"], y_range=m["y_range"],
-        z_range=m["z_range"], lattice=LatticeOut(**m["lattice"]), q_max=m["q_max"],
-        planes=m["planes"], window_shape=m["window_shape"], window_scale=m["window_scale"],
+        z_range=m["z_range"], lattice=LatticeOut(**m["lattice"]),
+        length_unit=m["length_unit"], q_max=m["q_max"], planes=m["planes"],
+        window_shape=m["window_shape"], window_scale=m["window_scale"],
         window_open_weight=m["window_open_weight"],
     )
 
@@ -106,6 +108,8 @@ def pair_signal(
         if etag_matches(request, tag):
             return Response(status_code=304, headers=headers)
         out = dpdf_pair_signal_envelope(stage.path, body.diffs, body.lat)
+    except DeltaPdfUnitsError:
+        raise  # the file's fault, not the request's: app.py answers 422
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return Response(content=out, media_type="application/octet-stream", headers=headers)
@@ -127,6 +131,8 @@ def correlation_lengths(
     try:
         out = dpdf_correlation_lengths(stage.path, body.model_dump(exclude_none=True),
                                        declared_by=symmetry_declared_by(cfg, volume_id))
+    except DeltaPdfUnitsError:
+        raise  # the file's fault, not the request's: app.py answers 422
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return CorrelationLengthsOut(id=volume_id, **out)

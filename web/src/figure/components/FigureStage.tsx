@@ -10,7 +10,7 @@ import { Kbd } from "../../components/Kbd";
 import { IS_MAC, useTouchOnly } from "../../components/usePlatform";
 import { displayToSlice, sampleIndex, wheelZoomFactor } from "../../components/viewport";
 import { useFigureStore } from "../../state/figureStore";
-import { AXIS_NAME, boxRegion, panRegion, PLANES, UNIT, zoomFactor, zoomRegion, type Point, type Region } from "../geometry";
+import { AXIS_NAME, boxRegion, panRegion, PLANES, zoomFactor, zoomRegion, type Point, type Region } from "../geometry";
 import { insidePanel, toDisplayPoint } from "../layout";
 import { sizeLabel, type RulerUnit } from "../ruler";
 import { PT_PER, PT_PER_PX } from "../style";
@@ -278,7 +278,7 @@ export function FigureStage({ fig, onFrame }: { fig: FigureModel; onFrame: (size
   const factor = region && fit ? zoomFactor(region, fit) : 1;
   const names = AXIS_NAME[kind];
   const viewLine = region
-    ? `${plane.label} · ${names[plane.cut]} = ${cutText(fig.value)} ${UNIT[kind]} · ${names[plane.h]} ${cutText(region.x0)} to ${cutText(region.x1)} · ${names[plane.v]} ${cutText(region.y0)} to ${cutText(region.y1)}`
+    ? `${plane.label} · ${names[plane.cut]} = ${cutText(fig.value)} ${fig.units[plane.cut]} · ${names[plane.h]} ${cutText(region.x0)} to ${cutText(region.x1)} · ${names[plane.v]} ${cutText(region.y0)} to ${cutText(region.y1)}`
     : "";
 
   return (

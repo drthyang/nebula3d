@@ -1,21 +1,22 @@
 // show_in_viewer: opens a cut in the console's viewer, for the user to see.
 
+import { pdfHasNoCell } from "../../../components/lengthUnit";
 import { openView, type ViewTarget } from "../openView";
 import { num, oneOf } from "../shared/args";
 import {
+  checkDpdfCut,
   checkInRange,
   cleanupView,
   DPDF_FIXED,
   DPDF_PLANES,
   dpdfMeta,
-  dpdfRange,
   dpdfView,
   HKL,
+  noCellFact,
   RECIP_FIXED,
   RECIP_PLANES,
   recipMeta,
   recipRange,
-  XYZ,
 } from "../shared/cuts";
 import type { ChatTool } from "../types";
 
@@ -37,6 +38,7 @@ export const show_in_viewer: ChatTool = {
     const view = oneOf(args, "view", ["cleanup", "dpdf"] as const);
     const value = num(args, "value");
     let target: ViewTarget;
+    let noCell = false;
     if (view === "cleanup") {
       const plane = oneOf(args, "plane", RECIP_PLANES);
       const meta = await recipMeta(dataset);
@@ -45,10 +47,11 @@ export const show_in_viewer: ChatTool = {
     } else {
       const plane = oneOf(args, "plane", DPDF_PLANES);
       const meta = await dpdfMeta(dataset);
-      checkInRange(XYZ[DPDF_FIXED[plane]], value, dpdfRange(meta, DPDF_FIXED[plane]));
+      noCell = pdfHasNoCell(meta);
+      checkDpdfCut(meta, DPDF_FIXED[plane], value);
       target = dpdfView(meta, plane, value);
     }
     openView(target);
-    return { result: { opened: target.label }, summary: `Opened ${target.label}`, view: target };
+    return { result: { opened: target.label, ...noCellFact(noCell) }, summary: `Opened ${target.label}`, view: target };
   },
 };

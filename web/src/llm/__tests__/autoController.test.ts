@@ -130,6 +130,27 @@ describe("a clean run", () => {
   });
 });
 
+// A volume that records no unit cell: its UB check answers that it was not done.
+describe("a file without a unit cell", () => {
+  it("goes through the preflight, the run and the report, and lists no UB problem", async () => {
+    const ub = api.fetchUbCheck.getMockImplementation()!;
+    api.fetchUbCheck.mockImplementation(async (id: string) => ({ id, no_cell: true, reason: "The volume records no unit cell." }));
+    try {
+      outputs.tweak = (stage, e) => (stage === "rings" ? cleanRings(e) : stage === "punch" ? cleanPunch(e) : e);
+      model.respond = (phase) => (phase.kind === "report" ? say("Every stage meets its goal by its checks above.") : say("?"));
+      await start();
+      expect(run().state).toBe("done");
+      expect(status()).toEqual({ preflight: "done", run: "done", rings: "passed", punch: "passed", backfill: "passed", flatten: "passed", pdf: "passed", report: "done" });
+      const checks = run().steps.filter((s) => s.name === "ub_check");
+      expect(checks.length).toBeGreaterThanOrEqual(2);
+      for (const s of checks) expect([s.status, s.summary]).toEqual(["done", "not checked: the volume records no unit cell"]);
+      expect(run().problems).toEqual(["the counts end at 4.4 Å⁻¹, inside the box (qmax_coverage)"]);
+    } finally {
+      api.fetchUbCheck.mockImplementation(ub);
+    }
+  });
+});
+
 describe("a run with a fixable stage", () => {
   it("asks the model to fix the punch with its check seeded, runs from the change itself, checks again, and the stage is fixed", async () => {
     outputs.tweak = (stage, e, ranWith) => (stage === "rings" ? cleanRings(e) : stage === "punch" && ranWith.punchMinSig === "6" ? cleanPunch(e) : e);

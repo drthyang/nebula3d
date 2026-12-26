@@ -12,13 +12,17 @@ MDHistoWorkspace/data/signal
     errors_squared and mask are zero
 MDHistoWorkspace/data/D2, D1, D0
     bin edges of x (along a), y (along b), z (along c) in Å, frame
-    'General Frame' — oblique coordinates for a non-orthogonal cell
+    'General Frame' — oblique coordinates for a non-orthogonal cell. A volume
+    without a cell (UB the identity) has them in units of a, b and c
 MDHistoWorkspace/experiment0/sample/oriented_lattice
     the source volume's UB and unit cell (where the cell lives)
 MDHistoWorkspace/experiment0/logs/<name>/value
     provenance as run logs: q_max, apodization, source_file, transform_config, …
 MDHistoWorkspace/nebula3d
     exact axes and UB, and the in-memory dtype
+
+Without a cell, earlier versions wrote 2π times the number of cells and called
+it Angstrom; :func:`load_delta_pdf` gives those in units of a, b, c too.
 
 Files written before that keep everything at the root: ``data``, bin-centre
 ``x_axis``/``y_axis``/``z_axis``, the provenance as attributes, and the direct
@@ -49,7 +53,7 @@ from nebula3d.io.mantid_nxs import (
     resolve_dtype,
     write_md_histo,
 )
-from nebula3d.utils.reciprocal_space import direct_cell
+from nebula3d.utils.reciprocal_space import direct_cell, no_cell
 
 if TYPE_CHECKING:
     import h5py
@@ -69,6 +73,14 @@ LOG_UNITS: dict[str, str] = {
     "subtract_smooth_bg": "r.l.u.",
 }
 
+#: The axes' units in the file, with a cell and without one.
+_ANGSTROM = ("Angstrom",) * 3
+#: How a file may write Å, in lower case.
+_ANGSTROM_NAMES = ("angstrom", "angstroms", "å")
+_PER_AXIS = ("a", "b", "c")
+#: Without a cell: a radius means nothing until a, b and c are taken as equal.
+_NO_CELL_LOG_UNITS = {**LOG_UNITS, "r_band": "a, taking a = b = c"}
+
 
 @dataclass
 class DeltaPdfFile:
@@ -78,8 +90,11 @@ class DeltaPdfFile:
     shape either way (the stored array's).  ``lattice`` maps
     a/b/c (Å) and alpha/beta/gamma (degrees) to their values, None for any the
     file does not record; ``ub_matrix`` is the source volume's UB (physics
-    convention), None when unknown or in a legacy file.  ``logs`` holds the
-    provenance: numbers as float, text as str.
+    convention), the identity for a volume without a cell (as
+    :func:`save_delta_pdf` takes it, so a copy keeps its units), None when
+    unknown or in a legacy file.  ``logs`` holds the
+    provenance: numbers as float, text as str.  ``units`` are the three axes':
+    Å, or a, b and c for a volume without a cell.
     """
 
     data: NDArray[np.floating] | None
@@ -91,6 +106,7 @@ class DeltaPdfFile:
     ub_matrix: NDArray[np.float64] | None = None
     logs: dict[str, float | str] = field(default_factory=dict)
     shape: tuple[int, ...] | None = None
+    units: tuple[str, str, str] = ("Å", "Å", "Å")
 
     @property
     def cell(self) -> _Cell | None:
@@ -113,20 +129,29 @@ def save_delta_pdf(
 
     The array keeps its stored order, so D2 = x (along a), D1 = y (along b),
     D0 = z (along c), in Å.  *ub_matrix* is the source volume's (it carries
-    the cell); *logs* are the provenance values (see :data:`LOG_UNITS`).
+    the cell); the identity says there is no cell, and the axes are then in
+    units of a, b and c, as :func:`~nebula3d.analysis.delta_pdf.compute_delta_pdf`
+    gives them.  *logs* are the provenance values (see :data:`LOG_UNITS`).
     *compression*: ``None`` stores the ΔPDF without the gzip filter, ``"lzf"``
     with h5py's LZF filter, for a file only h5py reads (see
     :data:`nebula3d.io.mantid_nxs.Compression`).
     """
+    bare = ub_matrix is not None and no_cell(ub_matrix)
+    unit = _PER_AXIS if bare else _ANGSTROM
     dims = (
-        MDDim("x", x_axis, "Angstrom", "General Frame", (1.0, 0.0, 0.0)),
-        MDDim("y", y_axis, "Angstrom", "General Frame", (0.0, 1.0, 0.0)),
-        MDDim("z", z_axis, "Angstrom", "General Frame", (0.0, 0.0, 1.0)),
+        MDDim("x", x_axis, unit[0], "General Frame", (1.0, 0.0, 0.0)),
+        MDDim("y", y_axis, unit[1], "General Frame", (0.0, 1.0, 0.0)),
+        MDDim("z", z_axis, unit[2], "General Frame", (0.0, 0.0, 1.0)),
     )
     write_md_histo(
         path, data, dims, content="delta_pdf", ub_matrix=ub_matrix,
-        coordinate_system=COORDINATE_SYSTEM_NONE, logs=logs, log_units=LOG_UNITS,
+        coordinate_system=COORDINATE_SYSTEM_NONE, logs=logs,
+        log_units=_NO_CELL_LOG_UNITS if bare else LOG_UNITS,
         compression=compression)
+
+
+class DeltaPdfUnitsError(ValueError):
+    """A ΔPDF file that does not say what unit its axes are in."""
 
 
 def load_delta_pdf(
@@ -177,23 +202,68 @@ def _load_md_histo(
     data_grp = root["data"]
     ub = read_ub_matrix(root, extra)
     cell: tuple[float, ...] | None = read_unit_cell(root)
-    if cell is None and ub is not None and not np.array_equal(ub, np.eye(3)):
+    bare, before = _axis_units(path, data_grp, ub)
+    if cell is None and ub is not None and not bare:
         try:  # a UB Mantid could not store (left-handed): the exact copy only
             cell = direct_cell(ub)
         except np.linalg.LinAlgError:
             cell = None
+    axes = [dim_centers(data_grp, d, extra) for d in ("D2", "D1", "D0")]
+    logs = read_run_logs(root)
+    if before:
+        # An earlier version's: 2π Å for every cell, along each axis.
+        axes = [a / (2.0 * np.pi) for a in axes]
+        band = str(logs.get("r_band", ""))
+        if band:
+            logs["r_band"] = ",".join(
+                f"{float(v) / (2.0 * np.pi):.12g}" for v in band.split(","))
     return DeltaPdfFile(
         data=(read_signal(data_grp, resolve_dtype(dtype, extra)) if read_data
               else None),
-        x_axis=dim_centers(data_grp, "D2", extra),
-        y_axis=dim_centers(data_grp, "D1", extra),
-        z_axis=dim_centers(data_grp, "D0", extra),
-        lattice=(dict(zip(_CELL_KEYS, cell)) if cell is not None
+        x_axis=axes[0],
+        y_axis=axes[1],
+        z_axis=axes[2],
+        lattice=(dict(zip(_CELL_KEYS, cell)) if cell is not None and not bare
                  else dict.fromkeys(_CELL_KEYS)),
-        ub_matrix=None if ub is None or np.array_equal(ub, np.eye(3)) else ub,
-        logs=read_run_logs(root),
+        ub_matrix=np.eye(3) if bare else ub,
+        logs=logs,
         shape=tuple(int(n) for n in data_grp["signal"].shape),
+        units=("a", "b", "c") if bare else ("Å", "Å", "Å"),
     )
+
+
+def _axis_units(path: Path, data_grp: h5py.Group, ub: NDArray[np.float64] | None
+                ) -> tuple[bool, bool]:
+    """Whether the axes are in units of a, b, c, and whether an earlier version
+    wrote them as 2π times that and called it Angstrom.
+
+    The axes' units and the UB (the identity: no unit cell) have to agree.  An
+    axis without a unit takes what the others say; :class:`DeltaPdfUnitsError` where
+    nothing says it, or they contradict one another: a wrong guess is wrong by 2π.
+    With a cell, an axis whose unit is missing or not one of these is in Å, as
+    it always was.
+    """
+    said = [data_grp[d].attrs.get("units") for d in ("D2", "D1", "D0")]
+    units = ["" if u is None else _text(u).strip() for u in said]
+    none = ub is not None and no_cell(ub)
+    per_axis = [u == own for u, own in zip(units, _PER_AXIS)]
+    angstrom = [u.lower() in _ANGSTROM_NAMES for u in units]
+    if any(per_axis) and all(p or not u for p, u in zip(per_axis, units)) and (none or ub is None):
+        return True, False
+    if none and any(angstrom) and all(a or not u for a, u in zip(angstrom, units)):
+        return True, True
+    if none or any(u in _PER_AXIS for u in units):
+        shown = ", ".join(repr(u) if u else "none" for u in units)
+        cell = ("the file gives no UB" if ub is None else
+                "the file records no unit cell" if none else "the file records a unit cell")
+        raise DeltaPdfUnitsError(
+            f"{path.name}: the units of its x, y and z axes ({shown}) do not say whether they "
+            f"are in Å or in units of a, b and c, and {cell}. Compute the ΔPDF again.")
+    return False, False
+
+
+def _text(value: object) -> str:
+    return value.decode() if isinstance(value, bytes) else str(value)
 
 
 def _load_legacy(

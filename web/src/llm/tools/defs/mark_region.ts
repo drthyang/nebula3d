@@ -7,12 +7,12 @@
 // cite only a mark that was made.
 
 import { MAX_POINTS, type MarkRegion, type Vec3 } from "../../../components/regionMark";
-import { isReciprocal, MARK_WHERE, MAX_LABEL, WHERE_LABEL, type MarkWhere } from "../../../state/markStore";
+import { isReciprocal, MARK_WHERE, MAX_LABEL, WHERE_LABEL, type Mark, type MarkWhere } from "../../../state/markStore";
 import { dpdfVolume, outputProblem, placeMark, planMark, recipVolume, viewsNow, type MarkSpec } from "../../../state/marks";
 import { remedy } from "../../inference";
 import { roundSig } from "../../metrics/sliceStats";
 import { keysOf } from "../facts";
-import { dpdfMeta, recipMeta } from "../shared/cuts";
+import { dpdfMeta, noCellFact, recipMeta } from "../shared/cuts";
 import { described, description } from "../shared/describe";
 import { ToolArgError, type Args, type ChatTool } from "../types";
 
@@ -77,8 +77,8 @@ const r4 = (x: number): number => roundSig(x, 4) + 0;
 const v4 = (v: readonly number[]): number[] => v.map(r4);
 
 /** The region as the result gives it, as drawn: cut to the volume, in the space's unit. */
-function regionResult(region: MarkRegion, where: MarkWhere) {
-  const unit = isReciprocal(where) ? "r.l.u." : "Å";
+function regionResult({ region, where, unit: own }: Mark) {
+  const unit = isReciprocal(where) ? "r.l.u." : (own ?? "Å");
   return region.shape === "points"
     ? { shape: region.shape, points: region.points.map(v4), unit }
     : { shape: region.shape, center: v4(region.center), half_size: v4(region.half), unit };
@@ -133,7 +133,8 @@ export const mark_region: ChatTool = {
       label: mark.label,
       where: mark.where,
       page: cleanup ? "Reciprocal cleanup" : "3D-ΔPDF",
-      region: regionResult(mark.region, mark.where),
+      region: regionResult(mark),
+      ...noCellFact(mark.unit !== undefined),
       ...(plan.clipped.length ? { clipped: plan.clipped } : {}),
       drawn_on: plan.drawn.map((d) => ({
         view: d.view,

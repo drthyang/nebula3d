@@ -44,13 +44,18 @@ instead of reading them off a figure.
   a, b, c with the cell's angles, in units of the grid's steps: the extremum
   of its sign nearest to an image of a stronger one joins that one's group
   when it lies within ``SYMMETRY_TOLERANCE`` (one voxel). Operations that
-  change the recorded cell's lengths or angles, or a file that records no
+  change the recorded cell's lengths or angles, or a file in Å that records no
   cell, leave the grouping below, and ``grouped_by`` says why.
 - **Groups, by sign, length and size,** with no symmetry declared: extrema of
   one sign, one length (within half a voxel) and one size (within 5 %) are
   listed together. On a crystal they are copies under its point symmetry,
   though this grouping does not use the symmetry and two different
   correlations can share a length.
+- **Without a unit cell** (``fractional``: the axes are x/a, y/b, z/c) no two
+  vectors can be said to be equally long. The declared operations are applied
+  all the same, since ΔPDF(Mᵀ·u) = ΔPDF(u) holds in any cell, but cannot be
+  checked against one; with none, each ± pair is an entry of its own.
+  ``grouped_by`` says so.
 
 Either way the groups are listed by their strongest extremum, and the limit
 counts groups, not extrema.
@@ -148,7 +153,8 @@ class DpdfFeatures:
     origin_radius: float  # the origin's disk, Å
     n_extrema: int  # extrema above the threshold, one per ± pair
     groups: tuple[FeatureGroup, ...]  # the strongest first
-    grouped_by: str = BY_SHAPE  # "declared symmetry (…)" or "sign, length and size (…)"
+    # "declared symmetry (…)", "sign, length and size (…)" or "each ± pair on its own: …"
+    grouped_by: str = BY_SHAPE
 
 
 def _robust_sigma(values: NDArray[np.floating]) -> float:
@@ -224,11 +230,12 @@ class _Grouping:
     """How the extrema are grouped: by *ops* (the declared point group with the
     inversion, as the matrices that act on fractional coordinates, Mᵀ for each
     M on (h, k, l)) on a cell of *lengths*, or, with *ops* None, by sign,
-    length and size; *text* says which, and why."""
+    length and size (*alone*: not at all); *text* says which, and why."""
 
     text: str
     ops: NDArray[np.int64] | None = None
     lengths: tuple[float, ...] = ()
+    alone: bool = False
 
 
 def _grouping(
@@ -236,24 +243,34 @@ def _grouping(
     label: str | None,
     cell_lengths: Sequence[float | None] | None,
     cell_angles: tuple[float, float, float],
+    fractional: bool = False,
 ) -> _Grouping:
-    """The declared symmetry, when it can be applied to the recorded cell."""
+    """The declared symmetry, when it can be applied to the recorded cell; on
+    *fractional* axes (no cell) it is applied as declared."""
+    def undeclared(why: str) -> _Grouping:
+        if fractional:
+            return _Grouping(f"each ± pair on its own: {why}, "
+                             "and without a unit cell lengths cannot be compared", alone=True)
+        return _Grouping(f"sign, length and size ({why})")
+
     if ops is None or len(ops) == 0:
-        if label:
-            return _Grouping(f"sign, length and size (the symmetry {label} is named, "
-                             "but no operations are declared)")
-        return _Grouping(BY_SHAPE)
+        return undeclared(f"the symmetry {label} is named, but no operations are declared"
+                          if label else "no symmetry declared")
     declared = tuple(np.asarray(m, dtype=np.int64).reshape(3, 3) for m in ops)
     name = label or "; ".join(_triplet(m) for m in declared)
 
     def not_applied(why: str) -> _Grouping:
-        return _Grouping(
-            f"sign, length and size (the declared symmetry {name} is not applied: {why})")
+        return undeclared(f"the declared symmetry {name} is not applied: {why}")
 
     try:
         group = _group_closure(declared + (-np.eye(3, dtype=np.int64),))
     except ValueError:
         return not_applied("its operations generate no crystallographic point group")
+    text = f"declared symmetry ({name}: {len(group)} operations, r ≡ −r)"
+    transposed = np.stack([m.T for m in group])
+    if fractional:
+        return _Grouping(f"{text}, not checked against a unit cell: the file records none",
+                         transposed, (1.0, 1.0, 1.0))
     lengths = tuple(float(c) for c in (cell_lengths or ()) if c is not None)
     if len(lengths) != 3 or not all(np.isfinite(c) and c > 0 for c in lengths):
         return not_applied("the ΔPDF file records no cell")
@@ -266,17 +283,17 @@ def _grouping(
         if float((np.abs(r.T @ metric @ r - metric) / scale).max()) > METRIC_TOLERANCE:
             cell = ", ".join(f"{x:.4g}" for x in (*lengths, *cell_angles))
             return not_applied(f"{_triplet(m)} changes the cell the ΔPDF records ({cell})")
-    return _Grouping(f"declared symmetry ({name}: {len(group)} operations, r ≡ −r)",
-                     np.stack([m.T for m in group]), lengths)
+    return _Grouping(text, transposed, lengths)
 
 
 def _by_shape(found: list[_Found], sigma: float, tol_length: float, limit: int,
-              max_vectors: int) -> tuple[FeatureGroup, ...]:
+              max_vectors: int, *, alone: bool = False) -> tuple[FeatureGroup, ...]:
     """Extrema of one sign, one length (within *tol_length*) and one size
-    (within ``GROUP_SIZE_TOLERANCE``), strongest first."""
+    (within ``GROUP_SIZE_TOLERANCE``), strongest first; *alone*, each extremum
+    by itself."""
     groups: list[dict] = []
     for size, sign, vec, length in found:
-        for g in groups:
+        for g in () if alone else groups:
             if (g["sign"] == sign and abs(g["length"] - length) <= tol_length
                     and abs(g["size"] - size) <= GROUP_SIZE_TOLERANCE * g["size"]):
                 g["members"].append((vec, size))
@@ -368,6 +385,7 @@ def strongest_features(
     symmetry_ops: Sequence[ArrayLike] | None = None,
     symmetry_label: str | None = None,
     cell_lengths: Sequence[float | None] | None = None,
+    fractional: bool = False,
 ) -> DpdfFeatures:
     """The ΔPDF's extrema above *min_sigma* robust σ outside the origin's disk,
     grouped, the *limit* strongest groups (each with at most *max_vectors* of
@@ -380,12 +398,17 @@ def strongest_features(
     that are images of one another under it are grouped; *symmetry_label*
     names it in ``grouped_by``. Without, they are grouped by sign, length and
     size.
+
+    *fractional* says that the axes are x/a, y/b, z/c, of a volume that records
+    no cell: the operations then need no *cell_lengths*, without them each
+    extremum is an entry of its own, and a length or the origin's radius is one
+    for a = b = c at right angles, no length of the crystal's.
     """
     if min_sigma <= 0:
         raise ValueError("min_sigma must be positive")
     if limit < 1:
         raise ValueError("limit must be at least 1")
-    grouping = _grouping(symmetry_ops, symmetry_label, cell_lengths, cell_angles)
+    grouping = _grouping(symmetry_ops, symmetry_label, cell_lengths, cell_angles, fractional)
     # The volume in its own precision, and nothing volume-sized in float64: a
     # measured ΔPDF (405³) must fit the browser build's 4 GB heap.
     d = np.asarray(data)
@@ -419,7 +442,8 @@ def strongest_features(
         del mask
     found.sort(key=lambda f: -f[0])
     if grouping.ops is None:
-        groups = _by_shape(found, sigma, 0.5 * float(np.min(np.abs(steps))), limit, max_vectors)
+        groups = _by_shape(found, sigma, 0.5 * float(np.min(np.abs(steps))), limit, max_vectors,
+                           alone=grouping.alone)
     else:
         groups = _by_symmetry(found, sigma, grouping.ops, grouping.lengths, steps, cell_angles,
                               limit, max_vectors)

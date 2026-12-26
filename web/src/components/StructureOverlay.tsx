@@ -17,6 +17,7 @@ import { pairGlyph, shapePath } from "../structure/glyphs";
 import { vectorLength, type Marker } from "../structure/pairs";
 import { markerSpots, signalState, signalText, spotBatches, type OverlaySignal } from "../structure/signal";
 import type { Vec3 } from "../structure/symops";
+import { axisUnit, type RealAxis } from "./lengthUnit";
 import { toDisplay } from "./oblique";
 import { useViewSize } from "./viewSize";
 import { displayToPixel, type Viewport } from "./viewport";
@@ -102,6 +103,7 @@ export function StructureHits({
   lat,
   angles,
   signal,
+  noCell = null,
 }: {
   hits: Marker[];
   elements: string[];
@@ -109,6 +111,7 @@ export function StructureHits({
   lat: Vec3; // the ΔPDF's a, b, c (Å)
   angles: Vec3; // α, β, γ (deg)
   signal?: OverlaySignal;
+  noCell?: RealAxis | null; // the cut's axis, for a ΔPDF without a cell: no length, and `lat` is 1, 1, 1
 }) {
   const spots = markerSpots(hits, signal?.source ?? "pending", elements, order);
   return (
@@ -116,7 +119,7 @@ export function StructureHits({
       {spots.map((s) => {
         const m = s.markers[0];
         const state = signal ? signalState(s.reading, signal.threshold) : "none";
-        const origin = signal && typeof signal.source === "object" ? signal.source.originRadius : null;
+        const origin = signal && typeof signal.source === "object" && !noCell ? signal.source.originRadius : null;
         return (
           <span key={`${m.key}|${m.off.toFixed(3)}`} className="struct-hit">
             {s.markers.map((q) => (
@@ -125,13 +128,17 @@ export function StructureHits({
                 {q.pairs.map((x) => `${x.from}→${x.to} ×${x.count}`).join(", ")}
               </span>
             ))}
-            <i> |u|</i> {vectorLength(m.u, angles).toFixed(3)} Å
+            {!noCell && (
+              <>
+                <i> |u|</i> {vectorLength(m.u, angles).toFixed(3)} Å
+              </>
+            )}
             <i> u</i> [{m.u.map((x, k) => (x / lat[k]).toFixed(3)).join(", ")}]
             {Math.abs(m.off) >= 0.005 && (
               <i>
                 {" "}
                 {m.off > 0 ? "+" : "−"}
-                {Math.abs(m.off).toFixed(2)} Å off the cut
+                {Math.abs(m.off).toFixed(2)} {noCell ? axisUnit(noCell, true) : "Å"} off the cut
               </i>
             )}
             {signal && (

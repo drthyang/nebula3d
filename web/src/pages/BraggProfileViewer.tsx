@@ -62,6 +62,7 @@ import {
 } from "../components/braggView";
 import { autoLevels, type Levels, type ScaleKind } from "../components/colorScale";
 import type { LayoutState } from "../components/layout";
+import { drawnLattice } from "../components/lengthUnit";
 import { EmptyState, HelpTip, IconAlert, IconLattice, Switch } from "../components/ui";
 import { sweptOnPlane, ubTurnText } from "../components/ubTurn";
 import { useLevels } from "../components/useLevels";
@@ -522,7 +523,7 @@ export function BraggProfileViewer() {
       cutStep: Math.abs(ranges[fixed][1] - ranges[fixed][0]) / Math.max(1, shape[fixed] - 1),
       sx: 1,
       sy: 1,
-      lattice: meta.data?.lattice,
+      lattice: drawnLattice(meta.data?.lattice),
       ub: meta.data?.ub_matrix,
       slice: sl,
     });

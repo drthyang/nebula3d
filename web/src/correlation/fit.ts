@@ -126,6 +126,43 @@ export function correlationRequest(
 
 /* ------------------------------------------------------------ reading a fit */
 
+/**
+ * The cell boxes after `text` is typed in box `i`: the lengths so far, and the
+ * whole cell once all three are there (a ΔPDF without a cell starts with none).
+ * An emptied box is empty again while the cell is not whole. Null when the
+ * text is no length.
+ */
+export function typedCell(cell: readonly (number | null)[], i: number, text: string): { cell: (number | null)[]; whole: Vec3 | null } | null {
+  if (!text && cell.every((c) => c !== null)) return null;
+  const v = text ? Number(text) : null;
+  if (v !== null && !(Number.isFinite(v) && v > 0)) return null;
+  const next = cell.map((c, j) => (j === i ? v : c));
+  return { cell: next, whole: wholeCell(next) };
+}
+
+/** Cell lengths as typed, null while a box is empty. */
+export type TypedCell = readonly (number | null)[];
+
+/** The typed lengths once all three are there. */
+export const wholeCell = (cell: TypedCell | undefined): Vec3 | null =>
+  cell?.length === 3 && cell.every((c) => c !== null) ? (cell as Vec3) : null;
+
+/** The lengths in the boxes: a whole typed cell, else the ΔPDF's own; without a unit cell those typed so far. */
+export const shownCell = (typed: TypedCell | undefined, own: TypedCell, noCell: boolean): TypedCell =>
+  wholeCell(typed) ?? (noCell ? (typed ?? [null, null, null]) : own);
+
+/**
+ * What is kept once box `i` holds `text`: the lengths, null to forget them (the
+ * file's own typed back), undefined to change nothing.  Without a unit cell the
+ * boxes fill one by one; with one only a whole cell is kept.
+ */
+export function typedLength(typed: TypedCell | undefined, own: TypedCell, noCell: boolean, i: number, text: string): TypedCell | null | undefined {
+  const next = typedCell(shownCell(typed, own, noCell), i, text);
+  if (!next || (!next.whole && !noCell)) return undefined;
+  const same = next.whole?.every((c, j) => own[j] !== null && Math.abs(c - own[j]!) < 1e-9);
+  return same ? null : next.cell;
+}
+
 /** A length in Å as the panel writes it: three figures, no more than two decimals. */
 export function fmtLength(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v)) return "—";

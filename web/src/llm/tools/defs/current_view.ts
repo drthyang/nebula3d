@@ -1,12 +1,13 @@
 // current_view: what the user is looking at, the console's page and the cuts
 // open in its viewers.
 
+import { pdfHasNoCell } from "../../../components/lengthUnit";
 import { useDpdfStore } from "../../../state/dpdfStore";
 import { useNavStore } from "../../../state/navStore";
 import { AXIS_INDEX, AXIS_TO_PLANE, useViewerStore } from "../../../state/viewerStore";
 import { datasetLabel, dpdfVolumeId, hklVolumeId, safe } from "../../context/loadContext";
 import { roundSig } from "../../metrics/sliceStats";
-import { dpdfMeta, planeLabel, recipMeta, recipRange } from "../shared/cuts";
+import { dpdfMeta, NO_CELL_FACT, planeLabel, recipMeta, recipRange } from "../shared/cuts";
 import type { ChatTool } from "../types";
 
 export const current_view: ChatTool = {
@@ -34,7 +35,8 @@ export const current_view: ChatTool = {
       page: tab,
       dataset: datasetLabel(dataset),
       reciprocal_cut: recipCut != null ? { plane: AXIS_TO_PLANE[fixedAxis], value: recipCut, label: planeLabel(AXIS_TO_PLANE[fixedAxis], recipCut) } : null,
-      dpdf_cuts_A: dpdfCuts,
+      // Without a unit cell no cut is in Å: the same three under a key that does not say so.
+      ...(pdfHasNoCell(dmeta) ? { dpdf_cuts_A: null, dpdf_cuts_abc: dpdfCuts, no_cell: NO_CELL_FACT } : { dpdf_cuts_A: dpdfCuts }),
     };
     return { result, summary: `on ${tab}${result.reciprocal_cut ? `, ${result.reciprocal_cut.label}` : ""}` };
   },

@@ -15,7 +15,7 @@ import {
   fetchProtectedLabels,
 } from "../../api/client";
 import { readDpdfSlices, readSlices } from "../../api/sliceBatch";
-import type { Dataset, FlattenSettings, ProtectedLabels, Slice, VolumeMeta } from "../../api/types";
+import type { Dataset, DeltaPdfMeta, FlattenSettings, ProtectedLabels, Slice, VolumeMeta } from "../../api/types";
 import { settingsOf } from "../../state/pipelineStore";
 import { buildPipelineContext, type PipelineContext, type StageSlices } from "./pipelineContext";
 import { datasetName } from "../../api/datasetName";
@@ -147,6 +147,9 @@ export interface LoadOptions {
   // The cuts' slices, when the caller asked for several cuts' together
   // (readCuts; tune/evaluate.ts); without it, this cut's are asked for here.
   slices?: CutSlices;
+  // The ΔPDF's metadata, when the caller has them (null: they could not be
+  // read); without it, read here.
+  dpdfMeta?: DeltaPdfMeta | null;
 }
 
 /**
@@ -162,7 +165,7 @@ export async function readFlattenRecord(dataset: Dataset): Promise<FlattenRecord
 
 export async function loadPipelineContext(
   dataset: Dataset,
-  { recip = DEFAULT_RECIP_CUT, dpdf = DEFAULT_DPDF_CUT, records = true, allLeftovers = false, flattenRecord, slices: asked }: LoadOptions = {},
+  { recip = DEFAULT_RECIP_CUT, dpdf = DEFAULT_DPDF_CUT, records = true, allLeftovers = false, flattenRecord, slices: asked, dpdfMeta: known }: LoadOptions = {},
 ): Promise<AssistantContext> {
   const hklVolId = hklVolumeId(dataset);
   const dpdfVolId = dpdfVolumeId(dataset);
@@ -171,7 +174,7 @@ export async function loadPipelineContext(
   // The flatten's record, for its floors over the run's own range (plan 4.11):
   // only where the cut reaches the flattened stage.
   const flatten = flattenRecord ?? (recip && stageVolumeId(dataset, "flattened") ? await readFlattenRecord(dataset) : { settings: undefined });
-  const dpdfMeta = dpdfVolId ? await safe(fetchDpdfMeta(dpdfVolId)) : null;
+  const dpdfMeta = known !== undefined ? known : dpdfVolId ? await safe(fetchDpdfMeta(dpdfVolId)) : null;
 
   // One volume at a time (readCuts): this cut's slices, or the caller's.
   const source = asked ?? readCuts(dataset, recip ? [recip] : [], dpdf ? [dpdf] : []);

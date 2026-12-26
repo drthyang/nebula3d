@@ -353,6 +353,81 @@ def test_a_declared_symmetry_that_cannot_be_applied_is_named_and_not_used():
         "sign, length and size (the symmetry 6/m is named, but no operations are declared)")
 
 
+# Without a unit cell the axes are x/a, y/b, z/c. The orbits below are worked
+# out by hand from the operations' matrices, not with the package.
+
+def _fractional(peaks, ops=None, **kw):
+    """The features of a ΔPDF that records no cell: one amplitude at each
+    fractional vector, 16 voxels to one a, b or c."""
+    data, ax = _peaks([(u, 50.0) for u in peaks], n=121)
+    kw.setdefault("limit", 30)
+    return strongest_features(
+        data, ax / A, ax / A, ax / A, min_sigma=8.0, fractional=True,
+        symmetry_ops=parse_symmetry_ops(ops) if ops else None, **kw)
+
+
+def _entries(f):
+    """Each entry's vectors, rounded to integers, the first non-zero index positive."""
+    def up(v):
+        u = [int(round(x)) for x in v]
+        assert np.allclose(v, u, atol=0.03)
+        return tuple(u) if next(x for x in u if x) > 0 else tuple(-x for x in u)
+    return sorted(sorted(up(v) for v in g.vectors) for g in f.groups)
+
+
+def test_without_a_cell_no_two_vectors_are_called_equally_long():
+    """(2 1 0), (1 2 0) and (0 1 2), of one size: as long as one another only
+    where a = b = c, which the file does not say. Nothing declared: three
+    entries. Under 4/mmm, a = b and c is another length: (h, k, l) → (−k, h, l)
+    makes one of the first two, and (0 1 2) has its own orbit."""
+    planted = [(2, 1, 0), (1, 2, 0), (0, 1, 2)]
+    f = _fractional(planted)
+    assert _entries(f) == [[(0, 1, 2)], [(1, 2, 0)], [(2, 1, 0)]]
+    assert [(g.n, g.multiplicity) for g in f.groups] == [(1, None)] * 3
+    assert f.grouped_by == ("each ± pair on its own: no symmetry declared, "
+                            "and without a unit cell lengths cannot be compared")
+    # The limit counts entries; every extremum is still counted.
+    two = _fractional(planted, limit=2)
+    assert (len(two.groups), two.n_extrema) == (2, 3)
+
+    f = _fractional(planted, "-k,h,l; k,h,l; h,k,-l", symmetry_label="4/mmm")
+    assert _entries(f) == [[(0, 1, 2)], [(1, 2, 0), (2, 1, 0)]]
+    # {(±2 ±1 0), (±1 ±2 0)}: 4 per ± pair; {(0 ±1 ±2), (±1 0 ±2)}: 4.
+    assert sorted((g.n, g.multiplicity) for g in f.groups) == [(1, 4), (2, 4)]
+    assert f.grouped_by == ("declared symmetry (4/mmm: 16 operations, r ≡ −r), "
+                            "not checked against a unit cell: the file records none")
+
+
+def test_without_a_cell_a_hexagonal_group_acts_as_its_transposes():
+    """The six-fold M: (h, k, l) → (h + k, −h, l) is not its own transpose.
+    I(M·h) = I(h) gives ΔPDF(Mᵀ·u) = ΔPDF(u), and Mᵀ is (u, v) → (u − v, u):
+    (1 0) → (1 1) → (0 1), and not (1 −1), which is M's image of (1 0) and lies
+    on the other orbit, (1 −1) → (2 1) → (1 2)."""
+    f = _fractional([(1, 0, 0), (0, 1, 0), (1, 1, 0), (1, -1, 0)], SIX_MMM)
+    assert _entries(f) == [[(0, 1, 0), (1, 0, 0), (1, 1, 0)], [(1, -1, 0)]]
+    assert sorted((g.n, g.multiplicity) for g in f.groups) == [(1, 3), (3, 3)]
+
+    # 6/m, which has no mirror to make up for a wrong basis: (3 1) → (2 3) →
+    # (−1 2), its mirror image (1 3) apart.
+    f = _fractional([(3, 1, 0), (2, 3, 0), (1, -2, 0), (1, 3, 0)], "h+k,-h,l")
+    assert _entries(f) == [[(1, -2, 0), (2, 3, 0), (3, 1, 0)], [(1, 3, 0)]]
+
+
+def test_without_a_cell_a_symmetry_that_cannot_be_used_is_named():
+    """Operations that generate no point group, or none under the name: every
+    ± pair on its own, and why."""
+    planted = [(2, 1, 0), (1, 2, 0)]
+    for kw, why in (
+        ({"ops": "h+k,k,l"}, "the declared symmetry h+k,k,l is not applied: its operations "
+                             "generate no crystallographic point group"),
+        ({"symmetry_label": "6/m"}, "the symmetry 6/m is named, but no operations are declared"),
+    ):
+        f = _fractional(planted, **kw)
+        assert [g.n for g in f.groups] == [1, 1]
+        assert f.grouped_by == (f"each ± pair on its own: {why}, "
+                                "and without a unit cell lengths cannot be compared")
+
+
 def write_declared_dataset(root: Path, stem: str, symmetry: tuple[str, str] | None) -> None:
     """A data root of one dataset: a raw file (the NeXus Viewer's legacy layout)
     that declares *symmetry* (its label and operations; None: nothing), and a

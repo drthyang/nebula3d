@@ -25,6 +25,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
+from _axis_units import axis_units  # noqa: E402
 
 import nebula3d  # noqa: E402
 from nebula3d.pipeline import (  # noqa: E402
@@ -40,7 +41,7 @@ from nebula3d.pipeline import (  # noqa: E402
 )
 
 Q_RADII = (0.097, 0.072, 0.115)
-WINDOW_A = 25.0  # half-window (Å) shown per orthoslice
+WINDOW_A = 25.0  # half-window (Å) shown per orthoslice; ÷ 2π without a cell
 
 
 def run_arm(vol: nebula3d.HKLVolume, punch_params: PunchParams):
@@ -67,6 +68,8 @@ def main() -> None:
         hint = f" for DATASET={tag}" if tag else ""
         raise SystemExit(f"no *_ringremoved.h5{hint}")
     vol = nebula3d.load(paths[0])
+    units = axis_units(vol.ub_matrix)
+    window = WINDOW_A * units.per_angstrom
 
     print("running HKL arm …")
     a = run_arm(vol, PunchParams())
@@ -83,15 +86,15 @@ def main() -> None:
 
     # ---- orthoslice figure ------------------------------------------------
     planes = [
-        ("x_H – y_K", a.slice_hk0(), b.slice_hk0(), a.x_axis, a.y_axis),
-        ("x_H – z_L", a.slice_h0l(), b.slice_h0l(), a.x_axis, a.z_axis),
-        ("y_K – z_L", a.slice_0kl(), b.slice_0kl(), a.y_axis, a.z_axis),
+        ("x_H – y_K", a.slice_hk0(), b.slice_hk0(), a.x_axis, a.y_axis, units.x, units.y),
+        ("x_H – z_L", a.slice_h0l(), b.slice_h0l(), a.x_axis, a.z_axis, units.x, units.z),
+        ("y_K – z_L", a.slice_0kl(), b.slice_0kl(), a.y_axis, a.z_axis, units.y, units.z),
     ]
     fig, axes = plt.subplots(3, 3, figsize=(13, 12), squeeze=False)
     cols = ["HKL punch", "Q punch", "difference (Q − HKL)"]
-    for r, (title, sa, sb, ar, ac) in enumerate(planes):
-        ca, ar2, ac2 = _crop(sa, ar, ac, WINDOW_A)
-        cb, _, _ = _crop(sb, ar, ac, WINDOW_A)
+    for r, (title, sa, sb, ar, ac, ur, uc) in enumerate(planes):
+        ca, ar2, ac2 = _crop(sa, ar, ac, window)
+        cb, _, _ = _crop(sb, ar, ac, window)
         vmax = float(np.percentile(np.abs(ca), 99.5)) or 1.0
         ext = [ac2[0], ac2[-1], ar2[0], ar2[-1]]
         for c, img in enumerate([ca, cb, cb - ca]):
@@ -100,7 +103,7 @@ def main() -> None:
                       cmap="RdBu_r", vmin=-vmax, vmax=vmax)
             if r == 0:
                 ax.set_title(cols[c], fontsize=11)
-            ax.set_xlabel("Å"); ax.set_ylabel("Å")
+            ax.set_xlabel(uc); ax.set_ylabel(ur)
         axes[r][0].text(0.02, 0.98, title, transform=axes[r][0].transAxes,
                         va="top", color="k", fontsize=11,
                         bbox=dict(facecolor="white", alpha=0.7, pad=2))

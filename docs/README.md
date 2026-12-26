@@ -122,7 +122,9 @@ sits in the standard place:
 A volume `(nh, nk, nl)` has D2 = `[H,0,0]`, D1 = `[0,K,0]`, D0 = `[0,0,L]`
 (r.l.u., frame HKL); a ΔPDF `(na, nb, nc)` has D2 = x along a, D1 = y along b,
 D0 = z along c (Å, frame General Frame). An identity UB (unknown) writes no
-oriented lattice. The arrays are float64 on disk, as `LoadMD` requires; a
+oriented lattice, and its ΔPDF's three axes are in units of `a`, `b` and `c`
+(an earlier file has them as 2π "Angstrom" per cell; `load_delta_pdf` divides
+by 2π and gives the units with the file, `units`). The arrays are float64 on disk, as `LoadMD` requires; a
 float32 run converts them slab by slab and records its precision, so
 `nebula3d.load(path, dtype=None)` and `nebula3d.io.load_delta_pdf` give it back,
 and a file NEBULA3D wrote loads back losslessly (values under the mask

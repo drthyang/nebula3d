@@ -219,6 +219,7 @@ export const UB: Variant[] = [
   v("origin shifted", { fit: "both", symmetrised: false, orientation_change_deg: 0.001, origin_shift_rlu: [0.0305, 0.0195, 0], unexplained: true }),
   v("turned, origin shifted", { fit: "both", symmetrised: false, orientation_change_deg: 0.2, origin_shift_rlu: [0.03, 0, 0] }),
   v("nothing", {}),
+  v("no unit cell", { no_cell: true }),
 ];
 
 // ---------------------------------------------------------------- replies

@@ -16,6 +16,7 @@
 // nodes), the fill's holes outside their range, the grains (far orbits, the
 // rotated copy's nodes) and a line profile's line.
 
+import { unitPosition, vectorText } from "../../components/lengthUnit";
 import { SIGN_WORDS, type MapKind } from "../../structure/signal";
 import type { AgentStep } from "../agent";
 import { found, type Found } from "../readings";
@@ -87,7 +88,8 @@ export type OverlayItem =
   // A point in the volume's own coordinates (H K L, or x y z in Å), drawn on a
   // section within `tolVoxels` of the cut (default ½); `size` orders them
   // (the largest drawn first, and labelled) and sizes the mark.
-  | { kind: "spot"; cls: ClassId; at: V3; size: number; label?: string; tolVoxels?: number }
+  // inUnits: a ΔPDF position in units of a, b, c (no unit cell), not in Å
+  | { kind: "spot"; cls: ClassId; at: V3; size: number; label?: string; tolVoxels?: number; inUnits?: true }
   // A fitted Bragg peak's footprint (as the Bragg page draws its fit): its
   // principal widths and directions (r.l.u.), else its widths along H K L.
   // `plane`: drawn on that plane's views only (a section's own ellipse, as bragg_sense measured it).
@@ -98,7 +100,7 @@ export type OverlayItem =
   // A lattice's nodes n (integers), at H K L = map · n.
   | { kind: "lattice"; cls: ClassId; map: M3 }
   // A line along one axis (0–2) through `through` (the other two coordinates).
-  | { kind: "line"; cls: ClassId; along: number; through: V3 }
+  | { kind: "line"; cls: ClassId; along: number; through: V3; inUnits?: true }
   // A |Q| shell; `label` is its chip's words in place of its class's code
   // (the survey's "AL 111", "Bi 012", "? 3.60").
   | { kind: "shell"; cls: ClassId; q: number; tick?: "up" | "down"; label?: string }
@@ -673,6 +675,9 @@ const braggPeaks: Mapper = (r, _args, data) => {
 };
 
 const DPDF_HELP = "The listed features at every vector, and the vector opposite (the ΔPDF is centrosymmetric): red + more pairs than the average structure, blue − fewer; the ring grows with |σ|. Drawn on a section within half a voxel of it; the strongest 8 named by length.";
+// Without a unit cell there is no length: the features are named by their vector.
+const byVector = (help: string): string => help.replace("named by length.", "named by their vector, in units of a, b, c.");
+const DPDF_HELP_NO_CELL = byVector(DPDF_HELP);
 
 // The same marks on a magnetic map (the structure panel's "ΔPDF type"): the
 // signs are the moments' correlation at that separation, in the panel's own
@@ -689,7 +694,7 @@ export function wordedFor(set: OverlaySet, kind: MapKind): OverlaySet {
   if (kind !== "magnetic" || !set.classes.some((c) => MDPDF_LABEL[c.id])) return set;
   return {
     ...set,
-    help: set.help.map((line) => (line === DPDF_HELP ? MDPDF_HELP : line)),
+    help: set.help.map((line) => (line === DPDF_HELP ? MDPDF_HELP : line === DPDF_HELP_NO_CELL ? byVector(MDPDF_HELP) : line)),
     classes: set.classes.map((c) => (MDPDF_LABEL[c.id] ? { ...c, label: MDPDF_LABEL[c.id]! } : c)),
   };
 }
@@ -697,11 +702,14 @@ export function wordedFor(set: OverlaySet, kind: MapKind): OverlaySet {
 const dpdfPeaks: Mapper = (r, _args, data) => {
   const feats = Array.isArray(r.features) ? r.features.filter(isObj) : [];
   if (!feats.length) return null;
+  // Without a unit cell the result says so (no_cell): vectors in units of a, b, c, no length.
+  const noCell = r.no_cell !== undefined;
   // Every vector the backend gave (data), else the result's few per feature.
   const vectors = data?.dpdfVectors ?? feats.flatMap((f, rank) => {
     const size = num(f.size_sigma) ?? 0;
-    const length = num(f.length_A) ?? 0;
-    return (Array.isArray(f.vectors_A) ? f.vectors_A : []).flatMap((v) => {
+    const length = noCell ? null : (num(f.length_A) ?? 0);
+    const listed = noCell ? f.vectors_rlu : f.vectors_A;
+    return (Array.isArray(listed) ? listed : []).flatMap((v) => {
       const p = v3(v);
       return p ? [{ v: p, size, length, rank }] : [];
     });
@@ -709,23 +717,27 @@ const dpdfPeaks: Mapper = (r, _args, data) => {
   const items: OverlayItem[] = [];
   for (const { v, size, length, rank } of vectors) {
     const cls: ClassId = size >= 0 ? "dpos" : "dneg";
-    const label = rank < 8 ? `${Number(length.toPrecision(3))} Å` : undefined;
-    for (const at of [v, v.map((x) => -x || 0) as V3]) items.push({ kind: "spot", cls, at, size: Math.abs(size), ...(label ? { label } : {}) });
+    for (const at of [v, v.map((x) => -x || 0) as V3]) {
+      const label = rank < 8 ? (length == null ? vectorText(at) : `${Number(length.toPrecision(3))} Å`) : undefined;
+      items.push({ kind: "spot", cls, at, size: Math.abs(size), ...(label ? { label } : {}), ...(noCell ? { inUnits: true as const } : {}) });
+    }
   }
   const top = feats[0];
   const size = num(top.size_sigma);
   const len = num(top.length_A);
+  const first = noCell && Array.isArray(top.vectors_rlu) ? v3(top.vectors_rlu[0]) : null;
+  const place = len != null ? `${Number(len.toPrecision(3))} Å` : first ? unitPosition(first) : null;
   const extrema = num(r.extrema_above_threshold);
   const thr = num(r.threshold_sigma);
   return {
     title: "ΔPDF features",
     where: [
       `${feats.length} feature${feats.length === 1 ? "" : "s"}${extrema != null && thr != null ? ` of ${extrema} extrema above ${thr}σ` : ""}`,
-      size != null && len != null ? `strongest ${size > 0 ? "+" : "−"} at ${Number(len.toPrecision(3))} Å, ${Math.abs(size)}σ` : null,
+      size != null && place != null ? `strongest ${size > 0 ? "+" : "−"} at ${place}, ${Math.abs(size)}σ` : null,
     ]
       .filter(Boolean)
       .join(" · "),
-    help: [DPDF_HELP],
+    help: [noCell ? DPDF_HELP_NO_CELL : DPDF_HELP],
     measured: [DPDF],
     views: { [DPDF]: "primary" },
     items,
@@ -829,13 +841,14 @@ const lineProfile: Mapper = (r) => {
   const at = [0, 0, 0] as V3;
   for (let i = 0; i < 3; i++) if (i !== a) at[i] = num(through[axes[i]]) ?? 0;
   const max = isObj(r.max) ? r.max : null;
+  const inUnits = r.units === "a" || r.units === "b" || r.units === "c";
   return {
     title: "A line profile",
     where: `${stage} along ${along} at ${axes.filter((_x, i) => i !== a).map((x, i2) => `${x} = ${at[[0, 1, 2].filter((i) => i !== a)[i2]]}`).join(", ")}${max && num(max.value) != null ? ` · max ${max.value} at ${max.at}` : ""}`,
     help: ["The line the profile read, in a dashed band, on the view of its stage."],
     measured: [stage],
     views: { [stage]: "primary" },
-    items: [{ kind: "line", cls: "line", along: a, through: at }],
+    items: [{ kind: "line", cls: "line", along: a, through: at, ...(inUnits ? { inUnits: true as const } : {}) }],
     classViews: { line: { [stage]: "full" } },
   };
 };

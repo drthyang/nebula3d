@@ -1,6 +1,6 @@
 // TanStack Query hooks over the API client, and the in-browser engine's boot status.
 
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import {
@@ -82,16 +82,20 @@ export function usePairSignal(
 /**
  * The correlation-length fit of a ΔPDF under one request (null: nothing is
  * asked, as while a field of the panel cannot be read). The fit before stays
- * on screen while the next one runs.
+ * on screen while the next one runs, if it is of the same file: `written` is
+ * when the ΔPDF was last written, another for a namesake or once made anew.
  */
-export function useCorrelationLengths(volumeId: string | undefined, request: CorrelationRequest | null) {
-  return useQuery({
-    queryKey: ["dpdfCorrelation", volumeId, request ? JSON.stringify(request) : ""],
+export const correlationQuery = (volumeId: string | undefined, written: number | null, request: CorrelationRequest | null) =>
+  queryOptions({
+    queryKey: ["dpdfCorrelation", volumeId, written, request ? JSON.stringify(request) : ""],
     queryFn: () => fetchCorrelationLengths(volumeId as string, request!),
     enabled: Boolean(volumeId && request),
-    placeholderData: keepPreviousData,
+    placeholderData: (last, query) => (query?.queryKey[1] === volumeId && query?.queryKey[2] === written ? last : undefined),
     retry: false,
   });
+
+export function useCorrelationLengths(volumeId: string | undefined, written: number | null, request: CorrelationRequest | null) {
+  return useQuery(correlationQuery(volumeId, written, request));
 }
 
 export function useDpdfSlice(

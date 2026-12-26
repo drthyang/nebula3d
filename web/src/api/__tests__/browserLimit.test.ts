@@ -206,6 +206,7 @@ const WINDOW_MSG =
 const ORIGIN_MSG =
   "The 3D-ΔPDF takes the centre voxel of each axis (index n // 2) as Q = 0, but on this grid H has no bin centred at 0: " +
   "its centre index 50 of 100 sits at +0.05 r.l.u., +0.5 of its 0.1 step. Re-bin the volume with a bin centred at Q = 0.";
+const UNITS_MSG = "x_delta_pdf.h5: the units of its x, y and z axes ('a', 'Angstrom', 'c') do not say whether they are in Å or in units of a, b and c. Compute the ΔPDF again.";
 const SYM_MSG = "Laue class 'q/mmm': unknown Laue class";
 
 const DATA: [string, string, string, string][] = [
@@ -214,6 +215,7 @@ const DATA: [string, string, string, string][] = [
   ["a WindowSupportError from the local version", `WindowSupportError: ${WINDOW_MSG}`, "WindowSupportError", WINDOW_MSG],
   ["an FFTOriginError in the browser", traceback(`nebula3d.analysis.delta_pdf.FFTOriginError: ${ORIGIN_MSG}`), "FFTOriginError", ORIGIN_MSG],
   ["an FFTOriginError from the local version", `FFTOriginError: ${ORIGIN_MSG}`, "FFTOriginError", ORIGIN_MSG],
+  ["a DeltaPdfUnitsError in the browser", traceback(`nebula3d.io.delta_pdf_file.DeltaPdfUnitsError: ${UNITS_MSG}`), "DeltaPdfUnitsError", UNITS_MSG],
   [
     "a SymmetryAverageError raised from another error",
     traceback(

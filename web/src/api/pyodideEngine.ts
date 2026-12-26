@@ -63,6 +63,7 @@ import type {
   TuningRun,
   TuningTrial,
   UbCheck,
+  UbNotChecked,
   VolumeCoverage,
   VolumeMeta,
   VolumeTexture,
@@ -700,8 +701,8 @@ export const engine = {
   braggSense(volumeId: string, paramsJson: string): Promise<BraggSense> {
     return jsonCall<BraggSense>("volume_bragg_sense_json", [volumeId, paramsJson]);
   },
-  ubCheck(volumeId: string, cell: string, qMax: number | null): Promise<UbCheck> {
-    return jsonCall<UbCheck>("volume_ub_check_json", [volumeId, cell, qMax]);
+  ubCheck(volumeId: string, cell: string, qMax: number | null): Promise<UbCheck | UbNotChecked> {
+    return jsonCall<UbCheck | UbNotChecked>("volume_ub_check_json", [volumeId, cell, qMax]);
   },
   // Every candidate Laue class compared by R_int (webbridge.volume_laue_compare_json),
   // with the run's settings; its progress arrives as the "laue_compare" stage's.

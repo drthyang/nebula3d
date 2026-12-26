@@ -13,6 +13,8 @@ import { COLORMAPS, DIVERGING_NAMES, DIVERGING_NAME } from "../colormaps/luts";
 import { fmtLevel } from "../components/colorScale";
 import { CorrelationPanel } from "../components/CorrelationPanel";
 import { DPDF_AUTO_PERCENTILE, withoutOrigin } from "../components/dpdfLevels";
+import { axisCaption, axisName, axisUnit, openingView, pageLength, pdfHasNoCell, positionText, type RealAxis, viewFrameAxes, viewKey } from "../components/lengthUnit";
+import { NoCellNotice } from "../components/NoCellNotice";
 import { latticeLabel } from "../components/oblique";
 import { SliceCanvas } from "../components/SliceCanvas";
 import { StructureHits, StructureOverlay } from "../components/StructureOverlay";
@@ -37,8 +39,8 @@ import { useTouchOnly } from "../components/usePlatform";
 import { AUTO_TITLES, CORRELATION_TITLE, EDIT_STRUCTURE_TITLE, readVerb, STRUCTURE_TITLE } from "../components/viewerText";
 import { useCorrelationStore } from "../state/correlationStore";
 import { useDatasetStore, useInitializeDataset } from "../state/datasetStore";
-import { defaultDpdfView, useDpdfStore } from "../state/dpdfStore";
-import { useMarkStore, visibleMarks } from "../state/markStore";
+import { useDpdfStore } from "../state/dpdfStore";
+import { marksInFileUnits, useMarkStore, visibleMarks } from "../state/markStore";
 import { useStructureStore } from "../state/structureStore";
 import type { Marker } from "../structure/pairs";
 import { markersNear, useOverlaySignal, usePlaneMarkers, useStructureModel } from "../structure/useStructure";
@@ -58,7 +60,7 @@ function axisValue(
   return range[0] + Math.min(idx, n - 1) * ((range[1] - range[0]) / (n - 1));
 }
 
-// Snap an Å value back to the nearest grid index along an axis.
+// Snap a position back to the nearest grid index along an axis.
 function commitAngstrom(
   range: [number, number],
   n: number,
@@ -72,14 +74,13 @@ function commitAngstrom(
   };
 }
 
-type Ax = "x" | "y" | "z";
+type Ax = RealAxis;
 // Each orthoslice: its plane, in-plane axes (h, v) and the axis it is cut along.
-const PLANES: { plane: "xy" | "xz" | "yz"; h: Ax; v: Ax; cut: Ax; badge: string; badgeClass: string; title: string }[] = [
-  { plane: "xy", h: "x", v: "y", cut: "z", badge: "z_L", badgeClass: "qr-rt--qp", title: "x_H – y_K" },
-  { plane: "xz", h: "x", v: "z", cut: "y", badge: "y_K", badgeClass: "qr-rt--r", title: "x_H – z_L" },
-  { plane: "yz", h: "y", v: "z", cut: "x", badge: "x_H", badgeClass: "qr-rt--q", title: "y_K – z_L" },
+const PLANES: { plane: "xy" | "xz" | "yz"; h: Ax; v: Ax; cut: Ax; badgeClass: string }[] = [
+  { plane: "xy", h: "x", v: "y", cut: "z", badgeClass: "qr-rt--qp" },
+  { plane: "xz", h: "x", v: "z", cut: "y", badgeClass: "qr-rt--r" },
+  { plane: "yz", h: "y", v: "z", cut: "x", badgeClass: "qr-rt--q" },
 ];
-const AX_LABEL: Record<Ax, string> = { x: "x_H", y: "y_K", z: "z_L" };
 const AX_HUE: Record<Ax, string> = { x: "dpdf-cut--x", y: "dpdf-cut--y", z: "dpdf-cut--z" };
 const AX_LAT: Record<Ax, string> = { x: "a", y: "b", z: "c" };
 const AX_INDEX: Record<Ax, 0 | 1 | 2> = { x: 0, y: 1, z: 2 };
@@ -116,8 +117,10 @@ export function DeltaPdfViewer() {
   });
 
   const dataset = datasets.find((d) => d.id === datasetId);
-  const volumeId = dataset?.stages.find((s) => s.name === "delta_pdf")?.volume_id;
+  const pdfStage = dataset?.stages.find((s) => s.name === "delta_pdf");
+  const volumeId = pdfStage?.volume_id;
   const meta = useDpdfMeta(volumeId).data;
+  const noCell = pdfHasNoCell(meta);
 
   const recenter = useCallback(() => {
     if (!meta) return;
@@ -168,13 +171,13 @@ export function DeltaPdfViewer() {
   });
   const setLimit = (hi: number) => datasetId && setManual({ value: Math.abs(hi), dataset: datasetId });
 
-  // Two editable boxes per axis: the cut in Å, and the cut divided by the lattice
+  // Two editable boxes per axis: the cut in Å (a, b or c without a cell: one box), and the cut divided by the lattice
   // parameter along that direction (a/b/c).  Editing either snaps the cut.
   const axisInputs = (a: Ax): ValueInputConfig[] | undefined => {
     const r = range[a], n = shape[a];
     if (!r || !n) return undefined;
     const commit = commitAngstrom(r, n, setIdx[a]);
-    const inputs: ValueInputConfig[] = [{ value: val(a), suffix: "Å", onCommit: commit }];
+    const inputs: ValueInputConfig[] = [{ value: val(a), suffix: axisUnit(a, noCell), onCommit: commit }];
     const l = lat[a];
     if (l != null && l !== 0) {
       inputs.push({ value: val(a) / l, prefix: `/${AX_LAT[a]}`, onCommit: (u) => commit(u * l) });
@@ -186,14 +189,14 @@ export function DeltaPdfViewer() {
     ? Math.max(...[meta.x_range, meta.y_range, meta.z_range].map((r) => Math.max(Math.abs(r[0]), Math.abs(r[1]))))
     : 100;
   const voxel = meta && meta.shape[0] > 1 ? (meta.x_range[1] - meta.x_range[0]) / (meta.shape[0] - 1) : 0.5;
-  const fit = defaultDpdfView();
+  const fit = openingView(noCell);
   // Zooming out reaches the opening view however small the data: the first
   // zoom step from it never jumps (as on the Q–R page).
   const limit = (h: number) => clampHalf(h, Math.max(fullHalf, fit.half), voxel);
 
   // Structure overlay: pair vectors within ± depth of each cut (default half a
   // voxel along the cut axis, i.e. the vectors this slice holds).
-  const structure = useStructureModel(meta?.lattice);
+  const structure = useStructureModel(meta?.lattice, noCell);
   const showStructure = useStructureStore((s) => s.show) && structure !== null;
   const setShowStructure = useStructureStore((s) => s.setShow);
   const storedDepth = useStructureStore((s) => s.depth);
@@ -204,7 +207,8 @@ export function DeltaPdfViewer() {
   const signal = useOverlaySignal(volumeId, structure, lut, showStructure);
   const depthFor = (a: Ax) => {
     const r = range[a], n = shape[a];
-    return storedDepth ?? (r && n && n > 1 ? (r[1] - r[0]) / (n - 1) / 2 : 0);
+    if (storedDepth !== null) return pageLength(storedDepth, noCell);
+    return r && n && n > 1 ? (r[1] - r[0]) / (n - 1) / 2 : 0;
   };
   const planeMarkers = (p: (typeof PLANES)[number]) => ({
     h: p.h, v: p.v, cut: p.cut, value: val(p.cut), hRange: range[p.h] ?? null, vRange: range[p.v] ?? null,
@@ -225,8 +229,8 @@ export function DeltaPdfViewer() {
   const allMarks = useMarkStore((s) => s.marks);
   const showMarks = useMarkStore((s) => s.showAll);
   const dpdfMarks = useMemo(
-    () => visibleMarks({ marks: allMarks, showAll: showMarks }, datasetId).filter((m) => m.where === "pdf"),
-    [allMarks, showMarks, datasetId],
+    () => marksInFileUnits(visibleMarks({ marks: allMarks, showAll: showMarks }, datasetId).filter((m) => m.where === "pdf"), noCell),
+    [allMarks, showMarks, datasetId, noCell],
   );
   const marksOn = (p: (typeof PLANES)[number]): MarkItem[] => {
     const r = range[p.cut], n = shape[p.cut];
@@ -250,7 +254,7 @@ export function DeltaPdfViewer() {
     for (const p of PLANES) {
       const sl = results[p.plane].data;
       if (!sl) continue;
-      hlDraws[p.plane] = viewDraw(hl.shown.set, { stage: DPDF, plane: p.plane, cut: val(p.cut), cutStep: step(p.cut), sx: 1, sy: 1, angle: sl.header.axes_angle ?? 90, slice: sl });
+      hlDraws[p.plane] = viewDraw(hl.shown.set, { stage: DPDF, plane: p.plane, cut: val(p.cut), cutStep: step(p.cut), sx: 1, sy: 1, angle: sl.header.axes_angle ?? 90, slice: sl, noCell });
     }
   }
   const hlLegend = hl.shown ? legend(hl.shown.set, PLANES.map((p) => ({ stage: DPDF, draw: hlDraws[p.plane] }))) : { counts: {}, notes: {} };
@@ -283,6 +287,7 @@ export function DeltaPdfViewer() {
 
       {/* ── Workspace header (shared order): Box zoom (?) · unit cells · structure ··· layout, then the display bar ── */}
       <WorkspaceHeader
+        notes={noCell && <NoCellNotice />}
         overlays={
           <>
             <UnitCellsSwitch kind="cell" />
@@ -339,6 +344,7 @@ export function DeltaPdfViewer() {
         <StructurePanel
           model={structure}
           lattice={meta?.lattice}
+          noCell={noCell}
           halfVoxel={voxel / 2}
           onClose={() => setStructurePanel(false)}
         />
@@ -347,8 +353,10 @@ export function DeltaPdfViewer() {
       {correlationPanel && volumeId && (
         <CorrelationPanel
           volumeId={volumeId}
+          written={pdfStage?.mtime ?? null}
           datasetId={datasetId ?? undefined}
           lattice={meta?.lattice}
+          noCell={noCell}
           structureCentering={structure?.def.centering ?? null}
           onClose={() => setCorrelationPanel(false)}
         />
@@ -367,21 +375,21 @@ export function DeltaPdfViewer() {
           dispatch={dispatchLayout}
           views={PLANES.map((p) => {
             const r = results[p.plane];
-            const viewport: Viewport = views[p.plane] ?? fit;
+            const viewport: Viewport = views[viewKey(p.plane, noCell)] ?? fit;
             return {
               id: p.plane,
               glow: pdfLit,
               outline: hl.outlined[DPDF],
               legend: hlDraws[p.plane] && <ViewLegend shown={hl.shown} stage={DPDF} counts={hlDraws[p.plane]!.counts} notes={hlDraws[p.plane]!.notes} />,
-              title: p.title,
-              badge: p.badge,
+              title: `${axisName(p.h, noCell)} – ${axisName(p.v, noCell)}`,
+              badge: axisName(p.cut, noCell),
               badgeClass: `qr-rt-badge ${p.badgeClass}`,
-              caption: `fixed ${p.cut} · ${val(p.cut).toFixed(2)} Å`,
-              onResetView: () => setView(p.plane, null),
+              caption: axisCaption(p.cut, val(p.cut), noCell),
+              onResetView: () => setView(viewKey(p.plane, noCell), null),
               footer: (
                 <div className={`qr-foot-cut dpdf-cut ${AX_HUE[p.cut]}`}>
                   <Slider
-                    label={`Cut ${AX_LABEL[p.cut]}`}
+                    label={`Cut ${axisName(p.cut, noCell)}`}
                     readout={meta ? undefined : "—"}
                     valueInputs={axisInputs(p.cut)}
                     min={0}
@@ -397,11 +405,11 @@ export function DeltaPdfViewer() {
               ) : r.data ? (
                 <ViewFrame
                   viewport={viewport}
-                  onViewport={(v) => setView(p.plane, v)}
+                  onViewport={(v) => setView(viewKey(p.plane, noCell), v)}
                   fit={fit}
                   bounds={extentBounds(r.data.header, { sx: 1, sy: 1, angle: r.data.header.axes_angle ?? 90 })}
                   limit={limit}
-                  axes={{ sx: 1, sy: 1, angle: r.data.header.axes_angle ?? 90, xLabel: AX_LABEL[p.h], yLabel: AX_LABEL[p.v], unit: "Å", fovUnit: "Å" }}
+                  axes={{ sx: 1, sy: 1, angle: r.data.header.axes_angle ?? 90, ...viewFrameAxes(p.h, p.v, noCell) }}
                   cursor={cursor?.plane === p.plane ? cursor.p : null}
                   onCursor={(pt) => setCursor(pt ? { plane: p.plane, p: pt } : null)}
                 >
@@ -475,14 +483,14 @@ export function DeltaPdfViewer() {
               const s = results[p.plane].data;
               const [h, v] = displayToSlice(cursor.p[0], cursor.p[1], { sx: 1, sy: 1, angle: s?.header.axes_angle ?? 90 });
               const value = valueAt(s, cursor.p);
-              const vp = views[p.plane] ?? fit;
+              const vp = views[viewKey(p.plane, noCell)] ?? fit;
               const hits = showStructure && structure
                 ? markersNear(markers[p.plane], cursor.p[0], cursor.p[1], s?.header.axes_angle ?? 90, vp.half * 0.035)
                 : [];
               return (
                 <>
                   <b>
-                    {AX_LABEL[p.h]} {h.toFixed(2)} · {AX_LABEL[p.v]} {v.toFixed(2)} · {AX_LABEL[p.cut]} {val(p.cut).toFixed(2)} Å
+                    {positionText([[p.h, h], [p.v, v], [p.cut, val(p.cut)]], noCell)}
                   </b>
                   <span>
                     <i>ΔPDF</i> {value === undefined ? "—" : fmtLevel(value)}
@@ -495,6 +503,7 @@ export function DeltaPdfViewer() {
                       lat={[lat.x ?? 1, lat.y ?? 1, lat.z ?? 1]}
                       angles={cellAngles}
                       signal={signal}
+                      noCell={noCell ? p.cut : null}
                     />
                   )}
                 </>

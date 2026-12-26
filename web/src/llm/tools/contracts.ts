@@ -274,7 +274,7 @@ const flattenMetrics = obj({
 
 /** metrics/dpdf.ts DpdfMetrics on a section, without the volume-wide back-FFT fields (measureDpdf drops them). */
 const dpdfSection = obj({
-  origin_excluded_radius: num,
+  origin_excluded_radius: maybeNum, // null without a unit cell, as the anisotropy
   background_sigma: maybeNum,
   feature_snr: maybeNum,
   strong_feature_fraction: maybeNum,
@@ -433,6 +433,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
     stages: arr(str),
     reciprocal: nullable(obj({ grid: v3, H: range, K: range, L: range, planes: arr(str) })),
     cell: nullable(lattice),
+    no_cell: optional(str), // only on a volume without a unit cell
     sigma: nullable(oneOf("measured", "estimated")),
     sigma_note: optional(str),
     delta_pdf: nullable(obj({ grid: v3, x: range, y: range, z: range, q_max: maybeNum, planes: arr(str) })),
@@ -469,6 +470,9 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
     dataset: str,
     reciprocal_cut: nullable(obj({ plane: str, value: num, label: str })),
     dpdf_cuts_A: nullable(obj({ x: num, y: num, z: num })),
+    // Without a unit cell: the cuts in units of a, b, c.
+    dpdf_cuts_abc: optional(obj({ x: num, y: num, z: num })),
+    no_cell: optional(str),
   }),
 
   measure_reciprocal_cut: obj({
@@ -482,7 +486,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
     fields: optional(str),
   }),
 
-  measure_dpdf_cut: obj({ cut: str, delta_pdf: dpdfSection, sigma_of: str, fields: optional(str) }),
+  measure_dpdf_cut: obj({ cut: str, no_cell: optional(str), delta_pdf: dpdfSection, sigma_of: str, fields: optional(str) }),
 
   assess_stage: obj({
     rings: optional(stage(ringsEvaluation)),
@@ -538,6 +542,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
     obj({ verdict: maybeStr, not_tested: optional(arr(obj({ op: str, why: str }))) }),
     obj({
       sections: str,
+      no_cell: optional(str),
       operations: str,
       ops: arr(obj({ op: str, rms_difference: num, pairs: num, tested_on: str })),
       not_tested: optional(arr(obj({ op: str, why: str }))),
@@ -566,9 +571,10 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
 
   dpdf_peaks: obj({
     grouped_by: str,
+    no_cell: optional(str),
     features: arr(
       obj({
-        length_A: num,
+        length_A: maybeNum, // no length without a unit cell
         // Signed: + more pairs than the average structure, − fewer.
         size_sigma: num,
         // Only for an orbit of the declared symmetry, and where it differs from size_sigma or n_vectors (findings).
@@ -576,12 +582,12 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
         n_vectors: num,
         multiplicity: optional(num),
         vectors_rlu: arr(nullable(v3)),
-        vectors_A: arr(nullable(v3)),
+        vectors_A: nullable(arr(nullable(v3))),
       }),
     ),
     robust_sigma: maybeNum,
     threshold_sigma: num,
-    origin_disk_A: num,
+    origin_disk_A: maybeNum,
     extrema_above_threshold: num,
   }),
 
@@ -599,29 +605,33 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
     punch_cell: v3,
   }),
 
-  ub_check: obj({
-    // The UB's rule's outcome, with the angle and its limit; null with no angle to judge.
-    verdict: maybeStr,
-    fit: oneOf("orientation", "lattice", "both", "symmetric"),
-    bragg_nodes_every: v3,
-    symmetry_from: maybeStr,
-    symmetrised: nullable(bool),
-    symmetry_break: maybeNum,
-    peaks: obj({ searched: num, used: num, rejected: num }),
-    rms_start: num,
-    rms: num,
-    cell_start: str,
-    cell: str,
-    orientation_change_deg: num,
-    axis_uvw: v3,
-    transform_diagonal: v3,
-    passes: arr(obj({ q_max: num, found: num, used: num, rms: str })),
-    radial: arr(obj({ q: str, direction: str, n: num, before: num, after: num })),
-    unexplained: bool,
-    mean_offset_rlu: nullable(obj({ before: arr(maybeNum), after: arr(maybeNum), standard_error: arr(maybeNum) })),
-    origin_shift_rlu: nullable(v3),
-    reading: str,
-  }),
+  // Without a unit cell in the file nothing is fitted: the verdict says so, and there is no number.
+  ub_check: union(
+    obj({
+      // The UB's rule's outcome, with the angle and its limit; null with no angle to judge.
+      verdict: maybeStr,
+      fit: oneOf("orientation", "lattice", "both", "symmetric"),
+      bragg_nodes_every: v3,
+      symmetry_from: maybeStr,
+      symmetrised: nullable(bool),
+      symmetry_break: maybeNum,
+      peaks: obj({ searched: num, used: num, rejected: num }),
+      rms_start: num,
+      rms: num,
+      cell_start: str,
+      cell: str,
+      orientation_change_deg: num,
+      axis_uvw: v3,
+      transform_diagonal: v3,
+      passes: arr(obj({ q_max: num, found: num, used: num, rms: str })),
+      radial: arr(obj({ q: str, direction: str, n: num, before: num, after: num })),
+      unexplained: bool,
+      mean_offset_rlu: nullable(obj({ before: arr(maybeNum), after: arr(maybeNum), standard_error: arr(maybeNum) })),
+      origin_shift_rlu: nullable(v3),
+      reading: str,
+    }),
+    obj({ verdict: str, no_cell: lit(true) }),
+  ),
 
   compare_laue_classes: obj({
     columns: str,
@@ -676,7 +686,8 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
     along: oneOf("H", "K", "L", "x", "y", "z"),
     // The other two axes' coordinates the line passes through.
     through: obj({ H: optional(num), K: optional(num), L: optional(num), x: optional(num), y: optional(num), z: optional(num) }),
-    units: oneOf("Å", "r.l.u."),
+    units: oneOf("Å", "r.l.u.", "a", "b", "c"),
+    no_cell: optional(str),
     points: arr(tuple(num, maybeNum)),
     max: nullable(obj({ at: num, value: num })),
     min: nullable(obj({ at: num, value: num })),
@@ -713,6 +724,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
   // A dataset the cut could not be measured on is its label and the error (findings).
   compare_datasets: obj({
     cut: str,
+    no_cell: optional(str), // no dataset compared records a cell
     // kind=dpdf: which σ each row's feature_snr is in.
     sigma_of: optional(str),
     rows: arr(
@@ -735,8 +747,9 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
           anisotropy_angle_deg: maybeNum,
           radial_trend: tuple(maybeNum, maybeNum, maybeNum),
           back_fft_r: maybeNum,
+          no_cell: optional(str), // beside datasets with a cell
         }),
-        obj({ dataset: str, error: str }),
+        obj({ dataset: str, error: str, no_cell: optional(str) }),
       ),
     ),
   }),
@@ -834,7 +847,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
     }),
     obj({
       written: lit(false),
-      refusal: obj({ code: oneOf("target_exists", "symmetrised_without_source", "turn_below_noise", "cannot_symmetrise", "regridded_without_source"), reason: str }),
+      refusal: obj({ code: oneOf("target_exists", "symmetrised_without_source", "turn_below_noise", "cannot_symmetrise", "regridded_without_source", "no_cell"), reason: str }),
       dataset_id: maybeStr,
       file: maybeStr,
       source_file: str,
@@ -857,7 +870,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
     }),
   ),
 
-  show_in_viewer: obj({ opened: str }),
+  show_in_viewer: obj({ opened: str, no_cell: optional(str) }),
 
   mark_region: obj({
     marked: str,
@@ -866,9 +879,10 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
     where: oneOf("raw", "rings", "punch", "backfill", "flatten", "pdf"),
     page: oneOf("Reciprocal cleanup", "3D-ΔPDF"),
     region: union(
-      obj({ shape: oneOf("box", "ellipsoid"), center: v3, half_size: v3, unit: oneOf("r.l.u.", "Å") }),
-      obj({ shape: lit("points"), points: arr(v3), unit: oneOf("r.l.u.", "Å") }),
+      obj({ shape: oneOf("box", "ellipsoid"), center: v3, half_size: v3, unit: oneOf("r.l.u.", "Å", "a, b, c") }),
+      obj({ shape: lit("points"), points: arr(v3), unit: oneOf("r.l.u.", "Å", "a, b, c") }),
     ),
+    no_cell: optional(str),
     clipped: optional(arr(str)),
     drawn_on: arr(obj({ view: str, stages: optional(arr(oneOf("raw", "rings", "punch", "backfill", "flatten"))), points: optional(num) })),
     not_on: optional(arr(str)),

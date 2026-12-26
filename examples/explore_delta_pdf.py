@@ -31,7 +31,8 @@ Env overrides:
                 then examples/_delta_pdf.h5, then computed from PROC_FILE)
     PROC_FILE   backfilled .h5 to transform if no PDF_FILE (auto-detect)
     X_VALUE     initial x_H plane in Å (default: 0.0)
-    RMAX        display half-window in Å for K and L axes (default: 25)
+    RMAX        display half-window in Å for K and L axes (default: 25;
+                without a cell: in units of a, b, c, default ÷ 2π)
     SCALE_MAX   upper |scale| slider multiple of the p99 level (default: 20)
     LAT_A/LAT_B/LAT_C  direct-lattice constants in Å for the unit-cell gridlines
                 (default: the ΔPDF file's cell, else the source UB matrix; the
@@ -52,6 +53,7 @@ matplotlib.use("Agg" if SMOKE else "macosx")
 
 import matplotlib.pyplot as plt
 import numpy as np
+from _axis_units import axis_units, pdf_units
 from matplotlib.widgets import CheckButtons, Slider
 
 from nebula3d.analysis.delta_pdf import real_space_radius
@@ -76,6 +78,7 @@ if pdf_file.exists():
     data, x_axis, y_axis, z_axis = pdf.data, pdf.x_axis, pdf.y_axis, pdf.z_axis
     apodization = pdf.logs.get("apodization", "?")
     cell_attrs = pdf.cell
+    UNITS = pdf_units(pdf)
 else:
     import nebula3d
     from nebula3d.analysis import compute_delta_pdf
@@ -96,11 +99,12 @@ else:
     dpdf = compute_delta_pdf(vol, apodization="hann", zero_pad=True, subtract_mean=True)
     data, x_axis, y_axis, z_axis = dpdf.data, dpdf.x_axis, dpdf.y_axis, dpdf.z_axis
     apodization = dpdf.apodization
+    UNITS = axis_units(vol.ub_matrix)
 
 print(f"  ΔPDF shape (x_H,y_K,z_L): {data.shape}", flush=True)
 
 x_value = float(os.environ.get("X_VALUE", "0.0"))
-rmax = float(os.environ.get("RMAX", "25.0"))
+rmax = float(os.environ.get("RMAX", 25.0 * UNITS.per_angstrom))
 scale_max = float(os.environ.get("SCALE_MAX", "20.0"))   # |scale| slider headroom
 
 
@@ -110,6 +114,8 @@ def _resolve_lattice():
     Precedence: env LAT_A/B/C (90°) → the ΔPDF file's cell → source backfilled
     UB (loaded case) → the in-memory volume's UB (computed case).
     """
+    if UNITS.x == "a":  # no cell: the axes count cells
+        return (1.0, 1.0, 1.0, 90.0, 90.0, 90.0)
     ev = [os.environ.get(k) for k in ("LAT_A", "LAT_B", "LAT_C")]
     if all(ev):
         return (*(float(v) for v in ev), 90.0, 90.0, 90.0)
@@ -137,11 +143,12 @@ alpha = cell_angles[0]  # the y_K–z_L (b–c) plane's real angle
 # ------------------------------------------------------------------
 # robust colour scale: p99 of |ΔPDF| at true r>3 Å (skip near-origin spike)
 # ------------------------------------------------------------------
+r_near = 3.0 * UNITS.per_angstrom
 r = real_space_radius(x_axis[:, None, None], y_axis[None, :, None],
                       z_axis[None, None, :], cell_angles)
-vmax0 = float(np.percentile(np.abs(data[r > 3.0]), 99))
+vmax0 = float(np.percentile(np.abs(data[r > r_near]), 99))
 del r
-print(f"  initial |scale| = {vmax0:.4g}  (p99 at r>3 Å)", flush=True)
+print(f"  initial |scale| = {vmax0:.4g}  (p99 at r>{r_near:.2g} {UNITS.r})", flush=True)
 
 # K,L display window: the crop of the native (oblique) axes that fills the
 # ±rmax display square — v up to rmax/sin α, h up to rmax·(1 + |cot α|).
@@ -181,10 +188,10 @@ im = ax.imshow(
 )
 ax.set_xlim(-rmax, rmax)
 ax.set_ylim(-rmax, rmax)
-ax.set_xlabel("y_K (Å)")
-ax.set_ylabel("z_L (Å)" if abs(alpha - 90.0) < 1e-6
-              else f"⊥ y_K (Å);  z_L axis at {alpha:.1f}°")
-title = ax.set_title(f"3D-ΔPDF  y_K–z_L plane   x_H = {x_axis[ix0]:+.2f} Å")
+ax.set_xlabel(f"y_K ({UNITS.y})")
+ax.set_ylabel(f"z_L ({UNITS.z})" if abs(alpha - 90.0) < 1e-6
+              else f"⊥ y_K ({UNITS.y});  z_L axis at {alpha:.1f}°")
+title = ax.set_title(f"3D-ΔPDF  y_K–z_L plane   x_H = {x_axis[ix0]:+.2f} {UNITS.x}")
 fig.colorbar(im, ax=ax, label="ΔPDF (arb. units)", shrink=0.85)
 
 # light-gray unit-cell gridlines (b along y_K, c along z_L, at the real angle α),
@@ -194,7 +201,7 @@ if lat is not None:
     b_len, c_len = lat[1], lat[2]
     gridlines = draw_unit_cell(ax, (y_win[0], y_win[-1]), (z_win[0], z_win[-1]),
                                b_len, c_len, alpha)
-    print(f"  unit-cell grid: b={b_len:.3f} c={c_len:.3f} Å  α={alpha:.2f}° "
+    print(f"  unit-cell grid: b={b_len:.3f} c={c_len:.3f} {UNITS.cell}  α={alpha:.2f}° "
           f"({len(gridlines)} lines)", flush=True)
 else:
     print("  unit-cell grid: lattice unknown (set LAT_A/LAT_B/LAT_C to enable)",
@@ -204,7 +211,7 @@ else:
 axc = "lightgoldenrodyellow"
 ax_x = fig.add_axes([0.11, 0.105, 0.60, 0.03], facecolor=axc)
 ax_v = fig.add_axes([0.11, 0.055, 0.60, 0.03], facecolor=axc)
-s_x = Slider(ax_x, "x_H (Å)", float(x_axis.min()), float(x_axis.max()),
+s_x = Slider(ax_x, f"x_H ({UNITS.x})", float(x_axis.min()), float(x_axis.max()),
              valinit=float(x_axis[ix0]))
 s_v = Slider(ax_v, "|scale|", vmax0 * 0.05, vmax0 * scale_max, valinit=vmax0)
 
@@ -227,7 +234,7 @@ def _update(_):
     ix = _nearest_x(s_x.val)
     im.set_data(_plane(ix).T)
     im.set_clim(-s_v.val, s_v.val)
-    title.set_text(f"3D-ΔPDF  y_K–z_L plane   x_H = {x_axis[ix]:+.2f} Å")
+    title.set_text(f"3D-ΔPDF  y_K–z_L plane   x_H = {x_axis[ix]:+.2f} {UNITS.x}")
     fig.canvas.draw_idle()
 
 

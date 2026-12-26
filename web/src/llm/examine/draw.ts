@@ -9,6 +9,7 @@
 
 import type { Lattice, Slice } from "../../api/types";
 import { fittedEllipse } from "../../components/braggView";
+import { pageLength, vectorText } from "../../components/lengthUnit";
 import { qShellEllipseForPlane, type DisplayEllipse } from "../../components/punchGeometry";
 import { extentBounds, sliceToDisplay, type SliceGeom } from "../../components/viewport";
 import type { PunchPlane } from "../../state/pipelineStore";
@@ -43,6 +44,7 @@ export interface ViewContext {
   angle?: number; // the angle between the slice's axes (deg, default 90)
   lattice?: Lattice; // for the |Q| shells (the reciprocal pages)
   ub?: number[][];
+  noCell?: boolean; // a ΔPDF in units of a, b, c (no unit cell)
   slice?: Slice; // the view's slice: its extent, and the punch holes
   before?: Slice; // the slice before the punch, at the same cut
 }
@@ -241,7 +243,7 @@ const drawCache = new WeakMap<OverlaySet, Map<string, { slice?: Slice; before?: 
 export function viewDraw(set: OverlaySet, v: ViewContext): ViewDraw {
   let bySet = drawCache.get(set);
   if (!bySet) drawCache.set(set, (bySet = new Map()));
-  const key = `${v.stage}|${v.plane}|${v.cut}|${v.cutStep}|${v.sx}|${v.sy}|${v.angle ?? 90}`;
+  const key = `${v.stage}|${v.plane}|${v.cut}|${v.cutStep}|${v.sx}|${v.sy}|${v.angle ?? 90}|${v.noCell ? "a, b, c" : ""}`;
   const hit = bySet.get(key);
   if (hit && hit.slice === v.slice && hit.before === v.before && hit.lattice === v.lattice) return hit.out;
   const out = computeDraw(set, v);
@@ -304,6 +306,8 @@ function computeDraw(set: OverlaySet, v: ViewContext): ViewDraw {
   const lim = xs.length && ys.length ? { x0: Math.min(xs[0], xs[xs.length - 1]), x1: Math.max(xs[0], xs[xs.length - 1]), y0: Math.min(ys[0], ys[ys.length - 1]), y1: Math.max(ys[0], ys[ys.length - 1]) } : null;
   const shell = (q: number): DisplayEllipse | null => (plane && v.lattice ? qShellEllipseForPlane(plane, q, v.lattice, v.ub, v.cut) : null);
   const tol = v.cutStep / 2 + 1e-9;
+  // A result from when a file without a cell still gave its axes in Å (2π to each a, b, c) has no inUnits.
+  const placed = (at: readonly number[], inUnits?: true) => (v.noCell && !inUnits ? at.map((x) => pageLength(x, true)) : at);
   // The peaks and spots, each with its name where it has one (for the legend's counts).
   const peaks: { p: DrawnPeak; key?: string }[] = [];
   const ellipses: DrawnEllipse[] = [];
@@ -321,10 +325,13 @@ function computeDraw(set: OverlaySet, v: ViewContext): ViewDraw {
         break;
       }
       case "spot": {
-        if (Math.abs(item.at[ic] - v.cut) > v.cutStep * (item.tolVoxels ?? 0.5) + 1e-9) break;
-        const [X, Y] = sliceToDisplay(item.at[ix], item.at[iy], g);
+        const at = placed(item.at, item.inUnits);
+        // Such a result named a feature by a length in Å that nobody measured: by its vector, as now.
+        const label = item.label && v.noCell && !item.inUnits ? vectorText(at) : item.label;
+        if (Math.abs(at[ic] - v.cut) > v.cutStep * (item.tolVoxels ?? 0.5) + 1e-9) break;
+        const [X, Y] = sliceToDisplay(at[ix], at[iy], g);
         if (!inBox(X, Y)) break;
-        peaks.push({ p: { cls: item.cls, style, X, Y, sigma: item.size, ...(item.label ? { label: item.label } : {}) }, key: item.at.join(",") });
+        peaks.push({ p: { cls: item.cls, style, X, Y, sigma: item.size, ...(label ? { label } : {}) }, key: item.at.join(",") });
         break;
       }
       case "footprint": {
@@ -414,9 +421,10 @@ function computeDraw(set: OverlaySet, v: ViewContext): ViewDraw {
       case "line": {
         if (!lim) break;
         // On this plane when it runs along one of its axes, at its cut.
-        if (Math.abs(item.through[ic] - v.cut) > tol || (item.along !== ix && item.along !== iy)) break;
+        const through = placed(item.through, item.inUnits);
+        if (Math.abs(through[ic] - v.cut) > tol || (item.along !== ix && item.along !== iy)) break;
         const alongX = item.along === ix;
-        const at = alongX ? item.through[iy] : item.through[ix];
+        const at = alongX ? through[iy] : through[ix];
         if (alongX ? at < lim.y0 || at > lim.y1 : at < lim.x0 || at > lim.x1) break;
         const [X0, Y0] = alongX ? sliceToDisplay(lim.x0, at, g) : sliceToDisplay(at, lim.y0, g);
         const [X1, Y1] = alongX ? sliceToDisplay(lim.x1, at, g) : sliceToDisplay(at, lim.y1, g);

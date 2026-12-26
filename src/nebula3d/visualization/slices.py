@@ -18,6 +18,7 @@ from numpy.typing import NDArray
 
 from nebula3d.analysis.delta_pdf import DeltaPDF, section_geometry
 from nebula3d.core import HKLVolume
+from nebula3d.utils.reciprocal_space import no_cell
 
 if TYPE_CHECKING:
     from matplotlib.axes import Axes
@@ -173,7 +174,8 @@ def extract_slice_dpdf(
     plane : str
         Which two axes to show: ``'xy'``, ``'yx'``, ``'yz'``, ``'zy'``, ``'xz'``, ``'zx'``.
     value : float
-        Coordinate of the cut along the fixed axis (Å).
+        Coordinate of the cut along the fixed axis (Å, or units of a, b, c when
+        the ΔPDF was made without a cell).
     interp : bool
         If False (default), snap to the nearest grid plane. If True, linearly
         interpolate between the two bracketing planes.
@@ -203,7 +205,11 @@ def extract_slice_dpdf(
 
     y_axis: NDArray[np.float64] = getattr(vol, y_attr)
     x_axis: NDArray[np.float64] = getattr(vol, x_attr)
-    fixed_name = fixed_attr[0].upper()  # 'X', 'Y', or 'Z'
+    fixed_name, fixed_unit = fixed_attr[0].upper(), "Å"  # 'X', 'Y', or 'Z'
+    if vol.ub_matrix is not None and no_cell(vol.ub_matrix):  # units of a, b, c
+        unit = {"x": "a", "y": "b", "z": "c"}
+        y_label, x_label = (f"{at[0]} ({unit[at[0]]})" for at in (y_attr, x_attr))
+        fixed_name, fixed_unit = fixed_attr[0], unit[fixed_attr[0]]
     angle, center, perp = section_geometry(
         vol.cell_angles, x_attr[0], y_attr[0], actual)
 
@@ -213,7 +219,7 @@ def extract_slice_dpdf(
         x_axis=x_axis,
         y_label=y_label,
         x_label=x_label,
-        cut_label=f"{fixed_name} = {_format_cut_value(actual, 2)} Å",
+        cut_label=f"{fixed_name} = {_format_cut_value(actual, 2)} {fixed_unit}",
         axes_angle=angle,
         r_center=center,
         r_perp=perp,

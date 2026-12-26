@@ -12,6 +12,7 @@ import { useDatasets, useMeta, useRingDiagnostics } from "../api/hooks";
 import type { Slice } from "../api/types";
 import { COLORMAPS, SEQUENTIAL_NAMES } from "../colormaps/luts";
 import { autoLevels, fmtLevel, type AutoLevels, type ScaleKind } from "../components/colorScale";
+import { drawnLattice, latticeMissing, NO_CELL_LATTICE } from "../components/lengthUnit";
 import { SliceCanvas } from "../components/SliceCanvas";
 import {
   EmptyState,
@@ -157,9 +158,11 @@ export function ReciprocalViewer() {
     setCutIndex(Math.round((bounded - axisInfo.min) / axisInfo.step));
   };
 
-  const a = meta?.lattice.a ?? 1;
-  const b = meta?.lattice.b ?? 1;
-  const c = meta?.lattice.c ?? 1;
+  // The cell the views are drawn with: without one, h, k, l as they are.
+  const lattice = drawnLattice(meta?.lattice);
+  const a = lattice?.a ?? 1;
+  const b = lattice?.b ?? 1;
+  const c = lattice?.c ?? 1;
   const lat: Record<FixedAxis, number> = { H: a, K: b, L: c };
   const [xAxis, yAxis] = PLANE_AXES[fixedAxis];
   const latX = lat[xAxis];
@@ -290,7 +293,7 @@ export function ReciprocalViewer() {
         sx: geom.sx,
         sy: geom.sy,
         angle: geom.angle,
-        lattice: meta.lattice,
+        lattice,
         ub: meta.ub_matrix,
         slice,
         before,
@@ -518,7 +521,7 @@ export function ReciprocalViewer() {
             },
             {
               key: "Lattice",
-              value: `a=${meta.lattice.a?.toFixed(2)}  b=${meta.lattice.b?.toFixed(2)}  c=${meta.lattice.c?.toFixed(2)} Å`,
+              value: latticeMissing(meta.lattice) ? NO_CELL_LATTICE : `a=${meta.lattice.a?.toFixed(2)}  b=${meta.lattice.b?.toFixed(2)}  c=${meta.lattice.c?.toFixed(2)} Å`,
             },
             { key: "Grid", value: meta.shape.join(" × ") },
           ]}

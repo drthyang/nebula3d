@@ -8,11 +8,13 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from nebula3d import __version__
+from nebula3d.io.delta_pdf_file import DeltaPdfUnitsError
 from nebula3d.server import setaside
 from nebula3d.server.config import ServerConfig, config_from_env
 from nebula3d.server.jobs import JobManager
@@ -52,6 +54,10 @@ def create_app(config: ServerConfig | None = None) -> FastAPI:
     # Outputs an auto run set aside before a fix (server.setaside): the run
     # that would put them back went with the server that held it.
     setaside.sweep(app.state.config)
+
+    @app.exception_handler(DeltaPdfUnitsError)
+    def _units_unknown(_request: Request, exc: DeltaPdfUnitsError) -> JSONResponse:
+        return JSONResponse({"detail": str(exc)}, status_code=422)
 
     app.add_middleware(
         CORSMiddleware,

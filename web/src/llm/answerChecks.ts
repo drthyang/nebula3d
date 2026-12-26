@@ -80,8 +80,15 @@ export interface Topic {
   stage: PipelineStage | null;
 }
 
-/** Whether the step is evidence on the topic: its tool settles it, with these arguments. */
-const settles = (step: AgentStep, topic: VerdictTopic): boolean => factsOf(step.name).settles(step.args).includes(topic);
+/** A ub_check that checked nothing: the volume has no unit cell, or the call only points to an earlier one in the reply. */
+const nothingChecked = (step: AgentStep): boolean => {
+  const r = step.name === "ub_check" ? found(step) : null;
+  return r !== null && (r.no_cell === true || "already_called" in r);
+};
+
+/** Whether the step is evidence on the topic: its tool settles it, with these arguments, and it checked something. */
+const settles = (step: AgentStep, topic: VerdictTopic): boolean =>
+  factsOf(step.name).settles(step.args).includes(topic) && !nothingChecked(step);
 
 export const TOPICS: readonly Topic[] = [
   {

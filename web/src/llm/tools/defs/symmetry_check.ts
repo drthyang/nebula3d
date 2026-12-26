@@ -5,6 +5,7 @@
 
 import { fetchDpdfSlice } from "../../../api/client";
 import { readDpdfSlices } from "../../../api/sliceBatch";
+import { axisUnit, pdfHasNoCell } from "../../../components/lengthUnit";
 import { declaringMeta, dpdfVolumeId } from "../../context/loadContext";
 import { evidence } from "../../inference";
 import {
@@ -20,7 +21,7 @@ import { roundSig } from "../../metrics/sliceStats";
 import { skillsOn } from "../../skills";
 import { judge } from "../../verdicts/rules";
 import { num } from "../shared/args";
-import { dpdfMeta, dpdfView } from "../shared/cuts";
+import { dpdfMeta, dpdfView, noCellFact } from "../shared/cuts";
 import { described, description } from "../shared/describe";
 import type { ChatTool } from "../types";
 
@@ -113,12 +114,12 @@ export const symmetry_check: ChatTool = {
       { plane: "yz", at: 0, label: "yz", slice: yz },
     ];
     const where = [
-      `xy at z = ${height(zAxis[iz])}${mirror ? ` and ${height(zAxis[iMirror])}` : ""} Å`,
+      `xy at z = ${height(zAxis[iz])}${mirror ? ` and ${height(zAxis[iMirror])}` : ""} ${axisUnit("z", pdfHasNoCell(meta))}`,
       "xz at y = 0",
       "yz at x = 0",
     ].join(", ");
 
-    // The grid's steps in the cell's fractional units (in Å where the cell is not known).
+    // The grid's steps in the cell's fractional units (as they are where the cell is not known).
     const { a, b, c } = meta.lattice ?? {};
     const lengths = a && b && c ? [a, b, c] : [1, 1, 1];
     const steps = [xy.header.x_axis, xy.header.y_axis, zAxis].map((axis, i) => Math.abs(stepOf(axis)) / lengths[i]) as [number, number, number];
@@ -128,7 +129,9 @@ export const symmetry_check: ChatTool = {
     const ops = sym?.ops.length ? sym.ops : null;
     // With no operation tested there is no evidence: the verdict says why, and judges nothing.
     const why = !tested
-      ? "no operations are declared, and the cell is neither hexagonal nor orthogonal"
+      ? pdfHasNoCell(meta)
+        ? "no operations are declared, and without a unit cell it is not known whether the cell is hexagonal or orthogonal"
+        : "no operations are declared, and the cell is neither hexagonal nor orthogonal"
       : !sym
         ? "the sections are not centred on the origin"
         : `none of the ${sym.not_tested.length} entries could be tested on the sections (not_tested says why)`;
@@ -149,6 +152,7 @@ export const symmetry_check: ChatTool = {
     return {
       result: {
         sections: where,
+        ...noCellFact(pdfHasNoCell(meta)),
         operations: tested!.from,
         ops,
         ...(sym.not_tested.length ? { not_tested: sym.not_tested } : {}),
