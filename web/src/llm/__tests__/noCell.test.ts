@@ -470,3 +470,25 @@ describe("without a unit cell", () => {
     expect(figures.halves[figures.halves.length - 1]).toBeCloseTo(25 / (2 * Math.PI), 12);
   });
 });
+
+describe("a ΔPDF file the server refuses", () => {
+  const REASON = "x_delta_pdf.h5: the units of its x, y and z axes ('a', 'Angstrom', 'c') do not say whether they are in Å or in units of a, b and c, and the file records no unit cell. Compute the ΔPDF again.";
+  // The local server's answer; the browser build's, with Python's traceback.
+  it.each([
+    ["the local server's", REASON],
+    ["the browser build's", `Traceback (most recent call last):\n  File "x.py", line 1, in f\nnebula3d.io.delta_pdf_file.DeltaPdfUnitsError: ${REASON}`],
+  ])("every tool that reads it gives the reason, never that there is no ΔPDF: %s", async (_, message) => {
+    backend(() => true);
+    for (const read of [api.fetchDpdfMeta, api.fetchDpdfSlice, api.fetchDpdfFeatures]) read.mockImplementation(async () => Promise.reject(new Error(message)));
+    for (const [name, args] of calls(1)) {
+      // These two list the ΔPDF's grid and cuts as null, as for any failed read.
+      if (name === "describe_dataset" || name === "current_view") continue;
+      const { text } = await callTool(CTX, name, args);
+      expect(text, name).toContain(JSON.stringify(REASON).slice(1, -1));
+      expect(text, name).not.toMatch(/no 3D-ΔPDF yet|Traceback|meets its goal/);
+    }
+    // One not made yet still says so.
+    const before = { ...DATASET, stages: DATASET.stages.filter((s) => s.name !== "delta_pdf") };
+    expect((await callTool({ ...CTX, dataset: before }, "dpdf_peaks", {})).text).toBe("Error: this dataset has no 3D-ΔPDF yet");
+  });
+});

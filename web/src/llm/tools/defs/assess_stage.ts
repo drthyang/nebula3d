@@ -125,6 +125,13 @@ export const assess_stage: ChatTool = {
         continue;
       }
       const evaluation = await evaluateStage(stage, dataset);
+      // No section of the ΔPDF was read: where the file itself cannot be, why, and no verdict from its run's check alone.
+      const refused = stage === "pdf" && !Object.values(evaluation.per_plane ?? {}).some(Boolean) ? await dpdfMeta(dataset).then(() => null, (e: Error) => e.message) : null;
+      if (refused !== null) {
+        result[stage] = { missing: refused };
+        outcomes.push(judge(stage, result[stage] as Record<string, unknown>));
+        continue;
+      }
       const drawn = overlayDataOf(evaluation);
       if (drawn) overlay = { ...overlay, ...drawn };
       const planes = Object.keys((evaluation.per_plane as object | undefined) ?? {});

@@ -5,6 +5,7 @@
 // measure_reciprocal_cut, measure_dpdf_cut and compare_datasets.
 
 import { fetchDpdfMeta, fetchMeta } from "../../../api/client";
+import { parseDataError } from "../../../api/dataError";
 import type { Dataset, DeltaPdfMeta, VolumeMeta } from "../../../api/types";
 import { axisUnit, pdfHasNoCell } from "../../../components/lengthUnit";
 import type { FixedAxis } from "../../../state/viewerStore";
@@ -68,9 +69,14 @@ export async function recipMeta(dataset: Dataset): Promise<VolumeMeta> {
 
 export async function dpdfMeta(dataset: Dataset): Promise<DeltaPdfMeta> {
   const id = dpdfVolumeId(dataset);
-  const meta = id ? await safe(fetchDpdfMeta(id)) : null;
-  if (!meta) throw new Error("this dataset has no 3D-ΔPDF yet");
-  return meta;
+  if (!id) throw new Error("this dataset has no 3D-ΔPDF yet");
+  try {
+    return await fetchDpdfMeta(id);
+  } catch (e) {
+    // One that is there but cannot be read: why, without the browser build's traceback.
+    const { message } = e as Error;
+    throw new Error(parseDataError(message)?.message ?? message);
+  }
 }
 
 // The figure a cut is drawn in: the cleanup page (every stage side by side)

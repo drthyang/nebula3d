@@ -206,8 +206,12 @@ def test_the_page_is_told_the_reason(tmp_path):
                for s in d["stages"] if s["name"] == "delta_pdf" and s["exists"]]
     assert client.get(f"/api/deltapdf/{found}/meta").status_code == 200
     _set_units(path, ("a", "Angstrom", "c"))
-    for what in ("meta", "slice?plane=xy", "features"):
-        r = client.get(f"/api/deltapdf/{found}/{what}")
+    asked = {what: client.get(f"/api/deltapdf/{found}/{what}")
+             for what in ("meta", "slice?plane=xy", "features")}
+    for what, body in (("pair-signal", {"diffs": [[1, 0, 0]], "lat": [1, 1, 1]}),
+                       ("correlation-lengths", {})):
+        asked[what] = client.post(f"/api/deltapdf/{found}/{what}", json=body)
+    for what, r in asked.items():
         assert r.status_code == 422, what
         assert r.json()["detail"] == (
             "made_up_delta_pdf.h5: the units of its x, y and z axes ('a', 'Angstrom', 'c') do "

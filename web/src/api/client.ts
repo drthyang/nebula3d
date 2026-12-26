@@ -59,14 +59,23 @@ async function getJSON<T>(url: string): Promise<T> {
   return (await r.json()) as T;
 }
 
+/** Why a ΔPDF was not read: a file that cannot be read says so itself (422), any other failure by its status. */
+async function refusal(r: Response, status: string): Promise<Error> {
+  const detail = r.status === 422 ? await r.json().then((b: { detail?: unknown }) => b?.detail, () => null) : null;
+  return new Error(typeof detail === "string" ? detail : status);
+}
+
+/** getJSON for a ΔPDF. */
+async function getDpdfJSON<T>(url: string): Promise<T> {
+  const r = await fetch(url);
+  if (!r.ok) throw await refusal(r, `${r.status} ${r.statusText}: ${url}`);
+  return (await r.json()) as T;
+}
+
 // Decode the binary slice envelope: [uint32 LE header_len][JSON header][float32 data].
 async function fetchEnvelope(url: string): Promise<Slice> {
   const r = await fetch(url);
-  if (!r.ok) {
-    // A file that cannot be read says why (422); pass its reason on.
-    const detail = r.status === 422 ? await r.json().then((b: { detail?: unknown }) => b?.detail, () => null) : null;
-    throw new Error(typeof detail === "string" ? detail : `${r.status} ${r.statusText}`);
-  }
+  if (!r.ok) throw await refusal(r, `${r.status} ${r.statusText}`);
   const buf = await r.arrayBuffer();
   const headerLen = new DataView(buf).getUint32(0, true);
   const headerBytes = new Uint8Array(buf, 4, headerLen);
@@ -346,14 +355,14 @@ export function fetchSlice(
 
 export function fetchDpdfMeta(volumeId: string): Promise<DeltaPdfMeta> {
   if (PYODIDE_MODE) return engine.dpdfMeta(volumeId);
-  return getJSON<DeltaPdfMeta>(`/api/deltapdf/${encodeURIComponent(volumeId)}/meta`);
+  return getDpdfJSON<DeltaPdfMeta>(`/api/deltapdf/${encodeURIComponent(volumeId)}/meta`);
 }
 
 /** The ΔPDF's strongest extrema above `minSigma` robust σ, grouped by the declared point group, else by sign, length and size. */
 export function fetchDpdfFeatures(volumeId: string, minSigma = 5, limit = 12): Promise<DpdfFeatures> {
   if (PYODIDE_MODE) return engine.dpdfFeatures(volumeId, minSigma, limit);
   const params = new URLSearchParams({ min_sigma: String(minSigma), limit: String(limit) });
-  return getJSON<DpdfFeatures>(`/api/deltapdf/${encodeURIComponent(volumeId)}/features?${params}`);
+  return getDpdfJSON<DpdfFeatures>(`/api/deltapdf/${encodeURIComponent(volumeId)}/features?${params}`);
 }
 
 /**
@@ -413,7 +422,7 @@ export async function fetchPairSignal(volumeId: string, diffs: Float64Array, lat
     return kept.value;
   }
   pairSignals.delete(id);
-  if (!r.ok) throw new Error(`${r.status} ${r.statusText}: ${url}`);
+  if (!r.ok) throw await refusal(r, `${r.status} ${r.statusText}: ${url}`);
   const value = decodePairSignal(new Uint8Array(await r.arrayBuffer()));
   const etag = r.headers.get("ETag");
   if (etag) {
