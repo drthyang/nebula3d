@@ -22,12 +22,15 @@ const kept = new Map<string, Form>();
 // Each dataset's form in storage as this page last read or wrote it: another
 // text there now is another page's edit.
 const stored = new Map<string, string>();
-// The form each dataset's last run took, a tuning's trials aside: the report's (llm/report/settingsUsed.ts).
-const ranWith = new Map<string, Form>();
+// The forms each dataset's runs took, a tuning's trials aside: the report's (llm/report/settingsUsed.ts).
+// The last one done stays beside the last one started: a run cancelled or failed leaves files of either.
+const ranWith = new Map<string, { last?: Form; done?: Form }>();
 // The settings on trial on a dataset (a fix of auto mode, a chat tuning's stage), as they were before it.
 const onTrial = new Map<string, () => Form>();
 let tracking = false;
 let owner: string | undefined;
+// Whose form the live one still is with no dataset selected (a change of the data folder); none after a Close.
+let left: string | undefined;
 
 export const readSaved = (): Saved => {
   try {
@@ -48,13 +51,15 @@ export const writeSaved = (saved: Saved): boolean => {
   }
 };
 
-/** The form the dataset's last run in this window took, if it took one. */
-export const lastRunForm = (id: string): Form | undefined => ranWith.get(id);
-/** A run of `id` starts with `form` (none: with settings that are no form's). */
-export function noteRunForm(id: string, form: Form | undefined): void {
-  if (form) ranWith.set(id, form);
-  else ranWith.delete(id);
+/** The forms the files of `id` may have been made with in this window: its last run's, then the last finished one's. */
+export function runForms(id: string): Form[] {
+  const { last, done } = ranWith.get(id) ?? {};
+  return [...new Set([last, done])].filter((f) => f !== undefined);
 }
+/** A run of `id` starts with `form` (none: with settings that are no form's). */
+export const noteRunForm = (id: string, form: Form | undefined): void => void ranWith.set(id, { last: form, done: ranWith.get(id)?.done });
+/** The run of `id` ended well: its outputs are all that form's. */
+export const noteRunDone = (id: string): void => void ranWith.set(id, { last: ranWith.get(id)?.last, done: ranWith.get(id)?.last });
 
 /** Until endTrial, `before` gives the values `id`'s settings on trial had before it: another
  * temperature first opened meanwhile starts with those, the trial being judged on `id` alone. */
@@ -68,6 +73,7 @@ export function trackForms(id: string | undefined): () => void {
   stored.clear();
   tracking = true;
   owner = id;
+  left = undefined;
   return () => {
     tracking = false;
     owner = undefined;
@@ -76,7 +82,12 @@ export function trackForms(id: string | undefined): () => void {
 
 /** The live form is `id`'s from here on (undefined: no dataset's). */
 export const setFormOwner = (id: string | undefined): void => {
+  left = id === undefined ? (owner ?? left) : undefined;
   owner = id;
+};
+/** The live form was reset (a Close): no dataset's. */
+export const forgetLeft = (): void => {
+  left = undefined;
 };
 
 /** Whose form the live one is, or `selected` while no form is kept per dataset (the tests, the evals). */
@@ -99,12 +110,14 @@ export function storedForm(id: string): Form | undefined {
   return kept.get(id);
 }
 
-/** Keep `form` as the dataset's, here and in storage. */
-export function keepForm(id: string, form: Form): void {
+/** Keep `form` as the dataset's, here and in storage. Where only `patch` of it is new, another
+ * page's edits since stay in storage: opening the dataset brings them (storedForm). */
+export function keepForm(id: string, form: Form, patch?: Form): void {
   kept.set(id, form);
   const saved = readSaved();
-  saved[id] = form;
-  if (writeSaved(saved)) stored.set(id, JSON.stringify(form));
+  const theirs = patch && saved[id] && JSON.stringify(saved[id]) !== stored.get(id);
+  saved[id] = theirs ? { ...saved[id], ...patch } : form;
+  if (writeSaved(saved) && !theirs) stored.set(id, JSON.stringify(form));
 }
 
 /** The sample a dataset id names: the part before its temperature token
@@ -115,4 +128,7 @@ export function sampleOf(id: string): string {
 }
 
 /** Whether a dataset seen for the first time takes the live form as it stands: the same sample, or no other in view before it. */
-export const takesLiveForm = (id: string): boolean => owner === undefined || sampleOf(owner) === sampleOf(id);
+export function takesLiveForm(id: string): boolean {
+  const from = owner ?? left;
+  return from === undefined || sampleOf(from) === sampleOf(id);
+}

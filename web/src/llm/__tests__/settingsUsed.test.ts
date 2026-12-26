@@ -5,12 +5,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { Dataset, StaleOutputsRequest } from "../../api/types";
 import { rememberConfig } from "../../state/configMemory";
-import { noteRunForm } from "../../state/datasetSettings";
+import { noteRunDone, noteRunForm } from "../../state/datasetSettings";
 import { useDatasetStore } from "../../state/datasetStore";
 import { configOf, usePipelineStore } from "../../state/pipelineStore";
 import { reportHtml, reportMarkdown } from "../report/render";
 import { buildReport } from "../report/report";
-import { MADE_WITH_OTHERS, NOT_KNOWN, settingsUsed } from "../report/settingsUsed";
+import { NOT_KNOWN, settingsUsed } from "../report/settingsUsed";
 
 const api = vi.hoisted(() => ({ fetchStaleOutputs: vi.fn(), isTuningView: (id: string) => id.includes("~tune~") }));
 vi.mock("../../api/client", () => api);
@@ -57,6 +57,7 @@ beforeEach(() => {
   useDatasetStore.getState().setDataset(A);
   stop = rememberConfig();
   noteRunForm(A, undefined);
+  noteRunDone(A);
   api.fetchStaleOutputs.mockReset().mockImplementation(async (r: StaleOutputsRequest) => stale(r));
   files = {
     ringremoved: MADE,
@@ -100,11 +101,26 @@ it("after an edit, lists what the last run took, never the edit", async () => {
   expect(api.fetchStaleOutputs).toHaveBeenCalledTimes(2);
 });
 
+it("after an edit and a run that did not finish, still lists what the last finished run took", async () => {
+  typeA();
+  noteRunForm(A, configOf(live()));
+  noteRunDone(A);
+  live().patch({ punchMinSig: "9" });
+  noteRunForm(A, configOf(live()));
+  live().patch({ punchMinSig: "10" });
+  const { notes, settings } = await byStage();
+  expect(notes).toEqual(KNOWN);
+  expect(settings.find((s) => s.stage === "punch")!.values.punchMinSig).toBe(7);
+});
+
+// The server gives the same reason for an edited setting and for a file from
+// before a setting existed ("it was made with other settings (…)"), so the
+// report never says which.
 it("after an edit with no run in this window, says it is not known from the edited stage on", async () => {
   typeA();
   live().patch({ punchMinSig: "9" });
   const { notes, sampleFacts } = await byStage();
-  expect(notes).toEqual({ rings: "known", punch: MADE_WITH_OTHERS, backfill: MADE_WITH_OTHERS, flatten: MADE_WITH_OTHERS, pdf: MADE_WITH_OTHERS });
+  expect(notes).toEqual({ rings: "known", punch: NOT_KNOWN, backfill: NOT_KNOWN, flatten: NOT_KNOWN, pdf: NOT_KNOWN });
   expect(sampleFacts).toEqual({});
 });
 
@@ -141,7 +157,7 @@ it("the report shows the words in place of the table", async () => {
   const { settings, sampleFacts } = await settingsUsed(dataset());
   const r = buildReport({ created: new Date(0), question: "", answer: "", steps: [], model: { provider: "p", model: "m", local: true }, dataset: { label: "x", rawName: "x.nxs", temperature: null }, settings, sampleFacts, tuning: null, measured: {} as never, figures: [] });
   for (const text of [reportMarkdown(r), reportHtml(r)]) {
-    expect(text.split(MADE_WITH_OTHERS)).toHaveLength(5);
+    expect(text.split(NOT_KNOWN)).toHaveLength(5);
     expect(text).not.toContain("punchMinSig");
     expect(text).toContain("ringModel");
   }

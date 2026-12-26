@@ -4,7 +4,7 @@
 //
 // Synchronous form provenance. Restoring a form is neutral; untagged changes
 // belong to the user. Keep this below llm/ so state restoration has no cycle.
-import { formOwner, isLiveForm, keepForm } from "./datasetSettings";
+import { forgetLeft, formOwner, isLiveForm, keepForm } from "./datasetSettings";
 import { useDatasetStore } from "./datasetStore";
 import { configOf, settingsOf, usePipelineStore, type PipelineConfig } from "./pipelineStore";
 import { clearsWithVolume } from "./volumeReset";
@@ -84,7 +84,7 @@ function writeSettings(patch: Fields, source: "auto" | "decision" | "memory" | "
 function writeKept(id: string, patch: Fields, source: "auto" | "decision" | "user", wasAuto = false): void {
   const before = configOf(settingsOf(id));
   const after = { ...before, ...patch };
-  keepForm(id, after);
+  keepForm(id, after, patch);
   if (source !== "decision") record(source === "auto", before, after, id);
   else if ("punchFootprint" in patch) setAutoTail(id, patch.punchFootprint === "tail" && wasAuto);
 }
@@ -110,4 +110,4 @@ export function beginAutoSettings(): void {
   rememberedTails.clear();
 }
 export const userOwnsTail = (dataset?: string): boolean => settingsOf(dataset).punchFootprint === "tail" && !isAutoTail(dataset);
-clearsWithVolume(() => { users.clear(); beginAutoSettings(); });
+clearsWithVolume(() => { forgetLeft(); users.clear(); beginAutoSettings(); });

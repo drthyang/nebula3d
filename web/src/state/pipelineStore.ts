@@ -13,7 +13,7 @@ import { cancelJob, fetchJob, runPipeline } from "../api/client";
 import { cancelPipeline, engine, PYODIDE_MODE } from "../api/pyodideEngine";
 import { queryClient } from "../api/queryClient";
 import type { JobEvent, JobOut, StageParamsIn, TuningTrial } from "../api/types";
-import { isLiveForm, keptForm, noteRunForm, takesLiveForm } from "./datasetSettings";
+import { isLiveForm, keptForm, noteRunDone, noteRunForm, takesLiveForm } from "./datasetSettings";
 import { useDatasetStore } from "./datasetStore";
 import { modulationRequest } from "./modulation";
 
@@ -735,6 +735,10 @@ async function runInBrowser(
 // Closing the volume: the form back to its defaults and no run (a run in
 // progress is cancelled first, state/closeVolume.ts).
 resetsWithVolume(usePipelineStore);
+// However a run ends (its stream, its status after a drop, the browser's engine), one done is noted here.
+usePipelineStore.subscribe((s, before) => {
+  if (s.terminal === "done" && before.terminal !== "done" && s.lastRun && !s.lastRun.tuning) noteRunDone(s.lastRun.datasetId);
+});
 
 /** The settings in the pipeline store's state (no job state, no actions). */
 export function configOf(state: object): Partial<PipelineConfig> {

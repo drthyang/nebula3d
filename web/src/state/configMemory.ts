@@ -74,9 +74,10 @@ export function rememberConfig(): () => void {
     if (known || untried.length) {
       applying = true;
       // Only the settings the form still has: a key a newer build retired
-      // (e.g. punchMethod) is dropped, and the next save forgets it.
+      // (e.g. punchMethod) is dropped, and the next save forgets it. One an
+      // older build did not have yet is at its default.
       restoreSettings(
-        Object.fromEntries((known ? Object.entries(known) : untried).filter(([k]) => k in defaults)) as Partial<PipelineConfig>,
+        Object.fromEntries((known ? Object.entries({ ...defaults, ...known }) : untried).filter(([k]) => k in defaults)) as Partial<PipelineConfig>,
         { remembered: true },
       );
       applying = false;

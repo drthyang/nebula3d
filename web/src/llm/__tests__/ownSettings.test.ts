@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Dataset } from "../../api/types";
 import { rememberConfig } from "../../state/configMemory";
+import { runForms } from "../../state/datasetSettings";
 import { useDatasetStore } from "../../state/datasetStore";
 import { usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
 import { clearDecisions } from "../apply/decisions";
@@ -51,11 +52,12 @@ interface Sent {
 let sent: Sent[] = [];
 /** Called as each run's request reaches the server, before the run ends. */
 let onRun: (r: Sent) => void = () => undefined;
+let ends = "done"; // how the next run ends
 class FakeSource {
   onmessage: ((e: { data: string }) => void) | null = null;
   onerror: (() => void) | null = null;
   constructor() {
-    setTimeout(() => this.onmessage?.({ data: JSON.stringify({ type: "done" }) }), 0);
+    setTimeout(() => this.onmessage?.({ data: JSON.stringify({ type: ends }) }), 0);
   }
   close() {}
 }
@@ -65,6 +67,7 @@ let stop: () => void = () => undefined;
 beforeEach(() => {
   storage.clear();
   sent = [];
+  ends = "done";
   onRun = () => undefined;
   vi.stubGlobal("localStorage", { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v), removeItem: (k: string) => void storage.delete(k) });
   vi.stubGlobal("EventSource", FakeSource);
@@ -133,6 +136,22 @@ describe("a run asked for in the chat", () => {
     await callTool(ctx(), "run_pipeline", {}, { tools: offered });
     expect(sent[0]).toMatchObject({ dataset_id: A, params: { ...SENT_A, punch_margin: 0.07 } });
   });
+});
+
+it.each(["cancelled", "error"])("a run that ends %s leaves known the settings of the last one done, for the report", async (end) => {
+  const run = async () => {
+    await form().runStages(["punch"]);
+    await vi.waitFor(() => expect(form().running).toBe(false));
+  };
+  await run();
+  patch({ punchMinSig: "9" });
+  ends = end;
+  await run();
+  patch({ punchMinSig: "10" });
+  expect(runForms(A).map((f) => f.punchMinSig)).toEqual(["9", "7"]);
+  ends = "done";
+  await run();
+  expect(runForms(A).map((f) => f.punchMinSig)).toEqual(["10"]);
 });
 
 describe("a tuning asked for in the chat", () => {

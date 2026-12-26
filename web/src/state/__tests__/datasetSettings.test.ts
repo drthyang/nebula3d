@@ -6,8 +6,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { rememberConfig } from "../configMemory";
+import { patchSettingsOf } from "../configWrites";
 import { useDatasetStore } from "../datasetStore";
 import { settingsOf, usePipelineStore } from "../pipelineStore";
+import { resetVolumeState } from "../volumeReset";
 
 const A = "First-10K-a", A2 = "First-20K-b", B = "Second-20K-c";
 const { setDataset, resetDataset, closeDataset } = useDatasetStore.getState();
@@ -116,6 +118,50 @@ it("a view of the same data has a form of its own", () => {
   setDataset(`${A}~tune~r1`);
   patch({ punchMinSig: "12" });
   expect(read(A)).toEqual(SET[A]);
+});
+
+const KEY = "nebula3d.configByDataset.v1";
+const inStorage = () => JSON.parse(storage.get(KEY)!) as Record<string, Record<string, string>>;
+
+it("a form stored without some settings (an older version) opens with their defaults, not the last sample's", () => {
+  storage.set(KEY, JSON.stringify({ "Third-5K-e": { punchMinSig: "5" } }));
+  start();
+  expect(read("Third-5K-e")).toEqual(["5", ""]);
+  setDataset("Third-5K-e");
+  expect(usePipelineStore.getState()).toMatchObject({ punchMinSig: "5", punchMargin: "" });
+});
+
+it("a write to a dataset not in view keeps what another tab changed on it", () => {
+  start();
+  setDataset(B);
+  storage.set(KEY, JSON.stringify({ ...inStorage(), [A]: { ...inStorage()[A], punchMargin: "0.09" } }));
+  for (const punchMinSig of ["9", "10"]) {
+    patchSettingsOf(A, { punchMinSig });
+    expect(inStorage()[A]).toMatchObject({ punchMinSig, punchMargin: "0.09" });
+  }
+  setDataset(A);
+  expect(usePipelineStore.getState()).toMatchObject({ punchMinSig: "10", punchMargin: "0.09" });
+});
+
+it("after a change of the data folder another sample starts from the defaults, the same one from its settings", () => {
+  start();
+  resetDataset();
+  expect(read("Third-5K-e")).toEqual(["", ""]);
+  setDataset("Third-5K-e");
+  expect(usePipelineStore.getState()).toMatchObject({ punchMinSig: "", punchMargin: "" });
+  setDataset(A);
+  resetDataset();
+  setDataset("First-30K-d");
+  expect(usePipelineStore.getState()).toMatchObject({ punchMinSig: "7", punchMargin: "0.04" });
+});
+
+it("settings typed with no dataset open, after a Close, go to the first one opened", () => {
+  start();
+  closeDataset();
+  resetVolumeState();
+  patch({ punchMinSig: "6" });
+  setDataset("Third-5K-e");
+  expect(usePipelineStore.getState().punchMinSig).toBe("6");
 });
 
 it("closing the volume leaves the form of the closed dataset as it was", () => {
