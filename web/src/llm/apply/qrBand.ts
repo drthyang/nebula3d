@@ -129,7 +129,7 @@ export function standingBand(datasetId: string | undefined): Decision | null {
   const { proposals, decisions } = useDecisionStore.getState();
   const mine = new Set(proposals.filter((p) => p.dataset === datasetId && p.source.via === "qr").map((p) => p.id));
   const d = [...decisions].reverse().find((x) => x.page === "qr" && mine.has(x.proposal) && x.action === "apply");
-  if (!d || d.undoneBy) return null;
+  if (!d || d.undoneBy || d.superseded?.length) return null;
   const s = usePipelineStore.getState();
   return Object.entries(d.after).every(([k, v]) => s[k as keyof PipelineConfig] === v) ? d : null;
 }

@@ -526,7 +526,7 @@ export function undoDecision(d: Decision, event?: ClickEvent, by: Decision["by"]
   const selected = useDatasetStore.getState().datasetId;
   const covered = history.decisions.slice(index + 1).some((x) =>
     undoable(x) && datasetOf(x) === dataset && fields.some((k) => k in x.after && !x.superseded?.includes(k)));
-  if ((selected && dataset && selected !== dataset) || covered || !holds(after)) {
+  if ((by !== "auto" && selected && dataset && selected !== dataset) || covered || !holds(after)) {
     setNote(d.id, "Changed since: undo on Configure.");
     return false;
   }

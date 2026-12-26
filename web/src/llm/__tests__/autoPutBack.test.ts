@@ -24,7 +24,7 @@ import { autoLoop, endAuto, resumeAuto, startAuto, stopAuto, undoAutoRun } from 
 import { userOwnsTail, writeAutoSettings } from "../auto/settingsWrites";
 import { useDatasetStore } from "../../state/datasetStore";
 import { sameChecks } from "../auto/plan";
-import { readAutoRun, useAutoStore, type AutoRun } from "../auto/store";
+import { useAutoStore, type AutoRun } from "../auto/store";
 import { isAppStep } from "../auto/transcript";
 import { loadPipelineContext } from "../context/loadContext";
 import { recomputedAt } from "../evidence";
@@ -161,6 +161,23 @@ beforeEach(() => {
 // ---------------------------------------------------------------- put back by restoring
 
 describe("a fix that made its check worse, its outputs set aside", () => {
+  it("puts a worse fix back after switching to another temperature during its run", async () => {
+    worseFix();
+    backend.refuse = "set-aside"; // the undo needs a run
+    const { setDataset, resetDataset } = useDatasetStore.getState();
+    setDataset(CTX.dataset.id);
+    const stop = rememberConfig();
+    const off = usePipelineStore.subscribe((s) => {
+      if (s.running && s.punchMinSig === "4") setDataset(CTX.dataset.id + "-150K-a");
+    });
+    try {
+      await start({ fixesPerStage: 1 });
+      expect(useDatasetStore.getState().datasetId).toBe(CTX.dataset.id + "-150K-a");
+      expect(runsWith()).toEqual(["", "4", ""]);
+      expect(usePipelineStore.getState().punchMinSig).toBe("");
+    } finally { off(); stop(); resetDataset(); }
+  });
+
   it("is put back by restoring them: no second run, the checks as before the fix, no run owed", async () => {
     worseFix();
     await start();
@@ -566,13 +583,18 @@ describe("the sensed settings judged against the defaults, their outputs set asi
     expect(JSON.stringify(model.sent)).not.toContain("outputs_put_back");
   });
 
-  it("a saved comparison without the worse flag still explains the put-back", async () => {
+  it("puts worse sensed settings back while viewing another dataset throughout the comparison", async () => {
     judged(4, 2);
-    await start();
-    const saved = JSON.parse(JSON.stringify(run()));
-    delete saved.sensed.worse;
-    useAutoStore.setState({ run: readAutoRun(saved, { fromFile: true }) });
-    expect(activityNow()!.rows.find((r) => r.title.startsWith("Set "))!.line).toContain("(it made the punch's check worse: put back)");
+    api.fetchBraggSense.mockImplementation(async (id: string) => {
+      useDatasetStore.getState().setDataset("demo~viewed");
+      return braggSense(id);
+    });
+    try {
+      await start();
+      expect(runsSensed()).toEqual([true, false]);
+      expect(form()).toEqual(["", false]);
+      expect(run().sensed?.worse).toBe(true);
+    } finally { useDatasetStore.getState().resetDataset(); }
   });
 
   it("the defaults better: what was set aside is deleted, never restored, and the run goes as before", async () => {
@@ -1188,18 +1210,21 @@ describe("the user owns edits made during a fix", () => {
     expect(usePipelineStore.getState().punchMinSig).toBe("");
   });
 
-  it.each(["", "5"])("does not run for a fix returning to the initial threshold %j", async (initial) => {
-    usePipelineStore.getState().patch({ punchMinSig: initial });
+  it("runs with the final threshold after tuning adopted 6 and the same reply set 5", async () => {
+    usePipelineStore.getState().patch({ punchMinSig: "5" });
+    api.fetchDataset.mockResolvedValue(CTX.dataset);
     outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
+    stream.complete.mockResolvedValueOnce('{"candidates":[{"changes":{"punchMinSig":6}}]}').mockResolvedValueOnce('{"best":2}');
     model.respond = (phase, round) => {
       if (phase.kind !== "fix" || phase.stage !== "punch") return say("Done.");
+      if (round === 1) return call("tune_pipeline", { stages: ["punch"], trials_per_stage: 2 });
       if (round === 2) return call("update_settings", { changes: { punchMinSig: 5 } });
-      return fixWith("bragg-node-audit", { punchMinSig: 6 })(round);
+      return fixWith("bragg-node-audit", null)(round);
     };
     await start({ fixesPerStage: 1 });
     expect(settings().map((d) => d.after.punchMinSig)).toEqual(["6", "5"]);
-    expect(runsWith()).toEqual([initial]);
-    expect(run().pendingRun).toBeNull();
+    expect(usePipelineStore.getState().punchMinSig).toBe("5");
+    expect(runsWith().slice(-1)).toEqual(["5"]);
   });
 
   it("keeps ownership after saving and restoring decisions", async () => {

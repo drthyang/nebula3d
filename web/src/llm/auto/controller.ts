@@ -1072,8 +1072,7 @@ async function stageRow(stage: Stage): Promise<void> {
     if (hit) return endFixes(hit, stage);
     const tries = rowOf(run(), stage).tries + 1;
     patchRow(stage, { status: "fixing", tries });
-    const initial = usePipelineStore.getState();
-    const before = session!.ranWith ?? runSettings(initial);
+    const before = session!.ranWith ?? settingsNow();
     const writes: SettingsWrite[] = [];
     const unwatch = watchSettings((w) => { if (w.auto || w.dataset === undefined || w.dataset === session!.work.dataset.id) writes.push(writeForRun(w)); });
     const turnAt = run().steps.length;
@@ -1095,15 +1094,11 @@ async function stageRow(stage: Stage): Promise<void> {
       changes = writes.filter((w) => w.auto).flatMap((w) => logChanges(w, fixTurn));
       const userChanges = fixTurn !== previousTurn ? standingEdits(writes) : [];
       if (userChanges.length) patchRun((r) => ({ fixEdits: [...(r.fixEdits ?? []), { turn: fixTurn, changes: userChanges, judged: false }] }));
-      // Keep the history, but only run for a net change still owned by auto.
-      const form = usePipelineStore.getState();
-      const adopted = changes.flatMap((d) => (Object.keys(d.after) as (keyof PipelineConfig)[]).filter((k) => {
-        if (d.superseded?.includes(k) || d.after[k] !== form[k] || form[k] === initial[k]) return false;
-        const setting = cardSetting(k);
-        return !setting || setting.read(initial) !== setting.read(form);
-      }));
-      if (adopted.length) {
-        from = runStageFor(adopted, stage, form) ?? stage;
+      // Historical writes stay in the log; a value the user already replaced is no adopted fix.
+      const form = settingsNow();
+      const adopted = changes.some((d) => Object.keys(d.after).some((k) => !d.superseded?.includes(k) && d.after[k as keyof PipelineConfig] === form[k as keyof PipelineConfig]));
+      if (adopted) {
+        from = runStageFor(changes.flatMap((d) => Object.keys(d.after)), stage, usePipelineStore.getState() as PipelineConfig) ?? stage;
         from = runFromForm(from);
         patchRun((x) => ({ pendingRun: x.pendingRun && RUN_STAGES.indexOf(x.pendingRun) < RUN_STAGES.indexOf(from) ? x.pendingRun : from }));
       } else changes = [];
