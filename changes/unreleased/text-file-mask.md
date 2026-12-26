@@ -3,8 +3,10 @@
   says which voxels are measured, and it was not read: every rejected voxel
   came back as measured, with the value it had been rejected for (a Bragg
   peak, for example). The column is now read as the mask when the file has the
-  header line NEBULA3D writes, `# h k l I sigma valid`. Any other text file
-  reads as before, whatever its sixth column holds.
+  header line NEBULA3D writes, `# h k l I sigma valid`. Without
+  that line a sixth column is not read as a mask, as before, and no message
+  says so: a file from another program, or one whose header was removed, comes
+  in with every voxel that has a finite intensity measured.
   - Affected: every version since 0.3.0-beta.1, when a volume with rejected
     voxels was saved as text and read again in Python (`nebula3d.load`,
     `run_pipeline`). The app opens no text files. Volumes saved as `.nxs` or
