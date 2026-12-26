@@ -54,7 +54,9 @@ def meta(
 @router.get("/{dataset_id}/settings")
 def settings(dataset_id: str, cfg: ServerConfig = Depends(get_config)) -> dict:
     """What the round trip would transform and how, with the run's own crop
-    and |Q| band (a record read, no FFT)."""
+    and |Q| band: no volume read and no FFT, so a doubt about a raw input's
+    trim is in ``meta``'s settings only
+    (:func:`nebula3d.server.consistency.view_settings`)."""
     out = view_settings(cfg, dataset_id)
     if out is None:
         raise HTTPException(

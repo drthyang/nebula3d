@@ -15,4 +15,8 @@
   - **What to do:** open the page again, and save again any such file.
   - The page says so when it cannot tell which edge voxels the run left out:
     the input file has changed since, the run used a symmetry the page
-    cannot identify, or the ΔPDF does not record the trim.
+    cannot identify, or the ΔPDF does not record the trim. A file saved then
+    says the same in its run log `window_note`.
+  - The page now also computes in the run's precision. A run in the browser
+    uses single precision, and the page took the input's own, often double:
+    the numbers differed by rounding, and the input took twice the memory.

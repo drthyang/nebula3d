@@ -4,9 +4,10 @@
 
 With every cleanup stage off the ΔPDF is made from the raw input, whose load
 trims the voxels at the edge of the measured region (``load_input``).  The
-view, its agreement numbers and the ΔPDF it saves are held here to a fresh run
-of the same file, to the bit, on constructed volumes measured only inside a
-sphere, with the edge voxels as they are and twenty times too high.
+view reads it by that same load.  Its ΔPDF, its agreement numbers and the file
+it saves are held here to a fresh run of the same raw file, to the bit, on
+constructed volumes measured only inside a sphere, with the edge voxels as
+they are and twenty times too high.
 """
 
 from __future__ import annotations
@@ -78,6 +79,23 @@ def _view(root):
     view = cons.view_input(ServerConfig(data_root=root), SLUG)
     assert view is not None
     return view
+
+
+def _declare(path):
+    from nebula3d.pipeline import _write_nebula3d_attrs
+
+    _write_nebula3d_attrs(path, symmetry="6/mmm", symmetry_ops=SIX_MMM)
+
+
+def _note(root):
+    """The note the page shows: the one that comes with the volumes."""
+    client = TestClient(create_app(ServerConfig(data_root=root)))
+    return client.get(f"/api/consistency/{SLUG}/meta").json()["settings"]["note"]
+
+
+def _saved_logs(root):
+    return load_delta_pdf(
+        cons.save_reconstruction(_view(root), None, None, root / "out")).logs
 
 
 def _same_as_the_run(root, paths):
@@ -173,10 +191,8 @@ def test_the_views_trim_is_shared_as_the_runs_was(tmp_path, typed):
 
 
 def test_the_symmetry_a_file_declares_is_followed(tmp_path):
-    from nebula3d.pipeline import _write_nebula3d_attrs
-
     paths = _run(tmp_path, _lopsided())
-    _write_nebula3d_attrs(paths.input, symmetry="6/mmm", symmetry_ops=SIX_MMM)
+    _declare(paths.input)
     plain = load_delta_pdf(paths.delta_pdf).data
     run_pipeline(paths.input, PipelineParams(**OFF), proc_dir=tmp_path / "processed", force=True)
     assert not np.array_equal(load_delta_pdf(paths.delta_pdf).data, plain)
@@ -184,32 +200,160 @@ def test_the_symmetry_a_file_declares_is_followed(tmp_path):
     assert settings["note"] is None
 
 
+REORDERED = "; ".join(SIX_MMM.split("; ")[::-1])  # the digest search does not find it
+
+
+def _unknown(paths):
+    return cons.TRIM_SYMMETRY_UNKNOWN.format(name=paths.delta_pdf.name, input=paths.input.name)
+
+
 def test_an_unknown_symmetry_is_said(tmp_path):
-    reordered = "; ".join(SIX_MMM.split("; ")[::-1])
-    paths = _run(tmp_path, _lopsided(), symmetry=reordered)
+    paths = _run(tmp_path, _lopsided(), symmetry=REORDERED)
     view = _view(tmp_path)
-    assert view.edge_trim == 1 and view.symmetry is None  # trimmed, not shared
-    assert view.settings["source"] == "run"
-    assert view.settings["note"] == cons.TRIM_SYMMETRY_UNKNOWN.format(
-        name=paths.delta_pdf.name, input=paths.input.name)
+    assert view.edge_trim == 1 and view.settings["source"] == "run"
+    assert _note(tmp_path) == _unknown(paths)
+
+
+def test_an_unknown_symmetry_falls_back_to_the_declared_one(tmp_path):
+    """As a default run would: the operations the file declares, not none."""
+    paths = _run(tmp_path, _lopsided())
+    _declare(paths.input)
+    run_pipeline(paths.input, PipelineParams(**OFF, symmetry=REORDERED),
+                 proc_dir=tmp_path / "processed", force=True)
+    settings, _ = _same_as_the_run(tmp_path, paths)
+    assert settings["note"] == _unknown(paths)
 
 
 def test_a_raw_input_replaced_since_is_said(tmp_path):
     paths = _run(tmp_path, _volume())
     nebula3d.save(_volume(bright=2.0), paths.input)
-    assert _view(tmp_path).settings["note"] == cons.TRIM_SYMMETRY_UNKNOWN.format(
-        name=paths.delta_pdf.name, input=paths.input.name)
+    assert _note(tmp_path) == _unknown(paths)
 
 
-def test_a_record_without_an_edge_trim_is_said(tmp_path):
-    paths = _run(tmp_path, _volume())
+def _forget_the_trim(paths):
     old = load_delta_pdf(paths.delta_pdf)
     logs = {k: v for k, v in old.logs.items() if k != "edge_trim"}
     save_delta_pdf(paths.delta_pdf, old.data, old.x_axis, old.y_axis, old.z_axis,
                    ub_matrix=_ub("hexagonal"), logs=logs)
-    view = _view(tmp_path)
-    assert view.edge_trim is None
-    assert view.settings["note"] == cons.TRIM_UNRECORDED.format(name=paths.delta_pdf.name)
+
+
+def test_a_record_without_an_edge_trim_is_said(tmp_path):
+    paths = _run(tmp_path, _volume())
+    _forget_the_trim(paths)
+    assert _view(tmp_path).edge_trim is None
+    assert _note(tmp_path) == cons.TRIM_UNRECORDED.format(name=paths.delta_pdf.name)
+
+
+# ---------------------------------------------------------------------------
+# The doubt: only where something can differ, and in the saved file too
+# ---------------------------------------------------------------------------
+def test_without_an_edge_an_unknown_symmetry_or_trim_changes_nothing(tmp_path):
+    paths = _run(tmp_path, _volume(complete=True), symmetry=REORDERED)
+    settings, written = _same_as_the_run(tmp_path, paths)
+    assert settings["note"] is None and "window_note" not in written.logs
+    _forget_the_trim(paths)
+    settings, written = _same_as_the_run(tmp_path, paths)
+    assert settings["note"] is None and "window_note" not in written.logs
+
+
+def test_a_complete_input_replaced_since_is_said(tmp_path):
+    paths = _run(tmp_path, _volume(complete=True))
+    vol = _volume(complete=True)
+    vol.data[3, 4, 5] += 1.0
+    nebula3d.save(vol, paths.input)
+    said = cons.INPUT_CHANGED.format(name=paths.delta_pdf.name, input=paths.input.name)
+    assert _note(tmp_path) == said
+    assert _saved_logs(tmp_path)["window_note"].endswith(said)
+
+
+@pytest.mark.parametrize("unrecorded", [False, True])
+def test_a_saved_file_carries_the_doubt(tmp_path, unrecorded):
+    paths = _run(tmp_path, _lopsided(), symmetry=REORDERED)
+    if unrecorded:
+        _forget_the_trim(paths)
+    note = _note(tmp_path)
+    logs = _saved_logs(tmp_path)
+    assert note and logs["window_note"].endswith(note)
+    assert ("edge_trim" in logs) is not unrecorded
+
+
+def test_a_saved_file_keeps_the_windows_own_note_too(tmp_path):
+    _run(tmp_path, _lopsided(), symmetry=REORDERED)
+    res = cons.reconstruction(_view(tmp_path), None, None)
+    res["dpdf"].window_note = "the window's own"
+    said = _saved_logs(tmp_path)["window_note"]
+    assert said.startswith("the window's own; ") and said.endswith(_note(tmp_path))
+    assert res["dpdf"].window_note == "the window's own"  # the cached one as it was
+
+
+# ---------------------------------------------------------------------------
+# What is read, and how often
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("trim", [0, 1])
+@pytest.mark.parametrize("lean", [False, True], ids=["native", "lean"])
+def test_a_float32_run_of_a_float64_file_is_reproduced(tmp_path, lean, trim):
+    """Every browser run: the raw file is read in the run's precision, not in
+    the one it is stored in."""
+    from nebula3d.server.volumes import load_volume
+
+    paths = _run(tmp_path, _lopsided(), precision="float32", edge_trim=trim)
+    assert load_volume(paths.input).data.dtype == np.float64
+    with use_policy(RunPolicy(lean_memory=lean)):
+        settings, written = _same_as_the_run(tmp_path, paths)
+        res = cons.reconstruction(_view(tmp_path), None, None)
+    assert res["data"].data.dtype == res["dpdf"].data.dtype == np.float32
+    assert written.data.dtype == np.float32 and settings["note"] is None
+
+
+def test_the_precision_of_a_re_run_is_followed(tmp_path):
+    paths = _run(tmp_path, _volume(), precision="float32")
+    _same_as_the_run(tmp_path, paths)
+    run_pipeline(paths.input, PipelineParams(**OFF), proc_dir=tmp_path / "processed", force=True)
+    _same_as_the_run(tmp_path, paths)
+    assert cons.reconstruction(_view(tmp_path), None, None)["dpdf"].data.dtype == np.float64
+
+
+def test_saving_what_is_shown_reads_no_volume(tmp_path, monkeypatch):
+    from nebula3d.server import volumes
+
+    _run(tmp_path, _volume())
+    volumes.release()
+    with use_policy(RunPolicy(lean_memory=True)):
+        cons.reconstruction(_view(tmp_path), None, None)
+
+        def refuse(*args, **kwargs):
+            raise AssertionError("the save read a volume")
+
+        monkeypatch.setattr(nebula3d, "load", refuse)
+        out = cons.save_reconstruction(_view(tmp_path), None, None, tmp_path / "out")
+    np.testing.assert_allclose(load_delta_pdf(out).ub_matrix, _ub("hexagonal"), atol=1e-12)
+
+
+def test_the_symmetry_is_searched_once_per_version_of_the_files(tmp_path, monkeypatch):
+    paths = _run(tmp_path, _volume(), symmetry=REORDERED)
+    calls = []
+    search = cons.recorded_trim_symmetry
+    monkeypatch.setattr(cons, "recorded_trim_symmetry",
+                        lambda *a: calls.append(a) or search(*a))
+    for _ in range(3):
+        _view(tmp_path)
+    assert len(calls) == 1
+    run_pipeline(paths.input, PipelineParams(**OFF), proc_dir=tmp_path / "processed", force=True)
+    assert _view(tmp_path).symmetry == "auto" and _view(tmp_path).doubt is None
+    assert len(calls) == 2
+    nebula3d.save(_volume(bright=2.0), paths.input)
+    assert _view(tmp_path).doubt is not None
+    assert len(calls) == 3
+
+
+def test_the_settings_alone_say_nothing_of_the_trim(tmp_path):
+    """They read no volume, so they cannot tell whether a voxel was left out."""
+    paths = _run(tmp_path, _lopsided(), symmetry=REORDERED)
+    client = TestClient(create_app(ServerConfig(data_root=tmp_path)))
+    settings = client.get(f"/api/consistency/{SLUG}/settings").json()
+    assert settings["note"] is None and settings["source"] == "run"
+    assert client.get(f"/api/consistency/{SLUG}/meta").json()["settings"] == {
+        **settings, "note": _unknown(paths)}
 
 
 def test_the_view_follows_a_re_run_with_another_trim(tmp_path):
@@ -221,8 +365,17 @@ def test_the_view_follows_a_re_run_with_another_trim(tmp_path):
     _same_as_the_run(tmp_path, paths)
 
 
+def test_the_view_follows_a_re_run_with_another_symmetry(tmp_path):
+    paths = _run(tmp_path, _lopsided(), symmetry=SIX_MMM)
+    shared = load_delta_pdf(paths.delta_pdf).data
+    _same_as_the_run(tmp_path, paths)
+    run_pipeline(paths.input, PipelineParams(**OFF), proc_dir=tmp_path / "processed", force=True)
+    assert not np.array_equal(load_delta_pdf(paths.delta_pdf).data, shared)
+    _same_as_the_run(tmp_path, paths)
+
+
 def test_in_lean_memory_the_view_is_the_same(tmp_path):
-    """The browser's path: the file is read, not copied from the cache."""
+    """The browser's policy."""
     paths = _run(tmp_path, _lopsided(), symmetry=SIX_MMM)
     run = load_delta_pdf(paths.delta_pdf).data
     with use_policy(RunPolicy(lean_memory=True)):

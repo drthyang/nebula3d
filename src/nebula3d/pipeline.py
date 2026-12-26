@@ -3698,14 +3698,15 @@ def recorded_trim_symmetry(source_record: str, src: str | Path,
 
     The record is a digest (:func:`_pdf_source_record`), so the settings a run
     is likely to have had are tried (:func:`_symmetry_settings_tried`).  Not
-    found: operations written another way, or a raw input that changed since.
+    found: operations written another way, or a raw input that changed since;
+    the setting is then the default, ``"auto"``.
     """
     paths = pipeline_paths(src)
     for symmetry in _symmetry_settings_tried():
         p = PipelineParams(edge_trim=edge_trim, symmetry=symmetry)
         if _pdf_source_record(paths.input, p, paths) == source_record:
             return True, symmetry
-    return False, None
+    return False, "auto"
 
 
 def _pdf_staleness(pdf_path: Path, expected_src: str, expected_config: str,

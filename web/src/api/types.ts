@@ -701,8 +701,9 @@ export interface ConsistencyCheck {
 // transforms: the record's (same_input true), else the flattened volume, else
 // the backfilled one (same_input false when the record's is gone, null when no
 // record names one). note says why for every fallback, and when the view cannot
-// tell which voxels the run trimmed off a raw input. The round trip takes the
-// band it is asked for, over the full grid: the run's crop and band are reported
+// tell which voxels the run trimmed off a raw input (in ConsistencyMeta only:
+// the settings alone read no volume). The round trip takes the band
+// it is asked for, over the full grid: the run's crop and band are reported
 // (run_crop_hkl, run_q_band), and the page opens at that band (state/pdfBand.ts).
 export interface ConsistencySettings {
   source: "run" | "defaults";
