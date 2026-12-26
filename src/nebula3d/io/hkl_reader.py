@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -18,6 +20,11 @@ if TYPE_CHECKING:
 
 _PathLike = str | Path
 
+#: The columns NEBULA3D writes to a text file, and the header line that names
+#: them: the sixth is the mask (1 measured, 0 rejected).
+_ASCII_HEADER = "h k l I sigma valid"
+_ASCII_SUFFIXES = frozenset({".txt", ".dat", ".hkl"})
+
 
 def load(
     path: _PathLike, *, dtype: np.dtype | type | None = np.float64,
@@ -30,7 +37,8 @@ def load(
       file, or one NEBULA3D or the NeXus Viewer's export wrote (:func:`save`)
       — or the legacy nebula3d HDF5 layout (``/entry/{data, sigma, mask,
       h_axis, k_axis, l_axis, ub_matrix}``): what both wrote before
-    - ``.txt`` / ``.dat`` / ``.hkl``: whitespace-delimited ASCII (h k l I [sigma])
+    - ``.txt`` / ``.dat`` / ``.hkl``: whitespace-delimited ASCII (h k l I [sigma]);
+      under the header line :func:`save` writes, the sixth column is the mask
 
     ``dtype`` sets the storage precision of ``data``/``sigma`` (float64
     default; the browser build loads float32 to halve its WASM-heap
@@ -48,7 +56,7 @@ def load(
             return load_mantid_nxs(path, dtype=dtype)
         entry = _pop_only_kwarg(kwargs, "entry", "/entry")
         return _load_hdf5(path, entry=entry, dtype=dtype)
-    if ext in {".txt", ".dat", ".hkl"}:
+    if ext in _ASCII_SUFFIXES:
         _reject_kwargs(kwargs)
         vol = _load_ascii(path)
         if dtype is not None and np.dtype(dtype) != vol.data.dtype:
@@ -79,7 +87,7 @@ def save(vol: HKLVolume, path: _PathLike, **kwargs: object) -> None:
         compression = kwargs.pop("compression", "gzip")
         _reject_kwargs(kwargs)
         save_mantid_nxs(vol, path, compression=compression)  # type: ignore[arg-type]
-    elif ext in {".txt", ".dat", ".hkl"}:
+    elif ext in _ASCII_SUFFIXES:
         _reject_kwargs(kwargs)
         _save_ascii(vol, path)
     else:
@@ -187,6 +195,54 @@ def _load_hdf5(
 # ------------------------------------------------------------------
 
 
+def _names_our_columns(path: Path) -> bool:
+    """Whether the comment lines above the data name the columns as :func:`save`
+    does: its words after one "#".  The names decide, not the number of columns:
+    a sixth column from elsewhere can be anything.  Of several lines that name
+    columns the one nearest the data counts: a line that starts with h k l and
+    goes on with the intensity (I, Int, Intensity) or, one word later, with its
+    error (sig…, err…, esd…).  Any other, "h k l in r.l.u." say, is a remark."""
+    ours = False
+    with path.open(encoding="utf-8", errors="replace") as f:
+        for line in f:
+            text = line.strip()
+            if text and not text.startswith("#"):
+                break
+            words = [*text.lstrip("#").lower().split(), "", ""]
+            if words[:3] == ["h", "k", "l"] and (
+                    words[3] in ("i", "int", "intensity")
+                    or words[4].startswith(("sig", "err", "esd"))):
+                ours = text[1:].split() == _ASCII_HEADER.split()
+    return ours
+
+
+def text_mask_digest(path: _PathLike) -> str | None:
+    """A digest of the mask :func:`load` reads from the text volume *path*
+    (each row's h, k, l and whether it is measured, in the file's order), or
+    None when versions that did not read the sixth column read the same mask:
+    the file has none, or every voxel it rejects holds no finite intensity,
+    which was never taken as measured."""
+    path = Path(path)
+    if path.suffix.lower() not in _ASCII_SUFFIXES or not _names_our_columns(path):
+        return None
+    digest, lost = hashlib.sha256(), False
+    with path.open(encoding="utf-8", errors="replace") as f:
+        while lines := f.readlines(1 << 22):
+            rows = []
+            for line in lines:
+                cols = line.split("#", 1)[0].split()
+                if not cols:
+                    continue
+                if len(cols) < 6:
+                    return None
+                finite = math.isfinite(float(cols[3]))
+                measured = float(cols[5]) == 1
+                lost |= finite and not measured
+                rows.append(f"{cols[0]} {cols[1]} {cols[2]} {int(finite and measured)}\n")
+            digest.update("".join(rows).encode())
+    return digest.hexdigest() if lost else None
+
+
 def _load_ascii(path: Path) -> HKLVolume:
     cols = np.loadtxt(path)
     if cols.ndim != 2 or cols.shape[1] < 4:
@@ -213,6 +269,10 @@ def _load_ascii(path: Path) -> HKLVolume:
     mask = np.isfinite(data)
     data_filled: NDArray[np.float64] = np.asarray(np.where(mask, data, 0.0), dtype=np.float64)
     sig_filled: NDArray[np.float64] = np.asarray(np.where(mask, sig, 0.0), dtype=np.float64)
+    if cols.shape[1] >= 6 and _names_our_columns(path):
+        # A rejected voxel keeps the values stored for it, as in the HDF5 files.
+        # Only 1 is measured: the writer knows 0 and 1, and a NaN or 0.5 says neither.
+        mask[h_idx, k_idx, l_idx] &= cols[:, 5] == 1
 
     return HKLVolume(
         data=data_filled,
@@ -233,4 +293,4 @@ def _save_ascii(vol: HKLVolume, path: Path) -> None:
         vol.mask.ravel().astype(int),
     ])
     np.savetxt(path, rows, fmt="%10.4f %10.4f %10.4f %14.6e %14.6e %1d",
-               header="h k l I sigma valid")
+               header=_ASCII_HEADER)
