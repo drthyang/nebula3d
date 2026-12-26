@@ -5,11 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { rememberConfig } from "../../state/configMemory";
 import { useDatasetStore } from "../../state/datasetStore";
+import { captureSession, parseSession, restoreSession } from "../../state/session";
 import { configOf, settingsOf, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
 import { undoAll, undoDecision } from "../apply/actions";
-import { useDecisionStore } from "../apply/decisions";
+import { clearDecisions, useDecisionStore } from "../apply/decisions";
 import { applyFact, autoLoop, endAuto, resumable, resumeAuto, startAuto, stopAuto, undoAutoRun } from "../auto/controller";
 import { readAutoRun, restoreAutoRun, useAutoStore } from "../auto/store";
+import { useChatStore } from "../chatStore";
 import { clock, CTX, fixWith, freshAuto, model, outputs, pipeline, say, SCRIPTED, scriptedStream } from "./autoHarness";
 import { braggSense, braggSenseKeeping, installBackend } from "./syntheticCrystal";
 
@@ -397,6 +399,84 @@ describe("another sample opened while auto mode works", () => {
     await (autoLoop() ?? Promise.resolve());
     expect(pipeline.runs).toEqual([]);
     expect(useAutoStore.getState().run).toMatchObject({ ...loadedRun, state: "paused" });
+  });
+
+  // A session file, written and read as the page does, loaded while an earlier run waits for an answer: its cards have the same numbers.
+  describe.each([["another dataset", B], ["the same dataset", A]])("a session file of %s loaded while a run waits for an answer", (_, of) => {
+    const saved = of === B ? ofB : CTX;
+    const TYPED = { ...(of === B ? TYPED_B : TYPED_A), symmetryLaue: "m-3m", symmetryAverageEnabled: true };
+    const proposes = () => (model.respond = (phase, round) => (phase.kind === "fix" && phase.stage === "punch" ? fixWith("bragg-node-audit", { symmetryLaue: "4/mmm" })(round) : say("Done.")));
+    const file = () => JSON.stringify(captureSession(saved.dataset));
+    const settle = async () => { await new Promise((r) => setTimeout(r, 20)); await (autoLoop() ?? Promise.resolve()); };
+    const pausesOn = async (ctx: typeof CTX) => {
+      await start({ fixesPerStage: 1 }, ctx);
+      const pause = useAutoStore.getState().run!.pause;
+      expect(pause).toMatchObject({ kind: "fact" });
+      return (pause as { proposal: string }).proposal;
+    };
+    const FILES: Record<string, () => Promise<string>> = {
+      "applied, its run unfinished": async () => {
+        let text = "";
+        const off = usePipelineStore.subscribe((s) => { if (s.running && !text) text = file(); });
+        await applyFact({ isTrusted: true });
+        await settle();
+        off();
+        return text;
+      },
+      "applied, the run finished": async () => (await applyFact({ isTrusted: true }), await settle(), file()),
+      "open": async () => file(),
+      "open, no auto run in the file": async () => (useAutoStore.setState({ run: null }), file()),
+    };
+    it.each(Object.keys(FILES))("its card %s", async (kind) => {
+      open(of);
+      live().patch(TYPED);
+      proposes();
+      const card = await pausesOn(saved);
+      const text = await FILES[kind]();
+      const session = parseSession(text);
+      const theirs = session.decisions!.proposals.find((p) => p.id === card)!;
+      expect(theirs.status).toBe(kind.startsWith("applied") ? "applied" : "open");
+      // A new conversation, its run on A waiting for its own card of that number.
+      useAutoStore.setState({ run: null });
+      useChatStore.getState().clear();
+      clearDecisions();
+      clock.t += 60_000;
+      open(A);
+      live().patch({ ...TYPED_A, symmetryLaue: "mmm", symmetryAverageEnabled: true });
+      expect(await pausesOn(CTX)).toBe(card);
+      const before = configOf(settingsOf(A));
+      pipeline.runs = [];
+
+      restoreSession(session, [CTX.dataset, saved.dataset]);
+      await settle();
+      const loadedRun = useAutoStore.getState().run;
+      expect(pipeline.runs).toEqual([]);
+      expect(useDecisionStore.getState()).toMatchObject({ proposals: session.decisions!.proposals, decisions: session.decisions!.decisions });
+      expect(loadedRun?.steps).toEqual(session.auto?.steps);
+      expect(loadedRun?.facts).toEqual(session.auto?.facts);
+      expect(loadedRun?.pendingRun).toEqual(session.auto?.pendingRun);
+      expect(settingsOf(of).symmetryLaue).toBe(kind.startsWith("applied") ? "4/mmm" : "m-3m");
+      if (of !== A) expect(configOf(settingsOf(A))).toEqual(before);
+
+      await resumeAuto({ ctx: { dataset: CTX.dataset, datasets: [CTX.dataset, saved.dataset] }, settings: SCRIPTED, now: clock.now });
+      if (kind === "applied, its run unfinished") {
+        expect(useAutoStore.getState().run).toMatchObject({ id: session.auto!.id, dataset: of, state: "done", pendingRun: null });
+        expect(useAutoStore.getState().work!.id).toBe(of);
+        expect(pipeline.runs.map((r) => r.with)).toMatchObject([{ ...TYPED, symmetryLaue: "4/mmm" }]);
+      } else expect(pipeline.runs).toEqual([]);
+      expect(useDecisionStore.getState().proposals.find((p) => p.id === card)).toEqual(theirs);
+      if (of !== A) expect(configOf(settingsOf(A))).toEqual(before);
+    });
+  });
+  it("a session file whose dataset is not there changes nothing: the waiting run still takes its answer", async () => {
+    live().patch({ symmetryLaue: "mmm", symmetryAverageEnabled: true });
+    model.respond = (phase, round) => (phase.kind === "fix" && phase.stage === "punch" ? fixWith("bragg-node-audit", { symmetryLaue: "4/mmm" })(round) : say("Done."));
+    await start({ fixesPerStage: 1 });
+    expect(restoreSession(parseSession(JSON.stringify(captureSession(CTX.dataset))), [other]).datasetFound).toBe(false);
+    await applyFact({ isTrusted: true });
+    await (autoLoop() ?? Promise.resolve());
+    expect(useAutoStore.getState().run!.state).toBe("done");
+    expect(pipeline.runs.map((r) => r.with.symmetryLaue)).toEqual(["mmm", "4/mmm"]);
   });
 
   it("a question left open on another sample does not keep the run from asking its own", async () => {

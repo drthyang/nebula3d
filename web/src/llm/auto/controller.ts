@@ -115,7 +115,7 @@ import {
 } from "./plan";
 import { problemsFound } from "./problems";
 import { autoMessages, digest, fixLabel, fixPrompt, REPORT_LABEL, REPORT_PROMPT } from "./prompts";
-import { keptStep, newRun, patchRow, patchRun, rowOf, useAutoStore, type AutoFact, type AutoRun } from "./store";
+import { keptStep, newRun, onReplaced, patchRow, patchRun, rowOf, useAutoStore, type AutoFact, type AutoRun } from "./store";
 import { beginAutoSettings, userOwnsTail, userWrite, watchSettings, type SettingsWrite } from "./settingsWrites";
 import { seedFormFor } from "./transport";
 
@@ -254,6 +254,13 @@ export const refusalNote = (refused: boolean, blocked: string | null): string | 
 // The dataset an open run is of, as `ctx` lists it; another may be in view.
 const runsDataset = ({ dataset, datasets }: AutoStart["ctx"]): Dataset | undefined => [dataset, ...datasets].find((d) => d.id === useAutoStore.getState().run?.dataset);
 
+function unwatchFact(): void {
+  session?.unwatch?.();
+  if (session) session.unwatch = null;
+}
+// A card of the loaded conversation can have the number of the one waited for.
+onReplaced(unwatchFact);
+
 // Whether the session at hand is the open run's own, and not one left by the run a loaded record took the place of.
 const ownSession = (): boolean => {
   const r = useAutoStore.getState().run;
@@ -285,8 +292,7 @@ export async function resumeAuto(start?: AutoStart): Promise<void> {
 export function stopAuto(): void {
   const r = useAutoStore.getState().run;
   if (!r || r.state === "done") return;
-  session?.unwatch?.();
-  if (session) session.unwatch = null;
+  unwatchFact();
   const at = r.at;
   patchRun((x) => ({
     state: "stopped",
@@ -311,8 +317,7 @@ export async function endAuto(by = "you"): Promise<void> {
   const r = useAutoStore.getState().run;
   if (!r || r.state === "done") return;
   if (r.state === "running") stopAuto();
-  session?.unwatch?.();
-  if (session) session.unwatch = null;
+  unwatchFact();
   // One loop at a time: the one the stop ended unwinds before the run ends.
   if (loop) await loop;
   void dropAside(r.dataset);
