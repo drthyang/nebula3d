@@ -1,15 +1,17 @@
 // Which sample a report is of (report/open.ts): an auto run's report opened
 // while another sample is in view is the run's sample's, title and numbers.
 // The backend is the synthetic crystal's stand-in; nothing measured.
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Dataset } from "../../api/types";
 import { appReportTurn } from "../auto/report";
 import { newRun, useAutoStore } from "../auto/store";
 import { startClock, stopClock } from "../clock";
-import type { ChatTurn } from "../chatStore";
+import type { AgentStep } from "../agent";
+import { useChatStore, type ChatTurn } from "../chatStore";
 import { openReport } from "../report/open";
 import { DEFAULT_SETTINGS } from "../settings";
+import { useTuneStore } from "../tune/tuner";
 import { DATASET, freshConsole, installBackend } from "./syntheticCrystal";
 
 const api = vi.hoisted(() => ({
@@ -45,4 +47,73 @@ it("another reply's report stays the sample in view", async () => {
 
 it("of a sample no longer there, no report of another one", async () => {
   await expect(open(reply(7), [OTHER])).rejects.toThrow("the report could not be built");
+});
+
+// The page keeps the trials of one tuning, the last. Each here chose another value for a reason of its own.
+const tuned = (id: string, minutes: number, status: AgentStep["status"] = "done", result = "{}"): AgentStep => ({ id, name: "tune_pipeline", args: {}, status, summary: `${minutes} min`, result });
+const lastTuning = (dataset: string, value: number, why: string) =>
+  useTuneStore.setState({
+    run: { run_id: "r", dataset_id: `${dataset}~tune~r` } as never,
+    stages: [{ stage: "punch", tuned: true, status: "done", best: 2, why, trials: [{ n: 1, changes: {}, settings: {}, status: "done" }, { n: 2, changes: { punchMinSig: value }, settings: {}, status: "done" }] }],
+  });
+const said = (steps: AgentStep[]) => useChatStore.getState().addTurn({ role: "assistant", content: "", steps });
+const turnOf = (step: string) => useChatStore.getState().turns.find((t) => t.steps?.some((s) => s.id === step))!;
+
+describe("the tuning in a report", () => {
+  beforeEach(() => {
+    useChatStore.getState().clear();
+    useChatStore.setState({ live: null });
+    useTuneStore.setState(useTuneStore.getInitialState(), true);
+    useAutoStore.setState({ run: null });
+  });
+  const autoTuned = () => {
+    useAutoStore.setState({ run: { ...run(), reportTurn: null, steps: [tuned("a", 3)] } });
+    said([tuned("a", 3)]);
+  };
+  const autoReport = () => open(appReportTurn(useAutoStore.getState().run!));
+
+  it("is the run's own, while it is the last one", async () => {
+    autoTuned();
+    lastTuning(DATASET.id, 6, "alpha winner");
+    expect((await autoReport()).tuning).toMatchObject([{ why: "alpha winner", trials: [{}, { changes: "punchMinSig=6", chosen: true }] }]);
+  });
+
+  it.each([["another sample", OTHER.id], ["the same sample, a later reply", DATASET.id]])("of a later tuning of %s: left out", async (_, id) => {
+    autoTuned();
+    said([tuned("b", 4)]);
+    lastTuning(id, 12, "beta winner");
+    const r = await autoReport();
+    expect(r.dataset.rawName).toBe(DATASET.raw_name);
+    expect(r.tuning).toBeNull();
+    expect(JSON.stringify(r)).not.toMatch(/beta winner|punchMinSig=12/);
+  });
+
+  it("of one under way in the reply being written: left out", async () => {
+    autoTuned();
+    useChatStore.setState({ live: { content: "", reasoning: "", steps: [tuned("b", 0, "running")] } });
+    lastTuning(DATASET.id, 12, "beta winner");
+    expect((await autoReport()).tuning).toBeNull();
+  });
+
+  it("a later one that was refused leaves the earlier reply's its own, and has none", async () => {
+    said([tuned("a", 3)]);
+    said([tuned("b", 0, "error", "Error: tuning waits for the skill")]);
+    lastTuning(OTHER.id, 6, "alpha winner");
+    expect((await open(turnOf("a"))).tuning).toMatchObject([{ why: "alpha winner" }]);
+    expect((await open(turnOf("b"))).tuning).toBeNull();
+  });
+
+  it("one that failed after its trials keeps them", async () => {
+    said([tuned("a", 0, "error", "Error: tuning stopped: punch: the run failed")]);
+    lastTuning(OTHER.id, 6, "alpha winner");
+    expect((await open(turnOf("a"))).tuning).toMatchObject([{ why: "alpha winner" }]);
+  });
+
+  it("a reply's report opened with another sample in view has none", async () => {
+    said([tuned("a", 3)]);
+    lastTuning(DATASET.id, 6, "alpha winner");
+    expect((await open(turnOf("a"))).tuning).toBeNull();
+    expect((await open(turnOf("a"), undefined, DATASET)).tuning).not.toBeNull();
+    expect((await open(turnOf("a"), undefined, { ...DATASET, id: `${DATASET.id}~tune~r` })).tuning).not.toBeNull();
+  });
 });

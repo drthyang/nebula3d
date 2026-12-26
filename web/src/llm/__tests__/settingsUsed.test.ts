@@ -81,6 +81,22 @@ it("lists the form's settings when the files record them, in one request", async
   expect(api.fetchStaleOutputs).toHaveBeenCalledTimes(1);
 });
 
+// The catalog the model reads has neither: its texture order falls back to the page's 8, its subtraction to conservative.
+it("lists what the server used where the model's catalog has no word for it", async () => {
+  const rings = async () => (await byStage()).settings.find((s) => s.stage === "rings")!.values;
+  live().patch({ ringModel: "patched", ringNFourier: "" });
+  files = { ringremoved: { rings_model: "patched", rings_slice_axis: "H" } };
+  expect(await rings()).toEqual({ ringModel: "patched", ringNFourier: 6 });
+  live().patch({ ringNFourier: "3" });
+  files = { ringremoved: { rings_model: "patched", rings_n_fourier: 3, rings_slice_axis: "H" } };
+  expect(await rings()).toEqual({ ringModel: "patched", ringNFourier: 3 });
+  live().patch({ ringModel: "global_v2", ringGlobalSubtraction: "diagnose_only" });
+  api.fetchStaleOutputs.mockResolvedValue({ stale: {} });
+  expect(await rings()).toEqual({ ringModel: "global_v2", ringGlobalSubtraction: "diagnose_only" });
+  live().patch({ ringGlobalSubtraction: "mean" });
+  expect(await rings()).toEqual({ ringModel: "global_v2", ringGlobalSubtraction: "mean" });
+});
+
 it("with another sample opened, still lists the dataset's own", async () => {
   typeA();
   useDatasetStore.getState().setDataset(B);

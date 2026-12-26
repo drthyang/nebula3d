@@ -9,7 +9,9 @@ import { readDpdfSlices, readSlices } from "../../api/sliceBatch";
 import type { Dataset, Slice } from "../../api/types";
 import { autoLevels } from "../../components/colorScale";
 import { DPDF_AUTO_PERCENTILE, withoutOrigin } from "../../components/dpdfLevels";
-import type { ChatTurn } from "../chatStore";
+import { tunedDataset } from "../../state/datasetSettings";
+import type { AgentStep } from "../agent";
+import { useChatStore, type ChatTurn } from "../chatStore";
 import { datasetLabel, dpdfVolumeId, hklVolumeId, safe } from "../context/loadContext";
 import { isLocalUrl, providerForUrl } from "../provider/presets";
 import type { LlmSettings } from "../settings";
@@ -141,10 +143,17 @@ async function figures(dataset: Dataset): Promise<ReportFigure[]> {
   return out;
 }
 
-function tuningRecord(turn: ChatTurn): ReportTuningStage[] | null {
-  if (!turn.steps?.some((s) => s.name === "tune_pipeline")) return null;
-  const { stages } = useTuneStore.getState();
-  if (!stages.length) return null;
+// A tuning call that ran trials: one refused before it started left the last tuning's in place.
+const ranTuning = (s: AgentStep): boolean => s.name === "tune_pipeline" && (s.status !== "error" || !!s.result?.includes("tuning stopped: "));
+
+/** The page's record of trials is the last tuning's: `turn`'s only while that tuning is its own, of the report's dataset. */
+function tuningRecord(turn: ChatTurn, dataset: string): ReportTuningStage[] | null {
+  const { stages, run } = useTuneStore.getState();
+  if (!stages.length || !run || (run.dataset_id !== dataset && tunedDataset(run.dataset_id) !== dataset)) return null;
+  const { turns, live } = useChatStore.getState();
+  const last = [...turns.flatMap((t) => t.steps ?? []), ...(live?.steps ?? [])].filter(ranTuning).pop();
+  // A call's id can come again in another reply (some model servers count from 0); its summary holds its minutes.
+  if (!turn.steps?.some((s) => ranTuning(s) && (!last || (s.id === last.id && s.summary === last.summary)))) return null;
   return stages.map((st) => ({
     stage: st.stage,
     why: st.why ?? "",
@@ -181,7 +190,7 @@ export async function collectReport({ dataset, datasets, turn, question, llm, de
     dataset: { label: datasetLabel(dataset, datasets), rawName: dataset.raw_name, temperature: dataset.temperature },
     settings,
     sampleFacts,
-    tuning: tuningRecord(turn),
+    tuning: tuningRecord(turn, dataset.id),
     measured,
     figures: figs,
     ...(decisions?.length ? { decisions } : {}),

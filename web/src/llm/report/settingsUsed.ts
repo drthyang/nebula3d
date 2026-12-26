@@ -17,7 +17,7 @@ import { STAGE_OUTPUT } from "../../api/stale";
 import type { Dataset } from "../../api/types";
 import { runForms } from "../../state/datasetSettings";
 import { configOf, formToParams, settingsOf, type PipelineConfig } from "../../state/pipelineStore";
-import { currentStageSettings, SAMPLE_PARAMS, TUNE_STAGES, type ParamValue, type TuneStage } from "../tune/catalog";
+import { currentStageSettings, SAMPLE_PARAMS, stageParams, TUNE_STAGES, type ParamValue, type TuneStage } from "../tune/catalog";
 
 export const NOT_KNOWN = "Not known.";
 
@@ -29,6 +29,17 @@ export interface StageSettings {
 
 const isOn = (stage: TuneStage, s: PipelineConfig): boolean =>
   ({ rings: s.ringsEnabled, punch: s.punchEnabled, backfill: s.backfillEnabled, flatten: s.flatten, pdf: true })[stage];
+
+// The Fourier order the server takes when none is sent (nebula3d._ringplane.RingParams.n_fourier); the page fills in 8.
+const SERVER_N_FOURIER = 6;
+
+/** A stage's settings as the server took them: as the model's catalog names them, but for a value it has no name for. */
+function valuesOf(stage: TuneStage, form: PipelineConfig): Record<string, ParamValue> {
+  const values = currentStageSettings(stage, form);
+  for (const { key, options } of stageParams(stage, form)) if (options && form[key] && !options.some((o) => o.value === form[key])) values[key] = String(form[key]);
+  if ("ringNFourier" in values && !form.ringNFourier) values.ringNFourier = SERVER_N_FOURIER;
+  return values;
+}
 
 type Stale = Record<string, string>;
 
@@ -62,7 +73,7 @@ export async function settingsUsed(dataset: Dataset): Promise<{ settings: StageS
     const match = tried.find(({ form, stale }) => stale && isOn(stage, form) && !stale[output]);
     if (match) {
       made.set(stage, match.form);
-      settings.push({ stage, values: currentStageSettings(stage, match.form) });
+      settings.push({ stage, values: valuesOf(stage, match.form) });
       continue;
     }
     // Switched off, with every output as those settings make it: a file left from before, no part of the result.
