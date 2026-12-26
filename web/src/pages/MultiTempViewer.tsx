@@ -27,15 +27,17 @@ import { AUTO_TITLES } from "../components/viewerText";
 import { extentBounds, zoomLimit, type Viewport } from "../components/viewport";
 import { UnitCellsSwitch, WorkspaceHeader } from "../components/WorkspaceHeader";
 import { EmptyState, MetaStrip, Slider } from "../components/ui";
+import { axisName, axisUnit, openingView, pageLength, pdfHasNoCell, viewFrameAxes, viewKey, viewSizeText } from "../components/lengthUnit";
+import { NoCellNotice } from "../components/NoCellNotice";
 import { latticeLabel } from "../components/oblique";
 import { useDatasetStore, useInitializeDataset } from "../state/datasetStore";
-import { defaultDpdfView, useDpdfStore } from "../state/dpdfStore";
+import { useDpdfStore } from "../state/dpdfStore";
 
 const PLANES = [
-  { key: "xy", label: "x_H – y_K", h: "x_H", v: "y_K" },
-  { key: "xz", label: "x_H – z_L", h: "x_H", v: "z_L" },
-  { key: "yz", label: "y_K – z_L", h: "y_K", v: "z_L" },
-];
+  { key: "xy", h: "x", v: "y" },
+  { key: "xz", h: "x", v: "z" },
+  { key: "yz", h: "y", v: "z" },
+] as const;
 
 /** The slices of a set of queries (useQueries' `combine`: stable while they are unchanged). */
 const sliceData = (rs: { data?: Slice }[]) => rs.map((r) => r.data);
@@ -99,6 +101,8 @@ export function MultiTempViewer() {
   const metaDataset = selectedDpdfDataset ?? temps[0];
   const metaVolId = metaDataset?.stages.find((s) => s.name === "delta_pdf")?.volume_id;
   const meta = useDpdfMeta(metaVolId).data;
+  // The units are the reference file's: a, b, c when it has no cell.
+  const noCell = pdfHasNoCell(meta);
   const a = meta?.lattice.a ?? null;
   const b = meta?.lattice.b ?? null;
   const c = meta?.lattice.c ?? null;
@@ -167,12 +171,13 @@ export function MultiTempViewer() {
   });
 
   const lut = COLORMAPS[colormap] ?? COLORMAPS[DIVERGING_NAME];
-  const fit = defaultDpdfView();
+  const fit = openingView(noCell);
+  const widest = pageLength(WIDEST_HALF, noCell);
   const fullHalf = meta
     ? Math.max(...[meta.x_range, meta.y_range, meta.z_range].map((r) => Math.max(Math.abs(r[0]), Math.abs(r[1]))))
-    : WIDEST_HALF;
+    : widest;
   const voxel = meta && meta.shape[0] > 1 ? (meta.x_range[1] - meta.x_range[0]) / (meta.shape[0] - 1) : 0.5;
-  const limit = zoomLimit(fullHalf, voxel, WIDEST_HALF);
+  const limit = zoomLimit(fullHalf, voxel, widest);
 
   return (
     <div className="page-body qr-page">
@@ -182,15 +187,15 @@ export function MultiTempViewer() {
         nav={
           <div className="ws-cuts">
             {([
-              ["x_H", xVal, cutX, setCutX, 0],
-              ["y_K", yVal, cutY, setCutY, 1],
-              ["z_L", zVal, cutZ, setCutZ, 2],
-            ] as const).map(([label, v, i, set, ax]) => (
-              <div key={label} className="ws-cut ws-cut--sm">
+              ["x", xVal, cutX, setCutX, 0],
+              ["y", yVal, cutY, setCutY, 1],
+              ["z", zVal, cutZ, setCutZ, 2],
+            ] as const).map(([axis, v, i, set, ax]) => (
+              <div key={axis} className="ws-cut ws-cut--sm">
                 <Slider
                   grow
-                  label={`Cut ${label}`}
-                  readout={meta ? `${v.toFixed(1)} Å` : "—"}
+                  label={`Cut ${axisName(axis, noCell)}`}
+                  readout={meta ? `${v.toFixed(1)} ${axisUnit(axis, noCell)}` : "—"}
                   min={0}
                   max={meta ? meta.shape[ax] - 1 : 0}
                   value={i}
@@ -205,12 +210,13 @@ export function MultiTempViewer() {
           <button
             type="button"
             className="btn btn-ghost btn-sm"
-            title="Every plane back to ±40 Å (double-click a view, or 0, resets one)"
+            title={`Every plane back to ${noCell ? viewSizeText(fit.half, "a, b, c") : "±40 Å"} (double-click a view, or 0, resets one)`}
             onClick={() => setViews({})}
           >
             Reset zoom
           </button>
         }
+        notes={noCell && <NoCellNotice />}
         displays={[
           {
             colormap,
@@ -238,7 +244,7 @@ export function MultiTempViewer() {
           <div className="corner" />
           {PLANES.map((p) => (
             <div key={p.key} className="col-head">
-              {p.label}
+              {axisName(p.h, noCell)} – {axisName(p.v, noCell)}
             </div>
           ))}
           {temps.map((t, ri) => (
@@ -248,18 +254,18 @@ export function MultiTempViewer() {
               </div>
               {PLANES.map((p, ci) => {
                 const data = results[ri * PLANES.length + ci]?.data;
-                const viewport = views[p.key] ?? fit;
+                const viewport = views[viewKey(p.key, noCell)] ?? fit;
                 const angle = data?.header.axes_angle ?? 90;
                 return (
                   <div key={p.key} className="cell">
                     {data ? (
                       <ViewFrame
                         viewport={viewport}
-                        onViewport={(v) => setView(p.key, v)}
+                        onViewport={(v) => setView(viewKey(p.key, noCell), v)}
                         fit={fit}
                         bounds={extentBounds(data.header, { sx: 1, sy: 1, angle })}
                         limit={limit}
-                        axes={{ sx: 1, sy: 1, angle, xLabel: p.h, yLabel: p.v, unit: "Å", fovUnit: "Å" }}
+                        axes={{ sx: 1, sy: 1, angle, ...viewFrameAxes(p.h, p.v, noCell) }}
                         cursor={cursor?.plane === p.key ? cursor.p : null}
                         onCursor={(pt) => setCursor(pt ? { plane: p.key, p: pt } : null)}
                       >
@@ -305,7 +311,10 @@ export function MultiTempViewer() {
             },
             {
               key: "View",
-              value: PLANES.map((p) => `${p.key} ±${(views[p.key] ?? fit).half.toFixed(0)} Å`).join(" · "),
+              value: PLANES.map((p) => {
+                const { half } = views[viewKey(p.key, noCell)] ?? fit;
+                return `${p.key} ${noCell ? viewSizeText(half, axisUnit(p.h, true), axisUnit(p.v, true)) : `±${half.toFixed(0)} Å`}`;
+              }).join(" · "),
             },
             { key: "Lattice", value: latticeLabel(meta.lattice) },
           ]}
