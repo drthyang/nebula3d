@@ -1,0 +1,35 @@
+{
+  "raw": [
+    {"name": "raw", "exists": true, "kind": "hkl", "volume_id": "synthetic-trim.raw", "mtime": null, "source": null},
+    {"name": "ringremoved", "exists": false, "kind": "hkl", "volume_id": "synthetic-trim.ringremoved", "mtime": null, "source": null},
+    {"name": "braggpunched", "exists": false, "kind": "hkl", "volume_id": "synthetic-trim.braggpunched", "mtime": null, "source": null},
+    {"name": "backfilled", "exists": false, "kind": "hkl", "volume_id": "synthetic-trim.backfilled", "mtime": null, "source": null},
+    {"name": "flattened", "exists": false, "kind": "hkl", "volume_id": "synthetic-trim.flattened", "mtime": null, "source": null},
+    {"name": "delta_pdf", "exists": true, "kind": "delta_pdf", "volume_id": "synthetic-trim.delta_pdf", "mtime": null, "source": "raw"}
+  ],
+  "symmetrized": [
+    {"name": "raw", "exists": true, "kind": "hkl", "volume_id": "synthetic-trim.raw", "mtime": null, "source": null},
+    {"name": "symmetrized", "exists": true, "kind": "hkl", "volume_id": "synthetic-trim.symmetrized", "mtime": null, "source": null},
+    {"name": "ringremoved", "exists": false, "kind": "hkl", "volume_id": "synthetic-trim.ringremoved", "mtime": null, "source": null},
+    {"name": "braggpunched", "exists": false, "kind": "hkl", "volume_id": "synthetic-trim.braggpunched", "mtime": null, "source": null},
+    {"name": "backfilled", "exists": false, "kind": "hkl", "volume_id": "synthetic-trim.backfilled", "mtime": null, "source": null},
+    {"name": "flattened", "exists": false, "kind": "hkl", "volume_id": "synthetic-trim.flattened", "mtime": null, "source": null},
+    {"name": "delta_pdf", "exists": true, "kind": "delta_pdf", "volume_id": "synthetic-trim.delta_pdf", "mtime": null, "source": "symmetrized"}
+  ],
+  "ringremoved": [
+    {"name": "raw", "exists": true, "kind": "hkl", "volume_id": "synthetic-trim.raw", "mtime": null, "source": null},
+    {"name": "ringremoved", "exists": true, "kind": "hkl", "volume_id": "synthetic-trim.ringremoved", "mtime": null, "source": null},
+    {"name": "braggpunched", "exists": false, "kind": "hkl", "volume_id": "synthetic-trim.braggpunched", "mtime": null, "source": null},
+    {"name": "backfilled", "exists": false, "kind": "hkl", "volume_id": "synthetic-trim.backfilled", "mtime": null, "source": null},
+    {"name": "flattened", "exists": false, "kind": "hkl", "volume_id": "synthetic-trim.flattened", "mtime": null, "source": null},
+    {"name": "delta_pdf", "exists": true, "kind": "delta_pdf", "volume_id": "synthetic-trim.delta_pdf", "mtime": null, "source": "ringremoved"}
+  ],
+  "braggpunched": [
+    {"name": "raw", "exists": true, "kind": "hkl", "volume_id": "synthetic-trim.raw", "mtime": null, "source": null},
+    {"name": "ringremoved", "exists": false, "kind": "hkl", "volume_id": "synthetic-trim.ringremoved", "mtime": null, "source": null},
+    {"name": "braggpunched", "exists": true, "kind": "hkl", "volume_id": "synthetic-trim.braggpunched", "mtime": null, "source": null},
+    {"name": "backfilled", "exists": false, "kind": "hkl", "volume_id": "synthetic-trim.backfilled", "mtime": null, "source": null},
+    {"name": "flattened", "exists": false, "kind": "hkl", "volume_id": "synthetic-trim.flattened", "mtime": null, "source": null},
+    {"name": "delta_pdf", "exists": true, "kind": "delta_pdf", "volume_id": "synthetic-trim.delta_pdf", "mtime": null, "source": "braggpunched"}
+  ]
+}
