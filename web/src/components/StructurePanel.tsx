@@ -28,7 +28,7 @@ import {
   structureWarningText,
   type StructureModel,
 } from "../structure/useStructure";
-import { latticeMissing, pageLength } from "./lengthUnit";
+import { pageLength } from "./lengthUnit";
 import { Slider, Switch } from "./ui";
 import { FillIcon, GlyphIcon } from "./StructureOverlay";
 
@@ -142,11 +142,13 @@ const EMPTY: StructureDef = { name: "manual", cell: null, sites: [], ops: "x, y,
 export function StructurePanel({
   model,
   lattice,
+  noCell,
   halfVoxel,
   onClose,
 }: {
   model: StructureModel | null;
   lattice: Lattice | undefined;
+  noCell: boolean; // the ΔPDF is in units of a, b, c (the depth is stored in Å)
   halfVoxel: number;
   onClose: () => void;
 }) {
@@ -171,8 +173,6 @@ export function StructurePanel({
   useEffect(() => setOpsDraft(null), [def?.ops]);
 
   const data = latticeCell(lattice);
-  // Without a cell the pages are in units of a, b, c; the depth is stored in Å.
-  const noCell = latticeMissing(lattice);
   // Every edit applies to the store's current structure, so two edits in one
   // event (an ops blur, then a centring change) do not undo each other.
   const editDef = useStructureStore((s) => s.editDef);

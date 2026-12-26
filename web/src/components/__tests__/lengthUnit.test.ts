@@ -128,6 +128,8 @@ describe("drawing reciprocal space without a cell", () => {
   });
   it("leaves a cell alone, the very same object, and nothing as nothing", () => {
     expect(drawnLattice(CELL)).toBe(CELL);
+    // one object for every render, so nothing drawn from it is worked out again
+    expect(drawnLattice(NONE)).toBe(drawnLattice({ ...NONE }));
     expect(drawnLattice(undefined)).toBeUndefined();
   });
 });

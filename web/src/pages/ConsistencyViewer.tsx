@@ -351,7 +351,7 @@ export function ConsistencyViewer() {
   // The 3D-ΔPDF page's structure overlay, on this page's ΔPDF view.  The
   // markers stay hollow here: the fill reads the stored ΔPDF, and this view
   // may show it through a Q or r band.
-  const structure = useStructureModel(meta?.lattice);
+  const structure = useStructureModel(meta?.lattice, noCell);
   const showStructure = useStructureStore((s) => s.show) && structure !== null;
   // Why the overlay draws nothing (too many atoms, too dense), or the caution
   // it draws under (a CIF cell that differs), as the 3D-ΔPDF page says it.

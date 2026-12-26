@@ -29,7 +29,10 @@ export function pdfHasNoCell(meta: Pick<DeltaPdfMeta, "length_unit"> | null | un
   return meta?.length_unit === NO_CELL_LENGTH_UNIT;
 }
 
-/** Whether a volume's cell is known to be missing (false until its metadata are there). */
+/**
+ * Whether a volume's cell is known to be missing (false until its metadata are
+ * there).  Not for a ΔPDF: an old file in Å may record no lengths (pdfHasNoCell).
+ */
 export function latticeMissing(lat: Lattice | null | undefined): boolean {
   return lat != null && lat.a == null && lat.b == null && lat.c == null;
 }
@@ -103,11 +106,13 @@ export function viewFrameAxes(h: RealAxis, v: RealAxis, noCell: boolean) {
     : { xLabel: NAME[h], yLabel: NAME[v], unit: "Å", fovUnit: "Å" };
 }
 
+const CUBE: Lattice = { a: 2 * Math.PI, b: 2 * Math.PI, c: 2 * Math.PI, alpha: 90, beta: 90, gamma: 90 };
+
 /**
  * The cell reciprocal space is drawn with.  Without one h, k and l are drawn as
  * they are, on equal axes at right angles: the cube a = b = c = 2π, for which
  * 2π/a = 1.  For drawing only; no length of it is ever shown.
  */
 export function drawnLattice<T extends Lattice | null | undefined>(lat: T): T | Lattice {
-  return latticeMissing(lat) ? { a: 2 * Math.PI, b: 2 * Math.PI, c: 2 * Math.PI, alpha: 90, beta: 90, gamma: 90 } : lat;
+  return latticeMissing(lat) ? CUBE : lat;
 }

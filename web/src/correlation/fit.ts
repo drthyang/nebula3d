@@ -129,14 +129,26 @@ export function correlationRequest(
 /**
  * The cell boxes after `text` is typed in box `i`: the lengths so far, and the
  * whole cell once all three are there (a ΔPDF without a cell starts with none).
- * Null when the text is no length.
+ * An emptied box is empty again while the cell is not whole. Null when the
+ * text is no length.
  */
 export function typedCell(cell: readonly (number | null)[], i: number, text: string): { cell: (number | null)[]; whole: Vec3 | null } | null {
-  const v = Number(text);
-  if (!text || !Number.isFinite(v) || !(v > 0)) return null;
+  if (!text && cell.every((c) => c !== null)) return null;
+  const v = text ? Number(text) : null;
+  if (v !== null && !(Number.isFinite(v) && v > 0)) return null;
   const next = cell.map((c, j) => (j === i ? v : c));
   return { cell: next, whole: next.every((c) => c !== null) ? (next as Vec3) : null };
 }
+
+/** Lengths typed one by one, and the volume they were typed for. */
+export interface TypedCell {
+  volumeId: string | undefined;
+  cell: readonly (number | null)[];
+}
+
+/** The lengths typed so far for this volume: another volume's are not its. */
+export const typedFor = (typed: TypedCell, volumeId: string | undefined): readonly (number | null)[] =>
+  typed.volumeId === volumeId ? typed.cell : [null, null, null];
 
 /** A length in Å as the panel writes it: three figures, no more than two decimals. */
 export function fmtLength(v: number | null | undefined): string {

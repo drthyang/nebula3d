@@ -22,14 +22,16 @@ import {
   fmtLength,
   FORM_WORDS,
   rangeText,
+  typedCell,
+  typedFor,
   uvwText,
   type DecayPoint,
-  typedCell,
+  type TypedCell,
 } from "../correlation/fit";
 import { useCorrelationStore } from "../state/correlationStore";
 import { LAUE_PRESETS } from "../state/laue";
 import { CENTERINGS, type Centering } from "../structure/symops";
-import { latticeMissing, NO_CELL_CORRELATION } from "./lengthUnit";
+import { NO_CELL_CORRELATION } from "./lengthUnit";
 import { Switch } from "./ui";
 
 const CENTERING_WORDS: Record<Centering, string> = {
@@ -91,12 +93,14 @@ export function CorrelationPanel({
   volumeId,
   datasetId,
   lattice,
+  noCell,
   structureCentering,
   onClose,
 }: {
   volumeId: string | undefined;
   datasetId: string | undefined;
   lattice: Lattice | undefined;
+  noCell: boolean; // the ΔPDF is in units of a, b, c
   structureCentering: Centering | null; // of the structure drawn on the page, if any
   onClose: () => void;
 }) {
@@ -109,8 +113,6 @@ export function CorrelationPanel({
   const form = useCorrelationStore((s) => s.form);
   const isotropic = useCorrelationStore((s) => s.isotropic);
   const edit = useCorrelationStore((s) => s.edit);
-
-  const noCell = latticeMissing(lattice);
 
   const { request, errors } = useMemo(
     () => correlationRequest({ k, resolution, rMax, centering, symmetry, lat, form, isotropic }, structureCentering),
@@ -129,17 +131,22 @@ export function CorrelationPanel({
 
   const own: (number | null)[] = [lattice?.a ?? null, lattice?.b ?? null, lattice?.c ?? null];
   // Lengths typed for a ΔPDF without a cell, until all three are there.
-  const [typed, setTyped] = useState<(number | null)[]>([null, null, null]);
-  const cell = lat ?? own.map((c, i) => c ?? typed[i]);
+  const [typed, setTyped] = useState<TypedCell>({ volumeId, cell: [null, null, null] });
+  const soFar = typedFor(typed, volumeId);
+  const cell = lat ?? (noCell ? [...soFar] : own);
+  const clearCell = () => {
+    setTyped({ volumeId, cell: [null, null, null] });
+    edit({ lat: null });
+  };
   const setLength = (i: number, text: string) => {
     const next = typedCell(cell, i, text);
     if (!next) return;
     if (!next.whole) {
-      setTyped(next.cell);
+      setTyped({ volumeId, cell: next.cell });
       return;
     }
     const same = next.whole.every((c, j) => own[j] !== null && Math.abs(c - own[j]!) < 1e-9);
-    setTyped([null, null, null]);
+    setTyped({ volumeId, cell: [null, null, null] });
     edit({ lat: same ? null : next.whole });
   };
 
@@ -240,8 +247,8 @@ export function CorrelationPanel({
                   onCommit={(v) => setLength(i, v)}
                 />
               ))}
-              {lat && (
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => edit({ lat: null })}>
+              {(lat || (noCell && cell.some((c) => c !== null))) && (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={clearCell}>
                   {noCell ? "Clear" : "ΔPDF's cell"}
                 </button>
               )}

@@ -195,7 +195,7 @@ export function DeltaPdfViewer() {
 
   // Structure overlay: pair vectors within ± depth of each cut (default half a
   // voxel along the cut axis, i.e. the vectors this slice holds).
-  const structure = useStructureModel(meta?.lattice);
+  const structure = useStructureModel(meta?.lattice, noCell);
   const showStructure = useStructureStore((s) => s.show) && structure !== null;
   const setShowStructure = useStructureStore((s) => s.setShow);
   const storedDepth = useStructureStore((s) => s.depth);
@@ -343,6 +343,7 @@ export function DeltaPdfViewer() {
         <StructurePanel
           model={structure}
           lattice={meta?.lattice}
+          noCell={noCell}
           halfVoxel={voxel / 2}
           onClose={() => setStructurePanel(false)}
         />
@@ -353,6 +354,7 @@ export function DeltaPdfViewer() {
           volumeId={volumeId}
           datasetId={datasetId ?? undefined}
           lattice={meta?.lattice}
+          noCell={noCell}
           structureCentering={structure?.def.centering ?? null}
           onClose={() => setCorrelationPanel(false)}
         />

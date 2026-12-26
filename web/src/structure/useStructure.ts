@@ -6,7 +6,6 @@ import { useMemo } from "react";
 
 import { usePairSignal } from "../api/hooks";
 import type { Lattice } from "../api/types";
-import { latticeMissing } from "../components/lengthUnit";
 import { toDisplay } from "../components/oblique";
 import { useStructureStore, type StructureDef } from "../state/structureStore";
 import type { Cell } from "./cif";
@@ -194,12 +193,14 @@ export function structureWarningText(model: StructureModel, where = "in Edit str
   );
 }
 
-/** The stored structure against the ΔPDF's cell (or on a, b, c when it has none); null when none is loaded. */
-export function useStructureModel(lattice: Lattice | undefined): StructureModel | null {
+/**
+ * The stored structure against the ΔPDF's cell; with `noCell` (its axes are in
+ * units of a, b, c) at its fractions. Null when none is loaded.
+ */
+export function useStructureModel(lattice: Lattice | undefined, noCell: boolean): StructureModel | null {
   const def = useStructureStore((s) => s.def);
   const perm = useStructureStore((s) => s.perm);
   const data = latticeCell(lattice);
-  const noCell = latticeMissing(lattice);
   const key = noCell ? "none" : data ? `${data.a},${data.b},${data.c},${data.alpha},${data.beta},${data.gamma}` : "";
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for `data`
   return useMemo(() => (def ? buildModel(def, perm, data, noCell) : null), [def, perm, key]);
