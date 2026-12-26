@@ -1,0 +1,305 @@
+// Every sentence the user and the model read that gives a real-space position,
+// cut or length: the Pilot's tool results, the transcript's lines and view
+// labels, the highlights, the marks, the context and the report.
+//
+// With a unit cell they stay as they are, to the letter: the file snapshot
+// (__snapshots__/no-cell/with-a-cell.md) was written by the code from before
+// volumes without a cell had units of their own. Without one, nothing is in Å.
+// The synthetic crystal behind a mocked API: no backend, no model, no measured data.
+
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { DeltaPdfMeta, DpdfFeatures, Lattice, Slice, VolumeMeta } from "../../api/types";
+import { regionText, useMarkStore } from "../../state/markStore";
+import type { AgentStep } from "../agent";
+import type { ChatTurn } from "../chatStore";
+import { loadPipelineContext } from "../context/loadContext";
+import { viewDraw } from "../examine/draw";
+import { overlaysOf, wordedFor } from "../examine/overlays";
+import { collectReport } from "../report/collect";
+import { reportMarkdown } from "../report/render";
+import { DEFAULT_SETTINGS } from "../settings";
+import { callTool, type Args, type ToolContext } from "../tools";
+import { DATASET, DATASETS, freshConsole, installBackend } from "./syntheticCrystal";
+
+const api = vi.hoisted(() => ({
+  fetchBraggProfile: vi.fn(),
+  fetchConsistencyCheck: vi.fn(),
+  fetchDataset: vi.fn(),
+  fetchDpdfFeatures: vi.fn(),
+  fetchDpdfMeta: vi.fn(),
+  fetchDpdfSlice: vi.fn(),
+  fetchMeta: vi.fn(),
+  fetchProtectedLabels: vi.fn(),
+  fetchRingDiagnostics: vi.fn(),
+  fetchRingIsotropy: vi.fn(),
+  fetchShellFloors: vi.fn(),
+  fetchSlice: vi.fn(),
+  fetchUbCheck: vi.fn(),
+  compareLaueClasses: vi.fn(),
+  fetchVolumeCoverage: vi.fn(),
+  fetchVolumeTexture: vi.fn(),
+  fetchStaleOutputs: vi.fn(async () => ({ stale: {} })),
+  isTuningView: () => false,
+}));
+vi.mock("../../api/client", () => api);
+// No canvas here: a figure's caption is read, its pixels are not.
+const figures = vi.hoisted(() => ({ halves: [] as number[] }));
+vi.mock("../report/figures", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../report/figures")>()),
+  rasterize: (_s: Slice, o: { half: number }) => (figures.halves.push(o.half), new Uint8ClampedArray(4)),
+  pngDataUrl: () => "data:image/png;base64,AAAA",
+}));
+
+const NONE: Lattice = { a: null, b: null, c: null, alpha: null, beta: null, gamma: null };
+const A = 4; // the crystal's cell, Å: what one unit of a, b, c is when nobody says so
+
+// Three features planted at (2, 1, 0), (1, 0, 0) and (0, 0, 2) cells.
+const PLANTED: { v: [number, number, number]; sign: 1 | -1; size: number }[] = [
+  { v: [2, 1, 0], sign: 1, size: 63.4 },
+  { v: [1, 0, 0], sign: -1, size: 40.2 },
+  { v: [0, 0, 2], sign: 1, size: 21.1 },
+];
+const featuresOf = (id: string, cell: boolean): DpdfFeatures => ({
+  id,
+  sigma: 0.71,
+  min_sigma: 5,
+  origin_radius: cell ? 1.8 : null!,
+  n_extrema: 6,
+  grouped_by: "sign, length and size (no operations are declared)",
+  groups: PLANTED.map(({ v, sign, size }) => ({
+    sign,
+    length: cell ? A * Math.hypot(...v) : null!,
+    size_sigma: size,
+    mean_size_sigma: size,
+    value: sign * size * 0.71,
+    n: 1,
+    multiplicity: null,
+    vectors: [cell ? v.map((x) => x * A) : v],
+    vectors_rlu: [v],
+    sizes_sigma: [size],
+  })),
+});
+
+/** The same volumes; those `none` names, as files that record no unit cell (the server's own answers for them). */
+function backend(none: (id: string) => boolean): void {
+  installBackend(api);
+  api.fetchDpdfFeatures.mockImplementation(async (id: string) => featuresOf(id, !none(id)));
+  const meta = api.fetchMeta.getMockImplementation()!;
+  api.fetchMeta.mockImplementation(async (id: string) => {
+    const m = (await meta(id)) as VolumeMeta;
+    return none(id) ? { ...m, lattice: NONE, ub_matrix: [[1, 0, 0], [0, 1, 0], [0, 0, 1]] } : m;
+  });
+  const dmeta = api.fetchDpdfMeta.getMockImplementation()!;
+  const third = (r: [number, number]): [number, number] => [r[0] / A, r[1] / A];
+  api.fetchDpdfMeta.mockImplementation(async (id: string) => {
+    const m = (await dmeta(id)) as DeltaPdfMeta;
+    return none(id) ? { ...m, lattice: NONE, x_range: third(m.x_range), y_range: third(m.y_range), z_range: third(m.z_range), length_unit: "a, b, c" } : m;
+  });
+  const slice = api.fetchDpdfSlice.getMockImplementation()!;
+  api.fetchDpdfSlice.mockImplementation(async (id: string, plane: string, value: number) => {
+    if (!none(id)) return slice(id, plane, value);
+    const s = (await slice(id, plane, value * A)) as Slice;
+    return { ...s, header: { ...s.header, x_axis: s.header.x_axis.map((x) => x / A), y_axis: s.header.y_axis.map((x) => x / A) } };
+  });
+}
+
+const PEAKS: AgentStep = { id: "0:a", name: "dpdf_peaks", args: {}, status: "done", result: JSON.stringify({ features: [{ size_sigma: 63.4 }] }) };
+const CTX: ToolContext = { dataset: DATASET, datasets: DATASETS, replySteps: [PEAKS] };
+
+/** A call as the transcript keeps it. */
+async function call(name: string, args: Args, ctx: ToolContext = CTX) {
+  const r = await callTool(ctx, name, args);
+  expect(r.ok, `${name}: ${r.text}`).toBe(true);
+  const step: AgentStep = { id: "0:x", name, args, status: "done", result: r.text, ...(r.view ? { view: r.view } : {}), ...(r.overlay ? { overlay: r.overlay } : {}) };
+  return { text: r.text, json: JSON.parse(r.text), summary: r.summary, view: r.view && "label" in r.view ? r.view.label : undefined, step };
+}
+
+// The calls whose words name a place; `u` turns cells into the volume's own units.
+const calls = (u: number): [string, Args][] => [
+  ["describe_dataset", {}],
+  ["current_view", {}],
+  ["dpdf_peaks", {}],
+  ["measure_dpdf_cut", { plane: "xy", value: 2 * u }],
+  ["symmetry_check", {}],
+  ["line_profile", { stage: "delta_pdf", along: "x", at: { y: u, z: 2 * u } }],
+  ["line_profile", { stage: "delta_pdf", along: "z", at: { x: u, y: 0 } }],
+  ["compare_datasets", { kind: "dpdf", plane: "xz", value: u }],
+  ["assess_stage", { stage: "pdf" }],
+  ["dpdf_contrast", {}],
+  ["show_in_viewer", { view: "dpdf", plane: "yz", value: 2 * u }],
+  ["mark_region", { where: "pdf", shape: "ellipsoid", center: [2 * u, u, 0], half_size: [u / 4, u / 4, u / 4], label: "the strongest + pair", evidence: ["dpdf_peaks"] }],
+  ["mark_region", { where: "pdf", shape: "box", center: [2.9 * u, 0, 0], half_size: [u / 4, u / 4, u / 4], label: "at the edge", evidence: ["dpdf_peaks"] }],
+  ["mark_region", { where: "pdf", shape: "points", points: [[u, 0, 0], [0, 0, 2 * u]], label: "two", evidence: ["dpdf_peaks"] }],
+];
+
+const TURN: ChatTurn = { id: 1, role: "assistant", content: "The answer.", steps: [] };
+async function report(): Promise<string> {
+  const r = await collectReport({ dataset: DATASET, datasets: DATASETS, turn: TURN, question: "Is it right?", llm: DEFAULT_SETTINGS });
+  return reportMarkdown({ ...r, created: "1970-01-01T12:00:00.000Z" }).split("\n").filter((l) => !/^\*Final|1970|1969/.test(l)).join("\n");
+}
+
+const highlights = (step: AgentStep, u: number, noCell?: boolean) => {
+  const set = overlaysOf(step)!;
+  const draw = viewDraw(set, { stage: "delta_pdf", plane: "xy", cut: 0, cutStep: u / 8, sx: 1, sy: 1, ...(noCell ? { noCell } : {}) } as Parameters<typeof viewDraw>[1]);
+  return { set, magnetic: wordedFor(set, "magnetic"), drawn: draw.peaks.map((p) => ({ X: p.X, Y: p.Y, label: p.label })) };
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  freshConsole();
+  figures.halves.length = 0;
+});
+
+describe("with a unit cell", () => {
+  it("every sentence is what it was, to the letter", async () => {
+    backend(() => false);
+    const out: string[] = ["# What the user and the model read about a ΔPDF with a unit cell", ""];
+    const say = (title: string, text: string) => out.push(`## ${title}`, "", text, "");
+    for (const [name, args] of calls(A)) {
+      const r = await call(name, args);
+      say(`${name} ${JSON.stringify(args)}`, [`line: ${r.summary}`, `view: ${r.view ?? "–"}`, `measured on: ${JSON.stringify((r.step.view as { measured_on?: string[] } | undefined)?.measured_on ?? r.json.measured_on ?? null)}`, "", "```json", JSON.stringify(r.json), "```"].join("\n"));
+    }
+    const { set, magnetic, drawn } = highlights((await call("dpdf_peaks", {})).step, A);
+    say("Highlights", [set.where, ...set.help, ...magnetic.help, ...drawn.map((d) => JSON.stringify(d))].join("\n"));
+    say("Marks", useMarkStore.getState().marks.map((m) => `${m.id} ${regionText(m.region, m.where)} ${JSON.stringify(m)}`.replace(/"created":"[^"]*"/, '"created":"…"')).join("\n"));
+    const outside = await callTool(CTX, "mark_region", { where: "pdf", shape: "box", center: [40, 0, 0], half_size: [1, 1, 1], label: "out", evidence: ["dpdf_peaks"] });
+    say("A mark outside", outside.text);
+    say("Context", `\`\`\`json\n${JSON.stringify((await loadPipelineContext(DATASET)).context, null, 1)}\n\`\`\``);
+    say("Report", await report());
+    say("The figures' half-widths", figures.halves.join(", "));
+    await expect(`${out.join("\n")}\n`).toMatchFileSnapshot("./__snapshots__/no-cell/with-a-cell.md");
+  });
+});
+
+describe("without a unit cell", () => {
+  const FACT = "This volume records no unit cell: ΔPDF positions and cuts are in units of a, b, c, not Å.";
+
+  it("no text about the ΔPDF gives a length in Å", async () => {
+    backend(() => true);
+    for (const [name, args] of calls(1)) {
+      const { text, summary, view } = await call(name, args);
+      // Å⁻¹ is |Q|'s unit; the settled fact names Å to say it is not used.
+      const read = [text, summary, view ?? ""].join("\n").split(FACT).join("").split("Å⁻¹").join("");
+      expect(read, `${name} ${JSON.stringify(args)}`).not.toContain("Å");
+    }
+  });
+
+  it("describe_dataset: no cell, and what the positions are in", async () => {
+    backend(() => true);
+    const { json } = await call("describe_dataset", {});
+    expect(json.cell).toBeNull();
+    expect(json.no_cell).toBe(FACT);
+    expect(json.delta_pdf.x).toEqual([-3, 3]);
+  });
+
+  it("dpdf_peaks: the planted vectors in units of a, b, c, and no length", async () => {
+    backend(() => true);
+    const { json, summary, view } = await call("dpdf_peaks", {});
+    expect(json.no_cell).toBe(FACT);
+    expect(json.features.map((f: Record<string, unknown>) => [f.vectors_rlu, f.vectors_A, f.length_A])).toEqual([
+      [[[2, 1, 0]], null, null],
+      [[[1, 0, 0]], null, null],
+      [[[0, 0, 2]], null, null],
+    ]);
+    expect(json.origin_disk_A).toBeNull();
+    expect(summary).toBe("6 extrema above 5σ; strongest + at x = 2 a, y = 1 b, z = 0 c, 63.4σ");
+    expect(view).toBe("ΔPDF x–y section at z = 0 c");
+  });
+
+  it("the cuts, the line and the sections are named in their own axis's unit", async () => {
+    backend(() => true);
+    const cut = await call("measure_dpdf_cut", { plane: "xy", value: 2 });
+    expect([cut.json.cut, cut.view]).toEqual(["ΔPDF x–y section at z = 2 c", "ΔPDF x–y section at z = 2 c"]);
+    expect(cut.json).not.toHaveProperty("noCell");
+    expect((await call("symmetry_check", { z: 2 })).json.sections).toMatch(/^xy at z = [\d.]+( and -?−?[\d.]+)? c, xz at y = 0, yz at x = 0$/);
+    for (const [along, unit] of [["x", "a"], ["y", "b"], ["z", "c"]]) expect((await call("line_profile", { stage: "delta_pdf", along })).json.units).toBe(unit);
+    expect((await call("line_profile", { stage: "raw", along: "H", at: { K: 1 } })).json.units).toBe("r.l.u.");
+    expect((await call("assess_stage", { stage: "pdf" })).json.measured_on).toEqual(["ΔPDF x–y section at z = 0 c", "ΔPDF x–z section at y = 0 b", "ΔPDF y–z section at x = 0 a"]);
+    // As the server measures them: the same picture as with the cell, its axes divided by 4 Å.
+    const inUnits = (await call("measure_dpdf_cut", { plane: "xy", value: 2 })).json.delta_pdf;
+    backend(() => false);
+    const inAngstrom = (await call("measure_dpdf_cut", { plane: "xy", value: 8 })).json.delta_pdf;
+    expect({ ...inUnits, origin_excluded_radius: 0 }).toEqual({ ...inAngstrom, origin_excluded_radius: 0 });
+  });
+
+  it("current_view: the three cuts under a key that does not say Å", async () => {
+    backend(() => true);
+    const { json } = await call("current_view", {});
+    expect(json).toMatchObject({ dpdf_cuts_A: null, dpdf_cuts_abc: { x: 0, y: 0, z: 1 }, no_cell: FACT });
+  });
+
+  it("compare_datasets: one label; beside datasets with a cell, each row without one says so", async () => {
+    backend(() => true);
+    const all = (await call("compare_datasets", { kind: "dpdf", plane: "xz", value: 1 })).json;
+    expect(all.cut).toBe("ΔPDF x–z section at y = 1 b");
+    expect(all.rows.some((r: object) => "no_cell" in r)).toBe(false);
+    backend((id) => id.startsWith("synthetic_b"));
+    const mixed = (await call("compare_datasets", { kind: "dpdf", plane: "xz", value: 1 })).json;
+    expect(mixed.cut).toBe("ΔPDF x–z section at y = 1 Å");
+    expect(mixed.rows.map((r: { no_cell?: string }) => r.no_cell)).toEqual([undefined, FACT]);
+  });
+
+  it("mark_region: the region and its sections in units of a, b, c, in the model's words and the user's", async () => {
+    backend(() => true);
+    const { json, summary } = await call("mark_region", { where: "pdf", shape: "box", center: [2.9, 1, 0], half_size: [0.25, 0.25, 0.25], label: "edge", evidence: ["dpdf_peaks"] });
+    expect(json.region.unit).toBe("a, b, c");
+    expect(json.clipped).toEqual(["x 2.65 to 3.15 cut to 2.65 to 3.063 a"]);
+    expect(json.drawn_on.map((d: { view: string }) => d.view)).toEqual(["ΔPDF x–y section at z = 0 c", "ΔPDF x–z section at y = 1 b", "ΔPDF y–z section at x = 2.875 a"]);
+    expect(summary).toBe("M1 · edge: x–y section at z = 0 c; x–z section at y = 1 b; y–z section at x = 2.875 a");
+    const [m] = useMarkStore.getState().marks;
+    expect(m.unit).toBe("a, b, c");
+    expect(regionText(m.region, m.where, m.unit)).toBe("Box at (2.86, 1, 0) in units of a, b, c, half-widths (0.206, 0.25, 0.25)");
+    const out = await callTool(CTX, "mark_region", { where: "pdf", shape: "box", center: [9, 0, 0], half_size: [1, 1, 1], label: "out", evidence: ["dpdf_peaks"] });
+    expect(out.text).toBe("Error: not marked: the box (x 8 to 10) is outside the volume: the volume spans x -3 to 3 a, y -3 to 3 b, z -3 to 3 c");
+  });
+
+  it("the highlights name each feature by its vector and draw it where it is", async () => {
+    backend(() => true);
+    const { step } = await call("dpdf_peaks", {});
+    // From the vectors kept beside the result, and from the result alone (a reloaded reply).
+    for (const s of [step, { ...step, overlay: undefined }]) {
+      const { set, magnetic, drawn } = highlights(s, 1, true);
+      expect(set.where).toBe("3 features of 6 extrema above 5σ · strongest + at x = 2 a, y = 1 b, z = 0 c, 63.4σ");
+      expect(set.help.join(" ")).toMatch(/the strongest 8 named by their vector, in units of a, b, c\.$/);
+      expect(magnetic.help.join(" ")).toMatch(/moments at that separation parallel.*the strongest 8 named by their vector, in units of a, b, c\.$/);
+      expect(drawn).toEqual([
+        { X: 2, Y: 1, label: "(2, 1, 0)" },
+        { X: -2, Y: -1, label: "(-2, -1, 0)" },
+        { X: 1, Y: 0, label: "(1, 0, 0)" },
+        { X: -1, Y: 0, label: "(-1, 0, 0)" },
+      ]);
+    }
+  });
+
+  it("a list from before, in Å at 2π to a cell, is drawn on the same features", () => {
+    const at = (v: number[]) => v.map((x) => x * 2 * Math.PI);
+    const old: AgentStep = { id: "0:o", name: "dpdf_peaks", args: {}, status: "done", result: JSON.stringify({ features: [{ length_A: 14.05, size_sigma: 63.4, vectors_rlu: [[2, 1, 0]], vectors_A: [at([2, 1, 0])] }] }) };
+    const [p] = highlights(old, 1, true).drawn;
+    expect([p.X, p.Y]).toEqual([expect.closeTo(2, 10), expect.closeTo(1, 10)]);
+  });
+
+  it("the context leaves the cell out; the report says there is none, and draws and names its figures in a, b, c", async () => {
+    backend(() => true);
+    expect((await loadPipelineContext(DATASET)).context).not.toHaveProperty("lattice_A");
+    const text = await report();
+    expect(text).toContain("| Unit cell | none in this file |");
+    expect(text).toContain("| 3D-ΔPDF grid | 49 × 49 × 49; x -3 … 3 a, y -3 … 3 b, z -3 … 3 c |");
+    expect(text).toContain("±3 a, ±3 b, axes drawn at right angles.");
+    expect(text).toContain("±3 a, ±3 c, axes drawn at right angles.");
+    expect(text).toContain("±3 b, ±3 c, axes drawn at right angles.");
+    expect(text.split("Å⁻¹").join("")).not.toContain("Å");
+    expect(figures.halves.slice(-3)).toEqual([3, 3, 3]);
+  });
+
+  it("a larger map's figure shows ±25/2π, the picture of ±25 Å at 2π to a cell", async () => {
+    backend(() => true);
+    const slice = api.fetchDpdfSlice.getMockImplementation()!;
+    api.fetchDpdfSlice.mockImplementation(async (id: string, plane: string, value: number) => {
+      const s = (await slice(id, plane, value)) as Slice;
+      return { ...s, header: { ...s.header, x_axis: s.header.x_axis.map((x) => 3 * x), y_axis: s.header.y_axis.map((x) => 3 * x) } };
+    });
+    expect(await report()).toContain("±3.98 a, ±3.98 b, axes drawn at right angles.");
+    expect(figures.halves[figures.halves.length - 1]).toBeCloseTo(25 / (2 * Math.PI), 12);
+  });
+});
