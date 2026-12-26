@@ -24,12 +24,12 @@
     the backfill's file was deleted, the later files are not checked.
   - Not covered: NaN or infinity at voxels the file itself calls measured, or
     in an HDF5 file without a mask. Outside the punched holes and the direct
-    beam's shadow it is left as it is, and the ΔPDF takes it as zero. Inside a
-    punched hole it is filled as a voxel without data, not with the smooth
-    solution the rest of the hole gets.
+    beam's shadow, and without symmetry averaging, it is left as it is, and the
+    ΔPDF takes it as zero. Inside a punched hole it is filled as a voxel
+    without data, not with the smooth solution the rest of the hole gets.
   - With the punch switched off, the `laplace` fill replaces the band of
-    measured voxels, one voxel wide, around such a pocket too, as it always did
-    around a pocket of zeros.
+    measured voxels around such a pocket too, as it always did around a pocket
+    of zeros. The band is `laplace_gap` voxels wide, one by default.
   - Volumes in which no voxel masked when the backfill starts holds NaN or
     infinity are computed as before, to the last bit.
 - **Fix: a run of later stages alone no longer builds on a saved output whose
@@ -39,3 +39,11 @@
   to run from. A tuning trial does the same when the output chosen in its tuning
   run was made from a file in the processed folder that is out of date or has
   been made again. Whole runs made these outputs again before too.
+  - After an update, a saved backfill without NaN is kept. If you make it again
+    by itself, a run of the later stages alone then asks for the flatten,
+    although no number changed. Running from the flatten, or the whole run,
+    settles it.
+  - Not covered: a run of chosen stages that leaves out one in between. With the
+    flatten switched on, a run of the backfill and the ΔPDF still reads or keeps
+    what the old flatten gave, and does not say so. Include every stage in
+    between, or do a whole run.

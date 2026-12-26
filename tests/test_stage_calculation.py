@@ -585,6 +585,25 @@ def test_the_check_alone_refuses_a_dpdf_of_the_old_flatten(old_backfill):
         run_pipeline(raw, _params(), proc_dir=proc, stages=("pdf_check",), force=True)
 
 
+def test_the_earliest_output_out_of_date_is_named_and_the_right_file_found(tmp_path):
+    raw = _raw(tmp_path, ORTHORHOMBIC, n=33)
+    proc, other = tmp_path / "processed", tmp_path / "other"
+    paths = run_pipeline(raw, _params(), proc_dir=proc)
+    q_shell = pipeline.BackfillParams(method="q_shell")
+    elsewhere = run_pipeline(raw, _params(backfill=q_shell, precision="float32"),
+                             proc_dir=other, stages=("rings", "punch", "backfill"))
+    # two files of the name: the one it was made from counts, wherever it stands
+    assert pipeline._out_of_date_from(paths.flattened, raw, _params(),
+                                      inputs={"backfill": elsewhere.backfilled}) == (None, None)
+    # an output that recorded nothing of its input cannot be judged
+    assert pipeline._made_from(None, paths.backfilled, pdf=False) is None
+    # the flatten is not of this backfill, nor the backfill of this punch
+    run_pipeline(raw, _params(backfill=q_shell), proc_dir=proc, stages=("backfill",))
+    assert "run from the flatten" in _refused(raw, proc, stages=("pdf",))
+    run_pipeline(raw, _params(edge_trim=2), proc_dir=proc, stages=("rings", "punch"))
+    assert "run from the backfill" in _refused(raw, proc, stages=("pdf",))
+
+
 def _tuning_run(raw, proc, stage):
     """A tuning run of the dataset *raw*, whose outputs lie in *proc*."""
     from nebula3d.server import tuning
