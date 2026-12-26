@@ -120,6 +120,9 @@ export function keepForm(id: string, form: Form, patch?: Form): void {
   if (writeSaved(saved) && !theirs) stored.set(id, JSON.stringify(form));
 }
 
+/** The dataset a tuning run's view shows ("<id>~tune~<run>…", server/tuning.py); any other id is its own. */
+export const tunedDataset = (id: string): string => id.split("~tune~")[0];
+
 /** The sample a dataset id names: the part before its temperature token
  * ("Ab2Cd3-<T>-…" → "Ab2Cd3"), else its first segment. */
 export function sampleOf(id: string): string {

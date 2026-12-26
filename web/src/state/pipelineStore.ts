@@ -13,7 +13,7 @@ import { cancelJob, fetchJob, runPipeline } from "../api/client";
 import { cancelPipeline, engine, PYODIDE_MODE } from "../api/pyodideEngine";
 import { queryClient } from "../api/queryClient";
 import type { JobEvent, JobOut, StageParamsIn, TuningTrial } from "../api/types";
-import { isLiveForm, keptForm, noteRunDone, noteRunForm, takesLiveForm } from "./datasetSettings";
+import { isLiveForm, keptForm, noteRunDone, noteRunForm, takesLiveForm, tunedDataset } from "./datasetSettings";
 import { useDatasetStore } from "./datasetStore";
 import { modulationRequest } from "./modulation";
 
@@ -750,13 +750,15 @@ export function configOf(state: object): Partial<PipelineConfig> {
 /**
  * The settings of dataset `id`, whichever dataset is in view: the live form
  * when it is that dataset's, else the one kept for it (datasetSettings.ts),
- * else what opening it would show. The one answer for whoever works on a
+ * else what opening it would show. A tuning run's view never opened has the
+ * settings of the dataset it is of. The one answer for whoever works on a
  * dataset the user may have looked away from: NEBULA Pilot, above all.
  */
 export function settingsOf(id: string | undefined): PipelineConfig {
   const live = usePipelineStore.getState();
   if (id === undefined || isLiveForm(id)) return live;
   const own = keptForm(id);
+  if (!own && tunedDataset(id) !== id) return settingsOf(tunedDataset(id));
   if (!own && takesLiveForm(id)) return live;
   const defaults = configOf(usePipelineStore.getInitialState());
   return { ...defaults, ...Object.fromEntries(Object.entries(own ?? {}).filter(([k]) => k in defaults)) } as PipelineConfig;
