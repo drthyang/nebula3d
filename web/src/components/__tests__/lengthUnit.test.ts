@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Lattice } from "../../api/types";
 import { latticeLabel } from "../oblique";
+import { type PunchGeom, qEllipseForPlane } from "../punchGeometry";
 import { metricFromUb, reciprocalMetric } from "../reciprocal";
 import {
   axisCaption,
@@ -117,6 +118,13 @@ describe("drawing reciprocal space without a cell", () => {
     const fromUb = metricFromUb([[1, 0, 0], [0, 1, 0], [0, 0, 1]])!;
     const G = reciprocalMetric(l)!;
     for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) expect(G[i][j]).toBeCloseTo(fromUb[i][j], 12);
+  });
+  it("the punch keeps its picture: a sphere of 0.3 in |Q| is a circle of 0.3 on every plane", () => {
+    const sphere = { r0: 0.3, r1: 0.3, r2: 0.3, margin: 0, directBeamRadiiQ: [0, 0, 0], directBeamMargin: 0, spherical: false } as unknown as PunchGeom;
+    for (const plane of ["hk", "hl", "kl"] as const) {
+      const e = qEllipseForPlane(plane, sphere, drawnLattice(NONE), [[1, 0, 0], [0, 1, 0], [0, 0, 1]])!;
+      expect([e.rx, e.ry]).toEqual([expect.closeTo(0.3, 12), expect.closeTo(0.3, 12)]);
+    }
   });
   it("leaves a cell alone, the very same object, and nothing as nothing", () => {
     expect(drawnLattice(CELL)).toBe(CELL);

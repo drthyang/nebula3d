@@ -15,6 +15,8 @@ export const NO_CELL_LENGTH_UNIT = "a, b, c";
 export const NO_CELL_NOTICE = "No unit cell in this file: distances are in units of a, b, c, not Å.";
 export const NO_CELL_TIP =
   "NEBULA3D reads a UB matrix equal to the identity as no cell. A real cubic cell with a = 2π = 6.28319 Å and no rotation gives the same matrix: if that is yours, one unit is 6.28319 Å. The page draws a, b and c equally long.";
+/** The Lattice line of the pages. */
+export const NO_CELL_LATTICE = "none in this file";
 /** Under the correlation panel's cell boxes. */
 export const NO_CELL_CORRELATION =
   "This file has no cell: the lengths come from the cell you type here, with right angles between a, b and c.";
