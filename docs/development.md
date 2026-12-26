@@ -872,10 +872,12 @@ run reuses an output only when it was made by the stage's number of this
 version (one recorded before the numbers: 1) and in the run's storage
 precision. Before a run starts, every saved output it reads, or keeps as
 its result, and does not make again is checked, with the outputs it was made
-from (their records' `source_file`), back to the raw input: if one is out of
-date, the run refuses (`pipeline.StaleInputError`) and names the earliest
-such stage to run from, whatever the reason each stage runs (forced, missing,
-a run of later stages, a tuning trial). The page and NEBULA Pilot run every
+from (their records' `source_file`, in the same folder or among a tuning
+trial's inputs), back to the raw input: if one is out of date, or was made from
+an output that has been made again since (the identity in its record is not
+that of the file there), the run refuses (`pipeline.StaleInputError`) and names
+the earliest such stage to run from, whatever the reason each stage runs
+(forced, missing, a run of later stages, a tuning trial). The page and NEBULA Pilot run every
 enabled stage and let the resume rule make it again instead. What the user
 gives as the raw input is never judged. A stage output that records nothing
 (an earlier version's, or one put there by hand) cannot be checked: a full
@@ -886,8 +888,8 @@ then makes that stage again, and the stages after it, and keeps the rest.
 Where the raise leaves some earlier outputs as they were, bit for bit (pull
 request 241 on right-angled cells), a test on the file's metadata keeps them
 (`pipeline._RAISES_THAT_KEPT`), with the pull request's hashes as its proof.
-Only the backfill's test reads the values: the fault it looks for, NaN marked
-as measured, is not in the metadata. With the backfill's file deleted, the
+Only the backfill's test reads the values: the fault it looks for, NaN or
+infinity marked as measured, is not in the metadata. With the backfill's file deleted, the
 stages after it are not checked for it, though the flattened file holds the
 same NaN.
 
