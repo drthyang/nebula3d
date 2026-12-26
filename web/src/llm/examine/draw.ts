@@ -9,6 +9,7 @@
 
 import type { Lattice, Slice } from "../../api/types";
 import { fittedEllipse } from "../../components/braggView";
+import { pageLength } from "../../components/lengthUnit";
 import { qShellEllipseForPlane, type DisplayEllipse } from "../../components/punchGeometry";
 import { extentBounds, sliceToDisplay, type SliceGeom } from "../../components/viewport";
 import type { PunchPlane } from "../../state/pipelineStore";
@@ -43,6 +44,7 @@ export interface ViewContext {
   angle?: number; // the angle between the slice's axes (deg, default 90)
   lattice?: Lattice; // for the |Q| shells (the reciprocal pages)
   ub?: number[][];
+  noCell?: boolean; // a ΔPDF in units of a, b, c (no unit cell)
   slice?: Slice; // the view's slice: its extent, and the punch holes
   before?: Slice; // the slice before the punch, at the same cut
 }
@@ -241,7 +243,7 @@ const drawCache = new WeakMap<OverlaySet, Map<string, { slice?: Slice; before?: 
 export function viewDraw(set: OverlaySet, v: ViewContext): ViewDraw {
   let bySet = drawCache.get(set);
   if (!bySet) drawCache.set(set, (bySet = new Map()));
-  const key = `${v.stage}|${v.plane}|${v.cut}|${v.cutStep}|${v.sx}|${v.sy}|${v.angle ?? 90}`;
+  const key = `${v.stage}|${v.plane}|${v.cut}|${v.cutStep}|${v.sx}|${v.sy}|${v.angle ?? 90}|${v.noCell ? "a, b, c" : ""}`;
   const hit = bySet.get(key);
   if (hit && hit.slice === v.slice && hit.before === v.before && hit.lattice === v.lattice) return hit.out;
   const out = computeDraw(set, v);
@@ -321,8 +323,10 @@ function computeDraw(set: OverlaySet, v: ViewContext): ViewDraw {
         break;
       }
       case "spot": {
-        if (Math.abs(item.at[ic] - v.cut) > v.cutStep * (item.tolVoxels ?? 0.5) + 1e-9) break;
-        const [X, Y] = sliceToDisplay(item.at[ix], item.at[iy], g);
+        // A list made when a file without a cell still gave its axes in Å (2π to each a, b, c).
+        const at = v.noCell && !item.inUnits ? item.at.map((x) => pageLength(x, true)) : item.at;
+        if (Math.abs(at[ic] - v.cut) > v.cutStep * (item.tolVoxels ?? 0.5) + 1e-9) break;
+        const [X, Y] = sliceToDisplay(at[ix], at[iy], g);
         if (!inBox(X, Y)) break;
         peaks.push({ p: { cls: item.cls, style, X, Y, sigma: item.size, ...(item.label ? { label: item.label } : {}) }, key: item.at.join(",") });
         break;

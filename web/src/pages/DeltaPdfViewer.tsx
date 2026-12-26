@@ -40,7 +40,7 @@ import { AUTO_TITLES, CORRELATION_TITLE, EDIT_STRUCTURE_TITLE, readVerb, STRUCTU
 import { useCorrelationStore } from "../state/correlationStore";
 import { useDatasetStore, useInitializeDataset } from "../state/datasetStore";
 import { useDpdfStore } from "../state/dpdfStore";
-import { useMarkStore, visibleMarks } from "../state/markStore";
+import { marksInFileUnits, useMarkStore, visibleMarks } from "../state/markStore";
 import { useStructureStore } from "../state/structureStore";
 import type { Marker } from "../structure/pairs";
 import { markersNear, useOverlaySignal, usePlaneMarkers, useStructureModel } from "../structure/useStructure";
@@ -228,8 +228,8 @@ export function DeltaPdfViewer() {
   const allMarks = useMarkStore((s) => s.marks);
   const showMarks = useMarkStore((s) => s.showAll);
   const dpdfMarks = useMemo(
-    () => visibleMarks({ marks: allMarks, showAll: showMarks }, datasetId).filter((m) => m.where === "pdf"),
-    [allMarks, showMarks, datasetId],
+    () => marksInFileUnits(visibleMarks({ marks: allMarks, showAll: showMarks }, datasetId).filter((m) => m.where === "pdf"), noCell),
+    [allMarks, showMarks, datasetId, noCell],
   );
   const marksOn = (p: (typeof PLANES)[number]): MarkItem[] => {
     const r = range[p.cut], n = shape[p.cut];
@@ -253,7 +253,7 @@ export function DeltaPdfViewer() {
     for (const p of PLANES) {
       const sl = results[p.plane].data;
       if (!sl) continue;
-      hlDraws[p.plane] = viewDraw(hl.shown.set, { stage: DPDF, plane: p.plane, cut: val(p.cut), cutStep: step(p.cut), sx: 1, sy: 1, angle: sl.header.axes_angle ?? 90, slice: sl });
+      hlDraws[p.plane] = viewDraw(hl.shown.set, { stage: DPDF, plane: p.plane, cut: val(p.cut), cutStep: step(p.cut), sx: 1, sy: 1, angle: sl.header.axes_angle ?? 90, slice: sl, noCell });
     }
   }
   const hlLegend = hl.shown ? legend(hl.shown.set, PLANES.map((p) => ({ stage: DPDF, draw: hlDraws[p.plane] }))) : { counts: {}, notes: {} };

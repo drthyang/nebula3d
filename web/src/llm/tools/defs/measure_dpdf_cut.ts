@@ -25,13 +25,12 @@ export const measure_dpdf_cut: ChatTool = {
     const { dataset } = ctx;
     const plane = oneOf(args, "plane", DPDF_PLANES);
     const value = num(args, "value");
-    const result = await measureDpdf(dataset, plane, value);
-    const d = result.delta_pdf;
+    const { cut, delta_pdf: d } = await measureDpdf(dataset, plane, value);
     // What the fields mean, once in a reply (arm C reads its definitions: call.ts).
     const fields = fieldsSent(ctx.replySteps, "measure_dpdf_cut") ? {} : { fields: DPDF_FIELDS.whole };
     return {
-      result: { ...result, sigma_of: SIGMA_OF.section, ...fields },
-      summary: `${result.cut}: SNR ${d.feature_snr ?? "–"}, anisotropy ${d.anisotropy_ratio ?? "–"}`,
+      result: { cut, delta_pdf: d, sigma_of: SIGMA_OF.section, ...fields },
+      summary: `${cut}: SNR ${d.feature_snr ?? "–"}, anisotropy ${d.anisotropy_ratio ?? "–"}`,
       view: dpdfView(await dpdfMeta(dataset), plane, value),
     };
   },

@@ -8,12 +8,8 @@ import { create } from "zustand";
 import { resetsWithVolume } from "./volumeReset";
 import type { Viewport } from "../components/viewport";
 
-/** Half-width (Å) a real-space view opens at; Reset zoom (or Shift+double-click) returns to it. */
+/** Half-width (Å) a real-space view opens at (without a cell the same picture, lengthUnit.ts openingHalf); Reset zoom (or Shift+double-click) returns to it. */
 export const DEFAULT_DPDF_HALF = 40;
-
-export function defaultDpdfView(): Viewport {
-  return { cx: 0, cy: 0, half: DEFAULT_DPDF_HALF };
-}
 
 /** A ± colour limit the user set, tagged with the dataset it was set on. */
 export interface ManualLimit {
@@ -28,7 +24,7 @@ interface DpdfState {
   limit: ManualLimit | null; // null → Auto
   gridlines: boolean;
   colormap: string;
-  views: Record<string, Viewport>; // per plane (xy, xz, yz, zx), in Å
+  views: Record<string, Viewport>; // per plane (xy, xz, yz, zx), in Å; without a cell under a key of its own, in a, b, c (lengthUnit.ts viewKey)
   centered: boolean;
   setCutX: (i: number) => void;
   setCutY: (i: number) => void;

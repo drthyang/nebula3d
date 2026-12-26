@@ -13,6 +13,7 @@
 import { create } from "zustand";
 
 import { resetsWithVolume } from "./volumeReset";
+import { NO_CELL_LENGTH_UNIT, pageLength } from "../components/lengthUnit";
 import { regionProblem, type Frame, type MarkRegion, type Vec3 } from "../components/regionMark";
 import type { Bounds, Viewport } from "../components/viewport";
 import type { FixedAxis } from "./viewerStore";
@@ -49,9 +50,9 @@ export const WHERE_LABEL: Record<MarkWhere, string> = {
 const sig3 = (x: number) => String(Number(x.toPrecision(3)) + 0);
 const vecText = (v: readonly number[]) => `(${v.map(sig3).join(", ")})`;
 
-/** A region in words, for the user (the Pilot panel's list). */
-export function regionText(region: MarkRegion, where: MarkWhere): string {
-  const unit = isReciprocal(where) ? "r.l.u." : "Å";
+/** A region in words, for the user (the Pilot panel's list); `unit`, a mark's own (Mark.unit). */
+export function regionText(region: MarkRegion, where: MarkWhere, unitOf?: Mark["unit"]): string {
+  const unit = isReciprocal(where) ? "r.l.u." : unitOf ? `in units of ${unitOf}` : "Å";
   if (region.shape === "points") return `${region.points.length} point${region.points.length === 1 ? "" : "s"}: ${region.points.map(vecText).join(" ")} ${unit}`;
   return `${region.shape === "box" ? "Box" : "Ellipsoid"} at ${vecText(region.center)} ${unit}, half-widths ${vecText(region.half)}`;
 }
@@ -73,6 +74,7 @@ export interface Mark {
   datasetId: string;
   where: MarkWhere;
   region: MarkRegion; // as the volume holds it (clipped)
+  unit?: typeof NO_CELL_LENGTH_UNIT; // on a ΔPDF without a unit cell; absent: r.l.u., or Å on the ΔPDF
   label: string;
   evidence: string[]; // the tool steps it rests on, as cited
   created: string; // ISO time
@@ -153,6 +155,7 @@ export function readMark(v: unknown): Mark | null {
     datasetId: v.datasetId,
     where: v.where as MarkWhere,
     region,
+    ...(v.where === "pdf" && v.unit === NO_CELL_LENGTH_UNIT ? { unit: NO_CELL_LENGTH_UNIT } : {}),
     label: shortLabel(v.label),
     evidence: Array.isArray(v.evidence) ? v.evidence.filter(isStr) : [],
     created: isStr(v.created) ? v.created : "",
@@ -270,6 +273,19 @@ function withoutHidden(m: Mark): Mark {
 /** The marks drawn for a dataset now: its marks, less the hidden ones, none while Hide all is on. */
 export const visibleMarks = (s: Pick<MarkState, "marks" | "showAll">, datasetId: string | undefined): Mark[] =>
   s.showAll && datasetId ? s.marks.filter((m) => m.datasetId === datasetId && !m.hidden) : [];
+
+/**
+ * ΔPDF marks as a file without a unit cell places them: one made when such a
+ * file's axes were still given in Å (2π to each a, b, c; it records no unit) is
+ * brought to units of a, b, c. With a cell, the marks as they are.
+ */
+export const marksInFileUnits = (marks: readonly Mark[], noCell: boolean): readonly Mark[] =>
+  noCell ? marks.map((m) => (m.where !== "pdf" || m.unit ? m : { ...m, region: scaled(m.region), unit: NO_CELL_LENGTH_UNIT })) : marks;
+
+function scaled(region: MarkRegion): MarkRegion {
+  const to = (v: Vec3) => v.map((x) => pageLength(x, true)) as Vec3;
+  return region.shape === "points" ? { shape: "points", points: region.points.map(to) } : { ...region, center: to(region.center), half: to(region.half) };
+}
 
 useMarkStore.subscribe((s, prev) => {
   if (s.marks === prev.marks && s.next === prev.next && s.showAll === prev.showAll) return;

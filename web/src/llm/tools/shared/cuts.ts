@@ -6,6 +6,7 @@
 
 import { fetchDpdfMeta, fetchMeta } from "../../../api/client";
 import type { Dataset, DeltaPdfMeta, VolumeMeta } from "../../../api/types";
+import { axisUnit, pdfHasNoCell } from "../../../components/lengthUnit";
 import type { FixedAxis } from "../../../state/viewerStore";
 import { dpdfVolumeId, hklVolumeId, loadPipelineContext, safe } from "../../context/loadContext";
 import { roundSig } from "../../metrics/sliceStats";
@@ -21,7 +22,10 @@ export const DPDF_FIXED: Record<string, 0 | 1 | 2> = { xy: 2, xz: 1, yz: 0 };
 export const HKL = ["H", "K", "L"] as const;
 export const XYZ = ["x", "y", "z"] as const;
 
-export const planeLabel = (plane: string, value: number): string => {
+/** On a volume without a unit cell, beside positions and cuts in units of a, b, c. */
+export const NO_CELL_FACT = "This volume records no unit cell: ΔPDF positions and cuts are in units of a, b, c, not Å.";
+
+export const planeLabel = (plane: string, value: number, noCell = false): string => {
   const v = roundSig(value, 4);
   if (plane in RECIP_FIXED) {
     const fixed = RECIP_FIXED[plane];
@@ -30,7 +34,7 @@ export const planeLabel = (plane: string, value: number): string => {
   }
   const fixed = DPDF_FIXED[plane] ?? 2;
   const inPlane = XYZ.filter((_a, i) => i !== fixed).join("–");
-  return `ΔPDF ${inPlane} section at ${XYZ[fixed]} = ${v} Å`;
+  return `ΔPDF ${inPlane} section at ${XYZ[fixed]} = ${v} ${axisUnit(XYZ[fixed], noCell)}`;
 };
 
 export const recipRange = (meta: VolumeMeta, axis: number): [number, number] =>
@@ -77,7 +81,7 @@ export const dpdfView = (meta: DeltaPdfMeta, plane: string, value: number): View
     const [lo, hi] = dpdfRange(meta, i);
     return n > 1 ? Math.round(((value - lo) / (hi - lo)) * (n - 1)) : 0;
   }) as [number, number, number];
-  return { view: "dpdf", plane, value, label: planeLabel(plane, value), index };
+  return { view: "dpdf", plane, value, label: planeLabel(plane, value, pdfHasNoCell(meta)), index };
 };
 
 // ---------------------------------------------------------------- measuring
@@ -105,7 +109,7 @@ export async function measureDpdf(dataset: Dataset, plane: string, value: number
   const dpdf = { ...context.delta_pdf };
   delete dpdf.consistency_pearson_r;
   delete dpdf.consistency_normalized_rms;
-  return { cut: planeLabel(plane, value), delta_pdf: dpdf };
+  return { cut: planeLabel(plane, value, pdfHasNoCell(meta)), delta_pdf: dpdf, noCell: pdfHasNoCell(meta) };
 }
 
 // ---------------------------------------------------------------- what the fields mean

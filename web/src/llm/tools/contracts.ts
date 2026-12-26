@@ -433,6 +433,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
     stages: arr(str),
     reciprocal: nullable(obj({ grid: v3, H: range, K: range, L: range, planes: arr(str) })),
     cell: nullable(lattice),
+    no_cell: optional(str), // only on a volume without a unit cell
     sigma: nullable(oneOf("measured", "estimated")),
     sigma_note: optional(str),
     delta_pdf: nullable(obj({ grid: v3, x: range, y: range, z: range, q_max: maybeNum, planes: arr(str) })),
@@ -469,6 +470,9 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
     dataset: str,
     reciprocal_cut: nullable(obj({ plane: str, value: num, label: str })),
     dpdf_cuts_A: nullable(obj({ x: num, y: num, z: num })),
+    // Without a unit cell: the cuts in units of a, b, c.
+    dpdf_cuts_abc: optional(obj({ x: num, y: num, z: num })),
+    no_cell: optional(str),
   }),
 
   measure_reciprocal_cut: obj({
@@ -566,9 +570,10 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
 
   dpdf_peaks: obj({
     grouped_by: str,
+    no_cell: optional(str),
     features: arr(
       obj({
-        length_A: num,
+        length_A: maybeNum, // no length without a unit cell
         // Signed: + more pairs than the average structure, − fewer.
         size_sigma: num,
         // Only for an orbit of the declared symmetry, and where it differs from size_sigma or n_vectors (findings).
@@ -576,12 +581,12 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
         n_vectors: num,
         multiplicity: optional(num),
         vectors_rlu: arr(nullable(v3)),
-        vectors_A: arr(nullable(v3)),
+        vectors_A: nullable(arr(nullable(v3))),
       }),
     ),
     robust_sigma: maybeNum,
     threshold_sigma: num,
-    origin_disk_A: num,
+    origin_disk_A: maybeNum,
     extrema_above_threshold: num,
   }),
 
@@ -676,7 +681,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
     along: oneOf("H", "K", "L", "x", "y", "z"),
     // The other two axes' coordinates the line passes through.
     through: obj({ H: optional(num), K: optional(num), L: optional(num), x: optional(num), y: optional(num), z: optional(num) }),
-    units: oneOf("Å", "r.l.u."),
+    units: oneOf("Å", "r.l.u.", "a", "b", "c"),
     points: arr(tuple(num, maybeNum)),
     max: nullable(obj({ at: num, value: num })),
     min: nullable(obj({ at: num, value: num })),
@@ -735,6 +740,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
           anisotropy_angle_deg: maybeNum,
           radial_trend: tuple(maybeNum, maybeNum, maybeNum),
           back_fft_r: maybeNum,
+          no_cell: optional(str), // beside datasets with a cell
         }),
         obj({ dataset: str, error: str }),
       ),
@@ -866,8 +872,8 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
     where: oneOf("raw", "rings", "punch", "backfill", "flatten", "pdf"),
     page: oneOf("Reciprocal cleanup", "3D-ΔPDF"),
     region: union(
-      obj({ shape: oneOf("box", "ellipsoid"), center: v3, half_size: v3, unit: oneOf("r.l.u.", "Å") }),
-      obj({ shape: lit("points"), points: arr(v3), unit: oneOf("r.l.u.", "Å") }),
+      obj({ shape: oneOf("box", "ellipsoid"), center: v3, half_size: v3, unit: oneOf("r.l.u.", "Å", "a, b, c") }),
+      obj({ shape: lit("points"), points: arr(v3), unit: oneOf("r.l.u.", "Å", "a, b, c") }),
     ),
     clipped: optional(arr(str)),
     drawn_on: arr(obj({ view: str, stages: optional(arr(oneOf("raw", "rings", "punch", "backfill", "flatten"))), points: optional(num) })),

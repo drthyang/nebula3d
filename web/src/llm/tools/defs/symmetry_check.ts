@@ -5,6 +5,7 @@
 
 import { fetchDpdfSlice } from "../../../api/client";
 import { readDpdfSlices } from "../../../api/sliceBatch";
+import { axisUnit, pdfHasNoCell } from "../../../components/lengthUnit";
 import { declaringMeta, dpdfVolumeId } from "../../context/loadContext";
 import { evidence } from "../../inference";
 import {
@@ -113,12 +114,12 @@ export const symmetry_check: ChatTool = {
       { plane: "yz", at: 0, label: "yz", slice: yz },
     ];
     const where = [
-      `xy at z = ${height(zAxis[iz])}${mirror ? ` and ${height(zAxis[iMirror])}` : ""} Å`,
+      `xy at z = ${height(zAxis[iz])}${mirror ? ` and ${height(zAxis[iMirror])}` : ""} ${axisUnit("z", pdfHasNoCell(meta))}`,
       "xz at y = 0",
       "yz at x = 0",
     ].join(", ");
 
-    // The grid's steps in the cell's fractional units (in Å where the cell is not known).
+    // The grid's steps in the cell's fractional units (as they are where the cell is not known).
     const { a, b, c } = meta.lattice ?? {};
     const lengths = a && b && c ? [a, b, c] : [1, 1, 1];
     const steps = [xy.header.x_axis, xy.header.y_axis, zAxis].map((axis, i) => Math.abs(stepOf(axis)) / lengths[i]) as [number, number, number];

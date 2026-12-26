@@ -22,7 +22,8 @@
 import type { DeltaPdfMeta, VolumeMeta } from "../api/types";
 import { clipRegion, cutIndexFor, frameIn, gridStep, gridValue, sectionBounds, sectionOf, type Axis, type Frame, type MarkRegion, type PlaneAxes, type Vec3, type VolumeGrid } from "../components/regionMark";
 import { clampHalf, extentBounds, fitViewport, type SliceGeom, type Viewport } from "../components/viewport";
-import { defaultDpdfView, useDpdfStore } from "./dpdfStore";
+import { axisUnit, drawnLattice, NO_CELL_LENGTH_UNIT, openingView, pdfHasNoCell, viewKey, type RealAxis } from "../components/lengthUnit";
+import { useDpdfStore } from "./dpdfStore";
 import { CLEANUP_WHERE, DPDF_MARK_PLANES, isReciprocal, shortLabel, useMarkStore, WHERE_OUTPUT, type DpdfMarkPlane, type Mark, type MarkView, type MarkWhere } from "./markStore";
 import { useNavStore } from "./navStore";
 import { AXIS_TO_PLANE, useViewerStore, type FixedAxis } from "./viewerStore";
@@ -66,8 +67,11 @@ export const viewsNow = (): ViewsNow => ({
   dpdfViews: useDpdfStore.getState().views,
 });
 
-// A missing lattice length reads as 1, as the pages read it.
-const cellOf = (lat: VolumeMeta["lattice"]): Cell => ({ a: lat.a ?? 1, b: lat.b ?? 1, c: lat.c ?? 1, alpha: lat.alpha, beta: lat.beta, gamma: lat.gamma });
+// A missing lattice length reads as 1, as the pages read it; without a cell, the one the pages draw with.
+const cellOf = (recorded: VolumeMeta["lattice"]): Cell => {
+  const lat = drawnLattice(recorded);
+  return { a: lat.a ?? 1, b: lat.b ?? 1, c: lat.c ?? 1, alpha: lat.alpha, beta: lat.beta, gamma: lat.gamma };
+};
 
 /** A reciprocal volume's grid and cell, from its metadata (the cleanup page's), with the dataset's outputs. */
 export const recipVolume = (meta: VolumeMeta, outputs: readonly string[]): MarkVolume => ({
@@ -78,22 +82,22 @@ export const recipVolume = (meta: VolumeMeta, outputs: readonly string[]): MarkV
 
 /** The 3D-ΔPDF's grid and cell, from its metadata, with the dataset's outputs. */
 export const dpdfVolume = (meta: DeltaPdfMeta, outputs: readonly string[]): MarkVolume => ({
-  grid: { ranges: [meta.x_range, meta.y_range, meta.z_range], shape: meta.shape, names: ["x", "y", "z"], unit: "Å" },
+  grid: { ranges: [meta.x_range, meta.y_range, meta.z_range], shape: meta.shape, names: ["x", "y", "z"], unit: pdfHasNoCell(meta) ? ["a", "b", "c"] : "Å" },
   cell: cellOf(meta.lattice),
   outputs,
 });
 
 /** One view a mark is drawn on (or misses), as the result tells it. */
 export interface DrawnView {
-  view: string; // "H–K plane at L = 0.5" | "ΔPDF x–y section at z = 0 Å"
+  view: string; // "H–K plane at L = 0.5" | "ΔPDF x–y section at z = 0 Å" (without a cell "… at z = 0 c")
   plane: string; // "hk0" | "xy"
-  cut: number; // where it is cut, on the grid (r.l.u. or Å)
+  cut: number; // where it is cut, on the grid (r.l.u. or Å; without a cell a, b or c)
   stages?: MarkWhere[]; // the cleanup page: the stage views it is drawn on
   points?: number; // a points mark: how many lie on this view
 }
 
 export type MarkPlan =
-  | { ok: true; region: MarkRegion; clipped: string[]; view: MarkView; drawn: DrawnView[]; missed: DrawnView[]; zoomed: boolean }
+  | { ok: true; region: MarkRegion; unit?: Mark["unit"]; clipped: string[]; view: MarkView; drawn: DrawnView[]; missed: DrawnView[]; zoomed: boolean }
   | { ok: false; reason: string };
 
 const HKL_AXES: FixedAxis[] = ["H", "K", "L"];
@@ -112,11 +116,11 @@ const sig = (x: number): string => String(Number(x.toPrecision(4)) + 0);
 const AXIS_IDX: Record<FixedAxis, Axis> = { H: 0, K: 1, L: 2 };
 
 /** A plane's words, as the tools' (tools/shared/cuts.ts planeLabel). */
-export function markPlaneLabel(plane: string, value: number): string {
+export function markPlaneLabel(plane: string, value: number, noCell = false): string {
   if (plane in DPDF_PLANES) {
     const p = DPDF_PLANES[plane as DpdfMarkPlane];
-    const n = ["x", "y", "z"];
-    return `ΔPDF ${n[p.u]}–${n[p.v]} section at ${n[p.cut]} = ${sig(value)} Å`;
+    const n: RealAxis[] = ["x", "y", "z"];
+    return `ΔPDF ${n[p.u]}–${n[p.v]} section at ${n[p.cut]} = ${sig(value)} ${axisUnit(n[p.cut], noCell)}`;
   }
   const axis = HKL_AXES.find((a) => AXIS_TO_PLANE[a] === plane) ?? "L";
   const [u, v] = IN_PLANE[axis];
@@ -198,7 +202,8 @@ export function planMark(spec: MarkSpec, volume: MarkVolume, now: ViewsNow): Mar
 
   // The 3D-ΔPDF page: each section cut through the region.
   const index = ([0, 1, 2] as Axis[]).map((a) => cutIndexFor(region, grid, a).index) as Vec3;
-  const fit = defaultDpdfView();
+  const noCell = typeof grid.unit !== "string"; // units of a, b, c (dpdfVolume)
+  const fit = openingView(noCell);
   const fullHalf = Math.max(...grid.ranges.map((r) => Math.max(Math.abs(r[0]), Math.abs(r[1]))));
   const frames: Partial<Record<DpdfMarkPlane, Frame>> = {};
   const drawn: DrawnView[] = [];
@@ -208,7 +213,7 @@ export function planMark(spec: MarkSpec, volume: MarkVolume, now: ViewsNow): Mar
     const p = DPDF_PLANES[plane];
     const value = gridValue(grid, p.cut, index[p.cut]);
     const section = sectionOf(region, p, value, step(p.cut) / 2);
-    const entry: DrawnView = { view: markPlaneLabel(plane, value), plane, cut: value };
+    const entry: DrawnView = { view: markPlaneLabel(plane, value, noCell), plane, cut: value };
     if (!section) {
       missed.push(entry);
       continue;
@@ -225,11 +230,11 @@ export function planMark(spec: MarkSpec, volume: MarkVolume, now: ViewsNow): Mar
       maxHalf: clampHalf(Infinity, reach, step(0)),
     };
     frames[plane] = frame;
-    const current = now.dpdfViews[plane] ?? fit;
+    const current = now.dpdfViews[viewKey(plane, noCell)] ?? fit;
     zoomed ||= zoomedIn(frameIn(frame, current), current);
   }
   if (!drawn.length) return { ok: false, reason: "the region meets none of the ΔPDF's three sections through it" };
-  return { ok: true, region, clipped: clip.clipped, view: { page: "dpdf", index, frames }, drawn, missed, zoomed };
+  return { ok: true, region, ...(noCell ? { unit: NO_CELL_LENGTH_UNIT } : {}), clipped: clip.clipped, view: { page: "dpdf", index, frames }, drawn, missed, zoomed };
 }
 
 /**
@@ -264,8 +269,9 @@ export function showMark(mark: Mark, datasetId: string | undefined): boolean {
     ds.center(...v.index);
     for (const plane of DPDF_MARK_PLANES) {
       const f = v.frames[plane];
-      const vp = f && frameIn(f, ds.views[plane]);
-      if (vp) ds.setView(plane, vp);
+      const key = viewKey(plane, mark.unit !== undefined);
+      const vp = f && frameIn(f, ds.views[key]);
+      if (vp) ds.setView(key, vp);
     }
     useNavStore.getState().setTab("dpdf");
   }
@@ -290,6 +296,7 @@ export function placeMark(spec: MarkSpec, plan: Extract<MarkPlan, { ok: true }>,
     datasetId,
     where: spec.where,
     region: plan.region,
+    ...(plan.unit ? { unit: plan.unit } : {}),
     label,
     evidence: spec.evidence,
     created: now.toISOString(),

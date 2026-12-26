@@ -36,7 +36,7 @@ export interface VolumeGrid {
   ranges: [Range, Range, Range];
   shape: Vec3;
   names: [string, string, string]; // "H", "K", "L" or "x", "y", "z"
-  unit: string; // "r.l.u." or "Å"
+  unit: string | readonly [string, string, string]; // "r.l.u." or "Å"; an axis each, "a", "b" and "c", on a ΔPDF without a unit cell
 }
 
 /** A plane of the grid as a view shows it: its in-plane axes (horizontal, vertical) and the axis it is cut along. */
@@ -120,7 +120,8 @@ export function clipRegion(region: MarkRegion, grid: VolumeGrid): Clipped {
   const problem = regionProblem(region);
   if (problem) return { ok: false, reason: problem };
   const ext = [0, 1, 2].map((a) => extent(grid, a as Axis)) as [Range, Range, Range];
-  const where = (a: Axis) => `${grid.names[a]} ${fmtRange(grid.ranges[a])} ${grid.unit}`;
+  const unit = (a: Axis) => (typeof grid.unit === "string" ? grid.unit : grid.unit[a]);
+  const where = (a: Axis) => `${grid.names[a]} ${fmtRange(grid.ranges[a])} ${unit(a)}`;
   const volume = `the volume spans ${[0, 1, 2].map((a) => where(a as Axis)).join(", ")}`;
 
   if (region.shape === "points") {
@@ -146,7 +147,7 @@ export function clipRegion(region: MarkRegion, grid: VolumeGrid): Clipped {
     return {
       ok: true,
       region: { shape: "box", center, half },
-      clipped: cut.map((a) => `${grid.names[a]} ${fmtRange([c[a] - h[a], c[a] + h[a]])} cut to ${fmtRange([lo[a], hi[a]])} ${grid.unit}`),
+      clipped: cut.map((a) => `${grid.names[a]} ${fmtRange([c[a] - h[a], c[a] + h[a]])} cut to ${fmtRange([lo[a], hi[a]])} ${unit(a)}`),
     };
   }
 

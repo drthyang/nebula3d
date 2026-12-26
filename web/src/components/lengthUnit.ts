@@ -55,6 +55,13 @@ export function positionText(at: readonly (readonly [RealAxis, number])[], noCel
   return `${at.map(([a, v]) => `${NAME[a]} ${v.toFixed(2)}`).join(" · ")} Å`;
 }
 
+const sig3 = (x: number): string => String(Number(x.toPrecision(3)) + 0);
+/** A feature's place without a cell, to three figures: "x = 2 a, y = 1 b, z = 0 c". */
+export const unitPosition = (v: readonly number[]): string =>
+  (["x", "y", "z"] as const).map((a, i) => `${a} = ${sig3(v[i])} ${UNIT[a]}`).join(", ");
+/** The same as a label on a view: "(2, 1, 0)". */
+export const vectorText = (v: readonly number[]): string => `(${v.map(sig3).join(", ")})`;
+
 /** An Å length of the pages' own (an opening view, a colour hint) in the file's units: without a cell 2π Å count as one a, b or c. */
 export function pageLength(angstrom: number, noCell: boolean): number {
   return noCell ? angstrom / (2 * Math.PI) : angstrom;

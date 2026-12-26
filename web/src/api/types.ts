@@ -634,7 +634,7 @@ export interface CorrelationLengths {
 // (nebula3d.analysis.dpdf_features): one per ± pair.
 export interface DpdfFeatureGroup {
   sign: 1 | -1;
-  length: number; // |r| of the strongest, Å
+  length: number | null; // |r| of the strongest, Å; null without a cell
   size_sigma: number; // the largest |ΔPDF| in the group, in robust σ
   mean_size_sigma: number; // the mean |ΔPDF| of its n extrema, in robust σ
   value: number;
@@ -642,7 +642,7 @@ export interface DpdfFeatureGroup {
   // With a declared symmetry, the orbit's distinct vectors, one per ± pair (n is
   // fewer when some are below the threshold or outside the volume); null without.
   multiplicity: number | null;
-  vectors: number[][]; // (x, y, z) along a, b, c, Å, strongest first
+  vectors: number[][]; // (x, y, z) along a, b, c, Å (without a cell in units of a, b, c), strongest first
   vectors_rlu: (number[] | null)[]; // the same in lattice units
   sizes_sigma: number[];
 }
@@ -651,7 +651,7 @@ export interface DpdfFeatures {
   id: string;
   sigma: number | null; // robust σ of the ΔPDF outside the origin's disk
   min_sigma: number;
-  origin_radius: number; // Å
+  origin_radius: number | null; // Å; null without a cell
   n_extrema: number;
   // "declared symmetry (<label or operations>: <n> operations, r ≡ −r)", or
   // "sign, length and size (<why: none declared, or why it was not applied>)"

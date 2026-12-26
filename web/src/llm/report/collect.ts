@@ -5,10 +5,12 @@
 // and the reply itself.
 
 import { isPutBackMark } from "../putBackMark";
+import { fetchDpdfMeta } from "../../api/client";
 import { readDpdfSlices, readSlices } from "../../api/sliceBatch";
 import type { Dataset, Slice } from "../../api/types";
 import { autoLevels } from "../../components/colorScale";
 import { DPDF_AUTO_PERCENTILE, withoutOrigin } from "../../components/dpdfLevels";
+import { axisUnit, pageLength, pdfHasNoCell, type RealAxis } from "../../components/lengthUnit";
 import { tunedDataset } from "../../state/datasetSettings";
 import type { AgentStep } from "../agent";
 import { useAutoStore } from "../auto/store";
@@ -43,7 +45,15 @@ const DPDF_SECTIONS = [
   ["yz", "y–z section at x = 0"],
 ] as const;
 const FIGURE_PX = 360;
-const DPDF_HALF = 25; // Å: the near-origin correlations
+const DPDF_HALF = 25; // Å (without a cell the same picture, pageLength): the near-origin correlations
+
+/** The extent a ΔPDF figure shows; without a unit cell each axis in its own unit, and no angle is known. */
+function sizeText(half: number, plane: string, noCell: boolean): string {
+  const size = `±${Number(half.toPrecision(3))}`;
+  if (!noCell) return `${size} Å, axes at their real angle`;
+  const [u, v] = [...plane] as RealAxis[];
+  return `${size} ${axisUnit(u, true)}, ${size} ${axisUnit(v, true)}, axes drawn at right angles`;
+}
 
 type Obj = Record<string, unknown>;
 
@@ -121,20 +131,22 @@ async function figures(dataset: Dataset): Promise<ReportFigure[]> {
   const dId = dpdfVolumeId(dataset);
   if (dId) {
     // Together: the ΔPDF is read once for its sections (api/sliceBatch.ts).
-    const sections = await Promise.all(readDpdfSlices(dId, DPDF_SECTIONS.map(([plane]) => ({ plane, value: 0 }))).map(safe));
+    const [dmeta, ...sections] = await Promise.all([safe(fetchDpdfMeta(dId)), ...readDpdfSlices(dId, DPDF_SECTIONS.map(([plane]) => ({ plane, value: 0 }))).map(safe)]);
+    const noCell = pdfHasNoCell(dmeta);
     const have = sections.filter((s): s is Slice => s != null);
     if (have.length) {
       const levels = autoLevels(have.map(withoutOrigin), { signed: true, percentile: DPDF_AUTO_PERCENTILE });
       sections.forEach((slice, i) => {
         if (!slice) return;
+        const half = Math.min(pageLength(DPDF_HALF, noCell), fullHalf(slice));
         const url = pngDataUrl(
-          rasterize(slice, { n: FIGURE_PX, half: Math.min(DPDF_HALF, fullHalf(slice)), colormap: "RdBu_r", scale: "lin", levels, diverging: true }),
+          rasterize(slice, { n: FIGURE_PX, half, colormap: "RdBu_r", scale: "lin", levels, diverging: true }),
           FIGURE_PX,
         );
         if (url) {
           out.push({
             title: `3D-ΔPDF, ${DPDF_SECTIONS[i][1]}`,
-            caption: `±${levels.hi.toPrecision(3)} (the 99.9th percentile of |ΔPDF|, origin left out); ±${Number(Math.min(DPDF_HALF, fullHalf(slice)).toPrecision(3))} Å, axes at their real angle.`,
+            caption: `±${levels.hi.toPrecision(3)} (the 99.9th percentile of |ΔPDF|, origin left out); ${sizeText(half, DPDF_SECTIONS[i][0], noCell)}.`,
             dataUrl: url,
           });
         }

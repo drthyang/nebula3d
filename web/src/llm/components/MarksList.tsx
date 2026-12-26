@@ -64,7 +64,7 @@ export function MarksList({ datasetId }: { datasetId: string | undefined }) {
                   type="button"
                   className="ai-mark-go"
                   onClick={() => showMark(m, datasetId)}
-                  title={`${regionText(m.region, m.where)}${m.evidence.length ? ` · rests on ${m.evidence.join(", ")}` : ""}. Click to show it.`}
+                  title={`${regionText(m.region, m.where, m.unit)}${m.evidence.length ? ` · rests on ${m.evidence.join(", ")}` : ""}. Click to show it.`}
                 >
                   <span className="ai-mark-swatch" style={{ background: colorOf(m) }} aria-hidden="true" />
                   <span className="ai-mark-id">{m.id}</span>

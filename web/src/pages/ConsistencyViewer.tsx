@@ -51,7 +51,7 @@ import { useTouchOnly } from "../components/usePlatform";
 import { AUTO_TITLES, readVerb, STRUCTURE_TITLE } from "../components/viewerText";
 import { useDatasetStore, useInitializeDataset } from "../state/datasetStore";
 import { useDpdfStore } from "../state/dpdfStore";
-import { isReciprocal, useMarkStore, visibleMarks } from "../state/markStore";
+import { isReciprocal, marksInFileUnits, useMarkStore, visibleMarks } from "../state/markStore";
 import { bandOnSpan, dataQEdges, runQBand } from "../state/pdfBand";
 import {
   AXIS_INDEX,
@@ -425,7 +425,7 @@ export function ConsistencyViewer() {
 
   // The Pilot's marks (state/markStore.ts), each one's section by a view's
   // one-voxel slab: the reciprocal ones on the Q views, the ΔPDF ones on the
-  // ΔPDF view (the round trip's grid; marks are in r.l.u. and Å, so any grid
+  // ΔPDF view (the round trip's grid; marks are in r.l.u. and Å, or a, b, c, so any grid
   // places them). As on the cleanup page, a mark is outlined with its label
   // on the stage it was found in (the Data view, when the round trip reads
   // that stage) and drawn thin and dashed with its id on the other views.
@@ -446,11 +446,11 @@ export function ConsistencyViewer() {
     };
   }, [marks, axisInfo, qx, qy, fixedAxis, value, dataWhere]);
   const rMarks = useMemo(() => {
-    const pdf = marks.filter((m) => m.where === "pdf");
+    const pdf = marksInFileUnits(marks.filter((m) => m.where === "pdf"), noCell);
     if (!dpdfAxisInfo || !pdf.length) return [];
     const real = (ax: string) => REAL_AXIS_INDEX[ax.toUpperCase() as RealAxis];
     return markItems(pdf, { u: real(rx), v: real(ry), cut: REAL_AXIS_INDEX[dpdfFixedAxis] }, dpdfValue, dpdfAxisInfo.step / 2, () => true);
-  }, [marks, dpdfAxisInfo, rx, ry, dpdfFixedAxis, dpdfValue]);
+  }, [marks, noCell, dpdfAxisInfo, rx, ry, dpdfFixedAxis, dpdfValue]);
 
   const m = meta?.metrics;
   const appliedQ = bandOnSpan(band, spanMax);

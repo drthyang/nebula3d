@@ -20,6 +20,7 @@ import type {
   StageStatus,
   VolumeMeta,
 } from "../../api/types";
+import { latticeMissing } from "../../components/lengthUnit";
 import { metricFromUb, qNorm, reciprocalMetric, RIGHT_ANGLE_COS } from "../../components/reciprocal";
 import { withoutInference } from "../inference";
 import { backfillMetrics } from "../metrics/backfill";
@@ -204,7 +205,7 @@ export const buildPipelineContext = (input: BuildContextInput): PipelineContext 
   };
 
   const lat = hklMeta?.lattice ?? dpdfMeta?.lattice;
-  if (lat) ctx.lattice_A = { a: lat.a, b: lat.b, c: lat.c };
+  if (lat && !latticeMissing(lat)) ctx.lattice_A = { a: lat.a, b: lat.b, c: lat.c };
   if (lat?.alpha != null && lat.beta != null && lat.gamma != null) {
     ctx.cell_angles_deg = { alpha: lat.alpha, beta: lat.beta, gamma: lat.gamma };
   }

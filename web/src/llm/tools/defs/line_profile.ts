@@ -2,6 +2,7 @@
 // stage's volume.
 
 import { fetchDpdfSlice, fetchSlice } from "../../../api/client";
+import { axisUnit, pdfHasNoCell, type RealAxis } from "../../../components/lengthUnit";
 import type { Slice } from "../../../api/types";
 import { dpdfVolumeId, RECIP_STAGES, safe, stageVolumeId } from "../../context/loadContext";
 import { reading } from "../../inference";
@@ -71,8 +72,10 @@ export const line_profile: ChatTool = {
     let slice: Slice | null;
     let plane: string;
     let view: ViewTarget;
+    let units = "r.l.u.";
     if (real) {
       const meta = await dpdfMeta(dataset);
+      units = axisUnit(along as RealAxis, pdfHasNoCell(meta));
       plane = DPDF_PLANES.find((p) => DPDF_FIXED[p] === fixed)!;
       checkInRange(axes[fixed], coord(fixed), dpdfRange(meta, fixed));
       slice = await safe(fetchDpdfSlice(dpdfVolumeId(dataset)!, plane, coord(fixed)));
@@ -128,7 +131,7 @@ export const line_profile: ChatTool = {
       stage,
       along,
       through,
-      units: real ? "Å" : "r.l.u.",
+      units,
       points, // [position, block mean]; null = masked
       max: finite.length ? { at: roundSig(lineAxis[argMax], 4), value: roundSig(max, 4) } : null,
       min: finite.length ? { at: roundSig(lineAxis[argMin], 4), value: roundSig(min, 4) } : null,
