@@ -18,6 +18,7 @@ import { queryClient } from "../../../api/queryClient";
 import { settingsOf } from "../../../state/pipelineStore";
 import { namesRegrid, regridRefusal } from "../../tune/catalog";
 import { num } from "../shared/args";
+import { noCellFact, operationsUnused } from "../shared/cuts";
 import { checkIdle } from "../shared/pipeline";
 import { ToolArgError, type ChatTool } from "../types";
 
@@ -54,7 +55,11 @@ export const regrid_refined_ub: ChatTool = {
     const r = await regridDataset(ctx.dataset.id, cell, qMax);
     // The console's dataset list shows the new one.
     if (r.written) void queryClient.invalidateQueries({ queryKey: ["datasets"] });
+    const noCell = r.no_cell === true;
+    const unused = operationsUnused(r);
     const result = {
+      ...noCellFact(noCell),
+      ...(unused ? { operations_unused: unused } : {}),
       written: r.written,
       refusal: r.refusal ? { code: r.refusal.code, reason: r.refusal.reason } : null,
       // The new dataset, or the existing one a target_exists refusal names.
@@ -82,7 +87,7 @@ export const regrid_refined_ub: ChatTool = {
     return {
       result,
       summary: r.written
-        ? `wrote ${r.file} (dataset ${r.dataset_id})${turn}, RMS ${r.rms_start!.toFixed(4)} → ${r.rms!.toFixed(4)} Å⁻¹`
+        ? `wrote ${r.file} (dataset ${r.dataset_id})${turn}, RMS ${r.rms_start!.toFixed(4)} → ${r.rms!.toFixed(4)} ${noCell ? "r.l.u." : "Å⁻¹"}${unused ? ` ${unused}` : ""}`
         : `nothing written: ${r.refusal?.code ?? "refused"}${turn}`,
     };
   },

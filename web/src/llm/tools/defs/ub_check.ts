@@ -9,6 +9,7 @@ import { built, evidence, inference, joined } from "../../inference";
 import { skillsOn } from "../../skills";
 import { judge } from "../../verdicts/rules";
 import { num } from "../shared/args";
+import { noCellFact, operationsUnused } from "../shared/cuts";
 import { described, description } from "../shared/describe";
 import { ToolArgError, type ChatTool } from "../types";
 
@@ -69,9 +70,14 @@ export const ub_check: ChatTool = {
     const s = settingsOf(dataset.id);
     const cell = [s.punchSupercellH, s.punchSupercellK, s.punchSupercellL].map((v) => Number(v) || 1) as [number, number, number];
     const u = await fetchUbCheck(rawId, cell, qMax);
-    const cellText = (c: number[]) => `${c.slice(0, 3).map((x) => x.toFixed(4)).join(", ")} Å; ${c.slice(3).map((x) => x.toFixed(3)).join("°, ")}°`;
+    // Without a unit cell: distances in r.l.u., and no angle, axis or cell.
+    const noCell = u.no_cell === true;
+    const unit = noCell ? "r.l.u." : "Å⁻¹";
+    const unused = operationsUnused(u);
+    const cellText = (c: number[] | null) => c && `${c.slice(0, 3).map((x) => x.toFixed(4)).join(", ")} Å; ${c.slice(3).map((x) => x.toFixed(3)).join("°, ")}°`;
     const shift = originShift(u);
     const measured = {
+      ...noCellFact(noCell),
       fit: u.fit,
       bragg_nodes_every: u.cell_nodes,
       symmetry_from: u.operations_from,
@@ -82,8 +88,9 @@ export const ub_check: ChatTool = {
       rms: Number(u.rms.toFixed(4)),
       cell_start: cellText(u.cell_start),
       cell: cellText(u.cell),
-      orientation_change_deg: Number(u.angle_deg.toFixed(3)),
-      axis_uvw: u.axis_uvw.map((x) => Number(x.toFixed(3))),
+      orientation_change_deg: u.angle_deg == null ? null : Number(u.angle_deg.toFixed(3)),
+      ...(u.moved == null ? {} : { peaks_moved_percent: Number((100 * u.moved).toPrecision(3)) }),
+      axis_uvw: u.axis_uvw && u.axis_uvw.map((x) => Number(x.toFixed(3))),
       transform_diagonal: u.transform.map((row, i) => Number(row[i].toFixed(6))),
       passes: u.passes.map((p) => ({ q_max: Number(p.q_max.toFixed(2)), found: p.n_found, used: p.n_used, rms: `${p.rms_start.toFixed(4)} → ${p.rms.toFixed(4)}` })),
       radial: u.radial.map((o) => ({ q: o.q_hi == null ? `≥ ${o.q_lo}` : `${o.q_lo}–${o.q_hi}`, direction: o.direction, n: o.n, before: sig2(o.before), after: sig2(o.after) })),
@@ -103,14 +110,17 @@ export const ub_check: ChatTool = {
       reading: joined(
         [
           u.fit === "symmetric"
-            ? "The volume is symmetrised: only the UB changes that commute with its operations were fitted; a misorientation needs the unsymmetrised data."
+            ? "The volume is symmetrised: only the UB changes that commute with its operations were fitted; a misorientation needs the unsymmetrised data." +
+              (noCell ? " It records no unit cell: rms_start and rms are in r.l.u." : "")
+            : noCell
+              ? `This volume records no unit cell: its indices were fitted freely, so no angle or cell is given, and rms_start and rms are in r.l.u.${unused ? ` ${unused}` : ""}`
             : u.operations_from
               ? `The rotation and the cell were fitted together, the cell constrained by the operations ${u.operations_from} declares.` +
                 (u.symmetry_break == null ? " They do not map this volume's grid, so whether it is symmetrised was not judged." : "")
               : "The rotation and the cell were fitted together; no symmetry was declared, so the cell was left free (triclinic).",
           ...(unexplainedOffset(u)
             ? [
-                built`The fit removed little of the peaks' offset (RMS ${u.rms_start.toFixed(4)} → ${u.rms.toFixed(4)} Å⁻¹, against a voxel of ${u.voxel_q!.toFixed(4)} Å⁻¹): no UB change explains it.${
+                built`The fit removed little of the peaks' offset (RMS ${u.rms_start.toFixed(4)} → ${u.rms.toFixed(4)} ${unit}, against a voxel of ${u.voxel_q!.toFixed(4)} ${unit}): no UB change explains it.${
                   shift
                     ? built` Every peak sits a mean ${rlu(shift)} r.l.u. off its node, after the fit as before it: one vector moves them all${UB_ORIGIN_SHIFTED}.${UB_REPORT_ORIGIN}`
                     : UB_LOOK_ELSEWHERE
@@ -128,11 +138,16 @@ export const ub_check: ChatTool = {
     return {
       result,
       summary:
-        `${u.fit}: RMS ${u.rms_start.toFixed(4)} → ${u.rms.toFixed(4)} Å⁻¹ over ${u.n_used} peaks; a ${u.cell_start[0].toFixed(3)} → ${u.cell[0].toFixed(3)} Å, c ${u.cell_start[2].toFixed(3)} → ${u.cell[2].toFixed(3)} Å; turned ${u.angle_deg.toFixed(3)}°` +
-        (shift ? `; origin shifted ${rlu(shift)} r.l.u.` : ""),
+        `${u.fit}: RMS ${u.rms_start.toFixed(4)} → ${u.rms.toFixed(4)} ${unit} over ${u.n_used} peaks` +
+        (u.cell_start && u.cell && u.angle_deg != null
+          ? `; a ${u.cell_start[0].toFixed(3)} → ${u.cell[0].toFixed(3)} Å, c ${u.cell_start[2].toFixed(3)} → ${u.cell[2].toFixed(3)} Å; turned ${u.angle_deg.toFixed(3)}°`
+          : "; no unit cell, so no angle or cell") +
+        (shift ? `; origin shifted ${rlu(shift)} r.l.u.` : "") +
+        (unused ? `. ${unused}` : ""),
       outcomes: [outcome],
       // The two UBs, for the Highlights' arrows (examine/data.ts): beside the result.
-      overlay: { ubTurn: { ub: u.ub_start, fitted: u.ub, cell } },
+      // None without a unit cell: the turn's direction in Q is not known.
+      overlay: noCell ? undefined : { ubTurn: { ub: u.ub_start, fitted: u.ub, cell } },
     };
   },
 };

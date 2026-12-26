@@ -139,3 +139,13 @@ export function fieldsSent(steps: readonly AgentStep[] | undefined, tool: string
     }
   });
 }
+
+/**
+ * Without a unit cell the declared operations take no part in the UB's fit (they
+ * constrain a cell's metric): the sentence that says so, for the model and the
+ * user; null where they were used, or none are declared.
+ */
+export const operationsUnused = (u: { no_cell?: boolean | null; fit: string | null; operations_from: string | null }): string | null =>
+  u.no_cell && u.fit === "both" && u.operations_from
+    ? `The operations ${u.operations_from} declares were not used in the fit: they constrain a unit cell, and this volume records none.`
+    : null;
