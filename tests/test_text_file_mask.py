@@ -225,12 +225,12 @@ def test_a_mask_corrected_later_is_noticed_wherever_it_stands(tmp_path):
 
     p, proc, raw = PipelineParams(**STAGES_ON), tmp_path / "processed", tmp_path / "v.txt"
     vol = _made_up(n=41)
-    vol.mask[11, 19, 18] = True
+    vol.mask[13, 25, 24] = True
     nebula3d.save(vol, raw)
     run_pipeline(raw, p, proc_dir=proc)
     assert resume_plan(raw, p, proc_dir=proc) == {}
     identity = _raw_identity(raw)
-    vol.mask[11, 19, 18] = False
+    vol.mask[13, 25, 24] = False
     nebula3d.save(vol, raw)
     assert _raw_identity(raw) == identity  # the bytes compared are the same
     plan = resume_plan(raw, p, proc_dir=proc)
