@@ -139,6 +139,7 @@ export interface Truncations {
 }
 
 interface Session {
+  run: string; // the id of the run it works on: a saved session loaded meanwhile brings another
   abort: AbortController;
   reply: AbortController | null; // the reply under way: the spend limit stops it alone
   settings: LlmSettings;
@@ -212,9 +213,10 @@ export async function startAuto(start: AutoStart): Promise<void> {
   // Nothing an earlier run set aside outlives it.
   void dropAside(start.ctx.dataset.id);
   const limits = limitsOf(start.limits);
+  s.run = `A${s.now()}`;
   useAutoStore.setState({
     run: newRun({
-      id: `A${s.now()}`,
+      id: s.run,
       dataset: start.ctx.dataset.id,
       clock: startClock(s.now(), limits.minutes * 60_000),
       limits,
@@ -252,8 +254,14 @@ export const refusalNote = (refused: boolean, blocked: string | null): string | 
 // The dataset an open run is of, as `ctx` lists it; another may be in view.
 const runsDataset = ({ dataset, datasets }: AutoStart["ctx"]): Dataset | undefined => [dataset, ...datasets].find((d) => d.id === useAutoStore.getState().run?.dataset);
 
-/** Whether Resume can go on: always in the page the run started in; after a reload, only where the run's dataset is there. */
-export const resumable = (ctx: AutoStart["ctx"]): boolean => !!session || !!runsDataset(ctx);
+// Whether the session at hand is the open run's own, and not one left by the run a loaded record took the place of.
+const ownSession = (): boolean => {
+  const r = useAutoStore.getState().run;
+  return !!session && !!r && session.run === r.id && session.work.dataset.id === r.dataset;
+};
+
+/** Whether Resume can go on: always in the page the run started in; for a run loaded from its record, only where its dataset is there. */
+export const resumable = (ctx: AutoStart["ctx"]): boolean => ownSession() || !!runsDataset(ctx);
 
 /** Resume a paused or stopped run (Retry after a failure): it restarts the row it stopped in. `start`: after a reload, the datasets there are and the settings. */
 export async function resumeAuto(start?: AutoStart): Promise<void> {
@@ -262,10 +270,10 @@ export async function resumeAuto(start?: AutoStart): Promise<void> {
   if (r.pause?.kind === "fact") return; // it waits for your Apply or Skip
   // The loop a stop or a pause ended unwinds first: one loop at a time.
   if (loop) await loop;
-  if (!session) {
+  if (!ownSession()) {
     const dataset = start && runsDataset(start.ctx);
     if (!dataset) throw new Error("resume needs the dataset after a reload");
-    openSession({ ...start, ctx: { ...start.ctx, dataset } });
+    openSession({ ...start, ctx: { ...start.ctx, dataset } }).run = r.id;
   }
   // Resume restarts the row: what a fix under way had set aside (before a reload, too) is no longer its.
   void dropAside(r.dataset);
@@ -393,6 +401,7 @@ function openSession(start: AutoStart): Session {
   const settings = start.settings ?? loadSettings();
   session?.unwatch?.();
   session = {
+    run: "",
     abort: new AbortController(),
     reply: null,
     settings,
@@ -570,7 +579,7 @@ function watchFact(id: string): void {
 
 function answered(p: Proposal): void {
   const r = run();
-  if (r.pause?.kind !== "fact" || r.pause.proposal !== p.id) return;
+  if (r.pause?.kind !== "fact" || r.pause.proposal !== p.id || !ownSession()) return;
   void (async () => {
     if (loop) await loop;
     wake();

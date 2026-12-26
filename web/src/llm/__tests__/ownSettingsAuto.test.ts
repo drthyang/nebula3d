@@ -5,10 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { rememberConfig } from "../../state/configMemory";
 import { useDatasetStore } from "../../state/datasetStore";
-import { settingsOf, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
+import { configOf, settingsOf, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
 import { undoAll, undoDecision } from "../apply/actions";
 import { useDecisionStore } from "../apply/decisions";
-import { applyFact, autoLoop, endAuto, resumable, resumeAuto, startAuto, undoAutoRun } from "../auto/controller";
+import { applyFact, autoLoop, endAuto, resumable, resumeAuto, startAuto, stopAuto, undoAutoRun } from "../auto/controller";
 import { readAutoRun, restoreAutoRun, useAutoStore } from "../auto/store";
 import { clock, CTX, fixWith, freshAuto, model, outputs, pipeline, say, SCRIPTED, scriptedStream } from "./autoHarness";
 import { braggSense, braggSenseKeeping, installBackend } from "./syntheticCrystal";
@@ -273,9 +273,15 @@ describe("another sample opened while auto mode works", () => {
     expect(card).toMatchObject({ dataset: A, status: "open", from: { symmetryLaue: "" } });
   });
 
-  it("a fact answered after the run calls for a new one by its own sample's settings, B open", async () => {
-    // The class counts only with the symmetry average on: on here, off on B.
-    live().patch({ symmetryLaue: "mmm", symmetryAverageEnabled: true });
+  // A class counts only with the symmetry average on.
+  it.each([
+    [true, false, "calls for a new run"],
+    [false, true, "calls for none"],
+  ])("a class answered after the run, the average on: %s here, %s on B, which is open: %s", async (here, there) => {
+    live().patch({ symmetryLaue: "mmm", symmetryAverageEnabled: here });
+    open(B);
+    live().patch({ symmetryAverageEnabled: there });
+    open(A);
     model.respond = (phase, round) => (phase.kind === "fix" && phase.stage === "punch" ? fixWith("bragg-node-audit", { symmetryLaue: "4/mmm" })(round) : say("Done."));
     await start({ fixesPerStage: 1 });
     const { run } = useAutoStore.getState();
@@ -286,13 +292,14 @@ describe("another sample opened while auto mode works", () => {
     await applyFact({ isTrusted: true });
     await (autoLoop() ?? Promise.resolve());
     expect(useAutoStore.getState().run!.facts.map((f) => f.status)).toEqual(["applied"]);
-    expect(pipeline.runs.map((r) => [r.with.symmetryLaue, r.with.symmetryAverageEnabled])).toEqual([["mmm", true], ["4/mmm", true]]);
-    expect(settingsOf(B)).toMatchObject({ ...TYPED_B, symmetryAverageEnabled: false });
+    expect(settingsOf(A)).toMatchObject({ symmetryLaue: "4/mmm", symmetryAverageEnabled: here });
+    expect(pipeline.runs.map((r) => r.with.symmetryLaue)).toEqual(here ? ["mmm", "4/mmm"] : ["mmm"]);
+    expect(settingsOf(B)).toMatchObject({ ...TYPED_B, symmetryAverageEnabled: there });
   });
 
-  // A page reload in the first run: the run's record is what the browser kept, and no run is under way.
+  // A session saved in the first run and loaded later: the run's record alone, no run under way.
   const other = { ...CTX.dataset, id: B, stem: B } as typeof CTX.dataset;
-  const reloaded = async () => {
+  const loaded = async () => {
     let saved = "";
     const off = usePipelineStore.subscribe((s) => { if (s.running && !saved) saved = JSON.stringify(useAutoStore.getState().run); });
     await start({ fixesPerStage: 1 }).finally(off);
@@ -303,8 +310,8 @@ describe("another sample opened while auto mode works", () => {
     open(B);
   };
 
-  it("Resume after a reload, with B open, goes on with the run's own dataset", async () => {
-    await reloaded();
+  it("Resume after a saved session is loaded, with B open, goes on with the run's own dataset", async () => {
+    await loaded();
     const ctx = { dataset: other, datasets: [other, CTX.dataset] };
     expect(resumable(ctx)).toBe(true);
     api.fetchBraggSense.mockClear();
@@ -314,14 +321,82 @@ describe("another sample opened while auto mode works", () => {
     holdsForBoth();
   });
 
-  it("Resume after a reload, the run's dataset not there: refused, nothing run or changed", async () => {
-    await reloaded();
+  it("Resume after a saved session is loaded, the run's dataset not there: refused, nothing run or changed", async () => {
+    await loaded();
     const ctx = { dataset: other, datasets: [other] };
     expect(resumable(ctx)).toBe(false);
     await expect(resumeAuto({ ctx, settings: SCRIPTED, now: clock.now })).rejects.toThrow("resume needs the dataset after a reload");
     expect(useAutoStore.getState().run!.state).toBe("stopped");
     expect(pipeline.runs).toEqual([]);
     expect(settingsOf(B)).toMatchObject(TYPED_B);
+  });
+
+  // The page still holds a run that was paused, and a saved session with another sample's unfinished run is loaded over it.
+  const savedDuringTheFirstRun = async (ctx: typeof CTX) => {
+    let saved = "";
+    const off = usePipelineStore.subscribe((s) => { if (s.running && !saved) saved = JSON.stringify(useAutoStore.getState().run); });
+    await start({ fixesPerStage: 1 }, ctx).finally(off);
+    return readAutoRun(JSON.parse(saved), { fromFile: true });
+  };
+  const pausedDuringTheFirstRun = async (ctx: typeof CTX) => {
+    const off = usePipelineStore.subscribe((s) => { if (s.running && useAutoStore.getState().run?.state === "running") stopAuto(); });
+    await start({ fixesPerStage: 1 }, ctx).finally(off);
+    expect(useAutoStore.getState().run!.state).toBe("stopped");
+  };
+  const ofB = { dataset: other, datasets: [other, CTX.dataset] };
+  it.each([
+    ["B's over A's", ofB, CTX, TYPED_B],
+    ["A's over B's", CTX, ofB, TYPED_A],
+  ])("Resume after a saved session is loaded over a paused run, %s: the saved one's dataset is worked on", async (_, saved, paused, typed) => {
+    const [mine, theirs] = [saved.dataset.id, paused.dataset.id];
+    open(mine);
+    const record = await savedDuringTheFirstRun(saved);
+    live().patch(typed);
+    clock.t += 60_000; // another run, another id
+    open(theirs);
+    await pausedDuringTheFirstRun(paused);
+    const before = configOf(settingsOf(theirs));
+    pipeline.runs = [];
+    restoreAutoRun(record);
+    open(mine);
+    expect(resumable({ dataset: paused.dataset, datasets: [paused.dataset] })).toBe(false);
+    await expect(resumeAuto()).rejects.toThrow("resume needs the dataset after a reload");
+    expect(pipeline.runs).toEqual([]);
+    await resumeAuto({ ctx: { dataset: paused.dataset, datasets: [other, CTX.dataset] }, settings: SCRIPTED, now: clock.now });
+    expect(useAutoStore.getState().run).toMatchObject({ dataset: mine });
+    expect(useAutoStore.getState().work!.id).toBe(mine);
+    expect(pipeline.runs[0].with).toMatchObject(typed);
+    expect(configOf(settingsOf(theirs))).toEqual(before);
+  });
+  it("Resume of an earlier run on the same dataset, loaded over a paused one: from its record, not the paused run's session", async () => {
+    const record = await savedDuringTheFirstRun(CTX);
+    clock.t += 60_000;
+    await pausedDuringTheFirstRun(CTX);
+    restoreAutoRun(record);
+    await expect(resumeAuto()).rejects.toThrow("resume needs the dataset after a reload");
+    // Paused once more, it goes on in the session it was given.
+    const off = usePipelineStore.subscribe((s) => { if (s.running && useAutoStore.getState().run?.state === "running") stopAuto(); });
+    await resumeAuto({ ctx: CTX, settings: SCRIPTED, now: clock.now }).finally(off);
+    expect(useAutoStore.getState().run).toMatchObject({ id: record!.id, state: "stopped" });
+    await resumeAuto();
+    expect(useAutoStore.getState().run).toMatchObject({ id: record!.id, state: "done" });
+  });
+  it.each([
+    ["of another dataset", { id: "A1", dataset: B }],
+    ["of another dataset, under the same id", { dataset: B }],
+    ["of the same dataset", { id: "A1" }],
+  ])("an answer to a card does not wake a loaded run %s in the session of the one it took the place of", async (_, loadedRun) => {
+    live().patch({ symmetryLaue: "mmm", symmetryAverageEnabled: true });
+    model.respond = (phase, round) => (phase.kind === "fix" && phase.stage === "punch" ? fixWith("bragg-node-audit", { symmetryLaue: "4/mmm" })(round) : say("Done."));
+    await start({ fixesPerStage: 1 });
+    const paused = useAutoStore.getState().run!;
+    expect(paused.pause).toMatchObject({ kind: "fact" });
+    pipeline.runs = [];
+    restoreAutoRun({ ...paused, ...loadedRun });
+    await applyFact({ isTrusted: true });
+    await (autoLoop() ?? Promise.resolve());
+    expect(pipeline.runs).toEqual([]);
+    expect(useAutoStore.getState().run).toMatchObject({ ...loadedRun, state: "paused" });
   });
 
   it("a question left open on another sample does not keep the run from asking its own", async () => {
