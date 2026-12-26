@@ -88,12 +88,14 @@ equal values are one width.
 
 Give equal widths along axes that the declared symmetry makes equivalent: a* and
 b* on trigonal, hexagonal and tetragonal cells, all three on cubic cells and
-rhombohedral axes. If the widths you measured there differ, type their mean.
-Different ones are taken as typed, with no warning, and the further apart they
-are, the larger the error: the images of a vector are averaged as one value, but
-it is corrected with the damping of one image. On hexagonal volumes with
+rhombohedral axes. If the widths you measured there differ only by the scatter
+of the measurement, type their mean. A peak that is really wider along one of
+them does not have the declared symmetry, and no single number corrects for it.
+Different widths are taken as typed, with no warning, and the error can grow as
+they differ more: the images of a vector are averaged as one value, but it is
+corrected with the damping of one image. On hexagonal volumes with
 ξ = 12 Å and widths of 0.16, 0.08, 0.11 Å⁻¹ the lengths read too short or too
-long, between about 10 and 16 Å in our examples, depending on the range fitted,
+long, between about 8 and 17 Å in our examples, depending on the range fitted,
 the noise and which axis is the wide one, often with a large false plateau. The
 panel's "Check the punch" can then point to the wrong cause. Under operations
 typed by hand, equal widths along equivalent axes are needed but not always
@@ -203,8 +205,9 @@ raises `NoDecayMeasured` and fits nothing.
     σ_Q is the peak's in the direction where it is widest, which can lie
     between the axes and be wider than all three; in the other directions
     vectors past this length can be fitted. Considered when `resolution_fwhm`
-    is given; the ceiling is the shortest of the limits, so it can be lower,
-    unless the resolution ended the range: then it is the resolution's length.
+    is given; the ceiling is the shortest of the limits, so it can be lower.
+    One exception: when the resolution ended the range and the range is the
+    shortest limit, the resolution's length is given.
 
   The fit corrects for the resolution, not for the punch.
 - **The uncertainty** covers the scatter about the envelope. It does not

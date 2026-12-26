@@ -37,10 +37,12 @@
     (72°) with a peak of 0.16 Å⁻¹ across [111] and 0.08 along it, 12 Å planted
     gives 15.5, 10.7 and 10.7 Å.
   - Give equal widths along axes that the declared symmetry makes equivalent
-    (a\* and b\* on a hexagonal cell); if yours differ there, type their mean.
-    Different ones are taken as typed, without a warning, as before, and the
-    further apart they are, the larger the error: with 0.16, 0.08, 0.11 on
-    hexagonal volumes, 12 Å planted read between about 10 and 16 Å in our
+    (a\* and b\* on a hexagonal cell). If yours differ there only by the scatter
+    of the measurement, type their mean; a peak that is really wider along one
+    of them does not have the declared symmetry, and no single number corrects
+    for it. Different widths are taken as typed, without a warning, as before,
+    and the error can grow as they differ more: with 0.16, 0.08, 0.11 on
+    hexagonal volumes, 12 Å planted read between about 8 and 17 Å in our
     examples.
   - Constructed volumes with 12 Å planted in every direction, the widths given
     and the cell's symmetry declared. The three principal lengths (Å), before

@@ -684,9 +684,11 @@ The fields describe the sample and the measurement:
 - *Resolution FWHM* (Å⁻¹): the width of a sharp Bragg peak in the volume, one
   value, or three: each the FWHM on a straight cut through its centre along
   a*, b*, c*. Give equal widths along axes the symmetry makes equivalent (a* and
-  b* on a hexagonal cell); if yours differ there, type their mean. Different ones
-  are taken as typed, with no warning, and the further apart they are, the larger
-  the error. The Bragg profile page's extents along a*, b*, c* are not these
+  b* on a hexagonal cell). If yours differ there only by the scatter of the
+  measurement, type their mean; a peak that is really wider along one of them
+  does not have the declared symmetry, and no single number corrects for it.
+  Different widths are taken as typed, with no warning, and the error can grow as
+  they differ more. The Bragg profile page's extents along a*, b*, c* are not these
   widths: they are half-widths, and the full extent of a tilted peak is its
   projection on the axis, not a cut. The fit corrects for the resolution;
   without it the lengths read short. On rhombohedral, monoclinic and triclinic
