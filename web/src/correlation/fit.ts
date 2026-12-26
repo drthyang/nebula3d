@@ -126,7 +126,6 @@ export function correlationRequest(
 
 /* ------------------------------------------------------------ reading a fit */
 
-/** A length in Å as the panel writes it: three figures, no more than two decimals. */
 /**
  * The cell boxes after `text` is typed in box `i`: the lengths so far, and the
  * whole cell once all three are there (a ΔPDF without a cell starts with none).
@@ -139,6 +138,7 @@ export function typedCell(cell: readonly (number | null)[], i: number, text: str
   return { cell: next, whole: next.every((c) => c !== null) ? (next as Vec3) : null };
 }
 
+/** A length in Å as the panel writes it: three figures, no more than two decimals. */
 export function fmtLength(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v)) return "—";
   const a = Math.abs(v);
