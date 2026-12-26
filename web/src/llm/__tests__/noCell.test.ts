@@ -23,6 +23,7 @@ import { DEFAULT_SETTINGS } from "../settings";
 import { contractDisagreements } from "../tools/contracts";
 import { verdicts } from "../verdicts/readers";
 import { callTool, type Args, type ToolContext } from "../tools";
+import { evaluateStage } from "../tune/evaluate";
 import { DATASET, DATASETS, freshConsole, installBackend } from "./syntheticCrystal";
 
 const api = vi.hoisted(() => ({
@@ -297,6 +298,38 @@ describe("without a unit cell", () => {
     api.fetchDpdfMeta.mockImplementation(async () => Promise.reject(new Error("offline")));
     const unread = await cutOf(far);
     expect([unread.cut, unread.no_cell]).toEqual(["ΔPDF x–y section at z = 40", undefined]);
+  });
+
+  it("a failed metadata request leaves the radius, the ratio of spreads and the direction out, everywhere the model reads them", async () => {
+    const noShape = { origin_excluded_radius: null, anisotropy_ratio: null, anisotropy_angle_deg: null };
+    const context = async () => (await loadPipelineContext(DATASET)).context.delta_pdf;
+    const ratios = async () => Object.values((await evaluateStage("pdf", DATASET)).per_plane as Record<string, { anisotropy_ratio: number | null }>).map((p) => p.anisotropy_ratio);
+    const offline = async () => Promise.reject(new Error("offline"));
+    for (const cell of [false, true]) {
+      backend(() => cell);
+      const read = api.fetchDpdfMeta.getMockImplementation()!;
+      const whole = (await context())!;
+      expect(whole.feature_snr).toBeGreaterThan(5);
+      // the slice failed, then the metadata too
+      const slice = api.fetchDpdfSlice.getMockImplementation()!;
+      api.fetchDpdfSlice.mockImplementation(offline);
+      expect((await context())!.origin_excluded_radius).toBe(cell ? null : 0);
+      api.fetchDpdfMeta.mockImplementation(offline);
+      expect(await context()).toMatchObject(noShape);
+      api.fetchDpdfSlice.mockImplementation(slice);
+      // the metadata alone
+      expect(await context()).toEqual({ ...whole, ...noShape });
+      expect(await ratios()).toEqual([null, null, null]);
+      // a second request that fails changes nothing: a call reads them once
+      api.fetchDpdfMeta.mockImplementation(read);
+      const cut = { plane: "xy", value: cell ? 2 : 8 };
+      const before = (await call("measure_dpdf_cut", cut)).json.delta_pdf;
+      const all = await ratios();
+      api.fetchDpdfMeta.mockImplementation(offline).mockImplementationOnce(read);
+      expect((await call("measure_dpdf_cut", cut)).json.delta_pdf).toEqual(before);
+      api.fetchDpdfMeta.mockImplementation(offline).mockImplementationOnce(read);
+      expect(await ratios()).toEqual(all);
+    }
   });
 
   it("a failed metadata request gives no unit in assess_stage and in the report's figures", async () => {

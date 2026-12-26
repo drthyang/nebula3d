@@ -282,12 +282,13 @@ export const buildPipelineContext = (input: BuildContextInput): PipelineContext 
   }
 
   // 5. 3D-ΔPDF — feature/anisotropy/trend on the real-space orthoslice.
+  const noCell = dpdfMeta ? pdfHasNoCell(dpdfMeta) : null; // null: its unit is not known
   if (slices.dpdf) {
     const section = slices.dpdf;
-    const values = { consistency: consistency ?? null, noCell: pdfHasNoCell(dpdfMeta) };
+    const values = { consistency: consistency ?? null, noCell };
     ctx.delta_pdf = measuredOnce("dpdf", [section], values, () => dpdfMetrics(section, values));
   } else if (consistency) {
-    ctx.delta_pdf = dpdfMetrics(null, { consistency });
+    ctx.delta_pdf = dpdfMetrics(null, { consistency, noCell });
     notes.push("delta pdf: no ΔPDF orthoslice; only back-FFT consistency reported");
   } else {
     notes.push("delta pdf: no ΔPDF slice available");

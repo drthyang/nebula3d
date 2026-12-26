@@ -113,13 +113,13 @@ export async function measureRecip(dataset: Dataset, plane: string, value: numbe
 export async function measureDpdf(dataset: Dataset, plane: string, value: number) {
   const meta = await dpdfMeta(dataset);
   checkDpdfCut(meta, DPDF_FIXED[plane], value);
-  const { context } = await loadPipelineContext(dataset, { recip: null, dpdf: { plane, value }, records: false });
+  const { context } = await loadPipelineContext(dataset, { recip: null, dpdf: { plane, value }, records: false, dpdfMeta: meta });
   if (!context.delta_pdf) throw new Error("could not read that ΔPDF section");
   // The back-FFT check is volume-wide (consistency_details), not per section.
   const dpdf = { ...context.delta_pdf };
   delete dpdf.consistency_pearson_r;
   delete dpdf.consistency_normalized_rms;
-  return { cut: planeLabel(plane, value, pdfHasNoCell(meta)), delta_pdf: dpdf, noCell: pdfHasNoCell(meta) };
+  return { cut: planeLabel(plane, value, pdfHasNoCell(meta)), delta_pdf: dpdf, noCell: pdfHasNoCell(meta), meta };
 }
 
 // ---------------------------------------------------------------- what the fields mean
