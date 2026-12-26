@@ -30,6 +30,7 @@ import {
   currentStageSettings,
   proposalToPatch,
   ProposalError,
+  sameValue,
   stageEnabled,
   stageParams,
   TRIAL_STAGES,
@@ -319,8 +320,9 @@ async function tuneStageTrials(
   const asBefore = (): Partial<PipelineConfig> => Object.fromEntries([...tried].map((k) => [k, base[k]]));
   // One that repeats the value it had is not changed.
   const putOnForm = (patch: Partial<PipelineConfig>) => {
-    for (const k of Object.keys(patch) as (keyof PipelineConfig)[]) if (patch[k] !== base[k]) tried.add(k);
-    patchSettingsOf(dataset.id, { ...asBefore(), ...Object.fromEntries(Object.entries(patch).filter(([k]) => tried.has(k as keyof PipelineConfig))) });
+    const changed = Object.entries(patch).filter(([k, v]) => !sameValue(k, v, base[k as keyof PipelineConfig]));
+    for (const [k] of changed) tried.add(k as keyof PipelineConfig);
+    patchSettingsOf(dataset.id, { ...asBefore(), ...Object.fromEntries(changed) });
   };
   if (!model.auto) startTrial(dataset.id, asBefore);
   let refusedTail = false;
@@ -474,7 +476,7 @@ async function tuneStageTrials(
     // Keep the best trial's output in the run's chain and its settings in Configure.
     const chosen = best === 1 ? {} : accepted[best - 2].patch;
     const before = model.auto ? settingsOf(dataset.id) : base;
-    let fields = (Object.keys(chosen) as (keyof PipelineConfig)[]).filter((k) => chosen[k] !== before[k]);
+    let fields = (Object.keys(chosen) as (keyof PipelineConfig)[]).filter((k) => (model.auto ? chosen[k] !== before[k] : !sameValue(k, chosen[k], before[k])));
     if (model.auto && best !== 1) {
       const tail = tailHeld(true, getStage(stage).trials[best - 1].settings, dataset.id);
       if (tail || fields.some((k) => userWrite(k, dataset.id) !== edits?.get(k))) {

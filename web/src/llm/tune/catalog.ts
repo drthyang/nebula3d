@@ -559,6 +559,12 @@ export function displayValue(p: TuneParam, formValue: unknown): ParamValue {
   return Number(formValue);
 }
 
+/** Whether two form values of a setting are the same to a run: "0.040" and "0.04", or a blank field and the default it shows. */
+export function sameValue(key: string, a: unknown, b: unknown): boolean {
+  const p = findParam(key);
+  return p ? displayValue(p, a) === displayValue(p, b) : a === b;
+}
+
 /** What a setting takes, as update_settings' description says it. */
 export function allowedValues(p: TuneParam): string {
   return p.kind === "enum" ? p.options!.map((o) => o.name).join("|") : p.kind === "boolean" ? "true|false" : `${p.kind} ${p.min}–${p.max}`;

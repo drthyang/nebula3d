@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Dataset } from "../../api/types";
+import { useAgentEdits } from "../../state/agentEdits";
 import { rememberConfig } from "../../state/configMemory";
 import { runForms } from "../../state/datasetSettings";
 import { useDatasetStore } from "../../state/datasetStore";
@@ -269,6 +270,43 @@ describe("a tuning asked for in the chat", () => {
     llm.completeChat.mockReset().mockResolvedValueOnce(REPEATS).mockImplementation(async () => (when === "during a trial" || patch({ punchMargin: "0.09" }), '{"best":2,"why":"scripted"}'));
     await tune();
     expect(sent.slice(0, 3).map((r) => [r.params.punch_min_significance, r.params.punch_margin])).toEqual([[7, 0.04], [5, 0.04], [8, 0.04]]);
+    expect(form()).toMatchObject({ ...FORM_A, punchMinSig: "5", punchMargin: "0.09" });
+  });
+  // The same value written another way, or a blank field for the value it stands for (the shown default, which the server takes).
+  const BLANK: [keyof PipelineConfig, "rings" | "punch" | "flatten", number, Record<string, unknown>, string][] = [
+    ["ringPooledSectors", "rings", 72, { ringPooledWindow: 8 }, "36"],
+    ["ringPooledWindow", "rings", 5, { ringPooledSectors: 48 }, "7"],
+    ["punchMinSig", "punch", 5, { punchMargin: 0.06 }, "9"],
+    ["punchHGuard", "punch", 0.12, { punchMargin: 0.06 }, "0.2"],
+    ["punchSearchFloor", "punch", 27, { punchMargin: 0.06 }, "40"],
+    ["punchProfileNSigma", "punch", 0.5, { punchMargin: 0.06 }, "1.5"],
+    ["punchMargin", "punch", 0.02, { punchMinSig: 9 }, "0.09"],
+    ["flattenFitQMax", "flatten", 10, { flattenQ2: true }, "14"],
+  ];
+  it.each([...BLANK.map((b) => ["", ...b] as const), ...["0.040", ".04"].map((was) => [was, "punchMargin", "punch", 0.04, { punchMinSig: 9 }, "0.09"] as const)])(
+    "a field that reads '%s', %s of the %s, repeated as %s: an edit of it stays", async (was, key, stage, value, changes, edit) => {
+      patch({ [key]: was });
+      onRun = () => { if (sent.length === 2) patch({ [key]: edit }); };
+      llm.completeChat.mockResolvedValueOnce(JSON.stringify({ candidates: [{ changes: { ...changes, [key]: value } }] })).mockResolvedValue('{"best":2,"why":"scripted"}');
+      await startTuning({ dataset, stages: [stage], trialsPerStage: 2, llm: { ...DEFAULT_SETTINGS, baseUrl: "http://scripted.invalid/v1", model: "scripted" }, skills: false });
+      expect(form()).toMatchObject({ ...FORM_A, ...Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, typeof v === "number" ? String(v) : v])), [key]: edit });
+      // The page marks what the tuning kept, not what it only repeated.
+      expect(useAgentEdits.getState().last!.fields).toEqual(Object.keys(changes));
+    });
+  it.each(["0.040", ""])("a field that reads '%s', repeated: an edit made in another window stays", async (was) => {
+    const KEY = "nebula3d.configByDataset.v1";
+    patch({ punchMargin: was });
+    onRun = () => {
+      if (sent.length !== 2) return;
+      open(B);
+      const all = JSON.parse(storage.get(KEY)!);
+      all[A] = { ...all[A], punchMargin: "0.09" };
+      storage.set(KEY, JSON.stringify(all));
+    };
+    llm.completeChat.mockResolvedValueOnce(`{"candidates":[{"changes":{"punchMinSig":5,"punchMargin":${was || 0.02}}}]}`.replace("0.040", "0.04")).mockResolvedValue('{"best":2,"why":"scripted"}');
+    await tune();
+    expect(form()).toMatchObject(FORM_B);
+    open(A);
     expect(form()).toMatchObject({ ...FORM_A, punchMinSig: "5", punchMargin: "0.09" });
   });
   it("a setting one trial changed and the winner repeats goes back to its value", async () => {
