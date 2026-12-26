@@ -108,7 +108,7 @@ describe("the correlation panel on a file without a cell", () => {
   });
 
   it("says in which unit the pages give a peak's width, for the resolution typed here; with a cell it does not", () => {
-    const widths = "Widths of straight cuts along a*, b* or c* on this file's pages are in units of a*, b* or c*: where a, b and c are at right angles, multiply by 2π/a, 2π/b or 2π/c for Å⁻¹.";
+    const widths = "Widths of straight cuts along H, K or L on this file's pages are in reciprocal lattice units. If a, b and c are at right angles, multiply by 2π/a, 2π/b or 2π/c for Å⁻¹.";
     expect(panel(NONE, true)).toContain(widths);
     expect(panel(CELL, false)).not.toContain(widths);
   });

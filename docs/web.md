@@ -606,14 +606,17 @@ this file: distances are in units of a, b, c, not Å." The three directions are
 drawn at right angles and a, b and c equally long, since nothing else is known,
 and no distance |r| is given. The one exception is the Q–R page's radius band,
 labelled "Radius, taking a = b = c". |Q| is as it was: read from the UB, the
-identity, so it is in units of a*, b*, c*. Where a, b and c are at right angles,
-the width of a straight cut along a*, b* or c* multiplied by 2π/a, 2π/b or 2π/c
-is the one in Å⁻¹. NEBULA Pilot's results, its
+identity, so it is in units of a*, b*, c*. Widths of straight cuts along H, K or
+L are in reciprocal lattice units; if a, b and c are at right angles, multiply
+by 2π/a, 2π/b or 2π/c for Å⁻¹. NEBULA Pilot's results, its
 marks and highlights and the report use the same units. The UB check says that
 it was not done, and the [regrid](regrid.md) is refused: both need the cell.
 
-A ΔPDF file whose axes' units contradict one another, or are missing with no
-cell recorded, is refused with the reason: read wrongly it would be off by 2π.
+A ΔPDF file that NEBULA3D wrote without a cell and whose axes' units contradict
+one another, or are all missing, is refused with the reason: read wrongly it
+would be off by 2π. A single missing unit is taken from the other two axes. A
+file that has lost both its units and NEBULA3D's own record is read in Å, since
+nothing in it says otherwise.
 
 A UB equal to the identity, to the last bit, is read as "no cell". A real cubic
 cell with a = 2π Å and no rotation gives the same matrix and cannot be told from
@@ -714,7 +717,8 @@ The fields describe the sample and the measurement:
   does not have the declared symmetry, and no single number corrects for it.
   Different widths are taken as typed, with no warning, and the error can grow as
   they differ more. The Bragg profile page's extents along a*, b*, c* are not these
-  widths: they are half-widths, and the full extent of a tilted peak is its
+  widths: they are half-widths of 2.5 σ by default, so twice one is about twice
+  the FWHM (2.12 times), and the full extent of a tilted peak is its
   projection on the axis, not a cut. The fit corrects for the resolution;
   without it the lengths read short. On rhombohedral, monoclinic and triclinic
   cells, or if the peak breaks the cell's symmetry, three widths do not fix its
@@ -723,9 +727,10 @@ The fields describe the sample and the measurement:
 - *Cell a, b, c* (Å): where the features repeat. The ΔPDF's own cell by
   default; a cell 1 % off moves the far vectors off their features. The
   angles are the file's. A file [without a cell](#files-without-a-unit-cell)
-  has none: type the three lengths, and the angles are taken as 90°. They are
-  kept for that file, in its data folder (in the browser build until a file is
-  loaded under the same name).
+  has none: type the three lengths, and the angles are taken as 90°. A typed cell
+  is not saved: it lasts while its file is open, and is gone at another volume
+  or data folder, on closing or reloading, and when the file is loaded or its
+  ΔPDF made anew.
 - *Decay*: `exp(−r/ξ)`, or the Ornstein–Zernike `exp(−r/ξ)/r`. *Range*: the
   longest vector fitted. *One length for every direction*: an isotropic fit.
 

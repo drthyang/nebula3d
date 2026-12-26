@@ -22,7 +22,7 @@ export const NO_CELL_CORRELATION =
   "This file has no cell: the lengths come from the cell you type here, with right angles between a, b and c.";
 /** Under its resolution box: Q is read from the identity, so a width's unit is the index. */
 export const NO_CELL_WIDTHS =
-  "Widths of straight cuts along a*, b* or c* on this file's pages are in units of a*, b* or c*: where a, b and c are at right angles, multiply by 2π/a, 2π/b or 2π/c for Å⁻¹.";
+  "Widths of straight cuts along H, K or L on this file's pages are in reciprocal lattice units. If a, b and c are at right angles, multiply by 2π/a, 2π/b or 2π/c for Å⁻¹.";
 
 const NAME: Record<RealAxis, string> = { x: "x_H", y: "y_K", z: "z_L" };
 const UNIT: Record<RealAxis, string> = { x: "a", y: "b", z: "c" };

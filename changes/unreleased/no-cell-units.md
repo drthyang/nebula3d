@@ -48,20 +48,22 @@
   positions at 6.283 Å to a cell whatever was typed. The lengths typed are now
   kept, the ΔPDF is read in that cell with right angles, and the panel says so.
   On a constructed ΔPDF of a cell of 8, 10 and 12 Å with ξ = 16.00 Å planted,
-  the fit in that cell gave 4.46, 3.73 and 3.55 Å along a, b and c; it now
-  gives 16.00 Å along each. *Who is affected.* Correlation lengths fitted on a
+  the fit in that cell gave 4.46, 3.74 and 3.54 Å along a, b and c; it now
+  gives 16.00 Å along each. (Gaussian features of σ = 0.09 cells at every
+  lattice vector within ±4 cells, exp(−r/ξ) high; grid step 0.125 cells, two
+  points past ±4 at each end; noise of σ = 0.0001, seed 1.) *Who is affected.* Correlation lengths fitted on a
   file without a cell since 0.6.0. *What to do.* Fit again with the real cell
   typed in.
-  - A cell typed belongs to its file: it is not used for the next one, nor for
-    a file of the same name in another data folder, and a file with a cell shows
-    its own. Of two open tabs, one no longer writes its older cell back over the
-    other's. A cell typed in an earlier version is forgotten once, since that
-    version did not record for which file.
+  - A typed cell is no longer saved, with or without a cell in the file. It
+    lasts while its file is open, and is gone at another volume or data folder,
+    on closing or reloading, and when the file is loaded or its ΔPDF made anew:
+    a saved one was used for the next file too. The panel's other fields are
+    saved as before.
   - The panel says how the widths read on such a file's pages, which the
     resolution takes in Å⁻¹, are turned into Å⁻¹.
 - **Fix: a file without a unit cell is no longer regridded, and its UB check
-  says that it was not done.** Both read the identity as a cube of 6.283 Å, and
-  with symmetry operations declared they kept that cube's shape. On a
+  says that it was not done.** Both started their fit from a cube of 6.283 Å
+  that nobody gave, which goes wrong with symmetry operations declared. On a
   constructed hexagonal crystal (a = 4 Å, c = 12 Å, turned by 0.5°, 6/mmm
   declared) the regridded file had peaks up to 2.70 r.l.u. off their nodes,
   where the raw file had 0.077.
@@ -70,8 +72,9 @@
     volume is refused too. The UB check gives no number and no verdict, and auto
     mode and the checks before a run go on.
   - *What is lost.* With no operations declared the regrid put the peaks on
-    their nodes (within 0.0001 r.l.u. on that crystal), and only the cell it
-    recorded was false. The check could also find that the origin of the HKL
+    their nodes (on that crystal the fitted map was within 0.0001 r.l.u., the
+    peaks in the written file within about 0.002), and only the cell it recorded
+    was false. The check could also find that the origin of the HKL
     grid was shifted. Neither is done now on such a file.
   - *Who is affected.* Anyone who checked the UB of a file without a UB matrix,
     or regridded one. *How to recognise a file regridded earlier.* It records a
@@ -82,6 +85,7 @@
     declared: reduce the data again with the UB recorded, and regrid that.
 - **Fix: a ΔPDF file whose axes' units are missing or contradict one another is
   not read 2π off.** Without a cell, one missing unit is taken from the other
-  two axes; where they do not settle it, the file is refused and the page says
-  why. With a cell such an axis is read in Å, as before; only a file that names
+  two axes; where they do not settle it, the file is refused, and the page and
+  NEBULA Pilot say why. A file that has lost both its units and NEBULA3D's own
+  record is still read in Å. With a cell such an axis is read in Å, as before; only a file that names
   units of a, b, c beside a recorded cell is refused.
