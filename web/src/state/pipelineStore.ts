@@ -186,7 +186,7 @@ interface PipelineState extends PipelineConfig {
   // trial of the assistant's tuning run: its outputs go to the trial's own
   // folder and processed/ is only read.  `datasetId` defaults to the
   // sidebar's selection; `force: false` reuses outputs that already exist;
-  // `params`/`flattenEnabled` replace the form's settings for this run.
+  // `params`/`flattenEnabled` replace the dataset's settings (settingsOf) for this run.
   runStages: (stages: string[], opts?: RunOptions) => Promise<string>;
   cancel: () => Promise<void>;
 }
@@ -324,7 +324,7 @@ export const usePipelineStore = create<PipelineState>((set, get) => ({
 type Setter = (p: Partial<PipelineState>) => void;
 type Getter = () => PipelineState;
 
-// Launch `stages` with the current form settings (or opts.params); native
+// Launch `stages` with the dataset's settings (or opts.params); native
 // runs stream their progress (and their end) over SSE after this returns.
 export interface RunOptions {
   tuning?: TuningTrial;
@@ -354,8 +354,10 @@ async function start(
   if (pipelineBusy(s) && !s.running) return;
   const datasetId = opts.datasetId ?? useDatasetStore.getState().datasetId ?? "";
   closeStream();
-  const params = opts.params ?? formToParams(s);
-  const flattenEnabled = opts.flattenEnabled ?? s.flatten;
+  // The dataset's own settings, whichever is in view by now (settingsOf).
+  const form = settingsOf(opts.datasetId);
+  const params = opts.params ?? formToParams(form);
+  const flattenEnabled = opts.flattenEnabled ?? form.flatten;
   const forceFrom = opts.forceFrom;
   set({
     events: [],
