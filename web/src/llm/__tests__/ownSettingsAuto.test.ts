@@ -176,6 +176,33 @@ describe("another sample opened while auto mode works", () => {
     expect(live()).toMatchObject(TYPED_A);
   });
 
+  it("a fix put back asks for the outputs of its own sample's settings, B open and edited meanwhile", async () => {
+    const clean = outputs.tweak;
+    outputs.tweak = (stage, e, ranWith) => (stage === "punch" && ranWith.punchMinSig === "6" ? { ...e, leftover_at_nodes: 3 } : clean(stage, e, ranWith));
+    api.setAsideOutputs.mockClear().mockResolvedValue({ set_aside: true, reason: null, files: ["x.h5"], bytes: 1 });
+    // What a server that keeps the outputs of before the fix would answer: they are put back.
+    api.restoreSetAside.mockClear().mockImplementation(async () => {
+      outputs.ranWith = pipeline.runs[0].with;
+      return { restored: true, reason: null, files: ["x.h5"] };
+    });
+    const off = usePipelineStore.subscribe((s) => {
+      if (!s.running || s.punchMinSig !== "6" || useDatasetStore.getState().datasetId !== A) return;
+      open(B);
+      live().patch({ flatten: false, punchMargin: "0.2" });
+    });
+    await start({ fixesPerStage: 1 }).finally(off);
+    expect(useDatasetStore.getState().datasetId).toBe(B);
+    expect(api.setAsideOutputs.mock.calls).toEqual([[A, "punch"]]);
+    expect(api.restoreSetAside).toHaveBeenCalledTimes(1);
+    const [req] = api.restoreSetAside.mock.calls[0] as [{ dataset_id: string; flatten_enabled: boolean; params: Record<string, unknown> }];
+    expect(req).toMatchObject({ dataset_id: A, flatten_enabled: true, params: { punch_min_significance: 7, pdf_q_min: 0.25, pdf_q_max: 4.4 } });
+    expect(req.params.punch_margin).not.toBe(0.2);
+    // Put back: no second run.
+    expect(pipeline.runs.map((r) => r.with.punchMinSig)).toEqual(["7", "6"]);
+    expect(settingsOf(A)).toMatchObject(TYPED_A);
+    expect(settingsOf(B)).toMatchObject({ ...TYPED_B, flatten: false, punchMargin: "0.2" });
+  });
+
   it("a temperature first opened during a fix that is kept: it has the values from before it, the user's own edit with them", async () => {
     const off = usePipelineStore.subscribe((s) => {
       if (!s.running || s.punchMinSig !== "6" || useDatasetStore.getState().datasetId !== A) return;

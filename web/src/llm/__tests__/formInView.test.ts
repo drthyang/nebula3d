@@ -1,7 +1,9 @@
 // The Pilot reads a dataset's settings through settingsOf(dataset), never from
 // the form in view, which is another sample's once the user opens one. Under
 // llm/ the pipeline store itself is read for the run alone (its state, log,
-// start and cancel): any other use of it fails here. The two files below act
+// start and cancel): any other use of it fails here, and settingsOf with no
+// dataset. Which dataset a reader names, this scan cannot tell: the tests of
+// ownSettingsReaders, ownSettings and ownSettingsAuto do. The two files below act
 // on the page in view, on the user's own click there.
 
 import { expect, it } from "vitest";
@@ -23,7 +25,7 @@ function formReads(text: string): string[] {
     /\/\/.*|\/\*[\s\S]*?\*\//g,
   ];
   const left = allowed.reduce((t, re) => t.replace(re, ""), text);
-  return left.split("\n").filter((l) => /usePipelineStore(\.getState)?\(/.test(l) || /\bpipeline\(\)(?!\.(events|running|runStages|cancel)\b)/.test(l)).map((l) => l.trim());
+  return left.split("\n").filter((l) => /usePipelineStore(\.getState)?\(/.test(l) || /\bpipeline\(\)(?!\.(events|running|runStages|cancel)\b)/.test(l) || /\bsettingsOf\((undefined|null)?\)/.test(l)).map((l) => l.trim());
 }
 
 it("no module under llm/ takes settings from the form in view", () => {
@@ -33,5 +35,5 @@ it("no module under llm/ takes settings from the form in view", () => {
 });
 
 it("sees a reader of the form in view", () => {
-  for (const line of ["const s = usePipelineStore.getState();", "formToParams(usePipelineStore.getState())", "usePipelineStore((s) => s.punchMinSig)", "pipeline().punchMinSig", "const s = pipeline();"]) expect(formReads(line)).toHaveLength(1);
+  for (const line of ["const s = usePipelineStore.getState();", "formToParams(usePipelineStore.getState())", "usePipelineStore((s) => s.punchMinSig)", "pipeline().punchMinSig", "const s = pipeline();", "settingsOf(undefined)", "settingsOf()"]) expect(formReads(line)).toHaveLength(1);
 });
