@@ -97,14 +97,14 @@ afterEach(() => {
 
 describe("a run asked for in the chat", () => {
   it("uses its own sample's settings with that sample open", async () => {
-    await callTool(ctx(), "run_pipeline", {}, {}, offered);
+    await callTool(ctx(), "run_pipeline", {}, { tools: offered });
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ dataset_id: A, params: SENT_A });
   });
 
   it("uses its own sample's settings with another sample open", async () => {
     open(B);
-    await callTool(ctx(), "run_pipeline", {}, {}, offered);
+    await callTool(ctx(), "run_pipeline", {}, { tools: offered });
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ dataset_id: A, params: SENT_A });
     expect(form()).toMatchObject(FORM_B);
@@ -112,7 +112,7 @@ describe("a run asked for in the chat", () => {
 
   it("leaves the other sample's own run to the other sample's settings", async () => {
     open(B);
-    await callTool(ctx(), "run_pipeline", {}, {}, offered);
+    await callTool(ctx(), "run_pipeline", {}, { tools: offered });
     await form().runStages(["punch"]);
     expect(sent.map((r) => r.dataset_id)).toEqual([A, B]);
     expect(sent[1].params).toMatchObject(SENT_B);
@@ -121,7 +121,7 @@ describe("a run asked for in the chat", () => {
   it("uses its own with another temperature of the sample open, and an edit there does not reach it", async () => {
     open(A2);
     patch(FORM_B);
-    await callTool(ctx(), "run_pipeline", {}, {}, offered);
+    await callTool(ctx(), "run_pipeline", {}, { tools: offered });
     expect(sent[0]).toMatchObject({ dataset_id: A, params: SENT_A });
   });
 
@@ -130,7 +130,7 @@ describe("a run asked for in the chat", () => {
     open(A);
     patch({ punchMargin: "0.07" });
     open(B);
-    await callTool(ctx(), "run_pipeline", {}, {}, offered);
+    await callTool(ctx(), "run_pipeline", {}, { tools: offered });
     expect(sent[0]).toMatchObject({ dataset_id: A, params: { ...SENT_A, punch_margin: 0.07 } });
   });
 });
