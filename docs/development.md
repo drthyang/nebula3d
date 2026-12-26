@@ -595,7 +595,9 @@ with `NEBULA_HOLDOUT_TESTS=1`:
 A newer push to a pull request cancels its older run. Runs on `main` are never
 cancelled.
 
-The Pages workflow deploys `main` to GitHub Pages after CI passes on it.
+A merge does not publish the site. The Pages workflow is started by hand (Actions
+→ Pages → Run workflow) and publishes the last commit of `main`, only when CI has
+passed on it.
 
 ### How CI shares out the tests
 
