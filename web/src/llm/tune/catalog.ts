@@ -559,10 +559,21 @@ export function displayValue(p: TuneParam, formValue: unknown): ParamValue {
   return Number(formValue);
 }
 
-/** Whether two form values of a setting are the same to a run: "0.040" and "0.04", or a blank field and the default it shows. */
+/** The Fourier order the server takes when none is sent (nebula3d._ringplane.RingParams.n_fourier); the page fills in 8. */
+export const SERVER_N_FOURIER = 6;
+
+/**
+ * Whether two form values of a setting are the same to a run: the same text, the
+ * same number ("0.040" and "0.04"), or a blank number and what the server takes
+ * for it. A choice or a switch is the same only by its form value, never by the
+ * name shown for it. In doubt, not the same.
+ */
 export function sameValue(key: string, a: unknown, b: unknown): boolean {
+  if (a === b) return true;
   const p = findParam(key);
-  return p ? displayValue(p, a) === displayValue(p, b) : a === b;
+  if (p?.kind !== "number" && p?.kind !== "integer") return false;
+  const sent = (v: unknown): number => (v === "" || v == null ? (key === "ringNFourier" ? SERVER_N_FOURIER : Number(p.defaultValue)) : Number(v));
+  return sent(a) === sent(b); // what is no number equals nothing
 }
 
 /** What a setting takes, as update_settings' description says it. */

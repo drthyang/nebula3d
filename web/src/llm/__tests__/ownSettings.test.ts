@@ -12,11 +12,12 @@ import { useAgentEdits } from "../../state/agentEdits";
 import { rememberConfig } from "../../state/configMemory";
 import { runForms } from "../../state/datasetSettings";
 import { useDatasetStore } from "../../state/datasetStore";
-import { usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
+import { configOf, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
 import { clearDecisions } from "../apply/decisions";
 import { useChatStore } from "../chatStore";
 import { DEFAULT_SETTINGS } from "../settings";
 import { callTool, CHAT_TOOLS, toolsWithSkills, type ToolContext } from "../tools";
+import { TUNE_PARAMS } from "../tune/catalog";
 import { startTuning, useTuneStore } from "../tune/tuner";
 
 const llm = vi.hoisted(() => ({ completeChat: vi.fn() }));
@@ -293,6 +294,55 @@ describe("a tuning asked for in the chat", () => {
       // The page marks what the tuning kept, not what it only repeated.
       expect(useAgentEdits.getState().last!.fields).toEqual(Object.keys(changes));
     });
+  // A value the form has no equal of is a change: a cleared Fourier order shows 8 and is 6 at the server, "Diagnose only" has no name the model sees.
+  it.each<[string, Partial<PipelineConfig>, Record<string, unknown>, Record<string, unknown>]>([
+    ["a cleared Fourier order, 8 proposed", { ringModel: "patched", ringNFourier: "" }, { ringModel: "parametric", ringNFourier: 8 }, { rings_model: "parametric", rings_n_fourier: 8 }],
+    ["Diagnose only, conservative proposed", { ringModel: "pooled", ringGlobalSubtraction: "diagnose_only" }, { ringModel: "global_v2", ringGlobalSubtraction: "conservative" }, { rings_model: "global_v2", rings_global_subtraction: "conservative" }],
+  ])("%s: the form has the winner's value, marked, and the next run sends it", async (_, was, changes, sends) => {
+    patch(was);
+    llm.completeChat.mockResolvedValueOnce(JSON.stringify({ candidates: [{ changes }] })).mockResolvedValue('{"best":2,"why":"scripted"}');
+    await startTuning({ dataset, stages: ["rings"], trialsPerStage: 2, llm: { ...DEFAULT_SETTINGS, baseUrl: "http://scripted.invalid/v1", model: "scripted" }, skills: false });
+    expect(sent[1].params).toMatchObject(sends);
+    expect(form()).toMatchObject(Object.fromEntries(Object.entries(changes).map(([k, v]) => [k, String(v)])));
+    expect(useAgentEdits.getState().last!.fields).toEqual(Object.keys(changes));
+    await form().runStages(["rings"]);
+    expect(sent[sent.length - 1].params).toMatchObject(sends);
+  });
+  // What the server takes for a number not sent, typed out (sharedLimits.replay.test.ts asks the server itself).
+  const NOT_SENT = { rings_pooled_sectors: 72, rings_pooled_window_deg: 5, rings_n_fourier: 6, punch_min_significance: 5, punch_h_guard: 0.12, punch_search_floor: 27, punch_profile_n_sigma: 0.5, punch_search_max_width_ratio: 0, punch_margin: 0.02, flatten_fit_q_max: 10 };
+  // Another change beside the one looked at, so that no trial is refused as a repeat of the first.
+  const besideIt = (key: string, stage: string): Record<string, unknown> =>
+    key === "ringModel" || key === "backfillMethod" ? {}
+    : key === "ringNFourier" ? { ringModel: "parametric" }
+    : key === "ringGlobalSubtraction" ? { ringModel: "global_v2" }
+    : key === "ringPooledSectors" ? { ringPooledWindow: 8 }
+    : stage === "rings" ? { ringPooledSectors: 48 }
+    : stage === "punch" ? (key === "punchMinSig" ? { punchMargin: 0.06 } : { punchMinSig: 9 })
+    : stage === "flatten" ? (key === "flattenFitQMax" ? { flattenQ2: true } : { flattenFitQMax: 14 })
+    : key === "pdfApod" ? { pdfWindowShape: "separable" } : { pdfApod: "none" };
+  it.each(TUNE_PARAMS.map((p) => [p.key, p] as const))("%s: whatever the form had, after a tuning wins the next run sends what the winning trial sent", async (key, p) => {
+    const d = Number(p.defaultValue);
+    const starts: (string | boolean)[] = p.kind === "boolean" ? [true, false]
+      : p.kind === "enum" ? [...p.options!.map((o) => o.value), ...(key === "ringGlobalSubtraction" ? ["diagnose_only"] : [])]
+      : ["", String(d), `${d}.0`.replace(/(\..*)\.0$/, "$10"), "6", String(p.max)];
+    const proposals = p.kind === "boolean" ? [true, false] : p.kind === "enum" ? p.options!.map((o) => o.name) : [...new Set([d, 6, p.min!, p.max!])].filter((v) => v >= p.min! && v <= p.max!);
+    let won = 0;
+    for (const was of starts) for (const value of proposals) {
+      patch({ ...configOf(usePipelineStore.getInitialState()), ...FORM_A, ringModel: key === "ringNFourier" ? "patched" : "pooled", [key]: was });
+      sent = [];
+      llm.completeChat.mockReset().mockResolvedValueOnce(JSON.stringify({ candidates: [{ changes: { ...besideIt(key, p.stage), [key]: value } }] })).mockResolvedValue('{"best":2,"why":"scripted"}');
+      await startTuning({ dataset, stages: [p.stage], trialsPerStage: 2, llm: { ...DEFAULT_SETTINGS, baseUrl: "http://scripted.invalid/v1", model: "scripted" }, skills: false });
+      if (useTuneStore.getState().stages.find((x) => x.stage === p.stage)!.trials.length < 2) continue; // refused: nothing but a repeat
+      won++;
+      const winner = sent[1].params;
+      await form().runStages([p.stage]);
+      await vi.waitFor(() => expect(form().running).toBe(false));
+      expect({ ...NOT_SENT, ...sent[sent.length - 1].params }, `${key}: '${was}', ${value} proposed`).toEqual({ ...NOT_SENT, ...winner });
+    }
+    // Refused as repeats: the one value a lone setting had, and floor or snip again, which use neither fit setting.
+    const repeats = key === "flattenEstimator" ? 2 : Object.keys(besideIt(key, p.stage)).length ? 0 : starts.length;
+    expect(won).toBe(starts.length * proposals.length - repeats);
+  });
   it.each(["0.040", ""])("a field that reads '%s', repeated: an edit made in another window stays", async (was) => {
     const KEY = "nebula3d.configByDataset.v1";
     patch({ punchMargin: was });

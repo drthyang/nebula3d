@@ -17,7 +17,7 @@ import { STAGE_OUTPUT } from "../../api/stale";
 import type { Dataset } from "../../api/types";
 import { runForms } from "../../state/datasetSettings";
 import { configOf, formToParams, settingsOf, type PipelineConfig } from "../../state/pipelineStore";
-import { currentStageSettings, SAMPLE_PARAMS, stageParams, TUNE_STAGES, type ParamValue, type TuneStage } from "../tune/catalog";
+import { currentStageSettings, SAMPLE_PARAMS, SERVER_N_FOURIER, stageParams, TUNE_STAGES, type ParamValue, type TuneStage } from "../tune/catalog";
 
 export const NOT_KNOWN = "Not known.";
 
@@ -29,9 +29,6 @@ export interface StageSettings {
 
 const isOn = (stage: TuneStage, s: PipelineConfig): boolean =>
   ({ rings: s.ringsEnabled, punch: s.punchEnabled, backfill: s.backfillEnabled, flatten: s.flatten, pdf: true })[stage];
-
-// The Fourier order the server takes when none is sent (nebula3d._ringplane.RingParams.n_fourier); the page fills in 8.
-const SERVER_N_FOURIER = 6;
 
 /** A stage's settings as the server took them: as the model's catalog names them, but for a value it has no name for. */
 function valuesOf(stage: TuneStage, form: PipelineConfig): Record<string, ParamValue> {
