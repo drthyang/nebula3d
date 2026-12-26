@@ -24,10 +24,12 @@ import {
   rangeText,
   uvwText,
   type DecayPoint,
+  typedCell,
 } from "../correlation/fit";
 import { useCorrelationStore } from "../state/correlationStore";
 import { LAUE_PRESETS } from "../state/laue";
 import { CENTERINGS, type Centering } from "../structure/symops";
+import { latticeMissing, NO_CELL_CORRELATION } from "./lengthUnit";
 import { Switch } from "./ui";
 
 const CENTERING_WORDS: Record<Centering, string> = {
@@ -108,6 +110,8 @@ export function CorrelationPanel({
   const isotropic = useCorrelationStore((s) => s.isotropic);
   const edit = useCorrelationStore((s) => s.edit);
 
+  const noCell = latticeMissing(lattice);
+
   const { request, errors } = useMemo(
     () => correlationRequest({ k, resolution, rMax, centering, symmetry, lat, form, isotropic }, structureCentering),
     [k, resolution, rMax, centering, symmetry, lat, form, isotropic, structureCentering],
@@ -124,15 +128,19 @@ export function CorrelationPanel({
   );
 
   const own: (number | null)[] = [lattice?.a ?? null, lattice?.b ?? null, lattice?.c ?? null];
-  const cell = lat ?? own;
+  // Lengths typed for a ΔPDF without a cell, until all three are there.
+  const [typed, setTyped] = useState<(number | null)[]>([null, null, null]);
+  const cell = lat ?? own.map((c, i) => c ?? typed[i]);
   const setLength = (i: number, text: string) => {
-    const v = Number(text);
-    if (!text || !Number.isFinite(v) || !(v > 0)) return;
-    const next = cell.map((c, j) => (j === i ? v : c));
-    if (next.every((c): c is number => c !== null)) {
-      const same = next.every((c, j) => own[j] !== null && Math.abs(c - own[j]!) < 1e-9);
-      edit({ lat: same ? null : (next as [number, number, number]) });
+    const next = typedCell(cell, i, text);
+    if (!next) return;
+    if (!next.whole) {
+      setTyped(next.cell);
+      return;
     }
+    const same = next.whole.every((c, j) => own[j] !== null && Math.abs(c - own[j]!) < 1e-9);
+    setTyped([null, null, null]);
+    edit({ lat: same ? null : next.whole });
   };
 
   return (
@@ -234,13 +242,14 @@ export function CorrelationPanel({
               ))}
               {lat && (
                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => edit({ lat: null })}>
-                  ΔPDF's cell
+                  {noCell ? "Clear" : "ΔPDF's cell"}
                 </button>
               )}
             </div>
             <span className="struct-hint">
               Where the features repeat. A cell 1 % off moves the far vectors off their features.
             </span>
+            {noCell && <span className="struct-hint">{NO_CELL_CORRELATION}</span>}
           </div>
           <div className="corr-row">
             <div className="field">

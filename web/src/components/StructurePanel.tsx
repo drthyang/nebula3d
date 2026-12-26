@@ -28,6 +28,7 @@ import {
   structureWarningText,
   type StructureModel,
 } from "../structure/useStructure";
+import { latticeMissing, pageLength } from "./lengthUnit";
 import { Slider, Switch } from "./ui";
 import { FillIcon, GlyphIcon } from "./StructureOverlay";
 
@@ -170,6 +171,8 @@ export function StructurePanel({
   useEffect(() => setOpsDraft(null), [def?.ops]);
 
   const data = latticeCell(lattice);
+  // Without a cell the pages are in units of a, b, c; the depth is stored in Å.
+  const noCell = latticeMissing(lattice);
   // Every edit applies to the store's current structure, so two edits in one
   // event (an ops blur, then a centring change) do not undo each other.
   const editDef = useStructureStore((s) => s.editDef);
@@ -262,7 +265,7 @@ export function StructurePanel({
 
       {def && (
         <>
-          <CellCheck model={model} perm={perm} setPerm={setPerm} hasData={data !== null} />
+          <CellCheck model={model} perm={perm} setPerm={setPerm} hasData={data !== null} noCell={noCell} />
 
           <div className="struct-body">
             <div className="struct-sites">
@@ -363,11 +366,11 @@ export function StructurePanel({
               </label>
               <Slider
                 label="Depth ±"
-                readout={depth === null ? "½ voxel" : `${depth.toFixed(2)} Å`}
+                readout={depth === null ? "½ voxel" : noCell ? `${pageLength(depth, true).toFixed(2)} a, b, c` : `${depth.toFixed(2)} Å`}
                 min={0}
                 max={2}
                 step={0.05}
-                value={depth ?? halfVoxel}
+                value={depth ?? halfVoxel / pageLength(1, noCell)}
                 onChange={(v) => setDepth(v)}
               />
               {depth !== null && (
@@ -423,17 +426,37 @@ export function StructurePanel({
   );
 }
 
-function CellCheck({
+export function CellCheck({
   model,
   perm,
   setPerm,
   hasData,
+  noCell,
 }: {
   model: StructureModel | null;
   perm: number;
   setPerm: (i: number) => void;
   hasData: boolean;
+  noCell: boolean;
 }) {
+  const axes = (
+    <label className="struct-inline">
+      ΔPDF a, b, c = CIF
+      <select aria-label="CIF axes for the ΔPDF's a, b, c" value={perm} onChange={(e) => setPerm(Number(e.target.value))}>
+        {PERMUTATIONS.map((p, i) => (
+          <option key={i} value={i}>{permLabel(p)}</option>
+        ))}
+      </select>
+    </label>
+  );
+  if (model && noCell) {
+    return (
+      <div className="struct-note">
+        <span>This file has no cell: the vectors are placed in units of a, b, c.</span>
+        {axes}
+      </div>
+    );
+  }
   if (!model?.def.cell) {
     return <div className="struct-note">No CIF cell: vectors are placed on the ΔPDF's own cell.</div>;
   }
@@ -457,14 +480,7 @@ function CellCheck({
               model.fit.angle > CELL_TOLERANCE.angle ? " — with the angles differing, those off the axes are approximate" : ""
             }. Check that it is the same phase and axis setting.`}
       </span>
-      <label className="struct-inline">
-        ΔPDF a, b, c = CIF
-        <select aria-label="CIF axes for the ΔPDF's a, b, c" value={perm} onChange={(e) => setPerm(Number(e.target.value))}>
-          {PERMUTATIONS.map((p, i) => (
-            <option key={i} value={i}>{permLabel(p)}</option>
-          ))}
-        </select>
-      </label>
+      {axes}
       {model.suggested !== null && (
         <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPerm(model.suggested!)}>
           Use {permLabel(PERMUTATIONS[model.suggested])} (matches)

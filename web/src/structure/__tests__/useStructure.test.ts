@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+
+import { StructureHits } from "../../components/StructureOverlay";
 import type { StructureDef } from "../../state/structureStore";
+import type { PairSignal } from "../../api/pairSignal";
 import type { Cell } from "../cif";
 import { sliceMarkers } from "../pairs";
 import { buildModel, cellVolume, MAX_PAIR_ATOMS, structureBlockedText, structureWarningText } from "../useStructure";
@@ -85,5 +90,53 @@ describe("buildModel", () => {
     const m = buildModel(rockSalt(CUBIC(4.2)), 0, null);
     expect([m.atoms.length, m.diffs.length, m.mismatch]).toEqual([8, 0, false]);
     expect(m.keys).toEqual(["Na–Na", "Na–Cl", "Cl–Cl"]);
+  });
+});
+
+describe("a ΔPDF without a cell", () => {
+  // rock salt: the nearest Na–Cl vector is (½, 0, 0), the body diagonal (½, ½, ½), whatever a is
+  const at = (cell: Cell | null) => buildModel(rockSalt(cell), 0, null, true);
+
+  it("places the vectors at fractions of a, b, c, with no cell to differ from", () => {
+    const m = at(CUBIC(4.2));
+    expect([m.drawLat, m.fit, m.mismatch, m.suggested]).toEqual([[1, 1, 1], null, false, null]);
+    expect(structureWarningText(m)).toBeNull();
+    const marks = sliceMarkers(m.diffs, { lat: m.drawLat!, axes: [0, 1, 2], cut: 0.5, depth: 0.01, hRange: [-1, 1], vRange: [-1, 1] });
+    const diagonal = marks.find((k) => k.key === "Na–Cl" && Math.abs(k.h - 0.5) < 1e-9 && Math.abs(k.v - 0.5) < 1e-9)!;
+    expect(diagonal.u).toEqual([0.5, 0.5, 0.5]);
+  });
+
+  it("takes the density from the CIF's own cell, and has none without it", () => {
+    expect(at(CUBIC(4.2)).density).toBeCloseTo(8 / 4.2 ** 3, 12);
+    expect(at(null).density).toBeNull();
+    expect(at(null).diffs.length).toBeGreaterThan(0);
+  });
+
+  it("a cell not known yet still places nothing", () => {
+    const m = buildModel(rockSalt(CUBIC(4.2)), 0, null);
+    expect([m.drawLat, m.diffs.length]).toEqual([null, 0]);
+  });
+
+  it("the readout gives the vector and no length", () => {
+    const m = at(CUBIC(4.2));
+    const hits = sliceMarkers(m.diffs, { lat: [1, 1, 1], axes: [0, 1, 2], cut: 0.45, depth: 0.1, hRange: [0.4, 0.6], vRange: [0.4, 0.6] });
+    const n = m.vectors.length / 3; // every value inside the origin peak: not read
+    const source = {
+      sigma: 1, skipped: false, originRadius: 0.5, table: Int32Array.from(Array.from({ length: n }, () => [-1, -1, -1, 3, 3, 3]).flat()),
+      offsets: Int32Array.from({ length: n }, (_, k) => 27 * k), values: new Float32Array(27 * n).fill(NaN),
+    } as unknown as PairSignal;
+    const read = (p: object) =>
+      renderToStaticMarkup(createElement(StructureHits, {
+        hits, elements: m.elements, order: m.keys, lat: [1, 1, 1], angles: [90, 90, 90],
+        signal: { source: source, threshold: 3, fade: false, colors: ["", ""], kind: "atomic" }, ...p,
+      })).replace(/<[^>]*>/g, "").replace(/&lt;/g, "<");
+    const text = read({ noCell: "z" });
+    expect(text).toContain("u [0.500, 0.500, 0.500]");
+    expect(text).toContain("+0.05 c off the cut");
+    expect(text).not.toMatch(/Å|\|u\|/);
+    expect(read({})).toContain("+0.05 Å off the cut");
+    expect(text).toContain("inside the origin peak");
+    expect(read({})).toContain("|u| 0.866 Å");
+    expect(read({})).toContain("inside the origin peak (|u| < 0.5 Å)");
   });
 });
