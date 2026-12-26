@@ -202,7 +202,7 @@ describe("D1–D10, kept and named", () => {
   it("a ub_check of a volume without a unit cell judged nothing: neither right nor off, and it hides no earlier evidence", () => {
     const bare = step("ub_check", { verdict: "not checked: …", no_cell: true });
     const alone = reply(bare);
-    expect([alone.checks.ub, alone.achieved?.dataProblems]).toEqual(["attention", []]);
+    expect([alone.checks.ub, alone.achieved?.dataProblems]).toEqual(["info", []]);
     const problem = "the UB is off by 0.9° (one rotation puts the off-lattice peaks back on the Bragg lattice)";
     const after = reply(UB_OFF, bare);
     expect([after.checks.ub, after.achieved?.dataProblems]).toEqual(["attention", [problem]]);

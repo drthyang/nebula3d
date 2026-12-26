@@ -765,9 +765,8 @@ const UB_NO_CELL = "not checked: the volume records no unit cell, so neither its
 const ub: CheckRule<Readonly<Record<string, unknown>>> = {
   // What the fit found, judged by UB_TURN and D4, with the data's problems it shows.
   judge: (u) => {
-    // Nothing was fitted. Neither right nor off: as D4 has it for a symmetrised
-    // volume, a claim that the UB is right is sent back, and no problem is named.
-    if (u.no_cell === true) return { kind: "attention", reasons: ["no unit cell"], words: UB_NO_CELL, dataProblems: [] };
+    // Nothing was fitted: no evidence on the UB or the origin, for or against (answerChecks.ts, settles).
+    if (u.no_cell === true) return { kind: "info", reasons: ["no unit cell"], words: UB_NO_CELL, dataProblems: [] };
     const dataProblems: string[] = [];
     const turned = UB_TURNED(u);
     if (turned) dataProblems.push(`the UB is turned by ${ubTurn(u)}°`);

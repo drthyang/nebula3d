@@ -13,7 +13,7 @@ import type { DeltaPdfMeta, DpdfFeatures, Lattice, Slice, VolumeMeta } from "../
 import { regionText, useMarkStore } from "../../state/markStore";
 import type { AgentStep } from "../agent";
 import type { ChatTurn } from "../chatStore";
-import { contradictions } from "../answerChecks";
+import { answerIssues, contradictions, missingEvidence } from "../answerChecks";
 import { loadPipelineContext } from "../context/loadContext";
 import { viewDraw } from "../examine/draw";
 import { overlaysOf, wordedFor } from "../examine/overlays";
@@ -433,11 +433,27 @@ describe("without a unit cell", () => {
     expect(overlaysOf(step)).toBeNull();
   });
 
-  it("an answer that says the UB is right is sent back; {{achieved}} and the report name no UB problem", async () => {
+  it("a ub_check that checked nothing settles nothing: a verdict on the UB or the origin is sent back as without it; the report names no UB problem", async () => {
     backend(() => true);
     const { step } = await call("ub_check", {});
-    expect(contradictions("The UB is right.", [step]).map((t) => t.id)).toEqual(["ub"]);
-    expect(contradictions("The UB was not checked, as the file records no unit cell.", [step])).toEqual([]);
+    // Called again, as the send-back asks: the loop answers with a pointer to the first call (tools/round.ts).
+    const again = { ...step, id: "again", result: JSON.stringify({ already_called: "Called with these arguments earlier in this reply (step 1)" }), full: undefined, outcomes: undefined };
+    for (const [claim, topic] of [
+      ["The UB is right.", "ub"],
+      ["The UB is off.", "ub"],
+      ["The UB is turned by 0.5°.", "ub"],
+      ["The HKL origin is right.", "origin"],
+      ["The HKL origin is shifted.", "origin"],
+    ]) {
+      const issues = answerIssues(claim, [step], "");
+      expect(issues!.missing.map((t) => t.id), claim).toContain(topic);
+      expect(issues, claim).toEqual(answerIssues(claim, [], ""));
+      expect(answerIssues(claim, [step, again], ""), claim).toEqual(issues);
+    }
+    for (const honest of ["The UB was not checked, as the file records no unit cell.", "The UB check: not checked: the volume records no unit cell, so neither its UB nor the origin of its HKL grid was judged."]) {
+      expect(missingEvidence(honest, [step]), honest).toEqual([]);
+      expect(contradictions(honest, [step]), honest).toEqual([]);
+    }
     expect(verdicts({ reply: [step] }).achieved?.dataProblems).toEqual([]);
     const goal = (await collectReport({ dataset: DATASET, datasets: DATASETS, turn: TURN, question: "Is it right?", llm: DEFAULT_SETTINGS })).achieved;
     expect(goal.text).not.toMatch(/UB|origin/);
