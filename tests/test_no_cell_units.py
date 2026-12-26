@@ -21,6 +21,7 @@ import pytest
 from nebula3d.analysis import compute_delta_pdf
 from nebula3d.core import HKLVolume
 from nebula3d.io import load, load_delta_pdf, save, save_delta_pdf
+from nebula3d.io.delta_pdf_file import DeltaPdfUnitsError
 from nebula3d.pipeline import PipelineParams, resume_plan, run_pipeline
 from nebula3d.utils import ub_from_lattice
 
@@ -127,6 +128,91 @@ def test_an_earlier_file_without_a_cell_is_read_in_units_of_a_b_c(tmp_path):
         for got, want in zip(_axes(back), _axes(pdf)):
             np.testing.assert_allclose(got, want, rtol=1e-12, atol=1e-12)
         assert [float(v) for v in str(back.logs["r_band"]).split(",")] == pytest.approx([0, 6])
+
+
+def _set_units(path, units):
+    with h5py.File(path, "r+") as f:
+        for d, unit in zip(("D2", "D1", "D0"), units):
+            attrs = f[f"MDHistoWorkspace/data/{d}"].attrs
+            del attrs["units"]
+            if unit is not None:
+                attrs["units"] = unit
+
+
+@pytest.mark.parametrize("units", [
+    ("Angstrom", None, "Angstrom"), (None, "Angstrom", ""), ("Å", "Å", "Å"),
+    ("angstrom", "Angstrom", None),
+])
+def test_an_earlier_file_with_a_unit_missing_takes_what_the_others_say(tmp_path, units):
+    """2π Å to a cell on the axis without a unit too: it was read 2π too long."""
+    path = tmp_path / "old.h5"
+    pdf = _save(path, np.eye(3), r_band="0,37.6991118431")
+    _as_before(path)
+    _set_units(path, units)
+    back = load_delta_pdf(path)
+    assert back.units == ("a", "b", "c")
+    for got, want in zip(_axes(back), _axes(pdf)):
+        np.testing.assert_allclose(got, want, rtol=1e-12, atol=1e-12)
+    assert [float(v) for v in str(back.logs["r_band"]).split(",")] == pytest.approx([0, 6])
+
+
+def test_a_new_file_with_a_unit_missing_takes_what_the_others_say(tmp_path):
+    path = tmp_path / "none.h5"
+    pdf = _save(path, np.eye(3))
+    _set_units(path, ("a", None, "c"))
+    back = load_delta_pdf(path)
+    assert back.units == ("a", "b", "c")
+    np.testing.assert_array_equal(back.y_axis, pdf.y_axis)
+
+
+@pytest.mark.parametrize("ub, units", [
+    ("none", ("a", "Angstrom", "c")), ("none", ("Angstrom", "Angstrom", "nm")),
+    ("none", (None, None, None)), ("none", ("b", "a", "c")), ("none", ("a", "b", "nm")),
+    ("cell", ("a", "b", "c")), ("cell", ("Angstrom", "b", "Angstrom")),
+    ("cell", ("a", None, "c")),
+])
+def test_units_that_contradict_one_another_are_refused_with_the_reason(tmp_path, ub, units):
+    path = tmp_path / "made_up.h5"
+    _save(path, np.eye(3) if ub == "none" else ub_from_lattice(*CELL))
+    _set_units(path, units)
+    for read_data in (True, False):
+        with pytest.raises(DeltaPdfUnitsError, match="do not say whether they are in Å"):
+            load_delta_pdf(path, read_data=read_data)
+
+
+@pytest.mark.parametrize("units", [(None, None, None), ("Angstrom", None, "Angstrom"),
+                                   ("Å", "nm", "Angstrom")])
+def test_with_a_cell_a_missing_or_foreign_unit_is_read_as_before(tmp_path, units):
+    path = tmp_path / "cell.h5"
+    pdf = _save(path, ub_from_lattice(*CELL))
+    _set_units(path, units)
+    back = load_delta_pdf(path)
+    assert back.units == ("Å", "Å", "Å") and back.cell == pytest.approx(CELL)
+    np.testing.assert_array_equal(back.y_axis, pdf.y_axis)
+
+
+def test_the_page_is_told_the_reason(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from nebula3d.server.app import create_app
+    from nebula3d.server.config import ServerConfig
+
+    for name in ("raw", "processed"):
+        (tmp_path / name).mkdir()
+    path = tmp_path / "processed" / "made_up_delta_pdf.h5"
+    _save(path, np.eye(3))
+    client = TestClient(create_app(ServerConfig(data_root=tmp_path)))
+    [found] = [s["volume_id"] for d in client.get("/api/datasets").json()
+               for s in d["stages"] if s["name"] == "delta_pdf" and s["exists"]]
+    assert client.get(f"/api/deltapdf/{found}/meta").status_code == 200
+    _set_units(path, ("a", "Angstrom", "c"))
+    for what in ("meta", "slice?plane=xy", "features"):
+        r = client.get(f"/api/deltapdf/{found}/{what}")
+        assert r.status_code == 422, what
+        assert r.json()["detail"] == (
+            "made_up_delta_pdf.h5: the units of its x, y and z axes ('a', 'Angstrom', 'c') do "
+            "not say whether they are in Å or in units of a, b and c, and the file records no "
+            "unit cell. Compute the ΔPDF again.")
 
 
 def test_a_file_from_elsewhere_that_records_no_ub_stays_in_angstrom(tmp_path):

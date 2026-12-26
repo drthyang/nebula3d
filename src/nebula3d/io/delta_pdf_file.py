@@ -75,6 +75,8 @@ LOG_UNITS: dict[str, str] = {
 
 #: The axes' units in the file, with a cell and without one.
 _ANGSTROM = ("Angstrom",) * 3
+#: How a file may write Å, in lower case.
+_ANGSTROM_NAMES = ("angstrom", "angstroms", "å")
 _PER_AXIS = ("a", "b", "c")
 #: Without a cell: a radius means nothing until a, b and c are taken as equal.
 _NO_CELL_LOG_UNITS = {**LOG_UNITS, "r_band": "a, taking a = b = c"}
@@ -148,6 +150,10 @@ def save_delta_pdf(
         compression=compression)
 
 
+class DeltaPdfUnitsError(ValueError):
+    """A ΔPDF file that does not say what unit its axes are in."""
+
+
 def load_delta_pdf(
     path: _PathLike,
     *,
@@ -196,9 +202,7 @@ def _load_md_histo(
     data_grp = root["data"]
     ub = read_ub_matrix(root, extra)
     cell: tuple[float, ...] | None = read_unit_cell(root)
-    units = tuple(_text(data_grp[d].attrs.get("units")) for d in ("D2", "D1", "D0"))
-    # The axes' own units say it; else (a file from before) the UB does.
-    bare = units == _PER_AXIS or (ub is not None and no_cell(ub))
+    bare, before = _axis_units(path, data_grp, ub)
     if cell is None and ub is not None and not bare:
         try:  # a UB Mantid could not store (left-handed): the exact copy only
             cell = direct_cell(ub)
@@ -206,7 +210,7 @@ def _load_md_histo(
             cell = None
     axes = [dim_centers(data_grp, d, extra) for d in ("D2", "D1", "D0")]
     logs = read_run_logs(root)
-    if bare and units == _ANGSTROM:
+    if before:
         # An earlier version's: 2π Å for every cell, along each axis.
         axes = [a / (2.0 * np.pi) for a in axes]
         band = str(logs.get("r_band", ""))
@@ -226,6 +230,36 @@ def _load_md_histo(
         shape=tuple(int(n) for n in data_grp["signal"].shape),
         units=("a", "b", "c") if bare else ("Å", "Å", "Å"),
     )
+
+
+def _axis_units(path: Path, data_grp: h5py.Group, ub: NDArray[np.float64] | None
+                ) -> tuple[bool, bool]:
+    """Whether the axes are in units of a, b, c, and whether an earlier version
+    wrote them as 2π times that and called it Angstrom.
+
+    The axes' units and the UB (the identity: no unit cell) have to agree.  An
+    axis without a unit takes what the others say; :class:`DeltaPdfUnitsError` where
+    nothing says it, or they contradict one another: a wrong guess is wrong by 2π.
+    With a cell, an axis whose unit is missing or not one of these is in Å, as
+    it always was.
+    """
+    said = [data_grp[d].attrs.get("units") for d in ("D2", "D1", "D0")]
+    units = ["" if u is None else _text(u).strip() for u in said]
+    none = ub is not None and no_cell(ub)
+    per_axis = [u == own for u, own in zip(units, _PER_AXIS)]
+    angstrom = [u.lower() in _ANGSTROM_NAMES for u in units]
+    if any(per_axis) and all(p or not u for p, u in zip(per_axis, units)) and (none or ub is None):
+        return True, False
+    if none and any(angstrom) and all(a or not u for a, u in zip(angstrom, units)):
+        return True, True
+    if none or any(u in _PER_AXIS for u in units):
+        shown = ", ".join(repr(u) if u else "none" for u in units)
+        cell = ("the file gives no UB" if ub is None else
+                "the file records no unit cell" if none else "the file records a unit cell")
+        raise DeltaPdfUnitsError(
+            f"{path.name}: the units of its x, y and z axes ({shown}) do not say whether they "
+            f"are in Å or in units of a, b and c, and {cell}. Compute the ΔPDF again.")
+    return False, False
 
 
 def _text(value: object) -> str:

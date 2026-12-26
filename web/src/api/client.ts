@@ -62,7 +62,11 @@ async function getJSON<T>(url: string): Promise<T> {
 // Decode the binary slice envelope: [uint32 LE header_len][JSON header][float32 data].
 async function fetchEnvelope(url: string): Promise<Slice> {
   const r = await fetch(url);
-  if (!r.ok) throw new Error(`${r.status} ${r.statusText}`);
+  if (!r.ok) {
+    // A file that cannot be read says why (422); pass its reason on.
+    const detail = r.status === 422 ? await r.json().then((b: { detail?: unknown }) => b?.detail, () => null) : null;
+    throw new Error(typeof detail === "string" ? detail : `${r.status} ${r.statusText}`);
+  }
   const buf = await r.arrayBuffer();
   const headerLen = new DataView(buf).getUint32(0, true);
   const headerBytes = new Uint8Array(buf, 4, headerLen);
