@@ -137,18 +137,15 @@ export function typedCell(cell: readonly (number | null)[], i: number, text: str
   const v = text ? Number(text) : null;
   if (v !== null && !(Number.isFinite(v) && v > 0)) return null;
   const next = cell.map((c, j) => (j === i ? v : c));
-  return { cell: next, whole: next.every((c) => c !== null) ? (next as Vec3) : null };
+  return { cell: next, whole: wholeCell(next) };
 }
 
-/** Lengths typed one by one, and the volume they were typed for. */
-export interface TypedCell {
-  volumeId: string | undefined;
-  cell: readonly (number | null)[];
-}
+/** Cell lengths as typed, null while a box is empty. */
+export type TypedCell = readonly (number | null)[];
 
-/** The lengths typed so far for this volume: another volume's are not its. */
-export const typedFor = (typed: TypedCell, volumeId: string | undefined): readonly (number | null)[] =>
-  typed.volumeId === volumeId ? typed.cell : [null, null, null];
+/** The typed lengths once all three are there. */
+export const wholeCell = (cell: TypedCell | undefined): Vec3 | null =>
+  cell?.length === 3 && cell.every((c) => c !== null) ? (cell as Vec3) : null;
 
 /** A length in Å as the panel writes it: three figures, no more than two decimals. */
 export function fmtLength(v: number | null | undefined): string {

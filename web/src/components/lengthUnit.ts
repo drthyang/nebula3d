@@ -20,6 +20,9 @@ export const NO_CELL_LATTICE = "none in this file";
 /** Under the correlation panel's cell boxes. */
 export const NO_CELL_CORRELATION =
   "This file has no cell: the lengths come from the cell you type here, with right angles between a, b and c.";
+/** Under its resolution box: Q is read from the identity, so a width's unit is the index. */
+export const NO_CELL_WIDTHS =
+  "Widths read on this file's pages are in units of a*, b*, c*: multiply by 2π/a (2π/b, 2π/c) for Å⁻¹.";
 
 const NAME: Record<RealAxis, string> = { x: "x_H", y: "y_K", z: "z_L" };
 const UNIT: Record<RealAxis, string> = { x: "a", y: "b", z: "c" };

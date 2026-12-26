@@ -23,15 +23,14 @@ import {
   FORM_WORDS,
   rangeText,
   typedCell,
-  typedFor,
   uvwText,
+  wholeCell,
   type DecayPoint,
-  type TypedCell,
 } from "../correlation/fit";
 import { useCorrelationStore } from "../state/correlationStore";
 import { LAUE_PRESETS } from "../state/laue";
 import { CENTERINGS, type Centering } from "../structure/symops";
-import { NO_CELL_CORRELATION } from "./lengthUnit";
+import { NO_CELL_CORRELATION, NO_CELL_WIDTHS } from "./lengthUnit";
 import { Switch } from "./ui";
 
 const CENTERING_WORDS: Record<Centering, string> = {
@@ -109,10 +108,12 @@ export function CorrelationPanel({
   const rMax = useCorrelationStore((s) => s.rMax);
   const centering = useCorrelationStore((s) => s.centering);
   const symmetry = useCorrelationStore((s) => s.symmetry);
-  const lat = useCorrelationStore((s) => s.lat);
+  const typed = useCorrelationStore((s) => (volumeId ? s.cells[volumeId] : undefined));
+  const lat = wholeCell(typed);
   const form = useCorrelationStore((s) => s.form);
   const isotropic = useCorrelationStore((s) => s.isotropic);
   const edit = useCorrelationStore((s) => s.edit);
+  const setCell = useCorrelationStore((s) => s.setCell);
 
   const { request, errors } = useMemo(
     () => correlationRequest({ k, resolution, rMax, centering, symmetry, lat, form, isotropic }, structureCentering),
@@ -130,24 +131,13 @@ export function CorrelationPanel({
   );
 
   const own: (number | null)[] = [lattice?.a ?? null, lattice?.b ?? null, lattice?.c ?? null];
-  // Lengths typed for a ΔPDF without a cell, until all three are there.
-  const [typed, setTyped] = useState<TypedCell>({ volumeId, cell: [null, null, null] });
-  const soFar = typedFor(typed, volumeId);
-  const cell = lat ?? (noCell ? [...soFar] : own);
-  const clearCell = () => {
-    setTyped({ volumeId, cell: [null, null, null] });
-    edit({ lat: null });
-  };
+  // Without a cell the boxes fill one by one; a whole typed cell stands in for the ΔPDF's own.
+  const cell = lat ?? (noCell ? (typed ?? [null, null, null]) : own);
   const setLength = (i: number, text: string) => {
     const next = typedCell(cell, i, text);
-    if (!next) return;
-    if (!next.whole) {
-      setTyped({ volumeId, cell: next.cell });
-      return;
-    }
-    const same = next.whole.every((c, j) => own[j] !== null && Math.abs(c - own[j]!) < 1e-9);
-    setTyped({ volumeId, cell: [null, null, null] });
-    edit({ lat: same ? null : next.whole });
+    if (!next || !volumeId || (!next.whole && !noCell)) return;
+    const same = next.whole?.every((c, j) => own[j] !== null && Math.abs(c - own[j]!) < 1e-9);
+    setCell(volumeId, same ? null : next.cell);
   };
 
   return (
@@ -234,6 +224,7 @@ export function CorrelationPanel({
               it the lengths read short. On rhombohedral, monoclinic and triclinic cells, or if the peak breaks the
               cell's symmetry, three widths do not fix its shape: the fit assumes one.
             </span>
+            {noCell && <span className="struct-hint">{NO_CELL_WIDTHS}</span>}
           </div>
           <div className="field">
             <span className="field-label">Cell a, b, c (Å)</span>
@@ -248,7 +239,7 @@ export function CorrelationPanel({
                 />
               ))}
               {(lat || (noCell && cell.some((c) => c !== null))) && (
-                <button type="button" className="btn btn-ghost btn-sm" onClick={clearCell}>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => volumeId && setCell(volumeId, null)}>
                   {noCell ? "Clear" : "ΔPDF's cell"}
                 </button>
               )}

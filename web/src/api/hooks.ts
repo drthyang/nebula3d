@@ -1,6 +1,6 @@
 // TanStack Query hooks over the API client, and the in-browser engine's boot status.
 
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import {
@@ -84,14 +84,18 @@ export function usePairSignal(
  * asked, as while a field of the panel cannot be read). The fit before stays
  * on screen while the next one runs.
  */
-export function useCorrelationLengths(volumeId: string | undefined, request: CorrelationRequest | null) {
-  return useQuery({
+/** The panel's query: the last fit stays while the next is made, of the same volume only. */
+export const correlationQuery = (volumeId: string | undefined, request: CorrelationRequest | null) =>
+  queryOptions({
     queryKey: ["dpdfCorrelation", volumeId, request ? JSON.stringify(request) : ""],
     queryFn: () => fetchCorrelationLengths(volumeId as string, request!),
     enabled: Boolean(volumeId && request),
-    placeholderData: keepPreviousData,
+    placeholderData: (last, query) => (query?.queryKey[1] === volumeId ? last : undefined),
     retry: false,
   });
+
+export function useCorrelationLengths(volumeId: string | undefined, request: CorrelationRequest | null) {
+  return useQuery(correlationQuery(volumeId, request));
 }
 
 export function useDpdfSlice(

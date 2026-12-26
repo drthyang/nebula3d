@@ -1,10 +1,12 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { Lattice } from "../../api/types";
-import { typedCell, typedFor } from "../../correlation/fit";
+import { correlationQuery } from "../../api/hooks";
+import { typedCell } from "../../correlation/fit";
+import { useCorrelationStore } from "../../state/correlationStore";
 import { buildModel, useStructureModel, type StructureModel } from "../../structure/useStructure";
 import { useStructureStore } from "../../state/structureStore";
 import { CorrelationPanel } from "../CorrelationPanel";
@@ -19,6 +21,9 @@ describe("the correlation panel on a file without a cell", () => {
   const panel = (lattice: Lattice, noCell: boolean) =>
     page(createElement(CorrelationPanel, { volumeId: "v", datasetId: undefined, lattice, noCell, structureCentering: null, onClose: () => {} }));
   const said = "This file has no cell: the lengths come from the cell you type here, with right angles between a, b and c.";
+
+  const initial = useCorrelationStore.getInitialState();
+  afterEach(() => void Object.assign(initial, { cells: {} }));
 
   it("says where its lengths come from; with a cell it does not", () => {
     expect(panel(NONE, true)).toContain(said);
@@ -43,11 +48,47 @@ describe("the correlation panel on a file without a cell", () => {
   });
 
   it("keeps the lengths typed for one volume away from the next one's cell", () => {
-    const typed = { volumeId: "v1", cell: [4, 5, null] };
-    expect(typedFor(typed, "v1")).toEqual([4, 5, null]);
-    expect(typedFor(typed, "v2")).toEqual([null, null, null]);
-    // so one length typed for the next volume does not complete a cell of both
-    expect(typedCell(typedFor(typed, "v2"), 2, "6")!.whole).toBeNull();
+    // The boxes and the fit asked for, with 4, 5 (and 6) typed for the volume v1.
+    const shown = (volumeId: string, lattice: Lattice, noCell: boolean, cells: Record<string, (number | null)[]>) => {
+      Object.assign(initial, { cells });
+      const client = new QueryClient();
+      const html = renderToStaticMarkup(
+        createElement(QueryClientProvider, { client },
+          createElement(CorrelationPanel, { volumeId, datasetId: undefined, lattice, noCell, structureCentering: null, onClose: () => {} })),
+      );
+      const boxes = [...html.matchAll(/aria-label="Cell length [abc]"[^>]*value="([^"]*)"/g)].map((m) => m[1]);
+      const key = client.getQueryCache().getAll().map((q) => q.queryKey).find((k) => k[0] === "dpdfCorrelation")!;
+      return { boxes, volume: key[1], lat: JSON.parse(key[2] as string).lat };
+    };
+    for (const cell of [[4, 5, null], [4, 5, 6]]) {
+      const lat = cell[2] === null ? undefined : cell;
+      const text = cell.map((c) => (c === null ? "" : String(c)));
+      expect(shown("v1", NONE, true, { v1: cell })).toEqual({ boxes: text, volume: "v1", lat });
+      expect(shown("v2", NONE, true, { v1: cell })).toEqual({ boxes: ["", "", ""], volume: "v2", lat: undefined });
+      // a volume with a cell of its own shows and fits that one
+      expect(shown("v2", { ...CELL, a: 9 }, false, { v1: cell })).toEqual({ boxes: ["9", "5", "6"], volume: "v2", lat: undefined });
+    }
+  });
+
+  it("shows no fit of the volume before while the next one's is made; of the same volume it does", () => {
+    const client = new QueryClient();
+    const ask = (id: string, k?: number) => ({ ...correlationQuery(id, { n_boot: 200, ...(k ? { r_max: k } : {}) }), queryFn: () => new Promise<never>(() => {}) });
+    const answer = { lat: [8, 8, 8], fit: null, refused: "v1's" };
+    client.setQueryData(ask("v1").queryKey, answer as never);
+    const observer = new QueryObserver(client, ask("v1"));
+    const stop = observer.subscribe(() => {});
+    observer.setOptions(ask("v1", 20));
+    expect(observer.getCurrentResult().data).toEqual(answer);
+    observer.setOptions(ask("v2"));
+    expect(observer.getCurrentResult().data).toBeUndefined();
+    stop();
+    client.clear();
+  });
+
+  it("says in which unit the pages give a peak's width, for the resolution typed here; with a cell it does not", () => {
+    const widths = "Widths read on this file's pages are in units of a*, b*, c*: multiply by 2π/a (2π/b, 2π/c) for Å⁻¹.";
+    expect(panel(NONE, true)).toContain(widths);
+    expect(panel(CELL, false)).not.toContain(widths);
   });
 });
 
