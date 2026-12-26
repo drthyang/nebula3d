@@ -101,7 +101,7 @@ def parse_cell(text: str) -> tuple[int, int, int]:
     return cell  # type: ignore[return-value]
 
 
-@router.get("/{volume_id}/ub", response_model=UbCheckOut, response_model_exclude_unset=True)
+@router.get("/{volume_id}/ub", response_model=UbCheckOut)
 def ub_check(
     volume_id: str,
     cell: str = Query("1,1,1"),

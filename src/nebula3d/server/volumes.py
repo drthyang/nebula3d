@@ -690,11 +690,6 @@ def volume_ub_check(path: Path, cell: tuple[int, int, int] = (1, 1, 1),
     The regrid (:mod:`nebula3d.server.regrid`) refines the same way.
     ``radial`` gives the peaks' offsets along Q relative to |Q| per |Q| band
     and direction.
-
-    A volume that records no unit cell (``no_cell``) has no turn, axis, cell
-    or direction in Q (None, and an empty ``radial``); ``rms_start`` and
-    ``rms`` are in r.l.u., and ``moved`` says how far the fit moves a peak at
-    most, over the length of its index.
     """
     key = (str(path), path.stat().st_mtime, tuple(cell), q_max)
     return _shared("ub", _ub_cache, key, lambda: _ub_check(path, cell, q_max))
@@ -745,35 +740,31 @@ def _ub_check_in_turn(path: Path, cell: tuple[int, int, int], q_max: float | Non
     def rounded(m: np.ndarray) -> list:
         return np.round(np.asarray(m, dtype=float), 8).tolist()
 
-    bare = checked.no_cell
     out = {
         "fit": fit,
-        # Only without a cell: with one the answer is as it was, to the byte.
-        **({"no_cell": True, "moved": f.moved} if bare else {}),
         "cell_nodes": list(cell),
         "operations": None if ops is None else len(ops),
         "operations_from": ops_from,
         "symmetry_break": broken,
         "symmetrised": None if broken is None else fit == "symmetric",
         "passes": [{"q_max": p.q_max, "n_found": p.n_found, "n_used": p.n_used,
-                    "rms_start": p.rms_start, "rms": p.rms,
-                    "angle_deg": None if bare else p.angle_deg}
+                    "rms_start": p.rms_start, "rms": p.rms, "angle_deg": p.angle_deg}
                    for p in r.passes],
         "n_searched": r.centres.n_searched,
         "n_used": f.n_used,
         "n_rejected": f.n_rejected,
         "rms_start": f.rms_start,
         "rms": f.rms,
-        "angle_deg": None if bare else f.angle_deg,
-        "axis_uvw": None if bare else rounded(f.axis_uvw),
-        "cell_start": None if bare else [float(x) for x in f.cell_start],
-        "cell": None if bare else [float(x) for x in f.cell],
+        "angle_deg": f.angle_deg,
+        "axis_uvw": rounded(f.axis_uvw),
+        "cell_start": [float(x) for x in f.cell_start],
+        "cell": [float(x) for x in f.cell],
         "transform": rounded(f.transform),
         "ub_start": rounded(f.ub_start),
         "ub": rounded(f.ub),
         "radial": [{"q_lo": o.q_lo, "q_hi": o.q_hi if np.isfinite(o.q_hi) else None,
                     "direction": o.direction, "n": o.n, "before": o.before, "after": o.after}
-                   for o in ([] if bare else radial_offsets(f, r.centres))],
+                   for o in radial_offsets(f, r.centres)],
         # The grid's finest step in Q: what an offset is small or large against.
         "voxel_q": voxel_q(vol),
         # The centres' mean offset from their nodes (r.l.u.): a shifted HKL

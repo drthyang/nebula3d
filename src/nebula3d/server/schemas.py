@@ -103,7 +103,6 @@ class RegridOut(BaseModel):
     operations_from: str | None = None
     source_symmetrised: bool | None = None
     symmetrised: bool = False  # the new file is symmetrised, and declares its operations
-    no_cell: bool | None = None  # no unit cell: no turn, axis or cell, and rms in r.l.u.
     turn_deg: float | None = None
     turn_threshold_deg: float  # the UB check's rule: a smaller turn is within the fit's noise
     axis_uvw: list[float] | None = None
@@ -355,7 +354,7 @@ class UbPassOut(BaseModel):
     n_used: int
     rms_start: float
     rms: float
-    angle_deg: float | None  # None without a unit cell
+    angle_deg: float
 
 
 class UbRadialOut(BaseModel):
@@ -393,13 +392,10 @@ class UbCheckOut(BaseModel):
     n_rejected: int
     rms_start: float
     rms: float
-    # None without a unit cell (no_cell), as rms is in r.l.u. then, not Å⁻¹.
-    angle_deg: float | None
-    axis_uvw: list[float] | None
-    cell_start: list[float] | None
-    cell: list[float] | None
-    no_cell: bool = False  # the volume records no unit cell
-    moved: float | None = None  # ... the largest move of a peak over its index's length
+    angle_deg: float
+    axis_uvw: list[float]
+    cell_start: list[float]
+    cell: list[float]
     transform: list[list[float]]
     ub_start: list[list[float]]
     ub: list[list[float]]

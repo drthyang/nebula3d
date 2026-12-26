@@ -704,15 +704,6 @@ const UB_TURN = 0.05;
 const ubTurn = (u: Readonly<Record<string, unknown>>): number | null => num(u.orientation_change_deg) ?? num(u.angle_deg);
 
 /**
- * UB_TURN for a volume that records no unit cell, where a turn has no angle:
- * how far the fit moves a peak at most, in percent of its index (h, k, l). It
- * is what a turn by UB_TURN comes to where a = b = c (UB_MOVED in
- * nebula3d.analysis.ub_refine, which the regrid goes by).
- */
-const UB_MOVED = (100 * UB_TURN * Math.PI) / 180;
-const ubMoved = (u: Readonly<Record<string, unknown>>): number | null => (ubTurn(u) == null ? num(u.peaks_moved_percent) : null);
-
-/**
  * D4: a symmetrised volume's UB cannot be judged. It takes the symmetric fit
  * (ub_check writes symmetrised true exactly when it does), which sees only the
  * changes that commute with the volume's operations; a misorientation needs
@@ -734,8 +725,7 @@ export const UB_NOT_JUDGED = (u: Readonly<Record<string, unknown>>): boolean => 
  */
 export const UB_TURNED = (u: Readonly<Record<string, unknown>>): boolean => {
   const angle = ubTurn(u);
-  const moved = ubMoved(u);
-  return ((angle != null && angle >= UB_TURN) || (moved != null && moved >= UB_MOVED)) && !UB_NOT_JUDGED(u);
+  return angle != null && angle >= UB_TURN && !UB_NOT_JUDGED(u);
 };
 
 /** How ub_check's data problem of a shifted HKL origin opens: it is no UB evidence, so {{achieved}} keeps it whichever check's UB evidence is newest (D7). */
@@ -759,15 +749,9 @@ export const D16_UB_UNMEASURED_READS_RIGHT = false;
  */
 const ubWords = (u: Readonly<Record<string, unknown>>, kind: "right" | "turned" | "symmetrised", shift: unknown[] | null): string => {
   const angle = ubTurn(u);
-  const moved = ubMoved(u);
-  const limit = UB_MOVED.toPrecision(2);
   const head =
     kind === "symmetrised"
       ? "the UB is not judged: the volume is symmetrised, so only the changes that commute with its operations were fitted"
-      : moved != null
-        ? kind === "turned"
-          ? `the UB is off: the fit moves the peaks by up to ${moved} % of their h, k, l: ${limit} % or more counts as off`
-          : `the UB is right: the fit moves the peaks by up to ${moved} % of their h, k, l, under the ${limit} % that counts as off`
       : kind === "turned"
         ? `the UB is turned by ${angle}°: ${UB_TURN}° or more counts as turned`
         : `the UB is right: turned ${angle}°, under the ${UB_TURN}° that counts as turned`;
@@ -779,13 +763,13 @@ const ub: CheckRule<Readonly<Record<string, unknown>>> = {
   judge: (u) => {
     const dataProblems: string[] = [];
     const turned = UB_TURNED(u);
-    if (turned) dataProblems.push(ubTurn(u) == null ? `the UB is off by up to ${ubMoved(u)} % of h, k, l` : `the UB is turned by ${ubTurn(u)}°`);
+    if (turned) dataProblems.push(`the UB is turned by ${ubTurn(u)}°`);
     const shift = Array.isArray(u.origin_shift_rlu) ? (u.origin_shift_rlu as unknown[]) : null;
     if (shift) dataProblems.push(`${ORIGIN_PROBLEM}(${shift.join(", ")}) r.l.u.`);
     // Not judged, or turned: either holds a claim that the UB is right to account.
     if (UB_NOT_JUDGED(u)) return { kind: "attention", reasons: ["symmetrised"], words: ubWords(u, "symmetrised", shift), dataProblems };
     if (turned) return { kind: "attention", reasons: ["UB turned"], words: ubWords(u, "turned", shift), dataProblems };
-    if (!D16_UB_UNMEASURED_READS_RIGHT && ubTurn(u) == null && ubMoved(u) == null) return { ...nothing(), words: null, dataProblems };
+    if (!D16_UB_UNMEASURED_READS_RIGHT && ubTurn(u) == null) return { ...nothing(), words: null, dataProblems };
     return { kind: "pass", reasons: [], words: ubWords(u, "right", shift), dataProblems };
   },
 };

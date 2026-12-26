@@ -81,14 +81,6 @@ class RegridNoise:
     boxes: dict[tuple[int, ...], NDArray[np.bool_]] = field(
         default_factory=dict, repr=False, compare=False)
 
-    @staticmethod
-    def recorded_ub(path: str | Path) -> NDArray[np.float64]:
-        """``regrid_ub`` of the regridded file *path*."""
-        import h5py
-
-        with h5py.File(path, "r") as f:
-            return np.asarray(f["entry"].attrs["regrid_ub"], dtype=np.float64)
-
     @classmethod
     def read(cls, path: str | Path) -> RegridNoise | None:
         """The noise model of the regridded file *path*, from its ``/entry``

@@ -9,7 +9,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { DeltaPdfMeta, DpdfFeatures, Lattice, RegridResult, Slice, UbCheck, VolumeMeta } from "../../api/types";
+import type { DeltaPdfMeta, DpdfFeatures, Lattice, Slice, VolumeMeta } from "../../api/types";
 import { regionText, useMarkStore } from "../../state/markStore";
 import type { AgentStep } from "../agent";
 import type { ChatTurn } from "../chatStore";
@@ -20,9 +20,8 @@ import { collectReport } from "../report/collect";
 import { reportMarkdown } from "../report/render";
 import { DEFAULT_SETTINGS } from "../settings";
 import { contractDisagreements } from "../tools/contracts";
-import { judge } from "../verdicts/rules";
 import { callTool, type Args, type ToolContext } from "../tools";
-import { DATASET, DATASETS, freshConsole, installBackend, regridAnswer } from "./syntheticCrystal";
+import { DATASET, DATASETS, freshConsole, installBackend } from "./syntheticCrystal";
 
 const api = vi.hoisted(() => ({
   fetchBraggProfile: vi.fn(),
@@ -38,7 +37,6 @@ const api = vi.hoisted(() => ({
   fetchShellFloors: vi.fn(),
   fetchSlice: vi.fn(),
   fetchUbCheck: vi.fn(),
-  regridDataset: vi.fn(),
   compareLaueClasses: vi.fn(),
   fetchVolumeCoverage: vi.fn(),
   fetchVolumeTexture: vi.fn(),
@@ -396,53 +394,5 @@ describe("without a unit cell", () => {
     });
     expect(await report()).toContain("±3.98 a, ±3.98 b, axes drawn at right angles.");
     expect(figures.halves[figures.halves.length - 1]).toBeCloseTo(25 / (2 * Math.PI), 12);
-  });
-
-  // A hexagonal crystal turned by 0.5°, as the server answers for it: the fit's map D, no angle, no cell.
-  const D = [[0.995716, -0.008148, 0.0022], [0.008148, 1.004247, -0.001], [-0.0163, -0.0012, 1]];
-  const ubOf = async (over: Partial<UbCheck> = {}): Promise<UbCheck> => ({
-    ...((await api.fetchUbCheck.getMockImplementation()!("synthetic_a.raw")) as UbCheck),
-    ...{ no_cell: true, moved: 0.0181, angle_deg: null, axis_uvw: null, cell_start: null, cell: null, radial: [] },
-    ...{ ub_start: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], ub: D, transform: D, rms_start: 0.0296, rms: 0.0001 },
-    ...over,
-  });
-  const UNUSED = "The operations synthetic_a.nxs declares were not used in the fit: they constrain a unit cell, and this volume records none.";
-
-  it("ub_check: the peaks' distances before and after, no angle and no cell, and a UB that is off is still called off", async () => {
-    backend(() => true);
-    const answer = await ubOf();
-    api.fetchUbCheck.mockImplementation(async () => answer);
-    const { json, text, summary, step } = await call("ub_check", {});
-    expect(json).toMatchObject({ no_cell: FACT, rms_start: 0.0296, rms: 0.0001, orientation_change_deg: null, axis_uvw: null, cell_start: null, cell: null, peaks_moved_percent: 1.81, radial: [] });
-    expect([text, summary].join("\n").split(FACT).join("")).not.toMatch(/Å|°/);
-    expect(json.reading).toBe(`This volume records no unit cell: its indices were fitted freely, so no angle or cell is given, and rms_start and rms are in r.l.u. ${UNUSED}`);
-    expect(summary).toBe(`both: RMS 0.0296 → 0.0001 r.l.u. over 112 peaks; no unit cell, so no angle or cell. ${UNUSED}`);
-    expect(json.verdict).toBe("the UB is off: the fit moves the peaks by up to 1.81 % of their h, k, l: 0.087 % or more counts as off");
-    expect(judge("ub", json, { skills: true })).toMatchObject({ kind: "attention", dataProblems: ["the UB is off by up to 1.81 % of h, k, l"] });
-    expect(overlaysOf(step)).toBeNull(); // the arrows are a turn in Q, which needs the cell
-  });
-
-  it("ub_check: right below the limit; on a symmetrised file not judged, its operations used; none declared, none named", async () => {
-    backend(() => true);
-    const answers = [await ubOf({ moved: 0.0008 }), await ubOf({ fit: "symmetric", symmetrised: true }), await ubOf({ operations: null, operations_from: null })];
-    api.fetchUbCheck.mockImplementation(async () => answers.shift());
-    const right = await call("ub_check", {});
-    expect(right.json.verdict).toBe("the UB is right: the fit moves the peaks by up to 0.08 % of their h, k, l, under the 0.087 % that counts as off");
-    const symmetrised = await call("ub_check", {});
-    expect(symmetrised.json.verdict).toContain("the UB is not judged: the volume is symmetrised");
-    expect(symmetrised.json.reading).toContain("It records no unit cell: rms_start and rms are in r.l.u.");
-    expect(symmetrised.text + symmetrised.summary).not.toContain("not used in the fit");
-    const none = await call("ub_check", {});
-    expect(none.text + none.summary).not.toContain("The operations");
-  });
-
-  it("regrid_refined_ub: no turn, no cell, r.l.u., and the operations it did not use", async () => {
-    backend(() => true);
-    const answer: RegridResult = { ...regridAnswer(DATASET.id, { turned: true }), no_cell: true, turn_deg: null, axis_uvw: null, cell_start: null, cell: null, operations_from: "synthetic_a.nxs" };
-    api.regridDataset.mockImplementation(async () => answer);
-    const { json, text, summary } = await call("regrid_refined_ub", {}, { ...CTX, userMessage: "Regrid the volume onto the refined UB." });
-    expect(json).toMatchObject({ written: true, no_cell: FACT, operations_unused: UNUSED, turn_deg: null, axis_uvw: null, cell_start: null, cell: null });
-    expect([text, summary].join("\n").split(FACT).join("")).not.toMatch(/Å|°/);
-    expect(summary).toContain(`RMS 0.0171 → 0.0002 r.l.u. ${UNUSED}`);
   });
 });

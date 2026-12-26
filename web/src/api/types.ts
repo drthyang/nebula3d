@@ -305,19 +305,16 @@ export interface UbCheck {
   operations_from: string | null; // the file that declared them: this one, or its symmetrised export
   symmetry_break: number | null; // RMS difference from the images under them, relative
   symmetrised: boolean | null;
-  passes: { q_max: number; n_found: number; n_used: number; rms_start: number; rms: number; angle_deg: number | null }[];
+  passes: { q_max: number; n_found: number; n_used: number; rms_start: number; rms: number; angle_deg: number }[];
   n_searched: number;
   n_used: number;
   n_rejected: number;
   rms_start: number; // RMS distance of the peak centres from their nodes with the volume's UB (Å⁻¹)
   rms: number; // ... with the refined UB
-  // null without a unit cell (no_cell): no angle, axis or cell is known then, and rms is in r.l.u.
-  angle_deg: number | null; // the orientation's change
-  axis_uvw: number[] | null;
-  cell_start: number[] | null; // a, b, c (Å), α, β, γ (°)
-  cell: number[] | null;
-  no_cell?: boolean;
-  moved?: number | null; // ... how far the fit moves a peak at most, over the length of its index
+  angle_deg: number; // the orientation's change
+  axis_uvw: number[];
+  cell_start: number[]; // a, b, c (Å), α, β, γ (°)
+  cell: number[];
   transform: number[][]; // UB_start⁻¹·UB
   ub_start: number[][];
   ub: number[][];
@@ -461,7 +458,6 @@ export interface RegridResult {
   operations_from: string | null;
   source_symmetrised: boolean | null;
   symmetrised: boolean; // the new file is symmetrised, and declares its operations
-  no_cell?: boolean | null; // the volume records no unit cell: no turn, axis or cell, and rms in r.l.u.
   turn_deg: number | null; // the fit's turn of the UB
   turn_threshold_deg: number; // the UB check's rule (UB_TURN): a smaller turn is within the fit's noise
   axis_uvw: number[] | null;
