@@ -27,8 +27,8 @@
     of another setting made meanwhile, also in another browser tab, is kept.
   - A report's "Settings used" are now those the outputs were made with, as the
     server compares them with the record in each output file. Where that cannot
-    be told, the report says "Not known." An output of an older version whose
-    record lacks a setting can still pass as matching.
+    be told, the report says "Not known." A 3D-ΔPDF file from an older version,
+    stored under a short name, is still listed with the form's settings.
   - The report of the latest auto run is of the sample it ran on. Opened with another
     sample in view, it showed that sample's title, numbers and figures beside
     the run's own log.
