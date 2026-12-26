@@ -280,6 +280,22 @@ def _quadratic(x: NDArray[np.float64], m: NDArray[np.float64]) -> NDArray[np.flo
     return ((x @ m) * x).sum(axis=1)
 
 
+def _resolution_tensor(sigma_q: NDArray[np.float64], basis: NDArray[np.float64],
+                       ) -> NDArray[np.float64]:
+    """C of the damping exp(−½·rᵀ·C·r) for the widths *sigma_q* (σ along a*, b*,
+    c*, Å⁻¹) on the cell *basis* (columns a, b, c; orthonormal frame).
+
+    One width σ_Q (three equal ones) is C = σ_Q²·1, alike in every direction. Three
+    are C = Σ_i σ_i²·ê*_i·ê*_iᵀ over the reciprocal axes' unit vectors ê*_i (the rows
+    of B⁻¹, normalised), which for equal widths is σ_Q²·1 only at right angles.
+    """
+    if (sigma_q == sigma_q[0]).all():
+        return np.diag(sigma_q ** 2)
+    star = np.linalg.inv(basis)
+    star /= np.linalg.norm(star, axis=1, keepdims=True)
+    return (star.T * sigma_q ** 2) @ star
+
+
 def _free_components(rotations: NDArray[np.float64]) -> int:
     """How many components of a symmetric tensor stay free when it is averaged
     over *rotations* (orthonormal frame): the rank of S → mean_g R·S·Rᵀ."""
@@ -516,8 +532,7 @@ def correlation_lengths(
         free = 1
 
     # The sign pattern c = the mean over the images of cos 2π k·u, and the
-    # resolution's damping E = exp(−½·rᵀ·C·r), C = Σ_i σ_i²·ê*_i·ê*_iᵀ over the
-    # reciprocal axes' unit vectors ê*_i (the rows of B⁻¹, normalised).
+    # resolution's damping E = exp(−½·rᵀ·C·r).
     pattern = np.ones(len(reps))
     if wave is not None:
         pattern = np.zeros(len(reps))
@@ -534,9 +549,7 @@ def correlation_lengths(
     cut_by_resolution = False
     if widths is not None:
         sigma_q = widths / _FWHM_PER_SIGMA
-        star = np.linalg.inv(basis)
-        star /= np.linalg.norm(star, axis=1, keepdims=True)
-        damping = np.exp(-0.5 * _quadratic(x, (star.T * sigma_q ** 2) @ star))
+        damping = np.exp(-0.5 * _quadratic(x, _resolution_tensor(sigma_q, basis)))
         kept = damping >= MIN_DAMPING
         cut_by_resolution = not bool(kept.all())
         reps, values, x, r, y = reps[kept], values[kept], x[kept], r[kept], y[kept]

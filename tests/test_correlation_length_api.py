@@ -38,13 +38,14 @@ URL = f"/api/deltapdf/{VID}/correlation-lengths"
 
 def write_decay_dataset(root: Path, data: np.ndarray, axes: list[np.ndarray],
                         symmetry: tuple[str, str] | None = ("mmm", MMM),
-                        stem: str = STEM) -> None:
+                        stem: str = STEM, cell: tuple[float, ...] = CELL,
+                        angles: tuple[float, ...] = ORTHO) -> None:
     """A data root of one dataset: a raw file that declares *symmetry* (None:
-    nothing) on the orthorhombic cell, and *data* as its ΔPDF."""
+    nothing) on the cell (the orthorhombic one), and *data* as its ΔPDF."""
     (root / "raw").mkdir(parents=True, exist_ok=True)
     (root / "processed").mkdir(parents=True, exist_ok=True)
     paths = pipeline_paths(root / "raw" / f"{stem}.nxs", proc_dir=root / "processed")
-    ub = ub_from_lattice(*CELL, *ORTHO)
+    ub = ub_from_lattice(*cell, *angles)
     with h5py.File(paths.input, "w") as f:
         entry = f.create_group("entry")
         for name in ("h_axis", "k_axis", "l_axis"):
