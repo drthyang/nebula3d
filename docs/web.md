@@ -682,11 +682,14 @@ The fields describe the sample and the measurement:
 - *Propagation vector k* (r.l.u., fractions read): the correlation's sign
   pattern. A run's declared modulation is offered while the field is blank.
 - *Resolution FWHM* (Å⁻¹): the width of a sharp Bragg peak in the volume, one
-  value, or three: the widths on straight cuts along a*, b*, c*. The fit
-  corrects for it; without it the lengths read short. On monoclinic and
-  triclinic cells three widths do not fix how the peak is tilted, so the fit
-  assumes a tilt there
-  ([how](algorithms/correlation_length.md#the-resolution)).
+  value, or three: each the FWHM on a straight cut through its centre along
+  a*, b*, c*. The Bragg profile page's extents along a*, b*, c* are not these
+  widths: they are half-widths, and the full extent of a tilted peak is its
+  projection on the axis, not a cut. The fit corrects for the resolution;
+  without it the lengths read short. On rhombohedral, monoclinic and triclinic
+  cells three widths do not fix the peak's shape, so the fit assumes one
+  there; if the real peak is far from it, the lengths can be off by 20 % or
+  more ([how, with examples](algorithms/correlation_length.md#the-resolution)).
 - *Cell a, b, c* (Å): where the features repeat. The ΔPDF's own cell by
   default; a cell 1 % off moves the far vectors off their features. The
   angles are the file's.
@@ -696,7 +699,8 @@ The fields describe the sample and the measurement:
 The panel shows ξ along a, b and c with the bootstrap's 16th to 84th
 percentile (200 fits), and the principal lengths with their directions when
 those are not the axes. Under them: the ceiling (the length at or above which
-ξ is not measured, and what sets it), the scatter, the plateau, the share of
+ξ is not measured, and what sets it; with three resolution widths, the one of
+the direction where the peak is widest), the scatter, the plateau, the share of
 the features with k's signs, the range of the vectors fitted and the cell
 used. A note is added when a length is at its ceiling or its upper limit
 reaches it, when the plateau is 3σ or more, when fewer than 75 % of the

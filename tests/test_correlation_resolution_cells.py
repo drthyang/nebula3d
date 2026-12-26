@@ -56,6 +56,7 @@ def _cosines(angles):
     return m
 
 
+@functools.cache
 def _peak_in_q(name, fwhm):
     """The sharp peak for the widths *fwhm* along a*, b*, c*: a grid of points
     t (q = t₁·ê*₁ + t₂·ê*₂ + t₃·ê*₃, ê* the reciprocal axes' unit vectors) and

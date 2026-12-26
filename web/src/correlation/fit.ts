@@ -13,7 +13,7 @@ type Vec3 = [number, number, number];
 /** The panel's fields as typed; a blank text field is the fit's default. */
 export interface CorrelationInputs {
   k: string; // the propagation vector, r.l.u.: "1/3 0 0"; blank: no sign pattern
-  resolution: string; // Gaussian FWHM, Å⁻¹: one value or three along a*, b*, c*; blank: none
+  resolution: string; // Gaussian FWHM, Å⁻¹: one value, or three on straight cuts along a*, b*, c*; blank: none
   rMax: string; // Å; blank: every vector in the volume
   centering: Centering | null; // the vectors fitted; null: the structure's centring, else P
   symmetry: string | null; // a Laue class by name (state/laue.ts presets); null: the one the dataset declares
@@ -67,13 +67,13 @@ export function readK(text: string): Read<Vec3> {
   return { value: v as Vec3 };
 }
 
-/** The resolution's FWHM: one width for every direction, or three along a*, b*, c*. */
+/** The resolution's FWHM: one width for every direction, or three, each on a straight cut through the peak's centre along a*, b*, c*. */
 export function readResolution(text: string): Read<number | Vec3> {
   const p = parts(text);
   if (!p.length) return {};
   const v = p.map(Number);
   if ((p.length !== 1 && p.length !== 3) || v.some((x) => !Number.isFinite(x) || x < 0)) {
-    return { error: "The FWHM is one width in Å⁻¹, or three along a*, b*, c*" };
+    return { error: "The FWHM is one width in Å⁻¹, or three, each on a straight cut through the peak's centre along a*, b*, c*" };
   }
   if (v.every((x) => x === 0)) return {};
   return { value: v.length === 1 ? v[0] : (v as Vec3) };
@@ -151,7 +151,7 @@ export function alongAxes(fit: CorrelationFit): boolean {
 const CEILING_WORDS: Record<CorrelationFit["ceiling_from"], string> = {
   range: "the vectors fitted reach no further",
   punch: "a longer correlation is a peak narrower than the punch, removed with the Bragg peak",
-  resolution: "the resolution damps the features to 1/e there, and no vector past it is fitted",
+  resolution: "the resolution damps the features to 1/e there; with three widths, in the direction where the peak is widest",
 };
 export const ceilingWhy = (fit: CorrelationFit): string => CEILING_WORDS[fit.ceiling_from];
 

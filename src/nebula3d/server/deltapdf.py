@@ -616,7 +616,8 @@ def dpdf_correlation_lengths(path: Path, request: dict | None = None, *,
     symmetrised with, as :func:`nebula3d.symmetry.laue_group` reads one: a
     preset's name or generators; by default the one *declared_by* declares),
     ``modulation`` (k, r.l.u.), ``resolution_fwhm``
-    (Å⁻¹: one value or three along a*, b*, c*), ``power``, ``r_max`` (Å),
+    (Å⁻¹: one value, or three: the FWHM on a straight cut through the peak's
+    centre along a*, b*, c*), ``power``, ``r_max`` (Å),
     ``isotropic``, ``punch_radius`` (Å⁻¹), ``min_sigma`` and ``n_boot``.
     *declared_by* is the file that declares the point group the data were
     symmetrised with, as :func:`dpdf_features` takes it.

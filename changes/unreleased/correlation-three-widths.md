@@ -1,7 +1,7 @@
 - **Fix, a known error since 0.6.0: a correlation length corrected for three
   different resolution widths was wrong on cells that are not right-angled.**
-  Three widths are now what one reads off the data: the widths of a sharp
-  Bragg peak on straight cuts along a\*, b\* and c\*. The fit had built the
+  Three widths are now what one reads off the data: each the FWHM of a sharp
+  Bragg peak on a straight cut through its centre along a\*, b\* or c\*. The fit had built the
   damping from them in a way that no longer gave these widths back on
   hexagonal, trigonal, rhombohedral, monoclinic and triclinic cells.
   - *Who is affected.* Lengths from the *Correlation lengths…* panel of the
@@ -14,11 +14,17 @@
   - *What to do.* Compute the length again. Nothing is saved with the volume
     and no pipeline stage uses it, so no run has to be repeated.
   - The ceiling, the length at or above which ξ is not measured, now follows
-    from the same peak. It can be a little lower than the widest typed width
-    gives, because a tilted peak can be widest between the axes.
-  - On monoclinic and triclinic cells three widths do not fix how the peak is
-    tilted. The fit assumes a tilt there; the panel and the documentation say
-    so.
+    from the same peak. It can be lower than the widest typed width gives,
+    because a tilted peak can be widest between the axes: on a monoclinic
+    cell, for widths up to a factor of 3 apart, by up to 1 % at β = 100°, 5 %
+    at 115° and 14 % at 130°. The panel's words on it no longer say that no
+    vector past it is fitted: with three different widths that holds only in
+    the direction where the peak is widest.
+  - On rhombohedral, monoclinic and triclinic cells three widths do not fix
+    the peak's shape. The fit assumes one there; the panel and the
+    documentation say so. If the real peak is another one, the lengths are
+    still off: on a rhombohedral cell (72°) with a peak of 0.15 Å⁻¹ across
+    [111] and 0.08 along it, 12 Å planted gives 14.3, 10.5 and 10.5 Å.
   - Constructed volumes with 12 Å planted in every direction, the widths given
     and the cell's symmetry declared. The three principal lengths (Å), before
     and after:

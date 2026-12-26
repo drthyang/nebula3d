@@ -214,9 +214,10 @@ export function CorrelationPanel({
               onCommit={(v) => edit({ resolution: v })}
             />
             <span className="struct-hint">
-              The width of a sharp Bragg peak in this volume: one value, or three on straight cuts along a*, b*, c*.
-              Without it the lengths read short. On monoclinic and triclinic cells three widths do not fix how the
-              peak is tilted, so the fit assumes a tilt there.
+              The width of a sharp Bragg peak in this volume: one value, or three, each the FWHM on a straight cut
+              through its centre along a*, b*, c* (not the Bragg page's extents). Without it the lengths read short.
+              On rhombohedral, monoclinic and triclinic cells three widths do not fix the peak's shape, so the fit
+              assumes one there.
             </span>
           </div>
           <div className="field">

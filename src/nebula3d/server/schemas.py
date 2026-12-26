@@ -550,7 +550,8 @@ class CorrelationLengthsIn(BaseModel):
     # generators (symmetry.laue_group); the one the dataset declares when left out.
     symmetry: str | None = None
     modulation: tuple[float, float, float] | None = None  # k, r.l.u.
-    # Gaussian FWHM, Å⁻¹: one value, or three along a*, b*, c*.
+    # Gaussian FWHM, Å⁻¹: one value, or three: the FWHM on a straight cut through
+    # the peak's centre along a*, b*, c*.
     resolution_fwhm: float | tuple[float, float, float] | None = None
     power: float | None = None  # 0 exponential, 1 Ornstein–Zernike in three dimensions
     r_max: float | None = None  # Å
@@ -599,7 +600,7 @@ class CorrelationFitOut(BaseModel):
     n_boot: int
     modulation: list[float] | None
     pattern_agreement: float | None
-    resolution_fwhm: list[float] | None  # along a*, b*, c*, Å⁻¹
+    resolution_fwhm: list[float] | None  # on straight cuts along a*, b*, c*, Å⁻¹
     n_points: int  # the values fitted; points holds at most a cap of them
     points: CorrelationPointsOut
 
