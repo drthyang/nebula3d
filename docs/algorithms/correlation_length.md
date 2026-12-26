@@ -86,14 +86,26 @@ the Gaussian `exp(−½·qᵀ·A·q)` with `ê*ᵢ·A·ê*ⱼ = (ê*ᵢ·ê*ⱼ)
 vectors along a*, b*, c*, and the damping is `E(r) = exp(−½·rᵀ·A⁻¹·r)`. Three
 equal values are one width.
 
-On rhombohedral axes and on monoclinic and triclinic cells three widths do not
-fix the peak's shape: other Gaussians have the same three cuts. The formula
-above is an assumption there.
+Give equal widths along axes that the declared symmetry makes equivalent: a* and
+b* on trigonal, hexagonal and tetragonal cells, all three on cubic cells and
+rhombohedral axes. Other widths are taken as typed, with no warning, and the
+lengths are wrong: the images of a vector are averaged as one value, but it is
+corrected with the damping of one image. On hexagonal volumes with ξ = 12 Å and
+widths of 0.16, 0.08, 0.11 Å⁻¹ the principal lengths read 10.8, 10.8, 9.8 Å in
+one volume and 13.2, 13.2, 11.8 Å in a larger one.
+
+Three widths fix the peak's shape only when the peak has the symmetry of an
+orthorhombic, tetragonal, hexagonal or cubic cell, or of a trigonal one on
+hexagonal axes. Otherwise other Gaussians have the same three cuts, and the
+formula above is an assumption. It gives a peak that keeps the symmetry of the
+widths and the cell, and that becomes round as the three widths become equal.
 
 - Rhombohedral axes: symmetry makes the three cuts equal, so three widths say
   no more than one, and the peak is taken as round. One that is longer or
   shorter along [111] has three equal cuts too.
 - Monoclinic and triclinic cells: the widths leave the peak's tilt open.
+- Any other cell, when the peak itself breaks the cell's symmetry (a tilted
+  peak in a volume that was not symmetrised): its tilt is open too.
 
 The error can be large when the peak is far from the assumed one. On
 constructed volumes with ξ = 12 Å in every direction, the cell's symmetry
@@ -101,12 +113,14 @@ declared and the peak's three cuts given exactly:
 
 | Cell | The peak | Principal ξ (Å) |
 |---|---|---|
-| rhombohedral, α = 72° | FWHM 0.15 Å⁻¹ across [111], 0.08 along it | 14.3, 10.5, 10.5 |
+| rhombohedral, α = 72° | FWHM 0.16 Å⁻¹ across [111], 0.08 along it | 15.5, 10.6, 10.6 |
 | monoclinic, β = 115° | FWHM 0.08, 0.12, 0.16 Å⁻¹ along a*, b* and their normal, its principal axes | 11.8, 11.5, 10.0 |
 
-It can be checked on a cut of a sharp peak along another direction: a* + c*, or
-[111] on rhombohedral axes. The formula gives the width there as
-`2·√(2·ln 2)/√(ûᵀ·A·û)`, û the unit vector along the cut.
+It can be checked on cuts of a sharp peak along other directions: [111] on
+rhombohedral axes; on a monoclinic cell a* + c* with b as the unique axis,
+b* + c* with a, a* + b* with c; on a triclinic cell all three of these. The
+formula gives the width there as `2·√(2·ln 2)/√(ûᵀ·A·û)`, û the unit vector
+along the cut.
 
 Vectors where E is below 1/e are left out. There the features are mostly
 noise, and the fit would be of noise divided by a small number: on measured
@@ -183,8 +197,8 @@ raises `NoDecayMeasured` and fits nothing.
   - `resolution`: the damping is down to 1/e at `√2/σ_Q`. With three widths
     σ_Q is the peak's in the direction where it is widest, which can lie
     between the axes and be wider than all three; in the other directions
-    vectors past the ceiling are fitted. Reported when `resolution_fwhm` is
-    given.
+    vectors past this length can be fitted. Considered when `resolution_fwhm`
+    is given; the ceiling is the shortest of the limits, so it can be lower.
 
   The fit corrects for the resolution, not for the punch.
 - **The uncertainty** covers the scatter about the envelope. It does not

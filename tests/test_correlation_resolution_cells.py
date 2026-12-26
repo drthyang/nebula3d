@@ -9,8 +9,9 @@ metric tensor G_ij = a_i·a_j·cos θ_ij. The fit is given the width and has to
 return ξ along every axis. Every cell, length and width is made up.
 
 Three widths are the FWHM of a sharp Bragg peak on straight cuts along a*, b*
-and c*. That peak is written down in Q here, and its damping at a lattice
-vector is its Fourier integral, summed on a grid.
+and c*. More than one Gaussian can have these cuts; the one the fit assumes is
+written down in Q here, and its damping at a lattice vector is its Fourier
+integral, summed on a grid.
 
 The cell lengths are whole numbers of voxels, so every peak sits on one: a peak
 between voxels is read to a few percent (tests/test_correlation_length.py),
@@ -58,7 +59,7 @@ def _cosines(angles):
 
 @functools.cache
 def _peak_in_q(name, fwhm):
-    """The sharp peak for the widths *fwhm* along a*, b*, c*: a grid of points
+    """The peak assumed for the widths *fwhm* along a*, b*, c*: a grid of points
     t (q = t₁·ê*₁ + t₂·ê*₂ + t₃·ê*₃, ê* the reciprocal axes' unit vectors) and
     the peak there, exp(−½·Σ_ij cos θ*_ij·t_i·t_j/(σ_i·σ_j)), its sum 1. On the
     cut along one axis two of the t are 0, and exp(−t_i²/(2σ_i²)) is left."""
@@ -200,8 +201,8 @@ def _basis(name):
 
 
 @pytest.mark.parametrize("name, fwhm", THREE)
-def test_three_widths_are_the_peaks_cuts_along_the_reciprocal_axes(name, fwhm):
-    """The damping at a lattice vector is the Fourier integral of that peak."""
+def test_the_damping_of_three_widths_is_the_transform_of_the_peak_assumed(name, fwhm):
+    """At a lattice vector: the Fourier integral of the peak of :func:`_peak_in_q`."""
     basis = _basis(name)
     c = _resolution_tensor(np.array(fwhm) / FWHM_PER_SIGMA, basis)
     for n in itertools.product(range(4), range(-3, 4), range(-3, 4)):
@@ -273,6 +274,47 @@ def test_the_ceiling_is_the_shortest_reach_of_the_damping(name, fwhm):
     d = np.sqrt(((n @ metric) * n).sum(1))
     inside = (d >= fit.origin_radius) & (d <= fit.ceiling)
     assert 2 * int((fit.r <= fit.ceiling).sum()) == int(inside.sum())
+
+
+@pytest.mark.parametrize("name, fwhm", [
+    ("orthorhombic", (0.25, 0.20, 0.12)), ("hexagonal", (0.25, 0.25, 0.12)),
+    ("trigonal", (0.12, 0.12, 0.25)), ("monoclinic", (0.25, 0.12, 0.20)),
+    ("triclinic", (0.20, 0.25, 0.12))])
+def test_the_vectors_kept_are_those_the_peaks_transform_leaves_above_1_over_e(name, fwhm):
+    """All of them, and no other: one value per pair ±n, no symmetry. The
+    damping of every lattice vector in the volume is the Fourier integral."""
+    fit = _fit(name, 12.0, fwhm, fwhm, symmetry=False)
+    lat = np.array(CELLS[name][0])
+    metric = _cosines(CELLS[name][1]) * np.outer(lat, lat)
+    m = [int(N // 2 * STEP / a + 1e-9) for a in lat]
+    want, past = [], 0
+    for n in itertools.product(*[range(-k, k + 1) for k in m]):
+        r = float(np.sqrt(np.array(n) @ metric @ np.array(n)))
+        if n <= (0, 0, 0) or r < fit.origin_radius:  # one of ±n
+            continue
+        damping = _damping_at(name, fwhm, n)
+        assert abs(damping - np.exp(-1.0)) > 1e-5, n  # none on the edge
+        if damping > np.exp(-1.0):
+            want.append((round(r, 6), damping))
+            past += r > fit.ceiling
+    assert past > 10  # a cut at one distance would lose these
+    got = sorted(zip(np.round(fit.r, 6), fit.damping))
+    assert len(got) == len(want)
+    assert np.array(got) == pytest.approx(np.array(sorted(want)), abs=2e-6)
+
+
+@pytest.mark.parametrize("name", OBLIQUE)
+def test_one_width_keeps_its_bits_on_a_slanted_cell(name):
+    """One width damps by the distance alone, σ_Q²·1 with no cell in it; three
+    equal widths are that width. To the last bit."""
+    basis = _basis(name)
+    for sigma in np.random.default_rng(0).uniform(0.005, 0.15, 1000):
+        assert np.array_equal(_resolution_tensor(np.full(3, sigma), basis),
+                              np.diag(np.full(3, sigma) ** 2))
+    one, three = _fit(name, 12.0, 0.15, 0.15), _fit(name, 12.0, 0.15, (0.15,) * 3)
+    assert one.xi == three.xi and one.xi_axes == three.xi_axes
+    assert one.ceiling == three.ceiling
+    assert np.array_equal(one.damping, three.damping)
 
 
 def test_right_angled_cells_keep_their_bits():

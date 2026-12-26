@@ -86,7 +86,7 @@ instrument's resolution; both are 1 unless the caller gives them (below).
   narrower than the Bragg punch and was removed with the Bragg peak
   (``"punch"``, 1 / the punch radius); or the resolution's damping is down
   to 1/e at √2/σ_Q (with three widths, σ_Q in the direction where the peak
-  is widest; in the others vectors past it are fitted) (``"resolution"``, also
+  is widest; in the others vectors past it can be fitted) (``"resolution"``, also
   when it is what ended the range). The last two are reported only when the caller gives
   the radius and the width. The fit corrects for the resolution, not for
   the punch.
@@ -287,11 +287,13 @@ def _resolution_tensor(sigma_q: NDArray[np.float64], basis: NDArray[np.float64],
     c*, Å⁻¹) on the cell *basis* (columns a, b, c; orthonormal frame).
 
     Each width is a sharp peak's on the straight cut through its centre along that
-    axis. The peak is exp(−½·qᵀ·C⁻¹·q) with ê*_i·C⁻¹·ê*_j = (ê*_i·ê*_j)/(σ_i·σ_j),
+    axis. The peak assumed is exp(−½·qᵀ·C⁻¹·q) with ê*_i·C⁻¹·ê*_j = (ê*_i·ê*_j)/(σ_i·σ_j),
     ê*_i the reciprocal axes' unit vectors (the rows of B⁻¹, normalised): C = S·Sᵀ,
     where S takes ê*_i to σ_i·ê*_i. One width (three equal ones) is C = σ_Q²·1. On
-    rhombohedral, monoclinic and triclinic cells other Gaussians have the same three
-    cuts: this C is an assumption there (three equal widths: a round peak).
+    rhombohedral, monoclinic and triclinic cells, and on any cell for a peak that
+    breaks its symmetry, other Gaussians have the same three cuts: this C is an
+    assumption there. It keeps the symmetry of the cell and the widths, and becomes
+    round as the widths become equal.
     """
     if (sigma_q == sigma_q[0]).all():
         return np.diag(sigma_q ** 2)
@@ -466,9 +468,11 @@ def correlation_lengths(
     propagation vector k (r.l.u.), for its sign pattern. *resolution_fwhm*
     (Å⁻¹, of a Gaussian: one value, or three: the FWHM on a straight cut
     through the peak's centre along a*, b*, c*) is corrected for and sets
-    ``ceiling``; *punch_radius* (Å⁻¹) only sets ``ceiling``. On rhombohedral,
-    monoclinic and triclinic cells three widths do not fix the peak's shape:
-    the fit assumes one (docs/algorithms/correlation_length.md).
+    ``ceiling``; *punch_radius* (Å⁻¹) only sets ``ceiling``. Three widths have
+    to be equal along axes that *symmetry_ops* makes equivalent; this is not
+    checked. On rhombohedral, monoclinic and triclinic cells, or if the peak
+    breaks the cell's symmetry, they do not fix its shape: the fit assumes one
+    (docs/algorithms/correlation_length.md).
     *floor* is :func:`~nebula3d.analysis.dpdf_features.sigma_outside_origin`'s
     result for this volume, when the caller keeps it.
 
