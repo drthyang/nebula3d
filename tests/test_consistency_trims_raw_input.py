@@ -17,17 +17,27 @@ those functions.
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 import nebula3d
+from nebula3d import webbridge
 from nebula3d.core import HKLVolume
 from nebula3d.io import load_delta_pdf, save_delta_pdf
-from nebula3d.pipeline import DeltaPdfParams, PipelineParams, pipeline_paths, run_pipeline
+from nebula3d.pipeline import (
+    DeltaPdfParams,
+    PipelineParams,
+    SymmetryAverageParams,
+    pipeline_paths,
+    run_pipeline,
+)
 from nebula3d.run_policy import RunPolicy, use_policy
 from nebula3d.server import consistency as cons
 from nebula3d.server.config import ServerConfig
+from nebula3d.server.datasets import find_dataset
 from nebula3d.symmetry import LAUE_PRESETS, laue_group
 
 STEM = "synthetic_trim"
@@ -174,6 +184,37 @@ def test_a_stage_output_is_not_trimmed_again(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# Runs without a backfilled or flattened volume: the page must offer them
+# ---------------------------------------------------------------------------
+#: The dataset listings of such runs, as the console gets them: the page's own
+#: test (web/src/api/__tests__/roundTrip.test.ts) reads this file.
+LISTINGS = (Path(__file__).resolve().parents[1]
+            / "web" / "src" / "api" / "__tests__" / "roundTripListings.json")
+RUNS = {
+    "raw": {},
+    "symmetrized": {"symmetry_average_enabled": True,
+                    "symmetry_average": SymmetryAverageParams(laue="6/mmm")},
+    "ringremoved": {"rings_enabled": True},
+    "braggpunched": {"punch_enabled": True},
+}
+
+
+@pytest.mark.parametrize("source", RUNS)
+def test_a_run_without_a_backfill_is_listed_with_its_input(tmp_path, source):
+    paths = _run(tmp_path, _volume(), **RUNS[source])
+    ds = find_dataset(ServerConfig(data_root=tmp_path), SLUG)
+    listed = webbridge._dataset_dict(ds)["stages"]
+    for stage in listed:
+        stage["mtime"] = None  # when this test ran
+    assert listed == json.loads(LISTINGS.read_text(encoding="utf-8"))[source]
+    # And the server makes that run's round trip.
+    view = _view(tmp_path)
+    assert view.path == next(s.path for s in ds.stages if s.name == source)
+    np.testing.assert_array_equal(cons.reconstruction(view, None, None)["dpdf"].data,
+                                  load_delta_pdf(paths.delta_pdf).data)
+
+
+# ---------------------------------------------------------------------------
 # The symmetry the run shared its trim across
 # ---------------------------------------------------------------------------
 def _lopsided():
@@ -266,6 +307,45 @@ def test_a_complete_input_replaced_since_is_said(tmp_path):
     said = cons.INPUT_CHANGED.format(name=paths.delta_pdf.name, input=paths.input.name)
     assert _note(tmp_path) == said
     assert _saved_logs(tmp_path)["window_note"].endswith(said)
+
+
+def _date_after(path, other):
+    """Date *path* five seconds after *other*; its contents stay."""
+    late = other.stat().st_mtime + 5
+    os.utime(path, (late, late))
+
+
+@pytest.mark.parametrize("complete", [False, True], ids=["edge", "complete"])
+@pytest.mark.parametrize("case", ["trim 0", "trim 1", "trim not recorded"])
+def test_an_input_newer_than_the_delta_pdf_is_said(tmp_path, case, complete):
+    """Whatever the trim, and also when the record's digest, which samples the
+    file, finds nothing changed."""
+    paths = _run(tmp_path, _volume(complete=complete), edge_trim=0 if case == "trim 0" else 1)
+    if case == "trim not recorded":
+        _forget_the_trim(paths)
+    before = _note(tmp_path)
+    assert (before is None) is (complete or case != "trim not recorded")
+    _date_after(paths.input, paths.delta_pdf)
+    said = cons.INPUT_CHANGED.format(name=paths.delta_pdf.name, input=paths.input.name)
+    assert _note(tmp_path) == "; ".join(filter(None, (before, said)))
+    assert _saved_logs(tmp_path)["window_note"].endswith(said)
+
+
+@pytest.mark.parametrize("trim", [0, 1])
+def test_an_input_replaced_at_the_same_date_is_read_again(tmp_path, trim):
+    """The page's cache tells two files apart by more than their date."""
+    paths = _run(tmp_path, _volume(), edge_trim=trim)
+    old = paths.input.stat()
+    shown = cons.reconstruction(_view(tmp_path), None, None)["dpdf"].data.copy()
+    vol = _volume()
+    vol.data[8, 8, 8] += 50.0
+    other = tmp_path / "other.nxs"
+    nebula3d.save(vol, other)
+    os.utime(other, ns=(old.st_atime_ns, old.st_mtime_ns))
+    os.replace(other, paths.input)
+    os.utime(paths.input, ns=(old.st_atime_ns, old.st_mtime_ns))
+    again = cons.reconstruction(_view(tmp_path), None, None)["dpdf"].data
+    assert np.abs(again - shown).max() > 1.0
 
 
 @pytest.mark.parametrize("unrecorded", [False, True])

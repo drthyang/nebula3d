@@ -26,9 +26,10 @@ volume, else the backfilled one.  The response says so: :func:`run_settings`
 builds its ``settings`` field.
 
 A reconstruction (one forward+inverse FFT) is the expensive part, so it is LRU
-cached by ``(pdf-input path, mtime, the raw load's settings, transform, |Q| and
-|R| bands)``: changing the displayed plane/cut re-slices the cached volumes (cheap), and only a new
-band, or a ΔPDF re-run with other settings, recomputes.
+cached by ``(pdf-input path, mtime, file version, the raw load's settings,
+transform, |Q| and |R| bands)``: changing the displayed plane/cut re-slices the
+cached volumes (cheap), and only a new band, another input file, or a ΔPDF
+re-run with other settings, recomputes.
 
 :func:`saved_check` is the cheap counterpart: it re-reads the metrics the
 pipeline's own check stage saved for the ΔPDF it produced, with no FFT at all.
@@ -104,8 +105,9 @@ WINDOW_FIELDS: tuple[str, ...] = (
 _Precision = Literal["float64", "float32"]
 
 #: The notes on a raw input the view cannot read as the run did for certain
-#: (:func:`_trim_of`): the first two where the measured region has an edge,
-#: the last where it has none, so that no trim can differ.
+#: (:func:`_trim_of`): the first two only where the measured region has an
+#: edge, since elsewhere no trim can differ; the last for a file newer than
+#: the ΔPDF.
 TRIM_UNRECORDED = (
     "{name} does not record whether its run left out the voxels at the edge of the "
     "measured region, so this page keeps them")
@@ -129,9 +131,10 @@ class ViewInput:
     ``symmetry`` and ``precision`` (``PipelineParams``).  ``edge_trim`` is
     None for a stage output, which was trimmed before it was written, or for
     no record of one: the file is then taken as it is.  ``doubt`` is the note
-    when the view may trim other voxels than the run did, and
-    ``doubt_complete`` the one that takes its place when the measured region
-    has no edge to trim (:func:`_doubt`, once the volume is read).
+    when the view may trim other voxels than the run did, or the file is newer
+    than the ΔPDF, and ``doubt_complete`` the one that takes its place when
+    the measured region has no edge to trim (:func:`_doubt`, once the volume
+    is read).
     """
 
     path: Path
@@ -209,28 +212,30 @@ def _trim_of(ds: Dataset, record: Path, followed: Path, edge_trim: int | None,
     a stage output was trimmed before it was written.  The ΔPDF records the
     raw input's *edge_trim* but, of the symmetry the trim was shared across,
     a digest only; when that tells nothing the view takes the default, the
-    operations the file declares, and there is a doubt.  Where nothing can be
-    trimmed the doubt is only whether the input is the run's: it is said when
-    the file is newer than the ΔPDF.
+    operations the file declares, and there is a doubt.  A raw input newer than
+    the ΔPDF may not be the run's, whatever the digest says (it samples the
+    file): that is a doubt too, with or without an edge.
     """
+    if edge_trim is None and not any(s.name == "raw" and s.path == followed for s in ds.stages):
+        return {}
+    names = {"name": record.name, "input": followed.name}
+    newer = followed.stat().st_mtime > record.stat().st_mtime
+    changed = INPUT_CHANGED.format(**names) if newer else None
+    trim: dict[str, Any] = {"edge_trim": edge_trim, "doubt": changed, "doubt_complete": changed}
     if edge_trim is None:
-        raw = any(s.name == "raw" and s.path == followed for s in ds.stages)
-        return {"doubt": TRIM_UNRECORDED.format(name=record.name)} if raw else {}
-    if edge_trim == 0:
-        return {"edge_trim": 0}
-    found, symmetry = _run_symmetry(source_record, followed, _file_version(followed), edge_trim)
-    trim: dict[str, Any] = {"edge_trim": edge_trim, "symmetry": symmetry}
-    if not found:
-        names = {"name": record.name, "input": followed.name}
-        trim["doubt"] = TRIM_SYMMETRY_UNKNOWN.format(**names)
-        if followed.stat().st_mtime > record.stat().st_mtime:
-            trim["doubt_complete"] = INPUT_CHANGED.format(**names)
+        trim["doubt"] = "; ".join(filter(None, (TRIM_UNRECORDED.format(**names), changed)))
+    elif edge_trim > 0:
+        found, trim["symmetry"] = _run_symmetry(
+            source_record, followed, _file_version(followed), edge_trim)
+        if not found:  # its text names a changed input too
+            trim["doubt"] = TRIM_SYMMETRY_UNKNOWN.format(**names)
     return trim
 
 
 def _doubt(view: ViewInput, res: dict) -> str | None:
-    """The view's doubt about the run's trim, now that its input was read for
-    the reconstruction *res*: none where the measured region has no edge."""
+    """The view's doubt about its raw input, now that it was read for the
+    reconstruction *res*: where the measured region has no edge, only whether
+    the file has changed."""
     return view.doubt_complete if res.get("no_edge") else view.doubt
 
 
@@ -294,7 +299,7 @@ def run_settings(ds: Dataset) -> ViewInput | None:
     # The fallbacks are stage outputs, trimmed before they were written.
     load = ({} if record is None or followed is None
             else _trim_of(ds, record, followed, trim, source_record))
-    run =DeltaPdfParams(**recorded)
+    run = DeltaPdfParams(**recorded)
     params = dataclasses.replace(run, crop_hkl=None, q_band=None)
     settings: dict[str, Any] = {
         "source": "run" if from_run else "defaults",
@@ -378,7 +383,9 @@ def reconstruction(
     wait for it and share it."""
     path = view.path
     load = None if view.edge_trim is None else (view.edge_trim, view.symmetry, view.precision)
-    key = (str(path), path.stat().st_mtime, load,
+    # The date is the caches' (server.versions); the version tells a file put in
+    # this one's place with its date.
+    key = (str(path), path.stat().st_mtime, _file_version(path), load,
            delta_pdf_transform_config(view.params), _band_key(q_band, r_band))
     hit = _cached(key)
     if hit is not None:
