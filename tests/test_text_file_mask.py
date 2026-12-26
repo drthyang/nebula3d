@@ -97,7 +97,9 @@ def test_a_seventh_column_changes_nothing(tmp_path):
     "## h k l I sigma valid", "h k l I sigma valid",
     "# h k l I sigma batch\n## h k l I sigma valid",
     "# h k l I sigma valid\n# h k l I sigma batch",
-    "# h k l I sigma valid\n## H K L Int sig batch"])
+    "# h k l I sigma valid\n## H K L Int sig batch",
+    "# h k l I sigma valid\n# h k l intensity esd batch",
+    "# h k l I sigma valid\n# h k l F2 sigF2 batch", "# h k l I sigma valid\n# h k l I dI batch"])
 def test_only_our_own_line_nearest_the_data_names_the_mask(tmp_path, head):
     """One "#", and no line below it that names other columns."""
     path = _write(tmp_path / "v.txt", head)
@@ -109,7 +111,9 @@ def test_only_our_own_line_nearest_the_data_names_the_mask(tmp_path, head):
 
 
 @pytest.mark.parametrize("head", [
-    "# h k l I sigma batch\n# h k l I sigma valid", "# h k l I sigma valid\n# T = 100 K"])
+    "# h k l I sigma batch\n# h k l I sigma valid", "# h k l I sigma valid\n# T = 100 K",
+    "# h k l I sigma valid\n# h k l in reciprocal lattice units",
+    "# h k l I sigma valid\n# h k l are in rlu", "# h k l I sigma valid\n# h k l"])
 def test_other_comments_do_not_hide_the_header(tmp_path, head):
     vol = nebula3d.load(_write(tmp_path / "v.txt", head))
     assert vol.mask[:, 0, 0].tolist() == [True, False, True, False]
@@ -218,29 +222,59 @@ def test_other_results_are_kept_and_their_records_do_not_change(tmp_path, monkey
     assert set(read_stage_record(fresh.braggpunched)["source"]) == {"raw", "edge_trim"}
 
 
-def test_a_mask_corrected_later_is_noticed_wherever_it_stands(tmp_path):
+@pytest.mark.parametrize("rejected, later", [(True, True), (False, True), (True, False)])
+def test_a_mask_corrected_later_is_noticed_wherever_it_stands(tmp_path, rejected, later):
     """The file's size stays, and its bytes are compared at the start, the
-    middle and the end only: 41 x 41 x 41 voxels are 4.5 MB."""
+    middle and the end only: 41 x 41 x 41 voxels are 4.5 MB.  One voxel more,
+    the first one, and none any more."""
     from nebula3d.pipeline import PipelineParams, _raw_identity, resume_plan, run_pipeline
 
     p, proc, raw = PipelineParams(**STAGES_ON), tmp_path / "processed", tmp_path / "v.txt"
-    vol = _made_up(n=41)
-    vol.mask[13, 25, 24] = True
+    vol = _made_up(rejected and later, n=41)
+    vol.mask[13, 25, 24] = later
     nebula3d.save(vol, raw)
     run_pipeline(raw, p, proc_dir=proc)
     assert resume_plan(raw, p, proc_dir=proc) == {}
     identity = _raw_identity(raw)
-    vol.mask[13, 25, 24] = False
+    vol.mask[13, 25, 24] = not later
     nebula3d.save(vol, raw)
     assert _raw_identity(raw) == identity  # the bytes compared are the same
     plan = resume_plan(raw, p, proc_dir=proc)
     assert set(plan) == MADE
-    assert plan["punch"] == "v.txt changed since it was made"
+    assert plan["punch"] == ("v.txt changed since it was made" if rejected
+                             else "v.txt marks rejected voxels, and it was made with "
+                                  "them taken as measured")
+
+
+def test_a_result_of_another_file_of_the_same_size_and_date_does_not_stay(tmp_path, monkeypatch):
+    """All measured; then another file in its place with one voxel rejected
+    and the date kept, and a forced run; then the first file back."""
+    from nebula3d import pipeline
+
+    p, proc, raw = pipeline.PipelineParams(**STAGES_ON), tmp_path / "processed", tmp_path / "v.txt"
+    vol, date = _made_up(False), (1_700_000_000, 1_700_000_000)
+
+    def put(rejected):
+        new = tmp_path / "new.txt"
+        vol.mask[5, 12, 12] = not rejected
+        nebula3d.save(vol, new)
+        os.utime(new, date)
+        os.replace(new, raw)
+
+    put(False)
+    pipeline.run_pipeline(raw, p, proc_dir=proc)
+    put(True)
+    pipeline.run_pipeline(raw, p, proc_dir=proc, force=True)
+    put(False)
+    for cache in ("_MASK_COLUMNS", "_RAW_DIGESTS"):  # as in a new process
+        monkeypatch.setattr(pipeline, cache, {})
+    assert set(pipeline.resume_plan(raw, p, proc_dir=proc)) == MADE
 
 
 @pytest.mark.parametrize("suffix", [".hkl", ".dat", ".txt", ".TXT", ".Hkl"])
 def test_the_record_holds_the_mask_that_was_read(tmp_path, suffix):
-    """Which rows are measured, in their order, and only where the raw file is read."""
+    """Each row's h, k, l and whether it is measured, in their order, and only
+    where the raw file is read."""
     import hashlib
 
     from nebula3d.pipeline import PipelineParams, read_stage_record, run_pipeline
@@ -248,7 +282,8 @@ def test_the_record_holds_the_mask_that_was_read(tmp_path, suffix):
     vol, raw = _made_up(), tmp_path / f"v{suffix}"
     nebula3d.save(vol, raw)
     paths = run_pipeline(raw, PipelineParams(**STAGES_ON), proc_dir=tmp_path / "processed")
-    rows = "".join("1" if m else "0" for m in vol.mask.ravel())
+    rows = "".join(f"{h:.4f} {k:.4f} {l:.4f} {int(m)}\n" for h, k, l, m in
+                   zip(*(g.ravel() for g in vol.hkl_grid()), vol.mask.ravel()))
     source = read_stage_record(paths.braggpunched)["source"]
     assert source["mask_column"] == hashlib.sha256(rows.encode()).hexdigest()
     assert set(source) == {"raw", "edge_trim", "mask_column"}
@@ -265,6 +300,20 @@ def test_the_scan_rejects_what_the_load_rejects(tmp_path, valid):
     same = _write(tmp_path / "same.txt", HEADER, rows=(ROWS[0], (*row[:5], 0), ROWS[2]))
     assert text_mask_digest(path) == text_mask_digest(same) is not None
     assert nebula3d.load(path).mask[:, 0, 0].tolist() == [True, False, True]
+
+
+def test_the_scan_sees_two_rows_exchange_their_places(tmp_path):
+    """The column reads 1, 0, 1, 0 in both files, but another voxel is rejected."""
+    from nebula3d.io.hkl_reader import text_mask_digest
+
+    path = _write(tmp_path / "v.txt", HEADER)
+    other = _write(tmp_path / "other.txt", HEADER, rows=(
+        (*ROWS[1][:3], *ROWS[0][3:]), (*ROWS[0][:3], *ROWS[1][3:]), *ROWS[2:]))
+    assert nebula3d.load(path).mask[:, 0, 0].tolist() == [True, False, True, False]
+    assert nebula3d.load(other).mask[:, 0, 0].tolist() == [False, True, True, False]
+    assert path.stat().st_size == other.stat().st_size
+    assert None not in (text_mask_digest(path), text_mask_digest(other))
+    assert text_mask_digest(path) != text_mask_digest(other)
 
 
 @pytest.mark.parametrize("ncols, found", [(4, False), (5, False), (6, True), (7, True)])
@@ -310,6 +359,54 @@ def test_the_scan_is_made_again_for_a_changed_file(tmp_path):
     os.utime(path, (1_700_000_060, 1_700_000_060))
     assert path.stat().st_size == size
     assert _mask_column(path) is None
+
+
+def test_the_scan_reads_the_whole_file(tmp_path):
+    """4.5 MB, read in parts of 4 MB: the last voxel counts."""
+    from nebula3d.io.hkl_reader import text_mask_digest
+
+    vol, path, seen = _made_up(n=41), tmp_path / "v.txt", set()
+    for vol.mask[-1, -1, -1] in (True, False):
+        nebula3d.save(vol, path)
+        seen.add(text_mask_digest(path))
+    assert len(seen) == 2
+
+
+@pytest.mark.parametrize("value", ["nan", "inf"])
+def test_a_voxel_without_a_number_is_rejected_whatever_its_flag(tmp_path, value):
+    from nebula3d.io.hkl_reader import text_mask_digest
+
+    one, zero = (_write(tmp_path / f"{v}.txt", HEADER, rows=(*ROWS, (4, 0, 0, value, 1.0, v)))
+                 for v in (1, 0))
+    assert nebula3d.load(one).mask[:, 0, 0].tolist() == [True, False, True, False, False]
+    assert text_mask_digest(one) == text_mask_digest(zero) is not None
+
+
+@pytest.mark.parametrize("value", [0.0, -3.0])
+def test_a_rejected_voxel_counts_whatever_its_intensity(tmp_path, value):
+    from nebula3d.io.hkl_reader import text_mask_digest
+
+    path = _write(tmp_path / "v.txt", HEADER, rows=(ROWS[0], (1, 0, 0, value, 1.0, 0)))
+    assert text_mask_digest(path) is not None
+
+
+@pytest.mark.parametrize("how", ["put in its place", "written in place"])
+def test_the_scan_is_made_again_for_a_file_of_the_same_size_and_date(tmp_path, how):
+    """As a copy or an archive leaves it."""
+    from nebula3d.pipeline import _mask_column
+
+    path = _write(tmp_path / "v.txt", HEADER)
+    other = _write(tmp_path / "other.txt", HEADER, rows=(ROWS[1], ROWS[0], *ROWS[2:]))
+    for f in (path, other):
+        os.utime(f, (1_700_000_000, 1_700_000_000))
+    first, st = _mask_column(path), path.stat()
+    if how == "put in its place":
+        os.replace(other, path)
+    else:
+        path.write_bytes(other.read_bytes())
+        os.utime(path, (1_700_000_000, 1_700_000_000))
+    assert (path.stat().st_size, path.stat().st_mtime_ns) == (st.st_size, st.st_mtime_ns)
+    assert _mask_column(path) not in (None, first)
 
 
 def test_the_app_never_gives_the_reason(tmp_path, monkeypatch):

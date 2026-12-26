@@ -1165,7 +1165,7 @@ def _stage_settings(stage: str, p: PipelineParams) -> dict[str, Any]:
 #: gets it: its records stay as they were.
 _MASK_COLUMN = "mask_column"
 
-_MASK_COLUMNS: dict[tuple[str, int, int], str | None] = {}
+_MASK_COLUMNS: dict[tuple[str | int, ...], str | None] = {}
 
 
 def _mask_column(path: Path) -> str | None:
@@ -1174,7 +1174,9 @@ def _mask_column(path: Path) -> str | None:
     or cannot be read, which the load then reports."""
     try:
         st = path.stat()
-        key = (str(path), st.st_size, st.st_mtime_ns)
+        # The inode and the change time too: a file put in this one's place can
+        # have its size and its date.
+        key = (str(path), st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
         if key not in _MASK_COLUMNS:
             _MASK_COLUMNS[key] = text_mask_digest(path)
         return _MASK_COLUMNS[key]

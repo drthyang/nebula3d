@@ -199,30 +199,36 @@ def _names_our_columns(path: Path) -> bool:
     """Whether the comment lines above the data name the columns as :func:`save`
     does: its words after one "#".  The names decide, not the number of columns:
     a sixth column from elsewhere can be anything.  Of several lines that name
-    columns the one nearest the data counts."""
+    columns the one nearest the data counts: a line that starts with h k l and
+    goes on with the intensity (I, Int, Intensity) or, one word later, with its
+    error (sig…, err…, esd…).  Any other, "h k l in r.l.u." say, is a remark."""
     ours = False
     with path.open(encoding="utf-8", errors="replace") as f:
         for line in f:
             text = line.strip()
             if text and not text.startswith("#"):
                 break
-            if text.lstrip("#").lower().split()[:3] == ["h", "k", "l"]:
+            words = [*text.lstrip("#").lower().split(), "", ""]
+            if words[:3] == ["h", "k", "l"] and (
+                    words[3] in ("i", "int", "intensity")
+                    or words[4].startswith(("sig", "err", "esd"))):
                 ours = text[1:].split() == _ASCII_HEADER.split()
     return ours
 
 
 def text_mask_digest(path: _PathLike) -> str | None:
     """A digest of the mask :func:`load` reads from the text volume *path*
-    (measured or not, row by row), or None when versions that did not read the
-    sixth column read the same mask: the file has none, or every voxel it
-    rejects holds no finite intensity, which was never taken as measured."""
+    (each row's h, k, l and whether it is measured, in the file's order), or
+    None when versions that did not read the sixth column read the same mask:
+    the file has none, or every voxel it rejects holds no finite intensity,
+    which was never taken as measured."""
     path = Path(path)
     if path.suffix.lower() not in _ASCII_SUFFIXES or not _names_our_columns(path):
         return None
     digest, lost = hashlib.sha256(), False
     with path.open(encoding="utf-8", errors="replace") as f:
         while lines := f.readlines(1 << 22):
-            rows = bytearray()
+            rows = []
             for line in lines:
                 cols = line.split("#", 1)[0].split()
                 if not cols:
@@ -232,8 +238,8 @@ def text_mask_digest(path: _PathLike) -> str | None:
                 finite = math.isfinite(float(cols[3]))
                 measured = float(cols[5]) == 1
                 lost |= finite and not measured
-                rows += b"1" if finite and measured else b"0"
-            digest.update(rows)
+                rows.append(f"{cols[0]} {cols[1]} {cols[2]} {int(finite and measured)}\n")
+            digest.update("".join(rows).encode())
     return digest.hexdigest() if lost else None
 
 
