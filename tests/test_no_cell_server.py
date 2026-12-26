@@ -196,3 +196,52 @@ def test_the_correlation_length_uses_the_typed_cell(tmp_path):
     assert out["fit"]["r_nearest"] == pytest.approx(4.0, abs=1e-6)
     with pytest.raises(ValueError, match="records no cell: give lat"):
         deltapdf.dpdf_correlation_lengths(path, {"n_boot": 0})
+
+
+def _orthorhombic(path, lat, xi, *, step=0.125, half=4):
+    """As :func:`_decaying`, r in Å of the cell *lat*, at the vectors within *half*."""
+    ax = np.arange(-half / step - 2, half / step + 3) * step
+    n = ax.size
+    m = np.arange(-half, half + 1)
+    comb = np.stack([np.exp(-(ax - i)**2 / (2 * 0.09**2)) for i in m])
+    r = np.sqrt(sum((a * g.astype(float))**2
+                    for a, g in zip(lat, np.meshgrid(m, m, m, indexing="ij"))))
+    data = 1e-4 * np.random.default_rng(1).standard_normal((n, n, n))
+    data += np.einsum("ijk,ix,jy,kz->xyz", np.exp(-r / xi), comb, comb, comb, optimize=True)
+    save_delta_pdf(path, data, ax, ax, ax, ub_matrix=np.eye(3))
+
+
+@pytest.mark.parametrize("isotropic", [True, False])
+def test_each_axis_takes_its_own_typed_length(tmp_path, isotropic):
+    """ξ = 16 Å in a cell of 8, 10 and 12 Å: one length for all three gives another."""
+    path = tmp_path / "decay.h5"
+    _orthorhombic(path, (8.0, 10.0, 12.0), 16.0)
+    out = deltapdf.dpdf_correlation_lengths(
+        path, {"lat": [8.0, 10.0, 12.0], "isotropic": isotropic, "n_boot": 0})
+    assert out["refused"] is None
+    assert out["fit"]["xi"] == pytest.approx([16.0] * 3, rel=0.01)
+
+
+def test_operations_the_typed_cell_does_not_keep_are_named_with_it(tmp_path):
+    """A fourfold axis in a cell typed 8, 10, 12: the file records no cell to blame."""
+    path = tmp_path / "decay.h5"
+    _orthorhombic(path, (8.0, 10.0, 12.0), 16.0)
+    out = deltapdf.dpdf_correlation_lengths(
+        path, {"lat": [8.0, 10.0, 12.0], "n_boot": 0, "symmetry": "4/mmm"})
+    text = out["fit"]["grouped_by"]
+    assert "changes the cell you typed (8, 10, 12, 90, 90, 90)" in text
+    assert "records" not in text
+
+
+def test_sigma_and_the_origin_disk_are_taken_in_the_files_units(bare):
+    """The disk is 0.05 of the box's half-width, in cells, and σ the spread of the
+    voxels outside it, counted here by hand."""
+    d = deltapdf.load_dpdf(bare)
+    f = deltapdf.dpdf_features(bare)
+    grid = np.meshgrid(d.x_axis, d.y_axis, d.z_axis, indexing="ij")
+    half = max(np.abs(a).max() for a in (d.x_axis, d.y_axis, d.z_axis))
+    outside = d.data[np.sqrt(sum(g**2 for g in grid)) >= 0.05 * half]
+    mad = np.median(np.abs(outside - np.median(outside)))
+    assert f["sigma"] == pytest.approx(1.4826 * mad, rel=1e-3)
+    assert f["origin_radius"] is None  # no length of the crystal's
+    assert deltapdf.dpdf_floor(bare)[1] == pytest.approx(0.05 * half)

@@ -679,6 +679,9 @@ def dpdf_correlation_lengths(path: Path, request: dict | None = None, *,
     gain = np.abs(f.pattern) * f.damping
     fwhm = None if f.resolution_sigma is None else [
         clean(s * 2.0 * float(np.sqrt(2.0 * np.log(2.0))), 6) for s in f.resolution_sigma]
+    # The cell the operations were held against: the file's, or the one given for it.
+    grouped_by = (f.grouped_by if d.in_angstrom else
+                  f.grouped_by.replace("the cell the ΔPDF records", "the cell you typed"))
     out["fit"] = {
         "xi": triple(f.xi), "xi_low": triple(f.xi_low), "xi_high": triple(f.xi_high),
         "directions_uvw": [triple(v) for v in f.directions_uvw],
@@ -689,7 +692,7 @@ def dpdf_correlation_lengths(path: Path, request: dict | None = None, *,
         "sigma": float(f.sigma), "origin_radius": clean(f.origin_radius),
         "min_sigma": float(f.min_sigma),
         "n_vectors": f.n_vectors, "n_values": f.n_values, "n_features": f.n_features,
-        "free_components": f.free_components, "grouped_by": f.grouped_by,
+        "free_components": f.free_components, "grouped_by": grouped_by,
         "r_nearest": clean(f.r_nearest), "r_range": clean(f.r_range),
         "ceiling": clean(f.ceiling), "ceiling_from": f.ceiling_from, "n_boot": f.n_boot,
         "modulation": None if f.modulation is None else triple(f.modulation, 6),
