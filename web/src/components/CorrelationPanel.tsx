@@ -215,9 +215,9 @@ export function CorrelationPanel({
             />
             <span className="struct-hint">
               The width of a sharp Bragg peak in this volume: one value, or three, each the FWHM on a straight cut
-              through its centre along a*, b*, c* (not the Bragg page's extents). Without it the lengths read short.
-              On rhombohedral, monoclinic and triclinic cells three widths do not fix the peak's shape, so the fit
-              assumes one there.
+              through its centre along a*, b*, c* (not the Bragg page's extents), equal along equivalent axes. Without
+              it the lengths read short. On rhombohedral, monoclinic and triclinic cells, or if the peak breaks the
+              cell's symmetry, three widths do not fix its shape: the fit assumes one.
             </span>
           </div>
           <div className="field">
