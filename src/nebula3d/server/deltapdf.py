@@ -72,7 +72,9 @@ _reads = 0
 
 _META_FIELDS = ("x_axis", "y_axis", "z_axis", "lat_a", "lat_b", "lat_c", "q_max",
                 "lat_alpha", "lat_beta", "lat_gamma",
-                "window_shape", "window_scale", "window_open_weight")
+                "window_shape", "window_scale", "window_open_weight", "units")
+
+_ANGSTROM = ("Å", "Å", "Å")
 
 
 def read_count() -> int:
@@ -112,6 +114,13 @@ class DeltaPdfData:
     window_open_weight: float | None = None
     lat_beta: float | None = None
     lat_gamma: float | None = None
+    # The axes' units: Å, or a, b, c when no cell is known
+    # (:attr:`nebula3d.io.delta_pdf_file.DeltaPdfFile.units`).
+    units: tuple[str, str, str] = _ANGSTROM
+
+    @property
+    def in_angstrom(self) -> bool:
+        return self.units == _ANGSTROM
 
     @property
     def cell_angles(self) -> tuple[float, float, float]:
@@ -181,6 +190,7 @@ def _described(f: DeltaPdfFile) -> dict:
         "window_shape": str(f.logs["window_shape"]) if "window_shape" in f.logs else None,
         "window_scale": _float_log(f.logs, "window_scale"),
         "window_open_weight": _float_log(f.logs, "window_open_weight"),
+        "units": f.units,
     }
 
 
@@ -222,6 +232,7 @@ def dpdf_meta(path: Path) -> dict:
         "z_range": [float(z_axis[0]), float(z_axis[-1])],
         "lattice": {"a": m["lat_a"], "b": m["lat_b"], "c": m["lat_c"],
                     "alpha": m["lat_alpha"], "beta": m["lat_beta"], "gamma": m["lat_gamma"]},
+        "length_unit": _length_unit(m["units"]),
         "q_max": m["q_max"],
         "planes": list(DPDF_PLANES),
         "window_shape": m["window_shape"],
@@ -230,14 +241,26 @@ def dpdf_meta(path: Path) -> dict:
     }
 
 
+def _length_unit(units: tuple[str, str, str]) -> str:
+    """The unit of positions, as the page is told it: ``"Å"``, or
+    ``"a, b, c"``, one per axis, when no cell is known."""
+    return "Å" if units == _ANGSTROM else ", ".join(units)
+
+
 def _nearest(axis: np.ndarray, value: float) -> int:
     return int(np.argmin(np.abs(axis - value)))
 
 
+#: The in-plane radius (Å) inside which the colour scale does not look; without
+#: a cell, 3/2π of one (2π Å stood for a cell before it had units of its own).
+COLOUR_R_MIN = 3.0
+
+
 def _robust_far(data2d: np.ndarray, xs: np.ndarray, ys: np.ndarray,
-                r_min: float = 3.0, pct: float = 98.0,
+                r_min: float = COLOUR_R_MIN, pct: float = 98.0,
                 axes_angle: float = 90.0) -> float:
-    """p<pct> of |ΔPDF| at in-plane radius > r_min Å (skip near-origin spike).
+    """p<pct> of |ΔPDF| at in-plane radius > r_min, in the axes' unit (skip
+    near-origin spike).
 
     The in-plane radius is the true one for axes meeting at ``axes_angle``.
     """
@@ -254,7 +277,7 @@ def _robust_far(data2d: np.ndarray, xs: np.ndarray, ys: np.ndarray,
 
 
 def _cut_value(d: DeltaPdfData, plane: str, value: float) -> float:
-    """The grid value actually cut along the plane's fixed axis (Å)."""
+    """The grid value actually cut along the plane's fixed axis (its unit)."""
     fixed = {"xy": d.z_axis, "xz": d.y_axis, "yz": d.x_axis}[plane]
     return float(fixed[_nearest(fixed, value)])
 
@@ -262,23 +285,26 @@ def _cut_value(d: DeltaPdfData, plane: str, value: float) -> float:
 def dpdf_slice_envelope(path: Path, plane: str, value: float) -> bytes:
     """Extract one orthoslice and pack it into the binary slice envelope."""
     d = load_dpdf(path)
+    if d.in_angstrom:
+        names, units = {"x": "x_H", "y": "y_K", "z": "z_L"}, dict.fromkeys("xyz", "Å")
+    else:
+        names, units = {"x": "x", "y": "y", "z": "z"}, dict(zip("xyz", d.units))
     if plane == "xy":  # x_H–y_K, fix z_L
         iz = _nearest(d.z_axis, value)
         data2d = np.ascontiguousarray(d.data[:, :, iz].T, dtype="<f4")
-        xs, ys, xl, yl = d.x_axis, d.y_axis, "x_H (Å)", "y_K (Å)"
-        cut = f"z_L = {float(d.z_axis[iz]):.3g} Å"
+        xs, ys, fixed, at = d.x_axis, d.y_axis, "z", float(d.z_axis[iz])
     elif plane == "xz":  # x_H–z_L, fix y_K
         iy = _nearest(d.y_axis, value)
         data2d = np.ascontiguousarray(d.data[:, iy, :].T, dtype="<f4")
-        xs, ys, xl, yl = d.x_axis, d.z_axis, "x_H (Å)", "z_L (Å)"
-        cut = f"y_K = {float(d.y_axis[iy]):.3g} Å"
+        xs, ys, fixed, at = d.x_axis, d.z_axis, "y", float(d.y_axis[iy])
     elif plane == "yz":  # y_K–z_L, fix x_H
         ix = _nearest(d.x_axis, value)
         data2d = np.ascontiguousarray(d.data[ix, :, :].T, dtype="<f4")
-        xs, ys, xl, yl = d.y_axis, d.z_axis, "y_K (Å)", "z_L (Å)"
-        cut = f"x_H = {float(d.x_axis[ix]):.3g} Å"
+        xs, ys, fixed, at = d.y_axis, d.z_axis, "x", float(d.x_axis[ix])
     else:
         raise ValueError(f"unknown ΔPDF plane {plane!r}")
+    xl, yl = (f"{names[c]} ({units[c]})" for c in plane)
+    cut = f"{names[fixed]} = {at:.3g} {units[fixed]}"
 
     angle, center, perp = section_geometry(
         d.cell_angles, plane[0], plane[1], _cut_value(d, plane, value))
@@ -290,7 +316,9 @@ def dpdf_slice_envelope(path: Path, plane: str, value: float) -> bytes:
         "x_label": xl,
         "y_label": yl,
         "cut_label": cut,
-        "robust_max": _robust_far(data2d, xs, ys, axes_angle=angle),
+        "robust_max": _robust_far(
+            data2d, xs, ys, axes_angle=angle,
+            r_min=COLOUR_R_MIN if d.in_angstrom else COLOUR_R_MIN / (2.0 * np.pi)),
         "axes_angle": angle,
         "r_center": list(center),
         "r_perp": perp,
@@ -303,7 +331,8 @@ def dpdf_features(path: Path, min_sigma: float = 5.0, limit: int = 12, *,
                   declared_by: Path | None = None) -> dict:
     """The ΔPDF's strongest extrema, grouped
     (:func:`nebula3d.analysis.dpdf_features.strongest_features`), with each
-    vector in Å along a, b, c and in lattice units.
+    vector in Å along a, b, c and in lattice units.  Without a cell both are in
+    units of a, b, c, and a length and the origin's radius do not exist (None).
 
     *declared_by* is the file that declares the point group the data were
     symmetrised with: the volume the ΔPDF was made from, or the dataset's raw
@@ -325,6 +354,8 @@ def dpdf_features(path: Path, min_sigma: float = 5.0, limit: int = 12, *,
         return round(float(x), digits) + 0.0  # no −0.0
 
     def lattice_units(v: tuple[float, float, float]) -> list[float] | None:
+        if not d.in_angstrom:
+            return [clean(x, 4) for x in v]
         if any(c is None or not c > 0 for c in cell):
             return None
         return [clean(x / c, 4) for x, c in zip(v, cell)]  # type: ignore[operator]
@@ -332,13 +363,13 @@ def dpdf_features(path: Path, min_sigma: float = 5.0, limit: int = 12, *,
     return {
         "sigma": float(f.sigma) if np.isfinite(f.sigma) else None,
         "min_sigma": float(f.min_sigma),
-        "origin_radius": float(f.origin_radius),
+        "origin_radius": float(f.origin_radius) if d.in_angstrom else None,
         "n_extrema": f.n_extrema,
         "grouped_by": f.grouped_by,
         "groups": [
             {
                 "sign": g.sign,
-                "length": clean(g.length, 4),
+                "length": clean(g.length, 4) if d.in_angstrom else None,
                 "size_sigma": clean(g.size_sigma, 4),
                 "mean_size_sigma": clean(g.mean_size_sigma, 4),
                 "value": float(g.value),
@@ -354,7 +385,8 @@ def dpdf_features(path: Path, min_sigma: float = 5.0, limit: int = 12, *,
 
 
 def dpdf_floor(path: Path) -> tuple[float, float]:
-    """The ΔPDF's robust σ outside the origin's disk and the disk's radius (Å)
+    """The ΔPDF's robust σ outside the origin's disk and the disk's radius (Å;
+    without a cell in units of a, b, c, taken as equally long)
     (:func:`nebula3d.analysis.dpdf_features.sigma_outside_origin`), kept by
     ``(path, mtime)`` so that a second structure does not take the median of
     the volume again."""
@@ -424,16 +456,16 @@ def dpdf_pair_signal_envelope(path: Path, diffs: object, lengths: object) -> byt
     page keeps while the cuts move.
 
     *diffs* are the structure's distinct pair differences as fractions of its
-    cell along the ΔPDF's a, b, c, and *lengths* the cell lengths (Å) the
-    page draws them at. The answer is ``[uint32 LE header length][JSON header,
-    padded with spaces to a multiple of 4 bytes][int32 LE table][float32 LE
-    values]``. The table holds six numbers per difference, in the request's
-    order: its first lattice translation inside the volume along a, b, c and
-    how many there are along each. The values are ΔPDF/σ, each difference's
-    block after the one before it, translation ``n`` at
-    ``((n0 − first0)·count1 + n1 − first1)·count2 + n2 − first2``; NaN inside
-    the origin's disk (``origin_radius`` in the header, with ``sigma``). A
-    translation outside the table is outside the volume.
+    cell along the ΔPDF's a, b, c, and *lengths* the cell lengths (Å) the page
+    draws them at: 1, 1, 1 for a ΔPDF without a cell. The answer is ``[uint32
+    LE header length][JSON header, padded with spaces to a multiple of 4
+    bytes][int32 LE table][float32 LE values]``. The table holds six numbers
+    per difference, in the request's order: its first lattice translation
+    inside the volume along a, b, c and how many there are along each. The
+    values are ΔPDF/σ, each difference's block after the one before it,
+    translation ``n`` at ``((n0 − first0)·count1 + n1 − first1)·count2 + n2 −
+    first2``; NaN inside the origin's disk (``origin_radius`` in the header,
+    with ``sigma``). A translation outside the table is outside the volume.
 
     With more than ``PAIR_SIGNAL_MAX_VALUES`` values the header says
     ``"skipped": "too_many"`` and nothing follows it. Raises ``ValueError``
@@ -577,7 +609,8 @@ def dpdf_correlation_lengths(path: Path, request: dict | None = None, *,
     the page's panel.
 
     *request* holds the fit's settings, each optional: ``lat`` (the cell
-    lengths the vectors are placed at, Å; the ΔPDF's own by default),
+    lengths the vectors are placed at, Å; the ΔPDF's own by default; a ΔPDF
+    without a cell is read in this one, with right angles),
     ``differences`` (pair differences as fractions of the cell; the lattice
     vectors by default), ``symmetry`` (the point group the data were
     symmetrised with, as :func:`nebula3d.symmetry.laue_group` reads one: a
@@ -607,10 +640,14 @@ def dpdf_correlation_lengths(path: Path, request: dict | None = None, *,
     if "symmetry_ops" not in args:
         label, ops = declared_symmetry(declared_by) if declared_by is not None else (None, None)
         args["symmetry_label"], args["symmetry_ops"] = label, ops
+    axes, floor = (d.x_axis, d.y_axis, d.z_axis), None
+    if d.in_angstrom:
+        floor = dpdf_floor(path)
+    else:  # units of a, b, c: in Å by the cell given, where σ and the origin's disk are found
+        axes = (d.x_axis * lengths[0], d.y_axis * lengths[1], d.z_axis * lengths[2])
     out: dict[str, object] = {"lat": list(lengths), "refused": None, "fit": None}
     try:
-        f = correlation_lengths(d.data, d.x_axis, d.y_axis, d.z_axis, d.cell_angles, lengths,
-                                floor=dpdf_floor(path), **args)
+        f = correlation_lengths(d.data, *axes, d.cell_angles, lengths, floor=floor, **args)
     except NoDecayMeasured as exc:
         out["refused"] = f"No decay measured: {exc}."
         return out

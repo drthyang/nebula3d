@@ -131,7 +131,7 @@ def test_sections_of_a_transform_in_memory():
     """The comparison page's sections, and plot_slice's."""
     for ub, unit, value in ((np.eye(3), "abc", 2.0), (ub_from_lattice(*CELL), "ÅÅÅ", 12.0)):
         pdf = compute_delta_pdf(_volume(ub))
-        sd = extract_slice_dpdf(pdf, "yx", value)
+        sd = extract_slice_dpdf(pdf, "xy", value)
         letters = "xyz" if unit == "abc" else "XYZ"
         assert sd.x_label == f"{letters[0]} ({unit[0]})"
         assert sd.y_label == f"{letters[1]} ({unit[1]})"
@@ -145,7 +145,7 @@ def _decaying(path, *, xi=2.0, step=0.125, n=81):
     ax = (np.arange(n) - n // 2) * step
     data = 1e-4 * np.random.default_rng(1).standard_normal((n, n, n))
     peak = np.exp(-ax**2 / (2 * 0.09**2))
-    m = np.arange(-4, 5)
+    m = np.arange(-5, 6)
     comb = np.stack([np.exp(-(ax - i)**2 / (2 * 0.09**2)) for i in m])
     r = np.sqrt(sum(g.astype(float)**2 for g in np.meshgrid(m, m, m, indexing="ij")))
     height = np.where(r > 0, np.exp(-r / xi), 0.0)
