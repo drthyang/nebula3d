@@ -34,7 +34,7 @@ from scipy.ndimage import gaussian_filter
 
 from nebula3d.core import HKLVolume, q_magnitude_from_axes
 from nebula3d.utils.counting import bincount
-from nebula3d.utils.reciprocal_space import direct_cell
+from nebula3d.utils.reciprocal_space import direct_cell, no_cell
 
 Window = Literal["hann", "gaussian", "none"]
 WindowShape = Literal["auto", "separable", "ellipsoid"]
@@ -199,7 +199,8 @@ class DeltaPDF:
     x_axis, y_axis, z_axis:
         Real-space coordinates along the direct axes a, b, c, in Å (``u·|a|``,
         ``v·|b|``, ``w·|c|`` for fractional ``u, v, w``) — or fractional units
-        if ``real_space_angstrom=False`` was passed to :func:`compute_delta_pdf`.
+        if ``real_space_angstrom=False`` was passed to :func:`compute_delta_pdf`
+        or the volume records no cell (:func:`nebula3d.utils.no_cell`).
         The grid is the FFT's native one, so for a non-orthogonal cell these
         are *oblique* coordinates: the point ``(x, y, z)`` sits at
         ``r = x·â + y·b̂ + z·ĉ``.  Use :attr:`cell_angles` with
@@ -359,7 +360,7 @@ def _finish_forward(
     y_frac = fftshift(fftfreq(nk, d=dk))
     z_frac = fftshift(fftfreq(nl, d=dl))
 
-    if plan.real_space_angstrom:
+    if plan.real_space_angstrom and not no_cell(plan.ub_matrix):
         # Convert fractional direct-lattice coordinates to Å
         # Real-space basis vectors = columns of (UB/2π)^{-T}  times 2π
         # i.e., direct lattice = 2π * inv(UB)^T
@@ -443,7 +444,9 @@ def compute_delta_pdf(
         windowing, so the transformed input sums to zero (no r=0 spike)
         and the removed constant lands only at r≈0 (no box-edge streaks).
     real_space_angstrom:
-        If True, compute real-space axes in Å using the UB matrix.
+        If True, compute real-space axes in Å using the UB matrix; a volume
+        without a cell (its UB the identity) has none to use, and gets
+        fractional units.
         If False, axes are in fractional units (1/HKL step).
     crop_hkl:
         Optional ``(h_max, k_max, l_max)`` in r.l.u.  When given, the
