@@ -8,7 +8,7 @@ import { useDatasetStore } from "../../state/datasetStore";
 import { settingsOf, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
 import { undoAll, undoDecision } from "../apply/actions";
 import { useDecisionStore } from "../apply/decisions";
-import { autoLoop, endAuto, resumable, resumeAuto, startAuto, undoAutoRun } from "../auto/controller";
+import { applyFact, autoLoop, endAuto, resumable, resumeAuto, startAuto, undoAutoRun } from "../auto/controller";
 import { readAutoRun, restoreAutoRun, useAutoStore } from "../auto/store";
 import { clock, CTX, fixWith, freshAuto, model, outputs, pipeline, say, SCRIPTED, scriptedStream } from "./autoHarness";
 import { braggSense, braggSenseKeeping, installBackend } from "./syntheticCrystal";
@@ -271,6 +271,23 @@ describe("another sample opened while auto mode works", () => {
     const pause = useAutoStore.getState().run!.pause;
     const card = useDecisionStore.getState().proposals.find((p) => pause?.kind === "fact" && p.id === pause.proposal);
     expect(card).toMatchObject({ dataset: A, status: "open", from: { symmetryLaue: "" } });
+  });
+
+  it("a fact answered after the run calls for a new one by its own sample's settings, B open", async () => {
+    // The class counts only with the symmetry average on: on here, off on B.
+    live().patch({ symmetryLaue: "mmm", symmetryAverageEnabled: true });
+    model.respond = (phase, round) => (phase.kind === "fix" && phase.stage === "punch" ? fixWith("bragg-node-audit", { symmetryLaue: "4/mmm" })(round) : say("Done."));
+    await start({ fixesPerStage: 1 });
+    const { run } = useAutoStore.getState();
+    expect(run!.pause).toMatchObject({ kind: "fact" });
+    expect(run!.plan.find((r) => r.id === "run")!.status).toBe("done");
+    expect(pipeline.runs.map((r) => r.with.symmetryLaue)).toEqual(["mmm"]);
+    open(B);
+    await applyFact({ isTrusted: true });
+    await (autoLoop() ?? Promise.resolve());
+    expect(useAutoStore.getState().run!.facts.map((f) => f.status)).toEqual(["applied"]);
+    expect(pipeline.runs.map((r) => [r.with.symmetryLaue, r.with.symmetryAverageEnabled])).toEqual([["mmm", true], ["4/mmm", true]]);
+    expect(settingsOf(B)).toMatchObject({ ...TYPED_B, symmetryAverageEnabled: false });
   });
 
   // A page reload in the first run: the run's record is what the browser kept, and no run is under way.
