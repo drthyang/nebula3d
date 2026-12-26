@@ -64,6 +64,15 @@ def test_rejected_voxels_of_a_file_written_by_hand(tmp_path):
     assert np.nansum(vol.masked_data()) == 22.0  # 10 + 12, not 1722
 
 
+@pytest.mark.parametrize("valid", ["nan", "inf", -1, 0.5, 2])
+def test_only_1_is_measured(tmp_path, valid):
+    """NEBULA3D writes 0 and 1; whatever else stands there does not say
+    that the voxel was measured."""
+    rows = ((0, 0, 0, 10.0, 1.0, 1), (1, 0, 0, 900.0, 30.0, valid), (2, 0, 0, 12.0, 1.5, "1.0"))
+    vol = nebula3d.load(_write(tmp_path / "v.txt", HEADER, rows=rows))
+    assert vol.mask[:, 0, 0].tolist() == [True, False, True]
+
+
 def test_the_order_of_the_rows_does_not_matter(tmp_path):
     vol = nebula3d.load(_write(tmp_path / "v.txt", HEADER, rows=ROWS[::-1]))
     assert vol.mask[:, 0, 0].tolist() == [True, False, True, False]

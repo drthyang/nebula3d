@@ -234,7 +234,8 @@ def _load_ascii(path: Path) -> HKLVolume:
     sig_filled: NDArray[np.float64] = np.asarray(np.where(mask, sig, 0.0), dtype=np.float64)
     if cols.shape[1] >= 6 and _names_our_columns(path):
         # A rejected voxel keeps the values stored for it, as in the HDF5 files.
-        mask[h_idx, k_idx, l_idx] &= cols[:, 5] != 0
+        # Only 1 is measured: the writer knows 0 and 1, and a NaN or 0.5 says neither.
+        mask[h_idx, k_idx, l_idx] &= cols[:, 5] == 1
 
     return HKLVolume(
         data=data_filled,
