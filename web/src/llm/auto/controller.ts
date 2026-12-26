@@ -64,7 +64,7 @@ import { enabledStages, formToParams, settingsOf, STAGES as PIPELINE_ORDER, useP
 import { endTrial, startTrial } from "../../state/datasetSettings";
 import { clearsWithVolume } from "../../state/volumeReset";
 import { toolStepsIn, type AgentStep } from "../agent";
-import { changeText, dismissCard, applyOnClick, mergeIntoTwin, undoable, undoDecision, withdrawRunReasons } from "../apply/actions";
+import { changeText, dismissCard, applyOnClick, mergeIntoTwin, sameChange, undoable, undoDecision, withdrawRunReasons } from "../apply/actions";
 import { addProposals, logDecision, nextProposalNumber, updateProposal, useDecisionStore, type Decision } from "../apply/decisions";
 import { buildProposals, cardSetting, runProposal, runStageFor, SETTING_KEYS, type Proposal } from "../apply/proposals";
 import { marksMade } from "../answerChecks";
@@ -249,7 +249,13 @@ export function startBlocked(): string | null {
  */
 export const refusalNote = (refused: boolean, blocked: string | null): string | null => (refused && blocked ? `Not started: ${blocked}.` : null);
 
-/** Resume a paused or stopped run (Retry after a failure): it restarts the row it stopped in. `start`: after a reload, the dataset and settings. */
+// The dataset an open run is of, as `ctx` lists it; another may be in view.
+const runsDataset = ({ dataset, datasets }: AutoStart["ctx"]): Dataset | undefined => [dataset, ...datasets].find((d) => d.id === useAutoStore.getState().run?.dataset);
+
+/** Whether Resume can go on: always in the page the run started in; after a reload, only where the run's dataset is there. */
+export const resumable = (ctx: AutoStart["ctx"]): boolean => !!session || !!runsDataset(ctx);
+
+/** Resume a paused or stopped run (Retry after a failure): it restarts the row it stopped in. `start`: after a reload, the datasets there are and the settings. */
 export async function resumeAuto(start?: AutoStart): Promise<void> {
   const r = useAutoStore.getState().run;
   if (!r || r.state === "done" || r.state === "running") return;
@@ -257,8 +263,9 @@ export async function resumeAuto(start?: AutoStart): Promise<void> {
   // The loop a stop or a pause ended unwinds first: one loop at a time.
   if (loop) await loop;
   if (!session) {
-    if (!start) throw new Error("resume needs the dataset after a reload");
-    openSession(start);
+    const dataset = start && runsDataset(start.ctx);
+    if (!dataset) throw new Error("resume needs the dataset after a reload");
+    openSession({ ...start, ctx: { ...start.ctx, dataset } });
   }
   // Resume restarts the row: what a fix under way had set aside (before a reload, too) is no longer its.
   void dropAside(r.dataset);
@@ -644,12 +651,11 @@ function cardsFrom(steps: readonly AgentStep[]): void {
   takeCards(ps);
 }
 
-// A card the run asked already, answered or not, or one open still: not asked twice.
+// A card the run asked already, answered or not, or one open still on its dataset: not asked twice.
 function alreadyAsked(p: Proposal): boolean {
   const r = run();
   const asked = new Set([...r.facts.map((f) => f.proposal), ...r.held.map((h) => h.proposal)]);
-  const same = (q: Proposal) => q.kind === p.kind && JSON.stringify(q.fields) === JSON.stringify(p.fields) && JSON.stringify(q.change) === JSON.stringify(p.change);
-  return useDecisionStore.getState().proposals.some((q) => q.id !== p.id && (q.status === "open" || asked.has(q.id)) && same(q));
+  return useDecisionStore.getState().proposals.some((q) => q.id !== p.id && (q.status === "open" || asked.has(q.id)) && q.dataset === p.dataset && sameChange(p, q));
 }
 
 // ---------------------------------------------------------------- the app's own steps

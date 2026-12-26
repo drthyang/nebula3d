@@ -8,8 +8,8 @@ import { useDatasetStore } from "../../state/datasetStore";
 import { settingsOf, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
 import { undoAll, undoDecision } from "../apply/actions";
 import { useDecisionStore } from "../apply/decisions";
-import { autoLoop, startAuto, undoAutoRun } from "../auto/controller";
-import { useAutoStore } from "../auto/store";
+import { autoLoop, endAuto, resumable, resumeAuto, startAuto, undoAutoRun } from "../auto/controller";
+import { readAutoRun, restoreAutoRun, useAutoStore } from "../auto/store";
 import { clock, CTX, fixWith, freshAuto, model, outputs, pipeline, say, SCRIPTED, scriptedStream } from "./autoHarness";
 import { braggSense, braggSenseKeeping, installBackend } from "./syntheticCrystal";
 
@@ -35,8 +35,8 @@ const TYPED_A: Partial<PipelineConfig> = { symmetryLaue: "4/mmm", pdfQMin: "0.25
 const TYPED_B: Partial<PipelineConfig> = { symmetryLaue: "mmm", pdfQMin: "0.5", pdfQMax: "3.1", punchMinSig: "11", punchFootprint: "tail", ringSliceAxis: "L" };
 const open = (id: string) => useDatasetStore.getState().setDataset(id);
 const live = () => usePipelineStore.getState();
-const start = async (limits = {}) => {
-  await startAuto({ ctx: CTX, settings: SCRIPTED, limits, now: clock.now });
+const start = async (limits = {}, ctx = CTX) => {
+  await startAuto({ ctx, settings: SCRIPTED, limits, now: clock.now });
   await (autoLoop() ?? Promise.resolve());
 };
 let stop = () => {};
@@ -216,5 +216,56 @@ describe("another sample opened while auto mode works", () => {
     live().patch({ symmetryLaue: "6/mmm" });
     expect(card()?.status).toBe("open");
     expect(useAutoStore.getState().run!.state).toBe("paused");
+  });
+
+  // A page reload in the first run: the run's record is what the browser kept, and no run is under way.
+  const other = { ...CTX.dataset, id: B, stem: B } as typeof CTX.dataset;
+  const reloaded = async () => {
+    let saved = "";
+    const off = usePipelineStore.subscribe((s) => { if (s.running && !saved) saved = JSON.stringify(useAutoStore.getState().run); });
+    await start({ fixesPerStage: 1 }).finally(off);
+    live().patch(TYPED_A);
+    pipeline.runs = [];
+    restoreAutoRun(readAutoRun(JSON.parse(saved), { fromFile: false }));
+    expect(useAutoStore.getState().run).toMatchObject({ state: "stopped", dataset: A });
+    open(B);
+  };
+
+  it("Resume after a reload, with B open, goes on with the run's own dataset", async () => {
+    await reloaded();
+    const ctx = { dataset: other, datasets: [other, CTX.dataset] };
+    expect(resumable(ctx)).toBe(true);
+    api.fetchBraggSense.mockClear();
+    await resumeAuto({ ctx, settings: SCRIPTED, now: clock.now });
+    expect(useAutoStore.getState().run!.state).toBe("done");
+    expect(useAutoStore.getState().work!.id).toBe(A);
+    holdsForBoth();
+  });
+
+  it("Resume after a reload, the run's dataset not there: refused, nothing run or changed", async () => {
+    await reloaded();
+    const ctx = { dataset: other, datasets: [other] };
+    expect(resumable(ctx)).toBe(false);
+    await expect(resumeAuto({ ctx, settings: SCRIPTED, now: clock.now })).rejects.toThrow("resume needs the dataset after a reload");
+    expect(useAutoStore.getState().run!.state).toBe("stopped");
+    expect(pipeline.runs).toEqual([]);
+    expect(settingsOf(B)).toMatchObject(TYPED_B);
+  });
+
+  it("a question left open on another sample does not keep the run from asking its own", async () => {
+    const meta = api.fetchMeta.getMockImplementation()!;
+    api.fetchMeta.mockImplementation(async (id: string) => ({ ...(await meta(id)), ...(id.endsWith(".raw") ? { symmetry: null, symmetry_ops: null } : {}) }));
+    open(B);
+    live().patch({ symmetryLaue: "" });
+    await start({}, { dataset: other, datasets: [other, CTX.dataset] });
+    expect(useAutoStore.getState().run!.pause).toMatchObject({ kind: "fact" });
+    await endAuto();
+    expect(useDecisionStore.getState().proposals.map((p) => [p.dataset, p.status])).toEqual([[B, "open"]]);
+    open(A);
+    live().patch({ symmetryLaue: "" });
+    await start();
+    expect(useAutoStore.getState().run!.pause).toMatchObject({ kind: "fact" });
+    expect(pipeline.runs).toEqual([]);
+    expect(useDecisionStore.getState().proposals.map((p) => p.dataset)).toEqual([B, A]);
   });
 });
