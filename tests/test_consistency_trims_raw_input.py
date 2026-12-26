@@ -8,6 +8,10 @@ view reads it by that same load.  Its ΔPDF, its agreement numbers and the file
 it saves are held here to a fresh run of the same raw file, to the bit, on
 constructed volumes measured only inside a sphere, with the edge voxels as
 they are and twenty times too high.
+
+The tests call the functions the server and the browser bridge share, so that
+they run in Pyodide too; one test, native only, holds the server's routes to
+those functions.
 """
 
 from __future__ import annotations
@@ -16,7 +20,6 @@ import json
 
 import numpy as np
 import pytest
-from fastapi.testclient import TestClient
 
 import nebula3d
 from nebula3d.core import HKLVolume
@@ -24,7 +27,6 @@ from nebula3d.io import load_delta_pdf, save_delta_pdf
 from nebula3d.pipeline import DeltaPdfParams, PipelineParams, pipeline_paths, run_pipeline
 from nebula3d.run_policy import RunPolicy, use_policy
 from nebula3d.server import consistency as cons
-from nebula3d.server.app import create_app
 from nebula3d.server.config import ServerConfig
 from nebula3d.symmetry import LAUE_PRESETS, laue_group
 
@@ -89,13 +91,15 @@ def _declare(path):
 
 def _note(root):
     """The note the page shows: the one that comes with the volumes."""
-    client = TestClient(create_app(ServerConfig(data_root=root)))
-    return client.get(f"/api/consistency/{SLUG}/meta").json()["settings"]["note"]
+    return cons.consistency_meta(_view(root), None, None)["settings"]["note"]
+
+
+def _saved(root):
+    return load_delta_pdf(cons.save_reconstruction(_view(root), None, None, root / "out"))
 
 
 def _saved_logs(root):
-    return load_delta_pdf(
-        cons.save_reconstruction(_view(root), None, None, root / "out")).logs
+    return _saved(root).logs
 
 
 def _same_as_the_run(root, paths):
@@ -105,13 +109,11 @@ def _same_as_the_run(root, paths):
     view = _view(root)
     assert view.path == paths.input
     np.testing.assert_array_equal(cons.reconstruction(view, None, None)["dpdf"].data, run.data)
-    client = TestClient(create_app(ServerConfig(data_root=root)))
-    meta = client.get(f"/api/consistency/{SLUG}/meta").json()
+    meta = cons.consistency_meta(view, None, None)
     check = json.loads(paths.pdf_check_json.read_text())
     for name in ("pearson_r", "normalized_rms", "pearson_r_even"):
         assert meta["metrics"][name] == check[name], name
-    saved = client.post(f"/api/consistency/{SLUG}/save").json()
-    written = load_delta_pdf(saved["path"])
+    written = _saved(root)
     np.testing.assert_array_equal(written.data, run.data)
     assert written.logs["window_scale"] == run.logs["window_scale"]
     return meta["settings"], written
@@ -349,11 +351,30 @@ def test_the_symmetry_is_searched_once_per_version_of_the_files(tmp_path, monkey
 def test_the_settings_alone_say_nothing_of_the_trim(tmp_path):
     """They read no volume, so they cannot tell whether a voxel was left out."""
     paths = _run(tmp_path, _lopsided(), symmetry=REORDERED)
-    client = TestClient(create_app(ServerConfig(data_root=tmp_path)))
-    settings = client.get(f"/api/consistency/{SLUG}/settings").json()
+    settings = cons.view_settings(ServerConfig(data_root=tmp_path), SLUG)
     assert settings["note"] is None and settings["source"] == "run"
-    assert client.get(f"/api/consistency/{SLUG}/meta").json()["settings"] == {
+    assert cons.consistency_meta(_view(tmp_path), None, None)["settings"] == {
         **settings, "note": _unknown(paths)}
+
+
+def test_the_servers_routes_give_the_same(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from nebula3d.server.app import create_app
+
+    paths = _run(tmp_path, _lopsided(), symmetry=REORDERED, precision="float32")
+    cfg = ServerConfig(data_root=tmp_path)
+    client = TestClient(create_app(cfg))
+    for route, answer in (("settings", cons.view_settings(cfg, SLUG)),
+                          ("meta", cons.consistency_meta(_view(tmp_path), None, None))):
+        served = client.get(f"/api/consistency/{SLUG}/{route}").json()
+        # JSON has no NaN (the r of a plane with nothing measured): null there.
+        assert served == json.loads(json.dumps(cons._finite(answer))), route
+    assert served["settings"]["note"] == _unknown(paths)
+    written = load_delta_pdf(client.post(f"/api/consistency/{SLUG}/save").json()["path"])
+    direct = _saved(tmp_path)
+    np.testing.assert_array_equal(written.data, direct.data)
+    assert written.logs == direct.logs and written.logs["window_note"].endswith(_unknown(paths))
 
 
 def test_the_view_follows_a_re_run_with_another_trim(tmp_path):
