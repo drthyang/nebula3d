@@ -21,6 +21,7 @@ _PathLike = str | Path
 #: The columns NEBULA3D writes to a text file, and the header line that names
 #: them: the sixth is the mask (1 measured, 0 rejected).
 _ASCII_HEADER = "h k l I sigma valid"
+_ASCII_SUFFIXES = frozenset({".txt", ".dat", ".hkl"})
 
 
 def load(
@@ -53,7 +54,7 @@ def load(
             return load_mantid_nxs(path, dtype=dtype)
         entry = _pop_only_kwarg(kwargs, "entry", "/entry")
         return _load_hdf5(path, entry=entry, dtype=dtype)
-    if ext in {".txt", ".dat", ".hkl"}:
+    if ext in _ASCII_SUFFIXES:
         _reject_kwargs(kwargs)
         vol = _load_ascii(path)
         if dtype is not None and np.dtype(dtype) != vol.data.dtype:
@@ -84,7 +85,7 @@ def save(vol: HKLVolume, path: _PathLike, **kwargs: object) -> None:
         compression = kwargs.pop("compression", "gzip")
         _reject_kwargs(kwargs)
         save_mantid_nxs(vol, path, compression=compression)  # type: ignore[arg-type]
-    elif ext in {".txt", ".dat", ".hkl"}:
+    elif ext in _ASCII_SUFFIXES:
         _reject_kwargs(kwargs)
         _save_ascii(vol, path)
     else:
@@ -202,6 +203,21 @@ def _names_our_columns(path: Path) -> bool:
             if text and not text.startswith("#"):
                 return False
             if text.lstrip("#").split() == _ASCII_HEADER.split():
+                return True
+    return False
+
+
+def text_mask_rejects(path: _PathLike) -> bool:
+    """Whether *path* is a text volume whose sixth column is read as the mask
+    (:func:`load`) and rejects a voxel: one that versions before that read as
+    measured.  Read line by line, up to the first such voxel."""
+    path = Path(path)
+    if path.suffix.lower() not in _ASCII_SUFFIXES or not _names_our_columns(path):
+        return False
+    with path.open(encoding="utf-8", errors="replace") as f:
+        for line in f:
+            cols = line.split("#", 1)[0].split()
+            if len(cols) >= 6 and float(cols[5]) != 1:
                 return True
     return False
 

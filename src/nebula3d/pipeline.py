@@ -82,6 +82,7 @@ from nebula3d.analysis.regrid_noise import ESTIMATED, PROPAGATED, RegridNoise
 from nebula3d.analysis.tail_sweep import TailSweep
 from nebula3d.core import HKLVolume, sigma_note
 from nebula3d.io.delta_pdf_file import load_delta_pdf, save_delta_pdf
+from nebula3d.io.hkl_reader import text_mask_rejects
 from nebula3d.io.mantid_nxs import (
     NEBULA3D_GROUP,
     Compression,
@@ -1156,12 +1157,49 @@ def _stage_settings(stage: str, p: PipelineParams) -> dict[str, Any]:
     return settings
 
 
+#: The entry a record adds to a raw text input's identity when the file marks
+#: rejected voxels: its last column was read as the mask.  Versions before that
+#: took those voxels as measured and wrote no such entry, so their results are
+#: made again.  No other input gets it: its records stay as they were.
+_MASK_COLUMN = "mask_column"
+
+_MASK_COLUMNS: dict[tuple[str, int, int], bool] = {}
+
+
+def _marks_rejected_voxels(path: Path) -> bool:
+    """Whether the raw input is a text file that marks rejected voxels
+    (:func:`nebula3d.io.hkl_reader.text_mask_rejects`); False when it cannot
+    be read, which the load then reports."""
+    try:
+        st = path.stat()
+        key = (str(path), st.st_size, st.st_mtime_ns)
+        if key not in _MASK_COLUMNS:
+            _MASK_COLUMNS[key] = text_mask_rejects(path)
+        return _MASK_COLUMNS[key]
+    except (OSError, ValueError):
+        return False
+
+
+def _mask_reason(name: str) -> str:
+    return f"{name} marks rejected voxels, and it was made with them taken as measured"
+
+
 def _source_identity(src: Path, p: PipelineParams, paths: PipelinePaths) -> dict[str, Any]:
     """What a stage records of its input *src*: the raw input's identity,
-    with the edge trim the load takes off it; or the stage output's."""
+    with the edge trim the load takes off it and :data:`_MASK_COLUMN`; or the
+    stage output's."""
     if src == paths.input:
-        return {"raw": _raw_identity(src), "edge_trim": int(p.edge_trim)}
+        identity = {"raw": _raw_identity(src), "edge_trim": int(p.edge_trim)}
+        if _marks_rejected_voxels(src):
+            identity[_MASK_COLUMN] = "read"
+        return identity
     return _output_identity(src)
+
+
+def _without_mask_column(source: Mapping[str, Any]) -> dict[str, Any]:
+    """*source* (:func:`_source_identity`) as versions recorded it that did
+    not read a text file's mask."""
+    return {k: v for k, v in source.items() if k != _MASK_COLUMN}
 
 
 def stage_record(stage: str, p: PipelineParams, src: str | Path,
@@ -1215,6 +1253,8 @@ def _record_difference(recorded: Mapping[str, Any], expected: Mapping[str, Any],
         return (f"it was made with edge trim {recorded.get('edge_trim')}, "
                 f"now {expected.get('edge_trim')}")
     if src.exists() and recorded.get("source") != expected.get("source"):
+        if recorded.get("source") == _without_mask_column(expected.get("source") or {}):
+            return _mask_reason(src.name)
         return f"{src.name} changed since it was made"
     if recorded.get("symmetry") != expected.get("symmetry"):
         return "it was made with another symmetry setting"
@@ -3563,12 +3603,16 @@ def _passed_through_notice(p: PipelineParams, stage: str, src: Path) -> str | No
     return f"{_stage_names(off)} disabled: the {_STAGE_NAMES[stage]} reads {Path(src).name}"
 
 
-def _pdf_source_record(src: Path, p: PipelineParams, paths: PipelinePaths) -> str:
+def _pdf_source_record(src: Path, p: PipelineParams, paths: PipelinePaths, *,
+                       mask_column: bool = True) -> str:
     """The ΔPDF's record of its input *src* (its ``source_record`` log): a
     digest of the input's identity as a cleanup stage records it
     (:func:`stage_record`), with the symmetry setting when it is the raw input,
-    whose load trims the coverage edge across symmetry orbits."""
-    identity: dict[str, Any] = {"source": _source_identity(src, p, paths)}
+    whose load trims the coverage edge across symmetry orbits.  Without
+    *mask_column*: as versions recorded it that did not read a text file's mask."""
+    source = _source_identity(src, p, paths)
+    identity: dict[str, Any] = {
+        "source": source if mask_column else _without_mask_column(source)}
     if src == paths.input:
         identity["symmetry"] = _symmetry_setting(p)
     return _digest(json.dumps(_canonical(identity), sort_keys=True))
@@ -3577,6 +3621,7 @@ def _pdf_source_record(src: Path, p: PipelineParams, paths: PipelinePaths) -> st
 def _pdf_staleness(pdf_path: Path, expected_src: str, expected_config: str,
                    src_path: Path | None = None, *,
                    expected_record: str | None = None,
+                   maskless_record: str | None = None,
                    edge_trim: int | None = None,
                    precision: str | None = None) -> str | None:
     """Why the existing ΔPDF *pdf_path* would not follow from its input (None
@@ -3585,9 +3630,10 @@ def _pdf_staleness(pdf_path: Path, expected_src: str, expected_config: str,
     read; either file layout); older than its input *src_path* (made from
     what the input held before a stage upstream last ran, the ΔPDF switched
     off then); or, given the *expected_record* of its input
-    (:func:`_pdf_source_record`), recording another one, or none.  The raw
-    input's *edge_trim*, when it transforms the raw input, names an edge trim
-    that changed.  An input that is not there is not compared.  Given the
+    (:func:`_pdf_source_record`), recording another one, or none;
+    *maskless_record* is the one of a version that took the voxels the input
+    rejects as measured.  The raw input's *edge_trim*, when it transforms the
+    raw input, names an edge trim that changed.  An input that is not there is not compared.  Given the
     run's *precision*, it is also made by this version's number of the ΔPDF's
     calculation (its ``calculation`` log; none recorded: 1) and stored in that
     precision."""
@@ -3628,6 +3674,8 @@ def _pdf_staleness(pdf_path: Path, expected_src: str, expected_config: str,
         return NO_RECORD_REASON
     if src_path is not None and not src_path.exists():
         return None
+    if str(logs.get("source_record")) == maskless_record != expected_record:
+        return _mask_reason(src_path.name if src_path is not None else expected_src)
     if edge_trim is not None and str(logs.get("edge_trim", "")) != str(edge_trim):
         return f"it was made with edge trim {logs.get('edge_trim', 'unrecorded')}, now {edge_trim}"
     if str(logs.get("source_record")) != expected_record:
@@ -3769,8 +3817,9 @@ def _pdf_reason(p: PipelineParams, paths: PipelinePaths, pdf_input: Path,
     settings (None when it does, made with one of the transform *configs*)."""
     raw = pdf_input == paths.input
     record = _pdf_source_record(pdf_input, p, paths)
+    maskless = _pdf_source_record(pdf_input, p, paths, mask_column=False)
     reasons = [_pdf_staleness(paths.delta_pdf, pdf_input.name, config, pdf_input,
-                              expected_record=record,
+                              expected_record=record, maskless_record=maskless,
                               edge_trim=int(p.edge_trim) if raw else None,
                               precision=p.precision)
                for config in configs]

@@ -15,5 +15,8 @@
   - Not on a very fine grid: the file holds h, k and l to four decimals, so
     where they step by less than 0.0001 neighbouring voxels are read as one, as
     before, and rejected voxels are lost with them.
-  - How to recognise it: the text file has zeros in its last column. Results
-    made from such a file should be made again, from the first stage on.
+  - How to recognise it: the text file has zeros in its last column. The next
+    run of all stages makes results from such a file again and says why
+    ("v.txt marks rejected voxels, and it was made with them taken as
+    measured"). A run of later stages alone does not look at the text file:
+    start from the first stage.

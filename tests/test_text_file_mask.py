@@ -111,3 +111,111 @@ def test_our_header_over_fewer_columns_reads_as_before(tmp_path, ncols):
     assert vol.mask.all()
     assert vol.sigma_estimated == (ncols == 4)
 
+
+# ---------------------------------------------------------------------------
+# Saved results made before the sixth column was read
+# ---------------------------------------------------------------------------
+STAGES_ON = {"rings_enabled": False, "pdf_check_figure": False}
+NO_CLEANUP = {**STAGES_ON, "punch_enabled": False, "backfill_enabled": False,
+              "flatten_enabled": False}
+MADE = {"punch", "backfill", "flatten", "pdf", "pdf_check"}
+
+
+def _made_up(rejected: bool = True, n: int = 21) -> HKLVolume:
+    """Noise over a level of 5; with *rejected*, a hundredth of the voxels
+    rejected at 500, none of them near Q = 0."""
+    rng = np.random.default_rng(0)
+    data = 5 + rng.random((n, n, n))
+    mask = rng.random(data.shape) > 0.01 if rejected else np.ones(data.shape, bool)
+    c = slice(n // 2 - 3, n // 2 + 4)
+    mask[c, c, c] = True
+    data[~mask] = 500.0
+    ax = np.linspace(-2, 2, n)
+    return HKLVolume(data=data, sigma=np.ones_like(data), mask=mask,
+                     h_axis=ax, k_axis=ax, l_axis=ax)
+
+
+def _run_as_before(monkeypatch, raw, params, proc):
+    """A run by the code before: the sixth column not read, and nothing about
+    it in the records."""
+    from nebula3d import pipeline
+    from nebula3d.io import hkl_reader
+
+    with monkeypatch.context() as old:
+        old.setattr(hkl_reader, "_names_our_columns", lambda _path: False)
+        old.setattr(pipeline, "_MASK_COLUMNS", {})
+        return pipeline.run_pipeline(raw, params, proc_dir=proc)
+
+
+@pytest.mark.parametrize("on, again", [(STAGES_ON, MADE), (NO_CLEANUP, {"pdf", "pdf_check"})],
+                         ids=["all stages", "the ΔPDF alone"])
+def test_results_made_with_the_mask_lost_are_made_again_once(tmp_path, monkeypatch, on, again):
+    from nebula3d.io import load_delta_pdf
+    from nebula3d.pipeline import PipelineParams, resume_plan, run_pipeline
+
+    raw, p, proc = tmp_path / "v.txt", PipelineParams(**on), tmp_path / "processed"
+    nebula3d.save(_made_up(), raw)
+    paths = _run_as_before(monkeypatch, raw, p, proc)
+    wrong = np.array(load_delta_pdf(paths.delta_pdf).data)
+
+    plan = resume_plan(raw, p, proc_dir=proc)
+    assert set(plan) == again
+    first = "punch" if "punch" in again else "pdf"
+    assert plan[first] == ("v.txt marks rejected voxels, and it was made with them "
+                           "taken as measured")
+    run_pipeline(raw, p, proc_dir=proc)
+    fresh = run_pipeline(raw, p, proc_dir=tmp_path / "fresh")
+    right = np.array(load_delta_pdf(paths.delta_pdf).data)
+    np.testing.assert_array_equal(right, load_delta_pdf(fresh.delta_pdf).data)
+    assert np.abs(right - wrong).max() > 0.1 * np.abs(right).max()
+    if first == "punch":  # (the ΔPDF of the raw input is made again on every run)
+        assert resume_plan(raw, p, proc_dir=proc) == {}
+
+
+@pytest.mark.parametrize("kind", ["all measured", "no header", "another header", ".nxs", ".h5"])
+def test_other_results_are_kept_and_their_records_do_not_change(tmp_path, monkeypatch, kind):
+    from nebula3d.pipeline import PipelineParams, read_stage_record, resume_plan, run_pipeline
+
+    p, proc = PipelineParams(**STAGES_ON), tmp_path / "processed"
+    raw = tmp_path / ("v" + (kind if kind.startswith(".") else ".txt"))
+    nebula3d.save(_made_up(rejected=kind != "all measured"), raw)
+    if "header" in kind:
+        head = "" if kind == "no header" else "# h k l I sigma flag\n"
+        raw.write_text(head + raw.read_text(encoding="utf-8").split("\n", 1)[1], encoding="utf-8")
+    paths = _run_as_before(monkeypatch, raw, p, proc)
+    assert resume_plan(raw, p, proc_dir=proc) == {}
+    fresh = run_pipeline(raw, p, proc_dir=tmp_path / "fresh")
+    assert read_stage_record(fresh.braggpunched) == read_stage_record(paths.braggpunched)
+    assert set(read_stage_record(fresh.braggpunched)["source"]) == {"raw", "edge_trim"}
+
+
+def test_the_app_never_gives_the_reason(tmp_path, monkeypatch):
+    """The app's raw inputs are .nxs files: results made in Python from a text
+    file are, to it, results of another file."""
+    from nebula3d.pipeline import PipelineParams, resume_plan
+    from nebula3d.server.config import ServerConfig
+    from nebula3d.server.datasets import discover_datasets, stale_outputs
+
+    cfg = ServerConfig(data_root=tmp_path)
+    cfg.raw_dir.mkdir()
+    raw, p = cfg.raw_dir / "v.txt", PipelineParams(**STAGES_ON)
+    nebula3d.save(_made_up(), raw)
+    _run_as_before(monkeypatch, raw, p, cfg.processed_dir)
+    assert "marks rejected voxels" in str(resume_plan(raw, p, proc_dir=cfg.processed_dir))
+    (ds,) = discover_datasets(cfg)
+    assert ds.raw_path.name == "v.nxs"
+    reasons = stale_outputs(cfg, ds, p)
+    assert reasons["braggpunched"] == "it was made from v.txt, not v.nxs"
+    assert "marks rejected voxels" not in str(reasons)
+
+
+@pytest.mark.parametrize("text", ["0 0 0 1 1 x\n", "0 0 0 1 1 1\n0 0 0 1 1 ?\n"])
+def test_a_damaged_mask_column_is_left_to_the_load_to_report(tmp_path, text):
+    from nebula3d.pipeline import _marks_rejected_voxels
+
+    raw = tmp_path / "v.txt"
+    raw.write_text(HEADER + "\n" + text, encoding="utf-8")
+    assert not _marks_rejected_voxels(raw)
+    assert not _marks_rejected_voxels(tmp_path / "missing.txt")
+    with pytest.raises(ValueError):
+        nebula3d.load(raw)
