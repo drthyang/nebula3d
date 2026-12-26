@@ -20,7 +20,7 @@ import type {
   StageStatus,
   VolumeMeta,
 } from "../../api/types";
-import { latticeMissing } from "../../components/lengthUnit";
+import { latticeMissing, pdfHasNoCell } from "../../components/lengthUnit";
 import { metricFromUb, qNorm, reciprocalMetric, RIGHT_ANGLE_COS } from "../../components/reciprocal";
 import { withoutInference } from "../inference";
 import { backfillMetrics } from "../metrics/backfill";
@@ -284,7 +284,8 @@ export const buildPipelineContext = (input: BuildContextInput): PipelineContext 
   // 5. 3D-ΔPDF — feature/anisotropy/trend on the real-space orthoslice.
   if (slices.dpdf) {
     const section = slices.dpdf;
-    ctx.delta_pdf = measuredOnce("dpdf", [section], { consistency: consistency ?? null }, () => dpdfMetrics(section, { consistency: consistency ?? null }));
+    const values = { consistency: consistency ?? null, noCell: pdfHasNoCell(dpdfMeta) };
+    ctx.delta_pdf = measuredOnce("dpdf", [section], values, () => dpdfMetrics(section, values));
   } else if (consistency) {
     ctx.delta_pdf = dpdfMetrics(null, { consistency });
     notes.push("delta pdf: no ΔPDF orthoslice; only back-FFT consistency reported");

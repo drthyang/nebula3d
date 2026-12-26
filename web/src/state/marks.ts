@@ -294,9 +294,12 @@ export function showMark(stored: Mark, datasetId: string | undefined): boolean {
  */
 export function placeMark(spec: MarkSpec, plan: Extract<MarkPlan, { ok: true }>, datasetId: string, now = new Date()): { mark: Mark; added: boolean } {
   const label = shortLabel(spec.label);
-  const same = useMarkStore
-    .getState()
-    .marks.find((m) => m.datasetId === datasetId && m.where === spec.where && m.label === label && JSON.stringify(m.region) === JSON.stringify(plan.region));
+  // Compared in the file's units: without a cell an old mark may be in Å (marksInFileUnits), its numbers another place's.
+  const noCell = plan.unit !== undefined;
+  const key = (r: MarkRegion) => JSON.stringify(r, (_k, x: unknown) => (noCell && typeof x === "number" ? Number(x.toPrecision(9)) : x));
+  const same = marksInFileUnits(useMarkStore.getState().marks, noCell).find(
+    (m) => m.datasetId === datasetId && m.where === spec.where && m.label === label && key(m.region) === key(plan.region),
+  );
   if (same) {
     showMark(same, datasetId);
     return { mark: same, added: false };

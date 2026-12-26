@@ -27,7 +27,11 @@ export const NO_CELL_FACT = "This volume records no unit cell: ΔPDF positions a
 /** That fact, as a result's field, where the ΔPDF records no cell (absent with one). */
 export const noCellFact = (noCell: boolean): { no_cell?: string } => (noCell ? { no_cell: NO_CELL_FACT } : {});
 
-export const planeLabel = (plane: string, value: number, noCell = false): string => {
+/** Whether a ΔPDF's axes are in units of a, b, c; null when its metadata could not be read, and its unit is not known. */
+export const noCellOf = (meta: DeltaPdfMeta | null): boolean | null => meta && pdfHasNoCell(meta);
+
+/** A cut's name with its unit (`noCell` as noCellOf gives it: null names none). */
+export const planeLabel = (plane: string, value: number, noCell: boolean | null = false): string => {
   const v = roundSig(value, 4);
   if (plane in RECIP_FIXED) {
     const fixed = RECIP_FIXED[plane];
@@ -36,7 +40,7 @@ export const planeLabel = (plane: string, value: number, noCell = false): string
   }
   const fixed = DPDF_FIXED[plane] ?? 2;
   const inPlane = XYZ.filter((_a, i) => i !== fixed).join("–");
-  return `ΔPDF ${inPlane} section at ${XYZ[fixed]} = ${v} ${axisUnit(XYZ[fixed], noCell)}`;
+  return `ΔPDF ${inPlane} section at ${XYZ[fixed]} = ${v}${noCell === null ? "" : ` ${axisUnit(XYZ[fixed], noCell)}`}`;
 };
 
 export const recipRange = (meta: VolumeMeta, axis: number): [number, number] =>

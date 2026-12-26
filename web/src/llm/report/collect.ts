@@ -47,9 +47,10 @@ const DPDF_SECTIONS = [
 const FIGURE_PX = 360;
 const DPDF_HALF = 25; // Å (without a cell the same picture, pageLength): the near-origin correlations
 
-/** The extent a ΔPDF figure shows; without a unit cell each axis in its own unit, and no angle is known. */
-function sizeText(half: number, plane: string, noCell: boolean): string {
+/** The extent a ΔPDF figure shows; without a unit cell each axis in its own unit, and no angle is known. Null: the metadata could not be read, nor the unit. */
+function sizeText(half: number, plane: string, noCell: boolean | null): string {
   const size = `±${Number(half.toPrecision(3))}`;
+  if (noCell === null) return `${size} in the file's own units`;
   if (!noCell) return `${size} Å, axes at their real angle`;
   const [u, v] = [...plane] as RealAxis[];
   return `${size} ${axisUnit(u, true)}, ${size} ${axisUnit(v, true)}, axes drawn at right angles`;
@@ -132,13 +133,13 @@ async function figures(dataset: Dataset): Promise<ReportFigure[]> {
   if (dId) {
     // Together: the ΔPDF is read once for its sections (api/sliceBatch.ts).
     const [dmeta, ...sections] = await Promise.all([safe(fetchDpdfMeta(dId)), ...readDpdfSlices(dId, DPDF_SECTIONS.map(([plane]) => ({ plane, value: 0 }))).map(safe)]);
-    const noCell = pdfHasNoCell(dmeta);
+    const noCell = dmeta && pdfHasNoCell(dmeta);
     const have = sections.filter((s): s is Slice => s != null);
     if (have.length) {
       const levels = autoLevels(have.map(withoutOrigin), { signed: true, percentile: DPDF_AUTO_PERCENTILE });
       sections.forEach((slice, i) => {
         if (!slice) return;
-        const half = Math.min(pageLength(DPDF_HALF, noCell), fullHalf(slice));
+        const half = Math.min(pageLength(DPDF_HALF, noCell === true), fullHalf(slice));
         const url = pngDataUrl(
           rasterize(slice, { n: FIGURE_PX, half, colormap: "RdBu_r", scale: "lin", levels, diverging: true }),
           FIGURE_PX,

@@ -129,7 +129,9 @@ export const symmetry_check: ChatTool = {
     const ops = sym?.ops.length ? sym.ops : null;
     // With no operation tested there is no evidence: the verdict says why, and judges nothing.
     const why = !tested
-      ? "no operations are declared, and the cell is neither hexagonal nor orthogonal"
+      ? pdfHasNoCell(meta)
+        ? "no operations are declared, and without a unit cell it is not known whether the cell is hexagonal or orthogonal"
+        : "no operations are declared, and the cell is neither hexagonal nor orthogonal"
       : !sym
         ? "the sections are not centred on the origin"
         : `none of the ${sym.not_tested.length} entries could be tested on the sections (not_tested says why)`;

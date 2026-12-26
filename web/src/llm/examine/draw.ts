@@ -9,7 +9,7 @@
 
 import type { Lattice, Slice } from "../../api/types";
 import { fittedEllipse } from "../../components/braggView";
-import { pageLength } from "../../components/lengthUnit";
+import { pageLength, vectorText } from "../../components/lengthUnit";
 import { qShellEllipseForPlane, type DisplayEllipse } from "../../components/punchGeometry";
 import { extentBounds, sliceToDisplay, type SliceGeom } from "../../components/viewport";
 import type { PunchPlane } from "../../state/pipelineStore";
@@ -326,10 +326,12 @@ function computeDraw(set: OverlaySet, v: ViewContext): ViewDraw {
       }
       case "spot": {
         const at = placed(item.at, item.inUnits);
+        // Such a result named a feature by a length in Å that nobody measured: by its vector, as now.
+        const label = item.label && v.noCell && !item.inUnits ? vectorText(at) : item.label;
         if (Math.abs(at[ic] - v.cut) > v.cutStep * (item.tolVoxels ?? 0.5) + 1e-9) break;
         const [X, Y] = sliceToDisplay(at[ix], at[iy], g);
         if (!inBox(X, Y)) break;
-        peaks.push({ p: { cls: item.cls, style, X, Y, sigma: item.size, ...(item.label ? { label: item.label } : {}) }, key: item.at.join(",") });
+        peaks.push({ p: { cls: item.cls, style, X, Y, sigma: item.size, ...(label ? { label } : {}) }, key: item.at.join(",") });
         break;
       }
       case "footprint": {

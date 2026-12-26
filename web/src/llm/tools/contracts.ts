@@ -274,7 +274,7 @@ const flattenMetrics = obj({
 
 /** metrics/dpdf.ts DpdfMetrics on a section, without the volume-wide back-FFT fields (measureDpdf drops them). */
 const dpdfSection = obj({
-  origin_excluded_radius: num,
+  origin_excluded_radius: maybeNum, // null without a unit cell, as the anisotropy
   background_sigma: maybeNum,
   feature_snr: maybeNum,
   strong_feature_fraction: maybeNum,
@@ -745,7 +745,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
           back_fft_r: maybeNum,
           no_cell: optional(str), // beside datasets with a cell
         }),
-        obj({ dataset: str, error: str }),
+        obj({ dataset: str, error: str, no_cell: optional(str) }),
       ),
     ),
   }),

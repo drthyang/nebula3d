@@ -1,7 +1,6 @@
 // assess_stage: a stage's output judged against its goal, by the stage's rule
 // (verdicts/), on the principal planes and the records the stage writes.
 
-import { pdfHasNoCell } from "../../../components/lengthUnit";
 import { ringOutputMark } from "../../../state/ringOutput";
 import { safe, stageVolumeId } from "../../context/loadContext";
 import { SIGMA_OF } from "../../metrics/dpdf";
@@ -14,7 +13,7 @@ import { STAGE_OUTPUT } from "../../../api/stale";
 import { ALL_STAGES, stageKey } from "../facts";
 import type { ViewTarget } from "../openView";
 import { oneOf } from "../shared/args";
-import { cleanupView, dpdfMeta, planeLabel } from "../shared/cuts";
+import { cleanupView, dpdfMeta, noCellOf, planeLabel } from "../shared/cuts";
 import type { ChatTool } from "../types";
 import type { AgentStep } from "../../agent";
 
@@ -130,7 +129,7 @@ export const assess_stage: ChatTool = {
       if (drawn) overlay = { ...overlay, ...drawn };
       const planes = Object.keys((evaluation.per_plane as object | undefined) ?? {});
       if (!measuredOn && planes.length) {
-        const noCell = stage === "pdf" && pdfHasNoCell(await safe(dpdfMeta(dataset)));
+        const noCell = stage === "pdf" && noCellOf(await safe(dpdfMeta(dataset)));
         measuredOn = planes.map((p) => planeLabel(p, 0, noCell));
       }
       if (!view) {

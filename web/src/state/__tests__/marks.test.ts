@@ -481,6 +481,25 @@ describe("marks on a ΔPDF without a unit cell", () => {
     expect(marksInFileUnits(all, false)).toBe(all);
   });
 
+  it("a new mark is compared with an old one in the file's units: the same numbers in Å are another place, the same place is the same mark", () => {
+    const old = (id: string, scale: number): Mark => {
+      const to = (v: readonly number[]) => v.map((x) => x * scale) as [number, number, number];
+      return { id, datasetId: "ds1", where: "pdf", region: { ...AT, center: to(AT.center), half: to(AT.half) }, label: "a feature", evidence: [], created: "", view: { page: "dpdf", index: [60, 50, 40], frames: {} } };
+    };
+    const s: MarkSpec = { ...spec("pdf", AT), label: "a feature" };
+    const plan = planMark(s, none(), NOW);
+    if (!plan.ok) throw new Error(plan.reason);
+    // [2, 1, 0] Å, the numbers asked for: 0.32 a, 0.16 b, not the place asked for.
+    useMarkStore.setState({ marks: [old("M1", 1)], next: 2 });
+    const placed = placeMark(s, plan, "ds1");
+    expect([placed.added, placed.mark.id, placed.mark.unit]).toEqual([true, "M2", "a, b, c"]);
+    // The same place, given in Å at 2π to a cell.
+    useMarkStore.setState({ marks: [old("M1", 2 * Math.PI)], next: 2 });
+    const again = placeMark(s, plan, "ds1");
+    expect([again.added, again.mark.id, again.mark.unit]).toEqual([false, "M1", "a, b, c"]);
+    expect(again.mark.region.shape === "ellipsoid" && again.mark.region.center).toEqual([2, 1, 0].map((x) => expect.closeTo(x, 9)));
+  });
+
   it("shown again, a mark from before lands on its cut and its zoom, and leaves the views in Å alone", () => {
     // The same region planned on the same grid while it was given in Å at 2π to a cell, as such a file's marks were made.
     const T = 2 * Math.PI;

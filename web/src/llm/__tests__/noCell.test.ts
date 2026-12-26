@@ -253,7 +253,10 @@ describe("without a unit cell", () => {
     const inUnits = (await call("measure_dpdf_cut", { plane: "xy", value: 2 })).json.delta_pdf;
     backend(() => false);
     const inAngstrom = (await call("measure_dpdf_cut", { plane: "xy", value: 8 })).json.delta_pdf;
-    expect({ ...inUnits, origin_excluded_radius: 0 }).toEqual({ ...inAngstrom, origin_excluded_radius: 0 });
+    // A direction, a ratio of spreads and a radius need the lengths of a, b and c: none of them without a cell.
+    const noShape = { origin_excluded_radius: null, anisotropy_ratio: null, anisotropy_angle_deg: null };
+    expect(inUnits).toEqual({ ...inAngstrom, ...noShape });
+    expect(inAngstrom.origin_excluded_radius).toBeGreaterThan(0);
   });
 
   it("current_view: the three cuts under a key that does not say Å", async () => {
@@ -271,6 +274,46 @@ describe("without a unit cell", () => {
     const mixed = (await call("compare_datasets", { kind: "dpdf", plane: "xz", value: 1 })).json;
     expect(mixed.cut).toBe("ΔPDF x–z section at y = 1 Å");
     expect(mixed.rows.map((r: { no_cell?: string }) => r.no_cell)).toEqual([undefined, FACT]);
+  });
+
+  it("compare_datasets where a cut could not be measured: the label's unit is the files', and none where the metadata could not be read", async () => {
+    const cutOf = async (args: Args) => (await call("compare_datasets", args)).json;
+    const far = { kind: "dpdf", plane: "xy", value: 40 };
+    backend(() => true);
+    const failed = await cutOf(far);
+    expect(failed.rows.every((r: object) => "error" in r)).toBe(true);
+    expect([failed.cut, failed.no_cell]).toEqual(["ΔPDF x–y section at z = 40 c", FACT]);
+    // One without a cell among the failed, the other with one: the row says so.
+    backend((id) => id.startsWith("synthetic_b"));
+    const mixed = await cutOf(far);
+    expect([mixed.cut, mixed.rows.map((r: { no_cell?: string }) => r.no_cell)]).toEqual(["ΔPDF x–y section at z = 40 Å", [undefined, FACT]]);
+    backend(() => false);
+    expect((await cutOf(far)).cut).toBe("ΔPDF x–y section at z = 40 Å");
+    // Nothing read, nothing known: no unit.
+    api.fetchDpdfMeta.mockImplementation(async () => Promise.reject(new Error("offline")));
+    const unread = await cutOf(far);
+    expect([unread.cut, unread.no_cell]).toEqual(["ΔPDF x–y section at z = 40", undefined]);
+  });
+
+  it("a failed metadata request gives no unit in assess_stage and in the report's figures", async () => {
+    backend(() => true);
+    api.fetchDpdfMeta.mockImplementation(async () => Promise.reject(new Error("offline")));
+    expect((await call("assess_stage", { stage: "pdf" })).json.measured_on).toEqual(["ΔPDF x–y section at z = 0", "ΔPDF x–z section at y = 0", "ΔPDF y–z section at x = 0"]);
+    const captions = (await report()).split("\n").filter((l) => l.includes("99.9th percentile"));
+    expect(captions).toHaveLength(3);
+    for (const c of captions) {
+      expect(c).toContain("±3 in the file's own units.");
+      expect(c).not.toContain("Å");
+    }
+  });
+
+  it("symmetry_check with nothing declared: whether the cell is hexagonal or orthogonal is not known, not denied", async () => {
+    backend(() => true);
+    const meta = api.fetchMeta.getMockImplementation()!;
+    api.fetchMeta.mockImplementation(async (id: string) => ({ ...((await meta(id)) as VolumeMeta), symmetry: null, symmetry_ops: null }));
+    const { text } = await call("symmetry_check", {});
+    expect(text).toContain("no operations are declared, and without a unit cell it is not known whether the cell is hexagonal or orthogonal");
+    expect(text).not.toContain("neither hexagonal nor orthogonal");
   });
 
   it("mark_region: the region and its sections in units of a, b, c, in the model's words and the user's", async () => {
@@ -310,6 +353,9 @@ describe("without a unit cell", () => {
     const old: AgentStep = { id: "0:o", name: "dpdf_peaks", args: {}, status: "done", result: JSON.stringify({ features: [{ length_A: 14.05, size_sigma: 63.4, vectors_rlu: [[2, 1, 0]], vectors_A: [at([2, 1, 0])] }] }) };
     const [p] = highlights(old, 1, true).drawn;
     expect([p.X, p.Y]).toEqual([expect.closeTo(2, 10), expect.closeTo(1, 10)]);
+    // Named by its vector: 14.05 was 2π times √5 cells, no length in Å. On a file with a cell it is one.
+    expect(p.label).toBe("(2, 1, 0)");
+    expect(highlights(old, 2 * Math.PI).drawn[0].label).toBe("14.1 Å");
   });
 
   it("a line profile's line is drawn where it was read; one from before, in Å at 2π to a cell, on the same line", async () => {
