@@ -181,6 +181,8 @@ def _lattice_reference(pdf_path: Path, vol: nebula3d.HKLVolume) -> dict:
     d = load_delta_pdf(pdf_path)
     lens = np.linalg.norm(2 * np.pi * np.linalg.inv(vol.ub_matrix).T, axis=0)
     x, y, z = d.x_axis, d.y_axis, d.z_axis
+    if d.units == ("a", "b", "c"):  # no cell: the bands take 1 cell as 2π Å
+        x, y, z = x * lens[0], y * lens[1], z * lens[2]
     pts = lattice_points(d.data.shape, (x / lens[0], y / lens[1], z / lens[2]))
     r = np.sqrt(x[pts[0]] ** 2 + y[pts[1]] ** 2 + z[pts[2]] ** 2)
     v = d.data[pts]

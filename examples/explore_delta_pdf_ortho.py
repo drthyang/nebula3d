@@ -39,7 +39,8 @@ Env overrides:
     PDF_FILE  explicit ΔPDF .h5 to load (overrides the data/processed glob)
     MATCH     filename substring used when data/processed/ holds several
               *_delta_pdf.h5 files (the viewer exits asking for this if ambiguous)
-    RMAX      display half-window in Å for all axes (default: 50)
+    RMAX      display half-window in Å for all axes (default: 50;
+              without a cell: in units of a, b, c, default ÷ 2π)
     PERCENTILE per-panel colour-scale percentile at r>3 Å (default: 98)
     CONTRAST_MIN / CONTRAST_MAX  range of the contrast-× slider that scales the
               per-panel colour limits (defaults 0.1 .. 20; raise CONTRAST_MAX to
@@ -61,6 +62,7 @@ matplotlib.use("Agg" if SMOKE else "macosx")
 
 import matplotlib.pyplot as plt
 import numpy as np
+from _axis_units import pdf_units
 from matplotlib.widgets import CheckButtons, Slider
 
 from nebula3d.analysis.delta_pdf import real_space_radius
@@ -93,10 +95,11 @@ else:
 
 print(f"loading {pdf_file.name} ...", flush=True)
 pdf = load_delta_pdf(pdf_file)  # either file layout
+UNITS = pdf_units(pdf)
 data = pdf.data
-x = pdf.x_axis      # x_H (Å)
-y = pdf.y_axis      # y_K (Å)
-z = pdf.z_axis      # z_L (Å)
+x = pdf.x_axis      # x_H (Å, or units of a without a cell)
+y = pdf.y_axis      # y_K
+z = pdf.z_axis      # z_L
 apod = pdf.logs.get("apodization", "?")
 _kind_attr = str(pdf.logs.get("kind", ""))
 _source = str(pdf.logs.get("source_file", ""))
@@ -110,7 +113,7 @@ LABEL = f"{_m.group(1)} K" if _m else ""
 print(f"  {KIND}{(' — ' + LABEL) if LABEL else ''}"
       f"  shape (x_H,y_K,z_L): {data.shape}  apod={apod}", flush=True)
 
-RMAX = float(os.environ.get("RMAX", "50.0"))
+RMAX = float(os.environ.get("RMAX", 50.0 * UNITS.per_angstrom))
 PCT = float(os.environ.get("PERCENTILE", "98.0"))
 CMIN = float(os.environ.get("CONTRAST_MIN", "0.1"))
 CMAX = float(os.environ.get("CONTRAST_MAX", "20.0"))
@@ -122,6 +125,8 @@ def _lattice():
     Order of precedence: the ΔPDF file's cell → env LAT_A/LAT_B/LAT_C (90°)
     → the source backfilled file's UB matrix (cheap metadata read).
     """
+    if UNITS.x == "a":  # no cell: the axes count cells
+        return (1.0, 1.0, 1.0, 90.0, 90.0, 90.0)
     if pdf.cell is not None:
         return pdf.cell
     ev = [os.environ.get(k) for k in ("LAT_A", "LAT_B", "LAT_C")]
@@ -142,7 +147,7 @@ lat = _lattice()
 alpha, beta, gamma = lat[3:] if lat is not None else (90.0, 90.0, 90.0)
 panel_angles = [gamma, beta, alpha]
 if lat is not None:
-    print(f"  cell: a={lat[0]:.3f} b={lat[1]:.3f} c={lat[2]:.3f} Å  "
+    print(f"  cell: a={lat[0]:.3f} b={lat[1]:.3f} c={lat[2]:.3f} {UNITS.cell}  "
           f"α={alpha:.2f} β={beta:.2f} γ={gamma:.2f}°", flush=True)
 else:
     print("  unit-cell grid: lattice unknown (set LAT_A/LAT_B/LAT_C to enable)",
@@ -169,7 +174,7 @@ def pvmax(slc, a1, a2, angle):
     cos_t = 0.0 if angle == 90.0 else np.cos(np.radians(angle))
     sin_t = 1.0 if angle == 90.0 else np.sin(np.radians(angle))
     shown = (np.abs(h + v * cos_t) <= RMAX) & (np.abs(v * sin_t) <= RMAX)
-    sel = np.abs(slc[(r > 3.0) & shown])
+    sel = np.abs(slc[(r > 3.0 * UNITS.per_angstrom) & shown])
     return float(np.percentile(sel, PCT)) if sel.size else 1.0
 
 
@@ -197,14 +202,14 @@ def _vertical_label(xl, yl, angle):
     """At a non-right angle the vertical screen axis is ⟂ to the horizontal one."""
     if abs(angle - 90.0) < 1e-6:
         return yl
-    return f"⊥ {xl.split()[0]} (Å);  {yl.split()[0]} axis at {angle:.1f}°"
+    return f"⊥ {xl};  {yl.split()[0]} axis at {angle:.1f}°"
 
 
 panels = []
 specs = [
-    (s_xy(iz0), xw, yw, "x_H–y_K  (z_L cut)", "x_H (Å)", "y_K (Å)"),
-    (s_xz(iy0), xw, zw, "x_H–z_L  (y_K cut)", "x_H (Å)", "z_L (Å)"),
-    (s_yz(ix0), yw, zw, "y_K–z_L  (x_H cut)", "y_K (Å)", "z_L (Å)"),
+    (s_xy(iz0), xw, yw, "x_H–y_K  (z_L cut)", f"x_H ({UNITS.x})", f"y_K ({UNITS.y})"),
+    (s_xz(iy0), xw, zw, "x_H–z_L  (y_K cut)", f"x_H ({UNITS.x})", f"z_L ({UNITS.z})"),
+    (s_yz(ix0), yw, zw, "y_K–z_L  (x_H cut)", f"y_K ({UNITS.y})", f"z_L ({UNITS.z})"),
 ]
 vmaxes = []
 for ax, (img, a1, a2, ttl, xl, yl), angle in zip(axes, specs, panel_angles):
@@ -240,9 +245,9 @@ ax_sx = plt.axes([0.09, 0.135, 0.54, 0.028], facecolor=axc)
 ax_sy = plt.axes([0.09, 0.090, 0.54, 0.028], facecolor=axc)
 ax_sz = plt.axes([0.09, 0.045, 0.54, 0.028], facecolor=axc)
 ax_sc = plt.axes([0.76, 0.115, 0.18, 0.028], facecolor=axc)
-s_x = Slider(ax_sx, "x_H cut (Å)", float(x.min()), float(x.max()), valinit=0.0)
-s_y = Slider(ax_sy, "y_K cut (Å)", float(y.min()), float(y.max()), valinit=0.0)
-s_z = Slider(ax_sz, "z_L cut (Å)", float(z.min()), float(z.max()), valinit=0.0)
+s_x = Slider(ax_sx, f"x_H cut ({UNITS.x})", float(x.min()), float(x.max()), valinit=0.0)
+s_y = Slider(ax_sy, f"y_K cut ({UNITS.y})", float(y.min()), float(y.max()), valinit=0.0)
+s_z = Slider(ax_sz, f"z_L cut ({UNITS.z})", float(z.min()), float(z.max()), valinit=0.0)
 s_c = Slider(ax_sc, "contrast ×", CMIN, CMAX, valinit=1.0)
 
 # unit-cell gridline on/off toggle (under the contrast slider, frameless)
@@ -265,9 +270,9 @@ def update(_):
     iz = nidx(z, s_z.val); iy = nidx(y, s_y.val); ix = nidx(x, s_x.val)
     imgs = [s_xy(iz), s_xz(iy), s_yz(ix)]
     a12 = [(xw, yw), (xw, zw), (yw, zw)]
-    titles = [f"x_H–y_K  (z_L={z[iz]:+.1f} Å)",
-              f"x_H–z_L  (y_K={y[iy]:+.1f} Å)",
-              f"y_K–z_L  (x_H={x[ix]:+.1f} Å)"]
+    titles = [f"x_H–y_K  (z_L={z[iz]:+.1f} {UNITS.z})",
+              f"x_H–z_L  (y_K={y[iy]:+.1f} {UNITS.y})",
+              f"y_K–z_L  (x_H={x[ix]:+.1f} {UNITS.x})"]
     for im, ax, img, (a1, a2), ttl, angle in zip(panels, axes, imgs, a12, titles,
                                                  panel_angles):
         im.set_data(img.T)
@@ -281,7 +286,7 @@ for s in (s_x, s_y, s_z, s_c):
     s.on_changed(update)
 
 _temp_seg = f"  {LABEL}" if LABEL else ""
-fig.suptitle(f"{KIND} orthoslices{_temp_seg}  (apod={apod})  ±{RMAX:.0f} Å  "
+fig.suptitle(f"{KIND} orthoslices{_temp_seg}  (apod={apod})  ±{RMAX:.3g} {UNITS.r}  "
              "— drag x_H/y_K/z_L cuts; contrast scales colour", y=0.97, fontsize=13)
 
 if SMOKE:

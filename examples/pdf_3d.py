@@ -32,7 +32,8 @@ Env:
     CROP_H/CROP_K/CROP_L   max |H/K/L| (rlu) fed to the FFT  (default: 4 / 8 / 15)
     SUBTRACT_BG     smooth-bg blur σ (rlu) — OFF by default for the total PDF
     VMAX            colour half-range  (default: auto p99 at r>3 Å)
-    RMAX_H/RMAX_K/RMAX_L   real-space plot radius (Å)  (default: 20)
+    RMAX_H/RMAX_K/RMAX_L   real-space plot radius (Å)  (default: 20;
+                           without a cell: in units of a, b, c, default ÷ 2π)
 """
 import matplotlib
 
@@ -44,6 +45,7 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
+from _axis_units import axis_units
 
 import nebula3d
 from nebula3d.analysis import compute_delta_pdf
@@ -69,6 +71,7 @@ else:
 
 print(f"loading {proc_path.name} ... (Bragg KEPT — total-scattering 3D-PDF)", flush=True)
 vol = nebula3d.load(proc_path)
+UNITS = axis_units(vol.ub_matrix)
 print(f"  volume shape (H,K,L): {vol.data.shape}", flush=True)
 
 # ------------------------------------------------------------------
@@ -96,9 +99,9 @@ if "," in _sbg:
 else:
     subtract_bg = float(_sbg) or None
 
-rmax_h = float(os.environ.get("RMAX_H", "20.0"))
-rmax_k = float(os.environ.get("RMAX_K", "20.0"))
-rmax_l = float(os.environ.get("RMAX_L", "20.0"))
+rmax_h = float(os.environ.get("RMAX_H", 20.0 * UNITS.per_angstrom))
+rmax_k = float(os.environ.get("RMAX_K", 20.0 * UNITS.per_angstrom))
+rmax_l = float(os.environ.get("RMAX_L", 20.0 * UNITS.per_angstrom))
 
 crop_str = f"  crop_hkl={crop_hkl}" if crop_hkl else ""
 bg_str = f"  subtract_bg={subtract_bg} rlu" if subtract_bg else ""
@@ -166,7 +169,7 @@ print(f"saved {out_h5.name}  ({out_h5.stat().st_size / 1e6:.0f} MB)", flush=True
 xg, yg, zg = np.meshgrid(pdf.x_axis, pdf.y_axis, pdf.z_axis, indexing="ij")
 r_grid = np.sqrt(xg**2 + yg**2 + zg**2)
 del xg, yg, zg
-far = r_grid > 3.0
+far = r_grid > 3.0 * UNITS.per_angstrom
 vmax = float(os.environ.get("VMAX", str(float(np.percentile(np.abs(pdf.data[far]), 99)))))
 print(f"  colour scale: ±{vmax:.4g}", flush=True)
 
@@ -194,12 +197,12 @@ def _save_slice(arr2d, ax1, ax2, r1, r2, title, xlabel, ylabel, fname):
 
 
 _save_slice(pdf.slice_hk0(), pdf.x_axis, pdf.y_axis, rmax_h, rmax_k,
-            f"3D-PDF  H-K plane (L=0)  [±{vmax:.0f}]", "x_H (Å)", "y_K (Å)",
+            f"3D-PDF  H-K plane (L=0)  [±{vmax:.0f}]", f"x_H ({UNITS.x})", f"y_K ({UNITS.y})",
             "_3dpdf_hk0.png")
 _save_slice(pdf.slice_h0l(), pdf.x_axis, pdf.z_axis, rmax_h, rmax_l,
-            f"3D-PDF  H-L plane (K=0)  [±{vmax:.0f}]", "x_H (Å)", "z_L (Å)",
+            f"3D-PDF  H-L plane (K=0)  [±{vmax:.0f}]", f"x_H ({UNITS.x})", f"z_L ({UNITS.z})",
             "_3dpdf_h0l.png")
 _save_slice(pdf.slice_0kl(), pdf.y_axis, pdf.z_axis, rmax_k, rmax_l,
-            f"3D-PDF  K-L plane (H=0)  [±{vmax:.0f}]", "y_K (Å)", "z_L (Å)",
+            f"3D-PDF  K-L plane (H=0)  [±{vmax:.0f}]", f"y_K ({UNITS.y})", f"z_L ({UNITS.z})",
             "_3dpdf_0kl.png")
 print("done.", flush=True)
