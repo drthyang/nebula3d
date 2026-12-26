@@ -3,7 +3,7 @@
 // sample's modulation: tune/catalog.ts, SampleParam) is one setting here, by
 // the name update_settings takes, where its first field stands.
 
-import { JOB_STATE_KEYS, usePipelineStore } from "../../../state/pipelineStore";
+import { JOB_STATE_KEYS, settingsOf, usePipelineStore, type PipelineConfig } from "../../../state/pipelineStore";
 import { hGuardOff } from "../../../state/modulation";
 import { SAMPLE_PARAMS } from "../../tune/catalog";
 import type { ChatTool } from "../types";
@@ -20,7 +20,7 @@ const COMPOSITE = SAMPLE_PARAMS.filter((p) => p.fields.length > 1);
 const HELD = new Set<string>(COMPOSITE.flatMap((p) => p.fields));
 
 /** The page's settings as this tool shows them, by the names update_settings takes. */
-function shown(state: ReturnType<typeof usePipelineStore.getState>): Record<string, unknown> {
+function shown(state: PipelineConfig): Record<string, unknown> {
   const s = state as unknown as Record<string, unknown>;
   const settings: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(s)) {
@@ -50,9 +50,9 @@ export const configure_settings: ChatTool = {
     type: "object",
     properties: { all: { type: "boolean", description: "Every setting, those at their defaults too" } },
   },
-  run: async (args) => {
+  run: async (args, ctx) => {
     const all = args.all === true;
-    const settings = shown(usePipelineStore.getState());
+    const settings = shown(settingsOf(ctx.dataset.id));
     if (all) return { result: { settings }, summary: `${Object.keys(settings).length} settings` };
     // A setting at its default: the page's own initial value (the store's), as
     // this tool reads it (THY-63 R2: the defaults are not echoed).

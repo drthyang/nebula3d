@@ -17,10 +17,10 @@
 // ion). A model's call never carries one, so for the model nothing here
 // changes: the same refusals, in the same words.
 
-import { writeDecisionSettings } from "../../../state/configWrites";
+import { patchSettingsOf, writeDecisionSettings } from "../../../state/configWrites";
 import { tailHeld, TAIL_REFUSAL, writeAutoSettings } from "../../auto/settingsWrites";
 import { noteAgentEdit } from "../../../state/agentEdits";
-import { usePipelineStore, type PipelineConfig } from "../../../state/pipelineStore";
+import { settingsOf, type PipelineConfig } from "../../../state/pipelineStore";
 import {
   allowedValues,
   displayValue,
@@ -168,7 +168,7 @@ export const update_settings: ChatTool = {
     // left or dented, unless the user names it (shared/ringGate.ts).
     const ringHeld = (key: string): boolean => RING_SETTINGS.includes(key) && !namesRingSetting(message) && !ringVerdictAllowsChange(ctx);
     // A click grant lifts each guard for the change it approved, and for no other.
-    const tail = tailHeld(ctx.auto, changes as Record<string, unknown>);
+    const tail = tailHeld(ctx.auto, changes as Record<string, unknown>, ctx.dataset.id);
     const refused = Object.keys(changes).filter(
       (key) =>
         !clicked(key) &&
@@ -187,7 +187,7 @@ export const update_settings: ChatTool = {
         throw new ToolArgError((e as Error).message);
       }
     }
-    const before = usePipelineStore.getState();
+    const before = settingsOf(ctx.dataset.id);
     // A setting already at the value, every field of it, is no change: leave it out of the patch.
     const unchanged = [...wanted.keys()].filter((key) => {
       const fields = wanted.get(key)!;
@@ -202,12 +202,12 @@ export const update_settings: ChatTool = {
         throw new ToolArgError((e as Error).message);
       }
     }
-    if (ctx.auto) writeAutoSettings(patch);
-    else if (ctx.card) writeDecisionSettings(patch);
-    else before.patch(patch);
+    if (ctx.auto) writeAutoSettings(patch, ctx.dataset.id);
+    else if (ctx.card) writeDecisionSettings(patch, false, ctx.dataset.id);
+    else patchSettingsOf(ctx.dataset.id, patch);
     // The page shows the fields the agent changed (state/agentEdits.ts): UI only.
-    noteAgentEdit(Object.keys(patch) as (keyof PipelineConfig)[]);
-    const after = usePipelineStore.getState();
+    noteAgentEdit(Object.keys(patch) as (keyof PipelineConfig)[], ctx.dataset.id);
+    const after = settingsOf(ctx.dataset.id);
     const changed = [...wanted.keys()]
       .filter((key) => !unchanged.includes(key))
       .map((key) => {

@@ -374,6 +374,8 @@ export function restoreSession(session: Session, datasets: readonly Dataset[], l
   // Its dataset is not here (not loaded, or another data folder): nothing is
   // applied, or its settings would land on another dataset.
   if (session.dataset && !dataset) return { datasetFound: false, ...none, warnings, restored };
+  // First of all: a run at hand that waits for an answer would take the session's settings or cards for one.
+  restoreAutoRun(session.auto ?? null);
   if (dataset) useDatasetStore.getState().setDataset(dataset.id);
 
   const pipeline = usePipelineStore.getState();
@@ -415,7 +417,6 @@ export function restoreSession(session: Session, datasets: readonly Dataset[], l
 
   // The Apply cards and their decisions go with the conversation too.
   restoreDecisions(session.decisions ?? { proposals: [], decisions: [] });
-  restoreAutoRun(session.auto ?? null);
 
   if (session.structure) {
     useStructureStore.setState(session.structure);

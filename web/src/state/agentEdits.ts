@@ -8,6 +8,7 @@
 
 import { create } from "zustand";
 
+import { isLiveForm } from "./datasetSettings";
 import { resetsWithVolume } from "./volumeReset";
 import type { PipelineConfig } from "./pipelineStore";
 
@@ -30,8 +31,9 @@ export const useAgentEdits = create<AgentEditsState>((set) => ({
   markShown: (seq) => set((s) => (seq > s.shown ? { shown: seq } : s)),
 }));
 
-/** Tell the page the agent changed these fields (none: nothing to tell). */
-export function noteAgentEdit(fields: readonly (keyof PipelineConfig)[]): void {
+/** Tell the page the agent changed these fields of `dataset`'s form (none, or another dataset's than the one in view: nothing to show). */
+export function noteAgentEdit(fields: readonly (keyof PipelineConfig)[], dataset?: string): void {
+  if (!isLiveForm(dataset)) return;
   const unique = [...new Set(fields)];
   if (!unique.length) return;
   useAgentEdits.setState((s) => ({ last: { fields: unique, seq: (s.last?.seq ?? 0) + 1 } }));

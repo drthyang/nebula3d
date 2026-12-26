@@ -19,8 +19,9 @@ import { queryClient } from "../../api/queryClient";
 import type { Dataset, TuningRun } from "../../api/types";
 import { stageInfo, stageMs } from "../../pages/executionLog";
 import { noteAgentEdit } from "../../state/agentEdits";
-import { userOwnsTail, userWrite, tailHeld, TAIL_REFUSAL, writeAutoSettings } from "../auto/settingsWrites";
-import { formToParams, pipelineBusy, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
+import { endTrial, startTrial } from "../../state/datasetSettings";
+import { patchSettingsOf, userOwnsTail, userWrite, tailHeld, TAIL_REFUSAL, writeAutoSettings } from "../auto/settingsWrites";
+import { formToParams, pipelineBusy, settingsOf, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
 import { completeChat, type ChatMessage, type TokenUsage, type UsageReport } from "../provider/client";
 import { baseTokens, estimateTokens, PROSE_CHARS_PER_TOKEN } from "../provider/tokens";
 import { estimated, measured, notCounted, ranNothing, recordUsage } from "../usage";
@@ -29,6 +30,7 @@ import {
   currentStageSettings,
   proposalToPatch,
   ProposalError,
+  sameValue,
   stageEnabled,
   stageParams,
   TRIAL_STAGES,
@@ -114,11 +116,12 @@ const checkStop = (signal: AbortSignal) => {
   if (signal.aborted) throw new Stopped();
 };
 
+// The runs and their log; the settings are the tuned dataset's own (settingsOf), whichever is in view.
 const pipeline = () => usePipelineStore.getState();
 
 // The stage's form fields as they are now — the user's settings for trial 1.
-const snapshot = (stage: TuneStage): Partial<PipelineConfig> => {
-  const s = pipeline();
+const snapshot = (stage: TuneStage, dataset: string): Partial<PipelineConfig> => {
+  const s = settingsOf(dataset);
   return Object.fromEntries(stageParams(stage).map((p) => [p.key, s[p.key]])) as Partial<PipelineConfig>;
 };
 
@@ -153,8 +156,8 @@ export const stageTimeLeft = (budget: TuneBudget | undefined, stage: TuneStage):
 // (pages/executionLog.ts stageMs: from the end of the stage before, or the
 // job's start, to its done line).
 function jobOf(stage: TuneStage): { reused: boolean; ms?: number } {
-  const s = pipeline();
-  const info = stageInfo(s.events, s.times, s.startedAt);
+  const { events, times, startedAt } = pipeline();
+  const info = stageInfo(events, times, startedAt);
   const ran = TRIAL_STAGES[stage].flatMap((st) => (info[st] ? [info[st]] : []));
   const computed = ran.filter((i) => i.endedAs === "done");
   return {
@@ -220,8 +223,8 @@ async function ask(messages: ChatMessage[], { llm, onUsage, maxTokens }: TuneMod
   return parseJsonReply(text);
 }
 
-// Run the stage as trial n of the run, with the form as it stands, into the
-// trial's own folder; measure it through the server's view of that trial.
+// Run the stage as trial n of the run, with `form` (else the settings as they
+// stand), into the trial's own folder; measure it through the server's view of that trial.
 async function runTrial(
   stage: TuneStage,
   n: number,
@@ -290,6 +293,7 @@ async function tuneStage(
   try {
     await tuneStageTrials(stage, dataset, run, trialsPerStage, earlier, model, skills, signal, budget && (t0 + budget.stageMs - (budget.spentMs[stage] ?? 0)));
   } finally {
+    if (!model.auto) endTrial(dataset.id);
     if (budget) {
       budget.spentMs[stage] = (budget.spentMs[stage] ?? 0) + (performance.now() - t0);
       budget.longestMs = { ...budget.longestMs, [stage]: Math.max(budget.longestMs?.[stage] ?? 0, trialMs(stage, dataset.id)) };
@@ -308,16 +312,27 @@ async function tuneStageTrials(
   signal: AbortSignal,
   deadline: number | undefined,
 ): Promise<void> {
-  const base = snapshot(stage);
-  const edits = model.auto ? new Map(Object.keys(base).map((k) => [k, userWrite(k)])) : null;
+  const base = snapshot(stage, dataset.id);
+  const edits = model.auto ? new Map(Object.keys(base).map((k) => [k, userWrite(k, dataset.id)])) : null;
+  // The chat's trials are written to the form; auto mode's are not, and its fix has its own (auto/controller.ts).
+  // They write the settings they change and no other: an edit of another one meanwhile is the user's, and stays.
+  const tried = new Set<keyof PipelineConfig>();
+  const asBefore = (): Partial<PipelineConfig> => Object.fromEntries([...tried].map((k) => [k, base[k]]));
+  // One that repeats the value it had is not changed.
+  const putOnForm = (patch: Partial<PipelineConfig>) => {
+    const changed = Object.entries(patch).filter(([k, v]) => !sameValue(k, v, base[k as keyof PipelineConfig]));
+    for (const [k] of changed) tried.add(k as keyof PipelineConfig);
+    patchSettingsOf(dataset.id, { ...asBefore(), ...Object.fromEntries(changed) });
+  };
+  if (!model.auto) startTrial(dataset.id, asBefore);
   let refusedTail = false;
   let proposed = false;
   const allowed = (changes: Record<string, unknown>): Record<string, unknown> => {
-    if (!tailHeld(model.auto, changes)) return changes;
+    if (!tailHeld(model.auto, changes, dataset.id)) return changes;
     refusedTail = true;
     return Object.fromEntries(Object.entries(changes).filter(([k]) => k !== "punchFootprint"));
   };
-  const baseSettings = currentStageSettings(stage, pipeline());
+  const baseSettings = currentStageSettings(stage, settingsOf(dataset.id));
   useTuneStore.setState((s) => ({
     stages: s.stages.map((r) =>
       r.stage === stage
@@ -369,8 +384,8 @@ async function tuneStageTrials(
         }
         try {
           const patch = proposalToPatch(stage, changes);
-          const form = { ...pipeline(), ...base, ...patch };
-          if (model.auto && userOwnsTail() && Object.keys(changes).length) form.punchFootprint = "tail";
+          const form = { ...settingsOf(dataset.id), ...base, ...patch };
+          if (model.auto && userOwnsTail(dataset.id) && Object.keys(changes).length) form.punchFootprint = "tail";
           const settings = currentStageSettings(stage, form);
           const seen = [baseSettings, ...accepted.map((a) => a.settings)];
           if (seen.some((s) => sameSettings(s, settings))) {
@@ -410,19 +425,17 @@ async function tuneStageTrials(
         outOfTime += 1;
         continue;
       }
-      if (model.auto) {
-        if (tailHeld(true, cand.settings)) {
-          setTrial(stage, i + 2, { status: "skipped", error: TAIL_REFUSAL });
-          continue;
-        }
-        const form = { ...pipeline(), ...base, ...cand.patch };
-        if (userOwnsTail()) form.punchFootprint = "tail";
-        setTrial(stage, i + 2, { settings: currentStageSettings(stage, form) });
-        await runTrial(stage, i + 2, dataset, run, signal, form);
-      } else {
-        pipeline().patch({ ...base, ...cand.patch });
-        await runTrial(stage, i + 2, dataset, run, signal);
+      if (model.auto && tailHeld(true, cand.settings, dataset.id)) {
+        setTrial(stage, i + 2, { status: "skipped", error: TAIL_REFUSAL });
+        continue;
       }
+      // Run with the settings it is judged by: those the tuning started from, and its own change.
+      const form = { ...settingsOf(dataset.id), ...base, ...cand.patch };
+      if (model.auto) {
+        if (userOwnsTail(dataset.id)) form.punchFootprint = "tail";
+        setTrial(stage, i + 2, { settings: currentStageSettings(stage, form) });
+      } else putOnForm(cand.patch);
+      await runTrial(stage, i + 2, dataset, run, signal, form);
     }
     if (outOfTime) {
       setStage(stage, { message: `${outOfTime} of the ${accepted.length} proposed trials not run: auto mode's time for tuning this stage was spent` });
@@ -462,11 +475,11 @@ async function tuneStageTrials(
 
     // Keep the best trial's output in the run's chain and its settings in Configure.
     const chosen = best === 1 ? {} : accepted[best - 2].patch;
-    const before = model.auto ? pipeline() : base;
-    let fields = (Object.keys(chosen) as (keyof PipelineConfig)[]).filter((k) => chosen[k] !== before[k]);
+    const before = model.auto ? settingsOf(dataset.id) : base;
+    let fields = (Object.keys(chosen) as (keyof PipelineConfig)[]).filter((k) => (model.auto ? chosen[k] !== before[k] : !sameValue(k, chosen[k], before[k])));
     if (model.auto && best !== 1) {
-      const tail = tailHeld(true, getStage(stage).trials[best - 1].settings);
-      if (tail || fields.some((k) => userWrite(k) !== edits?.get(k))) {
+      const tail = tailHeld(true, getStage(stage).trials[best - 1].settings, dataset.id);
+      if (tail || fields.some((k) => userWrite(k, dataset.id) !== edits?.get(k))) {
         best = 1;
         fields = [];
         why = "Your settings are kept.";
@@ -477,11 +490,11 @@ async function tuneStageTrials(
     if (model.auto) {
       const changes = getStage(stage).trials[best - 1].changes;
       adopted = Object.fromEntries(fields.map((k) => [k, changes[k]]));
-      if (fields.length) writeAutoSettings(Object.fromEntries(fields.map((k) => [k, chosen[k]])));
-    } else pipeline().patch({ ...base, ...chosen });
-    if (refusedTail && userOwnsTail()) why += ` ${TAIL_REFUSAL}`;
+      if (fields.length) writeAutoSettings(Object.fromEntries(fields.map((k) => [k, chosen[k]])), dataset.id);
+    } else putOnForm(chosen);
+    if (refusedTail && userOwnsTail(dataset.id)) why += ` ${TAIL_REFUSAL}`;
     // The page shows the settings the tuning kept (state/agentEdits.ts): UI only.
-    noteAgentEdit(fields);
+    noteAgentEdit(fields, dataset.id);
     setStage(stage, { status: "applying", best, why, ...(model.auto ? { adopted } : {}) });
     await keep(stage, best, run, signal);
     setStage(stage, { status: "done", best, why });
@@ -518,7 +531,8 @@ export async function startTuning({ dataset, stages, trialsPerStage, llm, onUsag
   if (useTuneStore.getState().active || pipelineBusy(pipeline())) return;
   const abort = new AbortController();
   controller = abort;
-  const cfg = pipeline();
+  const cfg = settingsOf(dataset.id);
+  const { lastRun } = pipeline();
   // From the first stage to tune onwards: tune the chosen stages, and re-run the
   // others in between once, so each tuned stage reads up-to-date inputs.
   const first = TUNE_STAGES.findIndex((s) => stages.includes(s));
@@ -528,7 +542,7 @@ export async function startTuning({ dataset, stages, trialsPerStage, llm, onUsag
   const lastTuned = order.reduce((at, s, i) => (stages.includes(s) ? i : at), -1);
   let changed = false;
   // The run the tuning starts from, while its log is still the store's: how long each stage took in it.
-  if (cfg.lastRun?.datasetId === dataset.id) for (const stage of TUNE_STAGES) noteComputed(dataset.id, stage, jobOf(stage).ms);
+  if (lastRun?.datasetId === dataset.id) for (const stage of TUNE_STAGES) noteComputed(dataset.id, stage, jobOf(stage).ms);
   useTuneStore.setState({
     active: true,
     datasetLabel: dataset.temperature ?? dataset.stem,
@@ -550,7 +564,7 @@ export async function startTuning({ dataset, stages, trialsPerStage, llm, onUsag
     const run = await startTuningRun(dataset.id, firstRun);
     useTuneStore.setState({ run });
     for (const [i, stage] of order.entries()) {
-      if (!stageEnabled(stage, pipeline())) continue;
+      if (!stageEnabled(stage, settingsOf(dataset.id))) continue;
       if (i > lastTuned && !changed) {
         setStage(stage, {
           status: "skipped",
@@ -564,7 +578,7 @@ export async function startTuning({ dataset, stages, trialsPerStage, llm, onUsag
         setStage(stage, {
           status: "running",
           message: "Re-run with your settings (not tuned), on the stages kept before it.",
-          trials: [{ n: 1, changes: {}, settings: currentStageSettings(stage, pipeline()), status: "pending" }],
+          trials: [{ n: 1, changes: {}, settings: currentStageSettings(stage, settingsOf(dataset.id)), status: "pending" }],
         });
         if (!(await runTrial(stage, 1, dataset, run, abort.signal))) {
           throw new Error(`${stage}: the run with your settings failed`);
@@ -575,7 +589,7 @@ export async function startTuning({ dataset, stages, trialsPerStage, llm, onUsag
       const kept = useTuneStore.getState().stages.find((r) => r.stage === stage);
       const best = kept?.best ?? 1;
       if (best !== 1) changed = true;
-      earlier[stage] = auto && kept ? kept.trials[best - 1].settings : currentStageSettings(stage, pipeline());
+      earlier[stage] = kept ? kept.trials[best - 1].settings : currentStageSettings(stage, settingsOf(dataset.id));
     }
     useTuneStore.setState({
       finishedNote: changed

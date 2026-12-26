@@ -32,7 +32,7 @@ import { useDatasetStore } from "../../state/datasetStore";
 import { useNavStore } from "../../state/navStore";
 import { usePipelineStore } from "../../state/pipelineStore";
 import type { AgentStep } from "../agent";
-import { endAuto, refusalNote, resumeAuto, standingAutoChanges, startAuto, startBlocked, stopAuto, undoAutoRun } from "../auto/controller";
+import { endAuto, refusalNote, resumable, resumeAuto, standingAutoChanges, startAuto, startBlocked, stopAuto, undoAutoRun } from "../auto/controller";
 import { usd } from "../auto/cost";
 import { appReportQuestion, appReportTurn } from "../auto/report";
 import { activity, type Activity, type ActivityRow } from "../auto/activity";
@@ -150,7 +150,7 @@ function Controls({ run, ctx }: { run: AutoRun; ctx: ToolContext | null }) {
         <button
           type="button"
           className="auto-btn auto-btn--go"
-          disabled={!ctx}
+          disabled={!ctx || !resumable(ctx)}
           onClick={() => ctx && void resumeAuto({ ctx }).catch(() => {})}
           title={failure ? "Try the step again" : "Restart the step it paused in"}
         >

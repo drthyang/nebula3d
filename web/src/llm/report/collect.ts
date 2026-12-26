@@ -9,18 +9,20 @@ import { readDpdfSlices, readSlices } from "../../api/sliceBatch";
 import type { Dataset, Slice } from "../../api/types";
 import { autoLevels } from "../../components/colorScale";
 import { DPDF_AUTO_PERCENTILE, withoutOrigin } from "../../components/dpdfLevels";
-import { usePipelineStore } from "../../state/pipelineStore";
-import type { ChatTurn } from "../chatStore";
+import { tunedDataset } from "../../state/datasetSettings";
+import type { AgentStep } from "../agent";
+import { useAutoStore } from "../auto/store";
+import { useChatStore, type ChatTurn } from "../chatStore";
 import { datasetLabel, dpdfVolumeId, hklVolumeId, safe } from "../context/loadContext";
 import { isLocalUrl, providerForUrl } from "../provider/presets";
 import type { LlmSettings } from "../settings";
 import { CHAT_TOOLS, toolsWhere, type ToolContext } from "../tools";
-import { currentStageSettings, SAMPLE_PARAMS, TUNE_STAGES, type ParamValue } from "../tune/catalog";
 import { headline } from "../tune/evaluate";
 import { useTuneStore } from "../tune/tuner";
 import type { Outcome } from "../verdicts";
 import { fullHalf, pngDataUrl, rasterize } from "./figures";
 import { buildReport, type Measured, type Report, type ReportAuto, type ReportDecision, type ReportFigure, type ReportTuningStage } from "./report";
+import { settingsUsed } from "./settingsUsed";
 
 // The tools whose replies make a reply an analysis worth a report: those whose
 // facts say it (`reportable`, in the registry).
@@ -142,10 +144,19 @@ async function figures(dataset: Dataset): Promise<ReportFigure[]> {
   return out;
 }
 
-function tuningRecord(turn: ChatTurn): ReportTuningStage[] | null {
-  if (!turn.steps?.some((s) => s.name === "tune_pipeline")) return null;
-  const { stages } = useTuneStore.getState();
-  if (!stages.length) return null;
+// A tuning call that ran trials: one refused before it started left the last tuning's in place.
+const ranTuning = (s: AgentStep): boolean => s.name === "tune_pipeline" && (s.status !== "error" || !!s.result?.includes("tuning stopped: "));
+
+/** The page's record of trials is the last tuning's: `turn`'s only while that tuning is its own, of the report's dataset. */
+function tuningRecord(turn: ChatTurn, dataset: string, auto: boolean): ReportTuningStage[] | null {
+  const { stages, run } = useTuneStore.getState();
+  if (!stages.length || !run || (run.dataset_id !== dataset && tunedDataset(run.dataset_id) !== dataset)) return null;
+  const { turns, live } = useChatStore.getState();
+  // A call's id can come again in another reply (some model servers count from 0), a reply's own id never:
+  // the last reply that tuned is this one, or, for an auto run's report, one of the run's.
+  const last = live?.steps.some(ranTuning) ? undefined : [...turns].reverse().find((t) => t.steps?.some(ranTuning));
+  if (!last || !turn.steps?.some(ranTuning)) return null;
+  if (last.id !== turn.id && !(auto && useAutoStore.getState().run?.turns.includes(last.id))) return null;
   return stages.map((st) => ({
     stage: st.stage,
     why: st.why ?? "",
@@ -170,13 +181,7 @@ export interface ReportRequest {
 
 export async function collectReport({ dataset, datasets, turn, question, llm, decisions, auto }: ReportRequest): Promise<Report> {
   const ctx: ToolContext = { dataset, datasets };
-  const [measured, figs] = await Promise.all([measure(ctx), figures(dataset)]);
-  const s = usePipelineStore.getState();
-  const settings = TUNE_STAGES.map((stage) => ({ stage, values: currentStageSettings(stage, s) }));
-  const sampleFacts: Record<string, ParamValue> = Object.fromEntries(SAMPLE_PARAMS.map((p) => [p.key, p.read(s)]));
-  // The facts outside the tuning catalog: the ΔPDF's |Q| band and the flatten's magnetic ion.
-  sampleFacts["|Q| band"] = s.pdfQMax ? `${s.pdfQMin || "0"} … ${s.pdfQMax} Å⁻¹` : "full (none set)";
-  sampleFacts.flattenIon = s.flattenIon || "none";
+  const [measured, figs, { settings, sampleFacts }] = await Promise.all([measure(ctx), figures(dataset), settingsUsed(dataset)]);
   const preset = providerForUrl(llm.baseUrl);
   return buildReport({
     created: new Date(),
@@ -188,7 +193,7 @@ export async function collectReport({ dataset, datasets, turn, question, llm, de
     dataset: { label: datasetLabel(dataset, datasets), rawName: dataset.raw_name, temperature: dataset.temperature },
     settings,
     sampleFacts,
-    tuning: tuningRecord(turn),
+    tuning: tuningRecord(turn, dataset.id, !!auto),
     measured,
     figures: figs,
     ...(decisions?.length ? { decisions } : {}),

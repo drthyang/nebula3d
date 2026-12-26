@@ -85,7 +85,7 @@ export interface Report {
   question: string;
   model: { provider: string; model: string; local: boolean };
   dataset: ReportDataset;
-  settings: { stage: string; values: [string, string][] }[];
+  settings: { stage: string; values: [string, string][]; note?: string }[]; // `note`: why the values are not given (settingsUsed.ts)
   sampleFacts: [string, string][];
   steps: ReportStep[];
   tuning: ReportTuningStage[] | null;
@@ -131,7 +131,7 @@ export interface ReportInput {
   steps: ReportStep[];
   model: { provider: string; model: string; local: boolean };
   dataset: { label: string; rawName: string; temperature: string | null };
-  settings: { stage: string; values: Record<string, ParamValue> }[];
+  settings: { stage: string; values: Record<string, ParamValue>; note?: string }[];
   sampleFacts: Record<string, ParamValue>;
   tuning: ReportTuningStage[] | null;
   measured: Measured;
@@ -503,6 +503,7 @@ export function buildReport(input: ReportInput): Report {
     settings: input.settings.map((s) => ({
       stage: SETTING_STAGE_LABELS[s.stage] ?? s.stage,
       values: Object.entries(s.values).map(([k, v]) => [k, String(v)] as [string, string]),
+      ...(s.note ? { note: s.note } : {}),
     })),
     sampleFacts: Object.entries(input.sampleFacts).map(([k, v]) => [k, String(v)] as [string, string]),
     steps: input.steps,

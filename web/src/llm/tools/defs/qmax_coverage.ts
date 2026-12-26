@@ -9,7 +9,7 @@
 
 import { fetchDpdfMeta, fetchVolumeCoverage } from "../../../api/client";
 import type { VolumeCoverage } from "../../../api/types";
-import { usePipelineStore, type PipelineConfig } from "../../../state/pipelineStore";
+import { settingsOf, type PipelineConfig } from "../../../state/pipelineStore";
 import { dpdfVolumeId, hklVolumeId, safe, stageVolumeId } from "../../context/loadContext";
 import { qRadius } from "../../context/pipelineContext";
 import { roundSig } from "../../metrics/sliceStats";
@@ -89,7 +89,7 @@ export const qmax_coverage: ChatTool = {
     const dmeta = dId ? await safe(fetchDpdfMeta(dId)) : null;
     // The ΔPDF records max |Q| over its grid: the box corner.
     const cornerQ = dmeta?.q_max ?? null;
-    const s = usePipelineStore.getState();
+    const s = settingsOf(dataset.id);
     const settled = windowReach(s, { corner: cornerQ, box: boxQ, measured: c.measured_q_max, zeros });
     // An ellipsoid window (what a lattice whose symmetry mixes axes gets) is
     // inscribed in the box: its reach varies with direction, and only the

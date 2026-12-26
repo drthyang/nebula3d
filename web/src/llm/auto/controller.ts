@@ -60,10 +60,11 @@ import { discardSetAside, fetchDataset, restoreSetAside, setAsideOutputs } from 
 import { queryClient } from "../../api/queryClient";
 import type { Dataset } from "../../api/types";
 import { configOf } from "../../state/configMemory";
-import { enabledStages, formToParams, STAGES as PIPELINE_ORDER, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
+import { enabledStages, formToParams, settingsOf, STAGES as PIPELINE_ORDER, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
+import { endTrial, startTrial } from "../../state/datasetSettings";
 import { clearsWithVolume } from "../../state/volumeReset";
 import { toolStepsIn, type AgentStep } from "../agent";
-import { changeText, dismissCard, applyOnClick, mergeIntoTwin, undoable, undoDecision, withdrawRunReasons } from "../apply/actions";
+import { changeText, dismissCard, applyOnClick, mergeIntoTwin, sameChange, undoable, undoDecision, withdrawRunReasons } from "../apply/actions";
 import { addProposals, logDecision, nextProposalNumber, updateProposal, useDecisionStore, type Decision } from "../apply/decisions";
 import { buildProposals, cardSetting, runProposal, runStageFor, SETTING_KEYS, type Proposal } from "../apply/proposals";
 import { marksMade } from "../answerChecks";
@@ -114,7 +115,7 @@ import {
 } from "./plan";
 import { problemsFound } from "./problems";
 import { autoMessages, digest, fixLabel, fixPrompt, REPORT_LABEL, REPORT_PROMPT } from "./prompts";
-import { keptStep, newRun, patchRow, patchRun, rowOf, useAutoStore, type AutoFact, type AutoRun } from "./store";
+import { keptStep, newRun, onReplaced, patchRow, patchRun, rowOf, useAutoStore, type AutoFact, type AutoRun } from "./store";
 import { beginAutoSettings, userOwnsTail, userWrite, watchSettings, type SettingsWrite } from "./settingsWrites";
 import { seedFormFor } from "./transport";
 
@@ -138,6 +139,7 @@ export interface Truncations {
 }
 
 interface Session {
+  run: string; // the id of the run it works on: a saved session loaded meanwhile brings another
   abort: AbortController;
   reply: AbortController | null; // the reply under way: the spend limit stops it alone
   settings: LlmSettings;
@@ -172,7 +174,9 @@ function runSettings(form: PipelineConfig): Partial<PipelineConfig> {
   for (const key of formOnly) delete settings[key as keyof PipelineConfig];
   return settings;
 }
-const settingsNow = () => runSettings(usePipelineStore.getState());
+// The settings of the dataset the run works on, whichever is in view.
+const runForm = () => settingsOf(session!.work.dataset.id);
+const settingsNow = () => runSettings(runForm());
 
 // The tools a fix reply holds: all but the run (the app runs from the change)
 // and the regrid (only the user asks for one). The report's: the reading
@@ -209,9 +213,10 @@ export async function startAuto(start: AutoStart): Promise<void> {
   // Nothing an earlier run set aside outlives it.
   void dropAside(start.ctx.dataset.id);
   const limits = limitsOf(start.limits);
+  s.run = `A${s.now()}`;
   useAutoStore.setState({
     run: newRun({
-      id: `A${s.now()}`,
+      id: s.run,
       dataset: start.ctx.dataset.id,
       clock: startClock(s.now(), limits.minutes * 60_000),
       limits,
@@ -246,16 +251,36 @@ export function startBlocked(): string | null {
  */
 export const refusalNote = (refused: boolean, blocked: string | null): string | null => (refused && blocked ? `Not started: ${blocked}.` : null);
 
-/** Resume a paused or stopped run (Retry after a failure): it restarts the row it stopped in. `start`: after a reload, the dataset and settings. */
+// The dataset an open run is of, as `ctx` lists it; another may be in view.
+const runsDataset = ({ dataset, datasets }: AutoStart["ctx"]): Dataset | undefined => [dataset, ...datasets].find((d) => d.id === useAutoStore.getState().run?.dataset);
+
+function unwatchFact(): void {
+  session?.unwatch?.();
+  if (session) session.unwatch = null;
+}
+// A card of the loaded conversation can have the number of the one waited for.
+onReplaced(unwatchFact);
+
+// Whether the session at hand is the open run's own, and not one left by the run a loaded record took the place of.
+const ownSession = (): boolean => {
+  const r = useAutoStore.getState().run;
+  return !!session && !!r && session.run === r.id && session.work.dataset.id === r.dataset;
+};
+
+/** Whether Resume can go on: always in the page the run started in; for a run loaded from its record, only where its dataset is there. */
+export const resumable = (ctx: AutoStart["ctx"]): boolean => ownSession() || !!runsDataset(ctx);
+
+/** Resume a paused or stopped run (Retry after a failure): it restarts the row it stopped in. `start`: for a run loaded from its record, the datasets there are and the settings. */
 export async function resumeAuto(start?: AutoStart): Promise<void> {
   const r = useAutoStore.getState().run;
   if (!r || r.state === "done" || r.state === "running") return;
   if (r.pause?.kind === "fact") return; // it waits for your Apply or Skip
   // The loop a stop or a pause ended unwinds first: one loop at a time.
   if (loop) await loop;
-  if (!session) {
-    if (!start) throw new Error("resume needs the dataset after a reload");
-    openSession(start);
+  if (!ownSession()) {
+    const dataset = start && runsDataset(start.ctx);
+    if (!dataset) throw new Error("resume needs the dataset after a reload");
+    openSession({ ...start, ctx: { ...start.ctx, dataset } }).run = r.id;
   }
   // Resume restarts the row: what a fix under way had set aside (before a reload, too) is no longer its.
   void dropAside(r.dataset);
@@ -267,8 +292,7 @@ export async function resumeAuto(start?: AutoStart): Promise<void> {
 export function stopAuto(): void {
   const r = useAutoStore.getState().run;
   if (!r || r.state === "done") return;
-  session?.unwatch?.();
-  if (session) session.unwatch = null;
+  unwatchFact();
   const at = r.at;
   patchRun((x) => ({
     state: "stopped",
@@ -293,8 +317,7 @@ export async function endAuto(by = "you"): Promise<void> {
   const r = useAutoStore.getState().run;
   if (!r || r.state === "done") return;
   if (r.state === "running") stopAuto();
-  session?.unwatch?.();
-  if (session) session.unwatch = null;
+  unwatchFact();
   // One loop at a time: the one the stop ended unwinds before the run ends.
   if (loop) await loop;
   void dropAside(r.dataset);
@@ -383,6 +406,7 @@ function openSession(start: AutoStart): Session {
   const settings = start.settings ?? loadSettings();
   session?.unwatch?.();
   session = {
+    run: "",
     abort: new AbortController(),
     reply: null,
     settings,
@@ -436,7 +460,10 @@ async function drive(): Promise<void> {
       if (row.id === "preflight") await preflight();
       else if (row.id === "run") await runRow();
       else if (row.id === "report") await reportRow();
-      else await stageRow(row.id);
+      else {
+        const { id } = session!.work.dataset;
+        await stageRow(row.id).finally(() => endTrial(id));
+      }
     } catch (e) {
       // Paused, stopped or ended already (a stop unwinds what was under way): nothing more to record.
       const now = useAutoStore.getState().run;
@@ -490,7 +517,7 @@ function retireStale(): void {
   // A card under way (its own Apply moves the form first) is never set aside.
   const r = useAutoStore.getState().run;
   if (!session || !r || useDecisionStore.getState().working) return;
-  const form = usePipelineStore.getState();
+  const form = runForm();
   const holds = (fields: Partial<PipelineConfig>) => Object.entries(fields).every(([k, v]) => form[k as keyof PipelineConfig] === v);
   for (const f of r.facts) {
     const p = useDecisionStore.getState().proposals.find((x) => x.id === f.proposal);
@@ -557,7 +584,7 @@ function watchFact(id: string): void {
 
 function answered(p: Proposal): void {
   const r = run();
-  if (r.pause?.kind !== "fact" || r.pause.proposal !== p.id) return;
+  if (r.pause?.kind !== "fact" || r.pause.proposal !== p.id || !ownSession()) return;
   void (async () => {
     if (loop) await loop;
     wake();
@@ -587,7 +614,7 @@ function settleFacts(): void {
     const applied = p.status === "applied";
     // A fact that changes nothing a run reads (no setting the run sends) owes no run: run
     // again, it would reuse every output (a Laue class set with the symmetry average off).
-    if (applied && ran && changesTheRun(d?.before ?? p.from, d?.after ?? p.fields)) {
+    if (applied && ran && changesTheRun(d?.before ?? p.from, d?.after ?? p.fields, runForm())) {
       const at = d?.runFrom ?? p.runFrom ?? stageOfFact(p);
       if (!from || RUN_STAGES.indexOf(at) < RUN_STAGES.indexOf(from)) from = at;
     }
@@ -602,8 +629,8 @@ function settleFacts(): void {
   }));
 }
 
-/** Whether settings `before` → `after` change what a run sends (formToParams, the flatten's switch), on the form as it is. */
-export function changesTheRun(before: Partial<PipelineConfig>, after: Partial<PipelineConfig>, form: PipelineConfig = usePipelineStore.getState()): boolean {
+/** Whether settings `before` → `after` change what a run sends (formToParams, the flatten's switch), on the form `form`. */
+export function changesTheRun(before: Partial<PipelineConfig>, after: Partial<PipelineConfig>, form: PipelineConfig): boolean {
   const sent = (s: PipelineConfig) => JSON.stringify([s.flatten, formToParams(s)]);
   return sent({ ...form, ...before }) !== sent({ ...form, ...after });
 }
@@ -630,7 +657,7 @@ function cardsFrom(steps: readonly AgentStep[]): void {
     turn: 0,
     steps,
     answer: "",
-    config: usePipelineStore.getState(),
+    config: runForm(),
     dataset: session!.work.dataset.id,
     firstId: nextProposalNumber(),
   }).filter((p) => !(p.kind !== "run" && mergeIntoTwin(p)) && !alreadyAsked(p));
@@ -638,12 +665,11 @@ function cardsFrom(steps: readonly AgentStep[]): void {
   takeCards(ps);
 }
 
-// A card the run asked already, answered or not, or one open still: not asked twice.
+// A card the run asked already, answered or not, or one open still on its dataset: not asked twice.
 function alreadyAsked(p: Proposal): boolean {
   const r = run();
   const asked = new Set([...r.facts.map((f) => f.proposal), ...r.held.map((h) => h.proposal)]);
-  const same = (q: Proposal) => q.kind === p.kind && JSON.stringify(q.fields) === JSON.stringify(p.fields) && JSON.stringify(q.change) === JSON.stringify(p.change);
-  return useDecisionStore.getState().proposals.some((q) => q.id !== p.id && (q.status === "open" || asked.has(q.id)) && same(q));
+  return useDecisionStore.getState().proposals.some((q) => q.id !== p.id && (q.status === "open" || asked.has(q.id)) && q.dataset === p.dataset && sameChange(p, q));
 }
 
 // ---------------------------------------------------------------- the app's own steps
@@ -769,7 +795,7 @@ async function applySensed(steps: readonly AgentStep[]): Promise<string | null> 
   // D-159 B and D-160 A): the sensing recommends own or the ellipsoid only
   // (nebula3d.analysis.bragg_sense), so it leaves a picked one alone, and the
   // fit's constraints with it (they act only with the ellipsoid).
-  if (userOwnsTail()) return null;
+  if (userOwnsTail(session!.work.dataset.id)) return null;
   const sense = steps.find((x) => x.name === "bragg_sense");
   const want = sensedChanges(sense);
   if (!sense || !want) return null;
@@ -851,14 +877,14 @@ async function judgeSensed(checks: AgentStep[]): Promise<AgentStep[]> {
     const want = sensedChanges(sense);
     if (!sense || !want) return defaults;
     // A Tail-following footprint the user picked meanwhile is left alone, and the fit's constraints with it, as before the run (applySensed).
-    if (userOwnsTail()) {
+    if (userOwnsTail(session!.work.dataset.id)) {
       patchRun({ sensed: { ...run().sensed!, tail: true } });
       patchRow("punch", { detail: "the sensed settings not set again: the Tail-following footprint you picked is kept" });
       return defaults;
     }
     // The outputs are the defaults' until the sensed settings' are back: a stop meanwhile owes the run.
     patchRun({ pendingRun: "punch" });
-    const form = usePipelineStore.getState();
+    const form = runForm();
     const { decisions: current } = useDecisionStore.getState();
     const changes = Object.fromEntries(Object.entries(want.changes).filter(([key]) =>
       cardSetting(key)?.fields.every((field) => undone.some((undo) =>
@@ -946,7 +972,7 @@ clearsWithVolume(() => void dropAside());
 async function putBack(stage: Stage, from: RunStage, undone: readonly Decision[], before: readonly AgentStep[]): Promise<AgentStep[] | null> {
   const s = session!;
   const dataset = s.work.dataset.id;
-  const form = usePipelineStore.getState();
+  const form = runForm();
   const out = await inTurn(() => restoreSetAside({ dataset_id: dataset, flatten_enabled: form.flatten, params: formToParams(form) }));
   aside = null; // the backend keeps none of it, whatever it answered
   // The outputs changed under every view, as after a run (pipelineStore.ts, runStages).
@@ -1075,6 +1101,9 @@ async function stageRow(stage: Stage): Promise<void> {
     const before = session!.ranWith ?? settingsNow();
     const writes: SettingsWrite[] = [];
     const unwatch = watchSettings((w) => { if (w.auto || w.dataset === undefined || w.dataset === session!.work.dataset.id) writes.push(writeForRun(w)); });
+    // On trial until the next fix or the row's end: what the fix wrote, but where the user has changed it since.
+    const { id } = session!.work.dataset;
+    startTrial(id, () => Object.fromEntries([...writes].reverse().filter((w) => w.auto).flatMap((w) => w.fields.filter((k) => userWrite(k, id) === w.users[k]).map((k) => [k, w.before[k as keyof PipelineConfig]]))));
     const turnAt = run().steps.length;
     const previousTurn = lastTurn();
     let fixTurn = previousTurn;
@@ -1098,7 +1127,7 @@ async function stageRow(stage: Stage): Promise<void> {
       const form = settingsNow();
       const adopted = changes.some((d) => Object.keys(d.after).some((k) => !d.superseded?.includes(k) && d.after[k as keyof PipelineConfig] === form[k as keyof PipelineConfig]));
       if (adopted) {
-        from = runStageFor(changes.flatMap((d) => Object.keys(d.after)), stage, usePipelineStore.getState() as PipelineConfig) ?? stage;
+        from = runStageFor(changes.flatMap((d) => Object.keys(d.after)), stage, runForm()) ?? stage;
         from = runFromForm(from);
         patchRun((x) => ({ pendingRun: x.pendingRun && RUN_STAGES.indexOf(x.pendingRun) < RUN_STAGES.indexOf(from) ? x.pendingRun : from }));
       } else changes = [];

@@ -31,7 +31,7 @@ import { FLATTEN_FIT_Q, FULL_SHELL } from "../metrics/flatten";
 import { percentile, radialFloorShells, type GridSlice } from "../metrics/sliceStats";
 import { FILL_BIAS_FLOOR, FILL_BIAS_MIN_HOLES, FILL_BIAS_MIN_SIGMA, FILL_BIAS_ONE_WAY, RIM, roomForRims } from "../metrics/texture";
 import { joinPath } from "../skills";
-import { SAMPLE_PARAMS, TUNE_PARAMS, TUNE_STAGES, type SampleParam, type TuneParam } from "../tune/catalog";
+import { sameValue, SAMPLE_PARAMS, toFormValue, TUNE_PARAMS, TUNE_STAGES, type SampleParam, type TuneParam } from "../tune/catalog";
 import { UB_TURNED, WORDS } from "../verdicts/rules";
 
 // ---------------------------------------------------------------- the TypeScript side
@@ -572,5 +572,79 @@ describe("the limits Python and TypeScript both hold", () => {
     const pinned = new Set(PINS.map((p) => p.name));
     expect(INDEPENDENT.filter((x) => pinned.has(x.name))).toEqual([]);
     for (const x of [...INDEPENDENT, ...ONE_SIDED]) expect(x.why.length, x.name).toBeGreaterThan(20);
+  });
+});
+
+// ---------------------------------------------------------------- values a tuning leaves as they are
+
+/** Form values the page has beside the catalog's options, or that are no option at all. */
+const OTHER_VALUES = ["", "diagnose_only", "auto", "own", "model", "gaussian", "laplace", "both", "no such value"];
+
+/** Every kind of value the form can hold for a setting: its options, blank, the default and its other spellings, the limits, junk. */
+function formValues(p: TuneParam): (string | boolean)[] {
+  if (p.kind === "boolean") return [true, false];
+  if (p.kind === "enum") return [...new Set([...p.options!.flatMap((o) => [o.value, o.name]), ...OTHER_VALUES])];
+  const numbers = [...new Set([Number(p.defaultValue), p.min!, p.max!, 0, 1, 6, 8, 0.04, 0.12, 27, 72])];
+  const spelled = numbers.flatMap((n) => [String(n), n.toFixed(3), `0${n}`, ` ${n} `, `+${n}`, n.toExponential(), String(n).replace(/^0\./, ".")]);
+  return [...new Set(["", " ", "-1", "abc", "1e999", ...spelled])];
+}
+
+/** Every kind of value a proposal can bring, as the form gets it. */
+function proposed(p: TuneParam): (string | boolean)[] {
+  const raw: unknown[] = p.kind === "boolean" ? [true, false] : p.kind === "enum" ? p.options!.flatMap((o) => [o.name, o.value]) : formValues(p);
+  return [...new Set(raw.flatMap((v) => {
+    try {
+      return [toFormValue(p.key, v, p.stage)];
+    } catch {
+      return []; // refused: it never reaches the form
+    }
+  }))];
+}
+
+const SAME_SCRIPT = String.raw`
+import json, sys
+from nebula3d import webbridge
+from nebula3d.server.params import build_params
+
+def built(text):
+    try:
+        return build_params(webbridge._make_request(text, True))
+    except Exception as e:
+        return f"refused: {e}"
+
+# Compared in Python, where 5 is 5.0 as in an output's record: each answer is
+# the number of the first request with equal parameters.
+seen, first = [], []
+for text in json.load(sys.stdin):
+    q = built(text)
+    if q not in seen:
+        seen.append(q)
+    first.append(seen.index(q))
+print(json.dumps({"first": first, "refused": [q for q in seen if isinstance(q, str)], "different": len(seen)}))
+`;
+
+describe("a value a tuning leaves as it is, being the same (sameValue)", () => {
+  it("is the same to the server, for every setting, form value and proposal", async () => {
+    // Under each ring model and footprint: a setting is sent under some of them only.
+    const under = [...["pooled", "global_v2", "patched", "parametric"].map((ringModel) => ({ ringModel })), ...["tail", "ellipsoid"].map((punchFootprint) => ({ punchFootprint }))];
+    const pairs = TUNE_PARAMS.flatMap((p) =>
+      formValues(p).flatMap((was) => proposed(p).filter((to) => to !== was && sameValue(p.key, was, to)).map((to) => ({ key: p.key, was, to }))),
+    );
+    // Not an empty check: each number has a blank and other spellings that are the same (a max width of 0, off, is never proposed).
+    const numbers = TUNE_PARAMS.filter((p) => p.kind === "number" || p.kind === "integer").map((p) => p.key);
+    expect(numbers.filter((k) => !pairs.some((x) => x.key === k && x.was === ""))).toEqual(["punchSearchMaxWidth"]);
+    expect(numbers.filter((k) => !pairs.some((x) => x.key === k && x.was !== ""))).toEqual([]);
+    const cases = pairs.flatMap(({ key, was, to }) => under.map((u) => ({ name: `${key} '${was}' → '${to}' ${JSON.stringify(u)}`, texts: [was, to].map((v) => JSON.stringify(formToParams({ ...usePipelineStore.getInitialState(), ...u, [key]: v }))) })));
+    const texts = [...new Set(cases.flatMap((c) => c.texts))];
+    const node = await nodeModules();
+    const { python, src } = bridgeConfig();
+    const env = { ...node.env, PYTHONPATH: [src, node.env.PYTHONPATH].filter(Boolean).join(node.delimiter), MPLBACKEND: "Agg" };
+    const run = node.spawnSync(python, ["-c", SAME_SCRIPT], { env, encoding: "utf8", input: JSON.stringify(texts), maxBuffer: 2 ** 28 });
+    if (run.error || run.status !== 0) throw new Error(`${python} could not build the requests: ${run.error?.message ?? run.stderr}`);
+    const answer = JSON.parse(run.stdout) as { first: number[]; refused: string[]; different: number };
+    expect(answer.refused).toEqual([]); // every one of these requests is a run the server would make
+    expect(answer.different).toBeGreaterThan(numbers.length);
+    const built = new Map(texts.map((t, i) => [t, answer.first[i]]));
+    expect(cases.filter(({ texts: [a, b] }) => built.get(a) !== built.get(b)).map((c) => c.name)).toEqual([]);
   });
 });

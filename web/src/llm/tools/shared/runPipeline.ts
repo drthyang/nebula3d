@@ -9,7 +9,7 @@
 import { fetchBraggProfile, fetchDataset } from "../../../api/client";
 import type { JobEvent } from "../../../api/types";
 import { useNavStore } from "../../../state/navStore";
-import { enabledStages, runFrom, runMs, STAGE_LABELS, STAGES, usePipelineStore } from "../../../state/pipelineStore";
+import { enabledStages, runFrom, runMs, settingsOf, STAGE_LABELS, STAGES, usePipelineStore } from "../../../state/pipelineStore";
 import { safe, stageVolumeId } from "../../context/loadContext";
 import { offLatticeBunching } from "../../metrics/bunching";
 import type { RunStage } from "../../tune/catalog";
@@ -47,7 +47,7 @@ const stageIndex = (stage: string): number => (STAGES as readonly string[]).inde
  */
 export async function runPipelineFrom(from: RunStage | null, ctx: ToolContext, io: ToolIO): Promise<ToolOutcome> {
   checkIdle();
-  const pipe = usePipelineStore.getState();
+  const pipe = settingsOf(ctx.dataset.id);
   const downstream = enabledStages(pipe).filter((st) => !from || stageIndex(st) >= stageIndex(from));
   if (!downstream.length) throw new Error(`every stage${from ? ` from ${stageLabel(from)} on` : ""} is switched off`);
   const { stages, force, forceFrom } = runFrom(pipe, from);
