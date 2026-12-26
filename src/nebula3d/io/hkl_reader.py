@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -194,32 +196,45 @@ def _load_hdf5(
 
 
 def _names_our_columns(path: Path) -> bool:
-    """Whether a comment line above the data is the header :func:`save` writes.
-    The names decide, not the number of columns: a sixth column from elsewhere
-    can be anything."""
+    """Whether the comment lines above the data name the columns as :func:`save`
+    does: its words after one "#".  The names decide, not the number of columns:
+    a sixth column from elsewhere can be anything.  Of several lines that name
+    columns the one nearest the data counts."""
+    ours = False
     with path.open(encoding="utf-8", errors="replace") as f:
         for line in f:
             text = line.strip()
             if text and not text.startswith("#"):
-                return False
-            if text.lstrip("#").split() == _ASCII_HEADER.split():
-                return True
-    return False
+                break
+            if text.lstrip("#").lower().split()[:3] == ["h", "k", "l"]:
+                ours = text[1:].split() == _ASCII_HEADER.split()
+    return ours
 
 
-def text_mask_rejects(path: _PathLike) -> bool:
-    """Whether *path* is a text volume whose sixth column is read as the mask
-    (:func:`load`) and rejects a voxel: one that versions before that read as
-    measured.  Read line by line, up to the first such voxel."""
+def text_mask_digest(path: _PathLike) -> str | None:
+    """A digest of the mask :func:`load` reads from the text volume *path*
+    (measured or not, row by row), or None when versions that did not read the
+    sixth column read the same mask: the file has none, or every voxel it
+    rejects holds no finite intensity, which was never taken as measured."""
     path = Path(path)
     if path.suffix.lower() not in _ASCII_SUFFIXES or not _names_our_columns(path):
-        return False
+        return None
+    digest, lost = hashlib.sha256(), False
     with path.open(encoding="utf-8", errors="replace") as f:
-        for line in f:
-            cols = line.split("#", 1)[0].split()
-            if len(cols) >= 6 and float(cols[5]) != 1:
-                return True
-    return False
+        while lines := f.readlines(1 << 22):
+            rows = bytearray()
+            for line in lines:
+                cols = line.split("#", 1)[0].split()
+                if not cols:
+                    continue
+                if len(cols) < 6:
+                    return None
+                finite = math.isfinite(float(cols[3]))
+                measured = float(cols[5]) == 1
+                lost |= finite and not measured
+                rows += b"1" if finite and measured else b"0"
+            digest.update(rows)
+    return digest.hexdigest() if lost else None
 
 
 def _load_ascii(path: Path) -> HKLVolume:

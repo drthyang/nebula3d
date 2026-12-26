@@ -10,6 +10,7 @@ as well, so that what is expected does not come from NEBULA3D's own writer.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import numpy as np
@@ -84,6 +85,34 @@ def test_a_nan_under_the_mask_and_a_missing_row_stay_rejected(tmp_path):
     vol = nebula3d.load(_write(tmp_path / "v.txt", HEADER, rows=rows))
     assert vol.mask[:, :, 0].tolist() == [[True, True], [False, False], [False, False]]
     assert np.isfinite(vol.data).all()
+
+
+def test_a_seventh_column_changes_nothing(tmp_path):
+    rows = tuple((*r, 1 - r[5]) for r in ROWS)
+    vol = nebula3d.load(_write(tmp_path / "v.txt", HEADER, rows=rows, ncols=7))
+    assert vol.mask[:, 0, 0].tolist() == [True, False, True, False]
+
+
+@pytest.mark.parametrize("head", [
+    "## h k l I sigma valid", "h k l I sigma valid",
+    "# h k l I sigma batch\n## h k l I sigma valid",
+    "# h k l I sigma valid\n# h k l I sigma batch",
+    "# h k l I sigma valid\n## H K L Int sig batch"])
+def test_only_our_own_line_nearest_the_data_names_the_mask(tmp_path, head):
+    """One "#", and no line below it that names other columns."""
+    path = _write(tmp_path / "v.txt", head)
+    if not head.startswith("#"):
+        with pytest.raises(ValueError):
+            nebula3d.load(path)
+    else:
+        assert nebula3d.load(path).mask.all()
+
+
+@pytest.mark.parametrize("head", [
+    "# h k l I sigma batch\n# h k l I sigma valid", "# h k l I sigma valid\n# T = 100 K"])
+def test_other_comments_do_not_hide_the_header(tmp_path, head):
+    vol = nebula3d.load(_write(tmp_path / "v.txt", head))
+    assert vol.mask[:, 0, 0].tolist() == [True, False, True, False]
 
 
 @pytest.mark.parametrize("head", [
@@ -189,6 +218,100 @@ def test_other_results_are_kept_and_their_records_do_not_change(tmp_path, monkey
     assert set(read_stage_record(fresh.braggpunched)["source"]) == {"raw", "edge_trim"}
 
 
+def test_a_mask_corrected_later_is_noticed_wherever_it_stands(tmp_path):
+    """The file's size stays, and its bytes are compared at the start, the
+    middle and the end only: 41 x 41 x 41 voxels are 4.5 MB."""
+    from nebula3d.pipeline import PipelineParams, _raw_identity, resume_plan, run_pipeline
+
+    p, proc, raw = PipelineParams(**STAGES_ON), tmp_path / "processed", tmp_path / "v.txt"
+    vol = _made_up(n=41)
+    vol.mask[11, 19, 18] = True
+    nebula3d.save(vol, raw)
+    run_pipeline(raw, p, proc_dir=proc)
+    assert resume_plan(raw, p, proc_dir=proc) == {}
+    identity = _raw_identity(raw)
+    vol.mask[11, 19, 18] = False
+    nebula3d.save(vol, raw)
+    assert _raw_identity(raw) == identity  # the bytes compared are the same
+    plan = resume_plan(raw, p, proc_dir=proc)
+    assert set(plan) == MADE
+    assert plan["punch"] == "v.txt changed since it was made"
+
+
+@pytest.mark.parametrize("suffix", [".hkl", ".dat", ".txt", ".TXT", ".Hkl"])
+def test_the_record_holds_the_mask_that_was_read(tmp_path, suffix):
+    """Which rows are measured, in their order, and only where the raw file is read."""
+    import hashlib
+
+    from nebula3d.pipeline import PipelineParams, read_stage_record, run_pipeline
+
+    vol, raw = _made_up(), tmp_path / f"v{suffix}"
+    nebula3d.save(vol, raw)
+    paths = run_pipeline(raw, PipelineParams(**STAGES_ON), proc_dir=tmp_path / "processed")
+    rows = "".join("1" if m else "0" for m in vol.mask.ravel())
+    source = read_stage_record(paths.braggpunched)["source"]
+    assert source["mask_column"] == hashlib.sha256(rows.encode()).hexdigest()
+    assert set(source) == {"raw", "edge_trim", "mask_column"}
+    for later in (paths.backfilled, paths.flattened):
+        assert set(read_stage_record(later)["source"]) == {"record"}
+
+
+@pytest.mark.parametrize("valid", [0, 2, 0.5, "nan"])
+def test_the_scan_rejects_what_the_load_rejects(tmp_path, valid):
+    from nebula3d.io.hkl_reader import text_mask_digest
+
+    row = (1, 0, 0, 900.0, 30.0, valid)
+    path = _write(tmp_path / "v.txt", HEADER, rows=(ROWS[0], row, ROWS[2]))
+    same = _write(tmp_path / "same.txt", HEADER, rows=(ROWS[0], (*row[:5], 0), ROWS[2]))
+    assert text_mask_digest(path) == text_mask_digest(same) is not None
+    assert nebula3d.load(path).mask[:, 0, 0].tolist() == [True, False, True]
+
+
+@pytest.mark.parametrize("ncols, found", [(4, False), (5, False), (6, True), (7, True)])
+def test_the_scan_needs_the_sixth_column(tmp_path, ncols, found):
+    from nebula3d.io.hkl_reader import text_mask_digest
+
+    rows = tuple((*r, 1) for r in ROWS)
+    path = _write(tmp_path / "v.txt", HEADER, rows=rows, ncols=ncols)
+    assert (text_mask_digest(path) is not None) is found
+
+
+def test_the_scan_leaves_other_files_alone(tmp_path):
+    from nebula3d.io.hkl_reader import text_mask_digest
+
+    assert text_mask_digest(_write(tmp_path / "v.csv", HEADER)) is None
+    assert text_mask_digest(_write(tmp_path / "v.nxs", HEADER)) is None
+    assert text_mask_digest(_write(tmp_path / "v.txt", None)) is None
+
+
+@pytest.mark.parametrize("value", ["nan", "inf"])
+def test_a_voxel_without_a_number_was_always_rejected(tmp_path, value):
+    """Results from a file that rejects only such voxels are right already."""
+    from nebula3d.io.hkl_reader import text_mask_digest
+
+    row = (1, 0, 0, value, 1.0, 0)
+    assert text_mask_digest(_write(tmp_path / "v.txt", HEADER, rows=(ROWS[0], row))) is None
+    assert text_mask_digest(_write(tmp_path / "w.txt", HEADER, rows=(*ROWS, (4, *row[1:])))) \
+        is not None
+
+
+def test_the_scan_is_made_again_for_a_changed_file(tmp_path):
+    from nebula3d.pipeline import _mask_column
+
+    path = _write(tmp_path / "v.txt", HEADER)
+    first = _mask_column(path)
+    assert first is not None and _mask_column(path) == first
+    size = path.stat().st_size
+    _write(path, HEADER, rows=(ROWS[1], ROWS[0], *ROWS[2:]))
+    os.utime(path, (1_700_000_000, 1_700_000_000))
+    assert path.stat().st_size == size
+    assert _mask_column(path) not in (None, first)
+    _write(path, HEADER, rows=tuple((*r[:5], 1) for r in ROWS))
+    os.utime(path, (1_700_000_060, 1_700_000_060))
+    assert path.stat().st_size == size
+    assert _mask_column(path) is None
+
+
 def test_the_app_never_gives_the_reason(tmp_path, monkeypatch):
     """The app's raw inputs are .nxs files: results made in Python from a text
     file are, to it, results of another file."""
@@ -211,11 +334,11 @@ def test_the_app_never_gives_the_reason(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("text", ["0 0 0 1 1 x\n", "0 0 0 1 1 1\n0 0 0 1 1 ?\n"])
 def test_a_damaged_mask_column_is_left_to_the_load_to_report(tmp_path, text):
-    from nebula3d.pipeline import _marks_rejected_voxels
+    from nebula3d.pipeline import _mask_column
 
     raw = tmp_path / "v.txt"
     raw.write_text(HEADER + "\n" + text, encoding="utf-8")
-    assert not _marks_rejected_voxels(raw)
-    assert not _marks_rejected_voxels(tmp_path / "missing.txt")
+    assert _mask_column(raw) is None
+    assert _mask_column(tmp_path / "missing.txt") is None
     with pytest.raises(ValueError):
         nebula3d.load(raw)

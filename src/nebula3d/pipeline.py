@@ -82,7 +82,7 @@ from nebula3d.analysis.regrid_noise import ESTIMATED, PROPAGATED, RegridNoise
 from nebula3d.analysis.tail_sweep import TailSweep
 from nebula3d.core import HKLVolume, sigma_note
 from nebula3d.io.delta_pdf_file import load_delta_pdf, save_delta_pdf
-from nebula3d.io.hkl_reader import text_mask_rejects
+from nebula3d.io.hkl_reader import text_mask_digest
 from nebula3d.io.mantid_nxs import (
     NEBULA3D_GROUP,
     Compression,
@@ -1158,26 +1158,28 @@ def _stage_settings(stage: str, p: PipelineParams) -> dict[str, Any]:
 
 
 #: The entry a record adds to a raw text input's identity when the file marks
-#: rejected voxels: its last column was read as the mask.  Versions before that
-#: took those voxels as measured and wrote no such entry, so their results are
-#: made again.  No other input gets it: its records stay as they were.
+#: voxels rejected that versions before took as measured: a digest of its last
+#: column, read as the mask.  Those versions wrote no such entry, so their
+#: results are made again; so are those made with another mask, which the
+#: file's size and samples (:func:`_raw_identity`) can miss.  No other input
+#: gets it: its records stay as they were.
 _MASK_COLUMN = "mask_column"
 
-_MASK_COLUMNS: dict[tuple[str, int, int], bool] = {}
+_MASK_COLUMNS: dict[tuple[str, int, int], str | None] = {}
 
 
-def _marks_rejected_voxels(path: Path) -> bool:
-    """Whether the raw input is a text file that marks rejected voxels
-    (:func:`nebula3d.io.hkl_reader.text_mask_rejects`); False when it cannot
-    be read, which the load then reports."""
+def _mask_column(path: Path) -> str | None:
+    """The digest of the mask column of the raw input *path*
+    (:func:`nebula3d.io.hkl_reader.text_mask_digest`); None when it has none
+    or cannot be read, which the load then reports."""
     try:
         st = path.stat()
         key = (str(path), st.st_size, st.st_mtime_ns)
         if key not in _MASK_COLUMNS:
-            _MASK_COLUMNS[key] = text_mask_rejects(path)
+            _MASK_COLUMNS[key] = text_mask_digest(path)
         return _MASK_COLUMNS[key]
     except (OSError, ValueError):
-        return False
+        return None
 
 
 def _mask_reason(name: str) -> str:
@@ -1190,8 +1192,8 @@ def _source_identity(src: Path, p: PipelineParams, paths: PipelinePaths) -> dict
     stage output's."""
     if src == paths.input:
         identity: dict[str, Any] = {"raw": _raw_identity(src), "edge_trim": int(p.edge_trim)}
-        if _marks_rejected_voxels(src):
-            identity[_MASK_COLUMN] = "read"
+        if (mask := _mask_column(src)) is not None:
+            identity[_MASK_COLUMN] = mask
         return identity
     return _output_identity(src)
 
