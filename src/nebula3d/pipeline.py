@@ -75,7 +75,6 @@ from nebula3d.analysis.delta_pdf import (
     Window,
     WindowShape,
     _q_max_from_axes,
-    move_axes,
     real_space_radius,
     unequal_axes_window_note,
     window_same_as_cubic,
@@ -1421,13 +1420,9 @@ def _transformed_box(
     return (axes[0], axes[1], axes[2]), box[1]
 
 
-#: The number a ΔPDF without a cell records when symmetry operations are
-#: declared for it that move its axes (4/mmm, 6/mmm): number 4 left that window
-#: as number 3 made it.  When it changes too, these ΔPDFs record the table's
-#: number, and
-#: :func:`_window_without_cell_kept` stops keeping those the change moves; the
-#: number is then not raised again.
-_DECLARED_WINDOW_CALCULATION = 3
+#: From this number on a ΔPDF without a cell records the operations its window
+#: took (``window_symmetry``): with none recorded, it took none.
+_WINDOW_RECORDED_SINCE = 4
 
 
 def window_operations(p: PipelineParams, vol: HKLVolume, src: Path,
@@ -1461,7 +1456,7 @@ def recorded_window_operations(logs: Mapping[str, Any], src: Path,
         made = int(logs.get("calculation", 1))
     except (TypeError, ValueError, OverflowError):
         made = 1
-    if not text and made > _DECLARED_WINDOW_CALCULATION:
+    if not text and made >= _WINDOW_RECORDED_SINCE:
         return None
     try:
         return read_symmetry_ops(src)
@@ -1483,21 +1478,22 @@ def damaged_window_operations(logs: Mapping[str, Any]) -> str | None:
 
 def _window_without_cell_kept(path: Path, source: Path | None = None) -> bool:
     """A ΔPDF made by number 3 that number 4 left as it was: with a cell; with
-    declared operations that move the axes; with a window that reads no symmetry (``"separable"``,
-    or ``"auto"`` with no taper); or on a box the cubic lattice the identity had
-    counted as cut no window on (:func:`window_same_as_cubic`).
+    a window that reads no symmetry (``"separable"``, or ``"auto"`` with no
+    taper); or where the declared operations, or r ≡ −r alone, give the window
+    of the cubic lattice the identity had counted as
+    (:func:`window_same_as_cubic`).
 
     Declared operations are read from the ΔPDF's own record, else from its
     input when that is a stage output.  The raw input's depend on the run's
-    setting, which an earlier ΔPDF does not name: on an unequal box it is made
-    again, once.  So is one whose record or input cannot be read."""
+    setting, which an earlier ΔPDF does not name: it is made again, once.  So
+    is one whose record or input cannot be read."""
     if _in_angstrom(path):
         return True
     try:
         logs = load_delta_pdf(path, read_data=False).logs
         settings = delta_pdf_settings_from_config(str(logs.get("transform_config", "")))
-        if logs.get("window_symmetry"):
-            return damaged_window_operations(logs) is None
+        if damaged_window_operations(logs) is not None:
+            return False
         shape = settings.get("window_shape", "auto")
         if shape == "separable" or (
                 shape == "auto" and settings.get("apodization", "gaussian") == "none"):
@@ -1506,9 +1502,11 @@ def _window_without_cell_kept(path: Path, source: Path | None = None) -> bool:
         box = _transformed_box(source, settings.get("crop_hkl"))
         if source is None or box is None:
             return False
-        if "edge_trim" not in logs and move_axes(read_symmetry_ops(source) or ()):
-            return True  # a stage output (only the raw input records its edge trim)
-        return window_same_as_cubic(box[0], logs.get("window_shape") != "separable")
+        text = str(logs.get("window_symmetry") or "")
+        if not text and "edge_trim" in logs:  # only a ΔPDF of the raw input records it
+            return False
+        ops = parse_symmetry_ops(text) if text else read_symmetry_ops(source)
+        return window_same_as_cubic(box[0], logs.get("window_shape") != "separable", ops)
     except Exception:
         return False
 
@@ -3268,7 +3266,7 @@ def write_delta_pdf_h5(dpdf: DeltaPDF, vol: HKLVolume, p: DeltaPdfParams,
             # why "auto" took the ellipsoid on a box of unequal axes (THY-113 P2-A)
             **({"window_note": str(note)}
                if (note := getattr(dpdf, "window_note", None)) else {}),
-            **({"window_symmetry": declared}
+            **({"window_symmetry": str(declared)}
                if (declared := getattr(dpdf, "window_symmetry", None)) else {}),
             **({"window_open_weight": float(open_weight)}
                if (open_weight := getattr(dpdf, "window_open_weight", None)) is not None
@@ -3286,8 +3284,7 @@ def write_delta_pdf_h5(dpdf: DeltaPDF, vol: HKLVolume, p: DeltaPdfParams,
             **({"source_record": source_record} if source_record is not None else {}),
             **({"edge_trim": int(edge_trim)} if edge_trim is not None else {}),
             # the number of the ΔPDF's calculation (THY-121; none recorded: 1)
-            "calculation": (min(_DECLARED_WINDOW_CALCULATION, STAGE["pdf"].calculation)
-                            if declared else STAGE["pdf"].calculation),
+            "calculation": STAGE["pdf"].calculation,
         },
         compression=compression)
 

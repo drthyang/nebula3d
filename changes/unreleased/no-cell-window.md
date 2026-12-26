@@ -10,16 +10,17 @@
     and 0.55 to 0.29, 0.56 and 0.23.
   - With a unit cell nothing changes, to the last bit. Nor does it without one
     on a box that reaches equally far along H, K and L, but for the last digits
-    of some ellipsoids.
+    of some ellipsoids and for declared operations that mix two axes (6/mmm).
   - Without a cell but with symmetry operations declared, by the file or in the
-    run's settings, that map one axis onto another or mix two (4/mmm, 6/mmm),
-    the window is as before. Such a ΔPDF now records them (`window_symmetry`).
-    Operations that only turn axes round (−1, 2/m, mmm) leave the whole box.
+    run's settings, that map one axis onto another or mix two, the window takes
+    their symmetry: 4/mmm cuts H and K to the shorter of the two and leaves L
+    (on that volume 0.52, 0.53 and 0.21), 6/mmm gives the ellipsoid (0.56, 0.57
+    and 0.23). Such a ΔPDF records them (`window_symmetry`), and its note names
+    them. Operations that only turn axes round (−1, 2/m, mmm) leave the whole
+    box.
   - *Who is affected.* Anyone who read peak widths or heights off the ΔPDF of a
     file without a UB matrix on an unequal box. *How to recognise it.* The
     ΔPDF's log says "The window reaches zero at the shortest reach of the axes
     the lattice … maps onto each other" though the file has no cell. *What to
     do.* Run the pipeline again: it makes the ΔPDF anew by itself, once (the
-    ΔPDF's calculation number is now 4). With operations declared that map one
-    axis onto another or mix two there is nothing to do: a new run gives the
-    same ΔPDF and the same line in its log.
+    ΔPDF's calculation number is now 4).

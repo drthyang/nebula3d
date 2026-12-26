@@ -33,7 +33,7 @@ from scipy.fft import fftfreq, fftn, fftshift, ifftn, ifftshift, next_fast_len
 from scipy.ndimage import gaussian_filter
 
 from nebula3d.core import HKLVolume, q_magnitude_from_axes
-from nebula3d.symmetry import format_op
+from nebula3d.symmetry import format_op, point_group
 from nebula3d.utils.counting import bincount
 from nebula3d.utils.reciprocal_space import direct_cell, no_cell
 
@@ -244,8 +244,9 @@ class DeltaPDF:
     # (where the coverage ends): ~0 means the transform never reached past the
     # measured reciprocal space.  None without a support.
     window_open_weight: float | None = None
-    # Why "auto" cut the window to the shortest reach of axes the lattice maps
-    # onto each other (:func:`unequal_axes_window_note`); None otherwise.
+    # Why "auto" cut the window to the shortest reach of axes the lattice, or
+    # without a cell the declared operations, map onto each other
+    # (:func:`unequal_axes_window_note`); None otherwise.
     window_note: str | None = None
     # The operations declared for a volume without a cell, as text ("h,k,l;
     # …"), when they map one axis onto another (:func:`move_axes`); else None,
@@ -554,10 +555,9 @@ def compute_delta_pdf(
     symmetry_ops:
         The symmetry operations declared for the data, as HKL matrices.  Read
         only for a volume without a cell.  Operations that map one axis onto
-        another or mix two (4/mmm, 6/mmm; :func:`move_axes`) leave it the
-        window of a cubic lattice, which is what its UB, the identity, reads
-        as; those that only turn axes round (−1, 2/m, mmm) take nothing from
-        the whole box.
+        another or mix two (4/mmm, 6/mmm; :func:`move_axes`) shape the window
+        as a lattice of that symmetry would; those that only turn axes round
+        (−1, 2/m, mmm) take nothing from the whole box.
 
     Returns
     -------
@@ -1362,10 +1362,14 @@ def _box_operations(
     each active axis's half-width from ``Q = 0``, ``min(−axis[0], axis[-1])``.
 
     Without a cell the UB is the identity, which would read as a cubic
-    lattice nobody gave: the operations are then ±1 alone, unless the data
-    declare some that move the axes (*symmetry_ops*, :func:`move_axes`)."""
-    lattice = not no_cell(ub) or (symmetry_ops is not None and move_axes(symmetry_ops))
-    return _on_axes(axes, _lattice_point_group(ub) if lattice else _FRIEDEL)
+    lattice nobody gave: the operations are then ±1 and, when the data
+    declare some that move the axes (*symmetry_ops*, :func:`move_axes`), the
+    group they make."""
+    if not no_cell(ub):
+        return _on_axes(axes, _lattice_point_group(ub))
+    if symmetry_ops is None or not move_axes(symmetry_ops):
+        return _on_axes(axes, _FRIEDEL)
+    return _on_axes(axes, np.array(point_group([*symmetry_ops, *_FRIEDEL])))
 
 
 def _on_axes(
@@ -1477,8 +1481,9 @@ def unequal_axes_window_note(
     symmetry_ops: Sequence[NDArray[np.int64]] | None = None,
 ) -> str | None:
     """Why ``"auto"``'s window does not reach as far as this box along some
-    axis, in words, or None when it does: where the lattice maps an axis
-    onto another that the box reaches less far (:func:`_swap_reaches`).
+    axis, in words, or None when it does: where the lattice, or without a cell
+    the declared operations, map an axis onto another that the box reaches less
+    far (:func:`_swap_reaches`).
     None too where an operation mixes two axes (the ellipsoid then, for that
     reason) or ``Q = 0`` is not inside the box.  The ΔPDF records it
     (``window_note``) and logs it; the ΔPDF's number (THY-121) reads it to
@@ -1492,10 +1497,13 @@ def unequal_axes_window_note(
     names = [_AXIS_NAMES[i] for i in active]
     cut = ", ".join(f"{names[i]} at {r:.6g} r.l.u. (the box reaches {half[i]:.6g})"
                     for i, r in sorted(reach.items()) if float(half[i]) > r)
-    return ("The window reaches zero at the shortest reach of the axes the lattice "
-            f"(read from the UB, to {100 * _LATTICE_TOL:g} % of its metric) maps onto each "
+    who, makes = (("the declared symmetry operations map", "those operations make")
+                  if no_cell(ub) else
+                  (f"the lattice (read from the UB, to {100 * _LATTICE_TOL:g} % of its metric) "
+                   "maps", "the lattice makes"))
+    return (f"The window reaches zero at the shortest reach of the axes {who} onto each "
             f"other: along {cut}. A window that is a product of one per axis gives "
-            "directions the lattice makes equivalent the same weight only if those axes "
+            f"directions {makes} equivalent the same weight only if those axes "
             "reach equally far, so the data beyond get no weight. window_shape "
             "\"separable\" keeps the separable window over the whole box.")
 
@@ -1503,19 +1511,26 @@ def unequal_axes_window_note(
 def window_same_as_cubic(
     axes: tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]],
     ellipsoid: bool,
+    symmetry_ops: Sequence[NDArray[np.int64]] | None = None,
 ) -> bool:
-    """Whether a volume without a cell keeps, on this box and to the last bit,
-    the window it had when its UB, the identity, was taken as a cubic lattice:
-    its axes reach equally far and, for an *ellipsoid*, the two ellipsoids'
-    numbers are the same.  The ΔPDF's number (THY-121) reads it."""
+    """Whether a volume without a cell, *symmetry_ops* declared for it, keeps,
+    on this box and to the last bit, the window it had when its UB, the
+    identity, was taken as a cubic lattice (*ellipsoid*: that window was one):
+    the same axes are cut at the same reach, no operation asks for an ellipsoid
+    it was not, and an ellipsoid's numbers are the same.  The ΔPDF's number
+    (THY-121) reads it."""
     active, cubic, half = _on_axes(axes, _lattice_point_group(np.eye(3)))
     if np.any(half <= 0.0):
         return True  # no reach was compared: separable over the whole box
-    if _swap_reaches(cubic, half, _steps(axes, active)):
+    _, now, _ = _box_operations(axes, np.eye(3), symmetry_ops)
+    if np.any(np.count_nonzero(now, axis=2) != 1):
+        if not ellipsoid:
+            return False
+    elif (_swap_reaches(cubic, half, _steps(axes, active))
+          != _swap_reaches(now, half, _steps(axes, active))):
         return False
-    _, friedel, _ = _on_axes(axes, _FRIEDEL)
     return not ellipsoid or np.array_equal(_invariant_ellipsoid(cubic, half),
-                                           _invariant_ellipsoid(friedel, half))
+                                           _invariant_ellipsoid(now, half))
 
 
 def _open_space(support: NDArray[np.bool_]) -> NDArray[np.bool_]:

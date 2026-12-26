@@ -37,6 +37,7 @@ NO_CELL = np.eye(3)
 TETRAGONAL = laue_group("4/mmm").ops
 DECLARED = laue_group("4/mmm").ops_text
 OLDER = Path(__file__).parent / "fixtures" / "no_cell_window"
+_TURN = np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]])  # a fourfold turn about L
 
 
 def _axes(half):
@@ -121,13 +122,53 @@ def test_a_box_that_reaches_equally_far_keeps_every_bit(shape):
     assert np.array_equal(new.data, declared.data)  # the cubic window, as before
 
 
-@pytest.mark.parametrize("shape", ["auto", "ellipsoid", "separable"])
-def test_declared_operations_leave_the_window_as_it_was(shape, monkeypatch):
-    vol = _volume(UNEQUAL)
-    got = compute_delta_pdf(vol, window_shape=shape, symmetry_ops=TETRAGONAL)
-    before = _before(monkeypatch, lambda: compute_delta_pdf(vol, window_shape=shape))
-    assert np.array_equal(got.data, before.data) and got.window_note == before.window_note
+@pytest.mark.parametrize(("laue", "shape", "widths"), [
+    ("4/mmm", "auto", (0.521, 0.528, 0.211)),      # were 0.521, 0.528, 0.514
+    ("4/mmm", "ellipsoid", (0.560, 0.568, 0.226)),
+    ("6/mmm", "auto", (0.560, 0.568, 0.226)),
+])
+def test_declared_operations_shape_the_window(laue, shape, widths):
+    got = compute_delta_pdf(_volume(UNEQUAL), window_shape=shape,
+                            symmetry_ops=laue_group(laue).ops)
+    assert [_width(got, i) for i in range(3)] == pytest.approx(widths, abs=0.01)
     assert got.window_symmetry.startswith("h,k,l; ")
+
+
+@pytest.mark.parametrize(("half", "reaches"), [
+    (UNEQUAL, (2.0, 2.0, 5.0)), ((4.0, 4.0, 2.0), (4.0, 4.0, 2.0))])
+@pytest.mark.parametrize("ops", [TETRAGONAL, [_TURN]])
+def test_the_tetragonal_window_cuts_h_and_k_and_leaves_l(ops, half, reaches):
+    """A list that is no group (one fourfold turn) is taken as the group it makes."""
+    window, ell = _apodization_window("auto", "gaussian", SIGMA, _axes(half), NO_CELL,
+                                      symmetry_ops=ops)
+    assert ell is None
+    for got, axis, reach in zip(window, _axes(half), reaches):
+        np.testing.assert_allclose(got, _taper(axis / reach), atol=1e-12)
+
+
+def test_the_note_names_the_declared_operations_and_not_the_ub():
+    note = compute_delta_pdf(_volume(UNEQUAL), symmetry_ops=TETRAGONAL).window_note
+    assert "along H at 2 r.l.u. (the box reaches 4)" in note and "along L" not in note
+    assert "declared" in note and "UB" not in note and "lattice" not in note
+
+
+@pytest.mark.parametrize("laue", ["-3m1", "6/mmm"])
+def test_operations_that_mix_axes_give_the_ellipsoid_with_their_symmetry(laue):
+    ops = laue_group(laue).ops
+    _, ell = _apodization_window("auto", "gaussian", SIGMA, _axes(UNEQUAL), NO_CELL,
+                                 symmetry_ops=ops)
+    for m in ops:
+        np.testing.assert_allclose(m.T @ ell.form @ m, ell.form, atol=1e-12)
+    reach = np.sqrt(np.diag(np.linalg.inv(ell.form)))
+    np.testing.assert_allclose(reach, (2.0, 2.0, 5.0), atol=1e-9)
+
+
+@pytest.mark.parametrize("laue", ["m-3m", "m-3"])
+def test_a_declared_cubic_symmetry_keeps_the_cubic_window(laue, monkeypatch):
+    vol = _volume(UNEQUAL)
+    got = compute_delta_pdf(vol, symmetry_ops=laue_group(laue).ops)
+    before = _before(monkeypatch, lambda: compute_delta_pdf(vol))
+    assert np.array_equal(got.data, before.data)
 
 
 @pytest.mark.parametrize("laue", ["-1", "2/m (b unique)", "2/m (c unique)", "mmm"])
@@ -138,14 +179,6 @@ def test_operations_that_only_turn_axes_round_leave_the_whole_box(shape, laue):
                        for ops in (None, laue_group(laue).ops))
     assert np.array_equal(plain.data, declared.data)
     assert declared.window_note is None and declared.window_symmetry is None
-
-
-@pytest.mark.parametrize("laue", ["4/m", "4/mmm", "-3m1", "6/mmm", "m-3m"])
-def test_operations_that_swap_or_mix_axes_leave_the_window_as_it_was(laue, monkeypatch):
-    vol = _volume(UNEQUAL)
-    got = compute_delta_pdf(vol, symmetry_ops=laue_group(laue).ops)
-    before = _before(monkeypatch, lambda: compute_delta_pdf(vol))
-    assert np.array_equal(got.data, before.data) and got.window_symmetry
 
 
 def test_with_a_cell_declared_operations_are_not_read():
@@ -259,19 +292,45 @@ def test_an_ellipsoid_whose_last_digits_differ_is_made_again():
         np.testing.assert_allclose(new.data, old.data, atol=1e-9 * np.abs(old.data).max())
 
 
+def _record(path, **logs):
+    """*path* with these run logs beside its own."""
+    import h5py
+
+    with h5py.File(path, "r+") as f:
+        have = f["MDHistoWorkspace/experiment0/logs"]
+        for name, value in logs.items():
+            if name in have:
+                del have[name]
+            have.create_group(name)["value"] = [value]
+
+
+@pytest.mark.parametrize("recorded", [True, False])
 @pytest.mark.parametrize("flatten", [True, False])
-def test_with_declared_operations_the_number_stays(tmp_path, monkeypatch, flatten):
-    """Their window is not changed yet, so the ΔPDF records the number that
-    made it, and what declared them; a later change needs no second raise."""
-    raw, p, proc = _raw(tmp_path), _params(flatten, DECLARED), tmp_path / "p"
+@pytest.mark.parametrize(("laue", "half", "pdf", "kept"), [
+    ("4/mmm", UNEQUAL, {}, False),
+    ("4/mmm", UNEQUAL, {"window_shape": "ellipsoid"}, False),
+    ("4/mmm", UNEQUAL, {"window_shape": "separable"}, True),
+    ("4/mmm", EQUAL, {}, True),
+    ("6/mmm", EQUAL, {}, False),  # the ellipsoid, where the cubic one was separable
+    ("m-3m", UNEQUAL, {}, True),
+])
+def test_a_delta_pdf_with_declared_operations_made_by_number_3(
+        tmp_path, monkeypatch, laue, half, pdf, kept, flatten, recorded):
+    """Kept only where the operations' window is the cubic one; *recorded*: the
+    file names them (``window_symmetry``), as those made just before this did."""
+    ops = laue_group(laue).ops_text
+    raw, p, proc = _raw(tmp_path, half), _params(flatten, ops, **pdf), tmp_path / "p"
     paths = _before(monkeypatch, lambda: run_pipeline(raw, p, proc_dir=proc))
-    old = load_delta_pdf(paths.delta_pdf).data
-    # from the raw input the old ΔPDF does not name the setting: made again, once
-    assert (_reason(raw, p, proc) is None) == flatten
-    run_pipeline(raw, p, proc_dir=proc, force=True)
-    logs = _logs(paths)
-    assert logs["calculation"] == 3 and logs["window_symmetry"].startswith("h,k,l; ")
-    assert np.array_equal(load_delta_pdf(paths.delta_pdf).data, old)
+    if recorded:
+        _record(paths.delta_pdf, window_symmetry=ops)
+    assert _logs(paths)["calculation"] == 3
+    # one made from the raw input names no setting: kept where none is read
+    kept = kept and (recorded or flatten or pdf.get("window_shape") == "separable")
+    assert (_reason(raw, p, proc) is None) == kept
+    if not kept:
+        run_pipeline(raw, p, proc_dir=proc, force=True)
+        logs = _logs(paths)
+        assert logs["calculation"] == 4 and logs["window_symmetry"].startswith("h,k,l; ")
     _settles(raw, p, proc)
 
 
@@ -288,23 +347,12 @@ def test_a_run_that_declares_mmm_makes_its_old_delta_pdf_again_once(tmp_path, mo
 def test_declaring_operations_or_taking_them_back_makes_it_again(tmp_path, flatten):
     raw, proc = _raw(tmp_path), tmp_path / "p"
     declared, none = _params(flatten, DECLARED), _params(flatten)
-    for p, q, number in ((declared, none, 4), (none, declared, 3)):
+    for p, q in ((declared, none), (none, declared)):
         run_pipeline(raw, p, proc_dir=proc)
         assert "pdf" in resume_plan(raw, q, proc_dir=proc)
         paths = run_pipeline(raw, q, proc_dir=proc)
-        assert _logs(paths)["calculation"] == number
-
-
-def _record(path, **logs):
-    """*path* with these run logs in place of its own."""
-    import h5py
-
-    with h5py.File(path, "r+") as f:
-        have = f["MDHistoWorkspace/experiment0/logs"]
-        for name, value in logs.items():
-            if name in have:
-                del have[name]
-            have.create_group(name)["value"] = [value]
+        assert _logs(paths)["calculation"] == 4
+        assert ("window_symmetry" in _logs(paths)) == (q is declared)
 
 
 def _view(root):
@@ -339,10 +387,12 @@ def _older(tmp_path, number):
 
 @pytest.mark.parametrize("number", [2, 3])
 def test_the_q_r_view_of_an_earlier_delta_pdf_with_declared_operations(tmp_path, number):
-    old = load_delta_pdf(_older(tmp_path, number))
-    assert old.logs["calculation"] == number
-    np.testing.assert_allclose(_view_data(tmp_path), old.data,
-                               atol=1e-9 * np.abs(old.data).max())
+    """In the window those operations give now (that ΔPDF is made again)."""
+    path = _older(tmp_path, number)
+    assert load_delta_pdf(path).logs["calculation"] == number
+    vol = nebula3d.load(next(path.parent.glob("*_flattened.h5")))
+    want = compute_delta_pdf(vol, zero_pad=False, symmetry_ops=TETRAGONAL, support=vol.mask).data
+    np.testing.assert_allclose(_view_data(tmp_path), want, atol=1e-9 * np.abs(want).max())
 
 
 def test_a_damaged_record_of_the_operations_is_said_in_the_view(tmp_path):
