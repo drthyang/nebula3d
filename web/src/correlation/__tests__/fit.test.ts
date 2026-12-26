@@ -168,7 +168,9 @@ describe("what the panel says about a fit", () => {
 
   it("names the ceiling's cause", () => {
     const res = texts({ ...FIT, xi_axes: [50, 6, 3], ceiling: 40, ceiling_from: "resolution" });
-    expect(res[0]).toMatch(/resolution damps the features to 1\/e/);
+    expect(res[0]).toMatch(/resolution damps the features to 1\/e there; with three widths, in the direction where the peak is widest/);
+    // Three different widths: in the other directions vectors past the ceiling are fitted.
+    expect(res[0]).not.toMatch(/no vector/);
   });
 
   it("warns of a plateau from its threshold", () => {

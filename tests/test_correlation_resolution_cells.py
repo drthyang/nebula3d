@@ -1,12 +1,17 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Copyright (C) 2026 Tsung-han Yang
 
-"""One resolution width damps a ΔPDF alike in every direction, in every cell.
+"""The resolution's damping of a ΔPDF, for one width and for three, in every cell.
 
 The known answer is written here, not taken from the package: a peak at every
 lattice vector n of height exp(−r/ξ)·exp(−σ_Q²·r²/2), with r² = nᵀ·G·n and the
 metric tensor G_ij = a_i·a_j·cos θ_ij. The fit is given the width and has to
 return ξ along every axis. Every cell, length and width is made up.
+
+Three widths are the FWHM of a sharp Bragg peak on straight cuts along a*, b*
+and c*. More than one Gaussian can have these cuts; the one the fit assumes is
+written down in Q here, and its damping at a lattice vector is its Fourier
+integral, summed on a grid.
 
 The cell lengths are whole numbers of voxels, so every peak sits on one: a peak
 between voxels is read to a few percent (tests/test_correlation_length.py),
@@ -53,14 +58,39 @@ def _cosines(angles):
 
 
 @functools.cache
+def _peak_in_q(name, fwhm):
+    """The peak assumed for the widths *fwhm* along a*, b*, c*: a grid of points
+    t (q = t₁·ê*₁ + t₂·ê*₂ + t₃·ê*₃, ê* the reciprocal axes' unit vectors) and
+    the peak there, exp(−½·Σ_ij cos θ*_ij·t_i·t_j/(σ_i·σ_j)), its sum 1. On the
+    cut along one axis two of the t are 0, and exp(−t_i²/(2σ_i²)) is left."""
+    lat, angles = np.array(CELLS[name][0]), CELLS[name][1]
+    star = np.linalg.inv(_cosines(angles) * np.outer(lat, lat))
+    length = np.sqrt(np.diag(star))  # |a*_i| / 2π
+    cosines = star / np.outer(length, length)
+    sigma = np.array(fwhm) / FWHM_PER_SIGMA
+    span = 6.0 * np.sqrt(np.diag(np.linalg.inv(cosines)))  # six σ of each t_i, in σ_i
+    t = np.stack(np.meshgrid(*[np.linspace(-m, m, 49) for m in span], indexing="ij"),
+                 axis=-1).reshape(-1, 3)
+    peak = np.exp(-0.5 * ((t @ cosines) * t).sum(1))
+    return t * sigma, peak / peak.sum(), length
+
+
+@functools.cache
+def _damping_at(name, fwhm, n):
+    """∫ peak(q)·cos(q·r) dq at r = n₁a + n₂b + n₃c: q·r = Σ t_i·n_i/(|a*_i|/2π)."""
+    t, peak, length = _peak_in_q(name, fwhm)
+    return float(peak @ np.cos(t @ (np.array(n) / length)))
+
+
+@functools.cache
 def _planted(name, xi, fwhm, xi_c=None, k=(0.0, 0.0, 0.0)):
     """The volume of *name*'s cell, and its axes (Å along a, b, c). With *xi_c*
     (c at right angles to a and b) the length is *xi* in the plane and *xi_c*
-    along c; *k* gives the peak at n the sign and size cos 2π k·n."""
+    along c; *k* gives the peak at n the sign and size cos 2π k·n. *fwhm* is one
+    width, or three along a*, b*, c*."""
     lat, angles = np.array(CELLS[name][0]), CELLS[name][1]
     unit = _cosines(angles)
     metric = unit * np.outer(lat, lat)
-    sigma = fwhm / FWHM_PER_SIGMA
     axis = (np.arange(N) - N // 2) * STEP
     data = NOISE * np.random.default_rng(0).standard_normal((N, N, N))
     half = 10  # voxels: 2.5 Å along an axis
@@ -75,7 +105,9 @@ def _planted(name, xi, fwhm, xi_c=None, k=(0.0, 0.0, 0.0)):
         d = np.stack(np.meshgrid(*[axis[cut[i]] - at[i] for i in range(3)], indexing="ij"), axis=-1)
         decay = r / xi if xi_c is None else np.hypot(
             np.sqrt(max(r ** 2 - at[2] ** 2, 0.0)) / xi, at[2] / xi_c)
-        size = np.exp(-decay) * np.exp(-0.5 * (sigma * r) ** 2)
+        size = np.exp(-decay) * (
+            _damping_at(name, fwhm, n) if isinstance(fwhm, tuple)
+            else np.exp(-0.5 * (fwhm / FWHM_PER_SIGMA * r) ** 2))
         size *= np.cos(2 * np.pi * np.dot(k, n))
         data[cut] += size * np.exp(-0.5 * ((d @ unit) * d).sum(-1) / WIDTH ** 2)
     return data.astype(np.float32), [axis, axis, axis]
@@ -152,6 +184,137 @@ def test_one_width_with_a_propagation_vector_on_a_triclinic_cell():
     fit = _fit("triclinic", 12.0, 0.15, 0.15, k=k, modulation=k)
     assert fit.xi_axes == pytest.approx((12.0,) * 3, rel=0.03)
     assert fit.xi == pytest.approx((12.0,) * 3, rel=0.03)
+
+
+#: Widths (Å⁻¹) along a*, b*, c* that the cell's symmetry allows.
+THREE = [("orthorhombic", (0.15, 0.11, 0.08)),
+         ("hexagonal", (0.15, 0.15, 0.08)), ("hexagonal", (0.08, 0.08, 0.15)),
+         ("trigonal", (0.15, 0.15, 0.10)),
+         ("monoclinic", (0.15, 0.15, 0.08)), ("monoclinic", (0.08, 0.12, 0.16)),
+         ("triclinic", (0.15, 0.15, 0.10)), ("triclinic", (0.16, 0.08, 0.12))]
+
+
+def _basis(name):
+    """The cell's axes as columns, by Cholesky from its metric tensor."""
+    lat, angles = np.array(CELLS[name][0]), CELLS[name][1]
+    return np.linalg.cholesky(_cosines(angles) * np.outer(lat, lat)).T
+
+
+@pytest.mark.parametrize("name, fwhm", THREE)
+def test_the_damping_of_three_widths_is_the_transform_of_the_peak_assumed(name, fwhm):
+    """At a lattice vector: the Fourier integral of the peak of :func:`_peak_in_q`."""
+    basis = _basis(name)
+    c = _resolution_tensor(np.array(fwhm) / FWHM_PER_SIGMA, basis)
+    for n in itertools.product(range(4), range(-3, 4), range(-3, 4)):
+        r = basis @ np.array(n)
+        assert np.exp(-0.5 * r @ c @ r) == pytest.approx(
+            _damping_at(name, fwhm, n), abs=1e-6), n
+
+
+@pytest.mark.parametrize("name, fwhm", THREE)
+def test_three_widths_give_the_planted_length(name, fwhm):
+    fit = _fit(name, 12.0, fwhm, fwhm)
+    assert "not applied" not in fit.grouped_by
+    assert fit.xi_axes == pytest.approx((12.0,) * 3, rel=0.03)
+    assert fit.xi == pytest.approx((12.0,) * 3, rel=0.03)
+
+
+def test_a_hexagonal_peak_damps_the_six_images_of_a_vector_alike():
+    """Equal widths along a* and b*: the peak has the cell's six-fold axis."""
+    basis = _basis("hexagonal")
+    c = _resolution_tensor(np.array([0.15, 0.15, 0.08]) / FWHM_PER_SIGMA, basis)
+    for n in ((1, 0, 0), (1, 1, 0), (2, 1, 1), (3, 1, 2)):
+        images = [n]
+        for _ in range(5):  # x, y, z → x − y, x, z
+            x, y, z = images[-1]
+            images.append((x - y, x, z))
+        assert len(set(images)) == 6
+        sizes = [np.exp(-0.5 * (basis @ m) @ c @ (basis @ m)) for m in np.array(images, float)]
+        assert sizes == pytest.approx([sizes[0]] * 6, rel=1e-12)
+
+
+@pytest.mark.parametrize("name", OBLIQUE)
+def test_nearly_equal_widths_give_nearly_the_result_of_one(name):
+    """0.15, 0.15, 0.1501 is a hair from one width of 0.15: so are the
+    lengths, the vectors fitted and the ceiling."""
+    one = _fit(name, 12.0, 0.15, 0.15)
+    near = _fit(name, 12.0, 0.15, (0.15, 0.15, 0.1501))
+    assert near.xi == pytest.approx(one.xi, rel=2e-3)
+    assert near.n_values == one.n_values
+    assert near.damping == pytest.approx(one.damping, rel=5e-3)
+    assert near.ceiling == pytest.approx(one.ceiling, rel=5e-3)
+    basis = _basis(name)
+    for small in (1e-3, 1e-6, 1e-9):
+        c = _resolution_tensor(np.array([1.0, 1.0, 1.0 + small]), basis)
+        assert np.abs(c - np.eye(3)).max() < 10 * small
+
+
+@pytest.mark.parametrize("name, fwhm", [
+    ("hexagonal", (0.25, 0.25, 0.15)), ("rhombohedral", (0.25, 0.25, 0.2501)),
+    ("monoclinic", (0.25, 0.15, 0.20)), ("triclinic", (0.20, 0.25, 0.15))])
+def test_the_ceiling_is_the_shortest_reach_of_the_damping(name, fwhm):
+    """The distance at which the peak's transform falls to 1/e, in the
+    direction where that comes first: searched over directions r = Σ x_i·a_i,
+    from the exponent of :func:`_peak_in_q`."""
+    fit = _fit(name, 12.0, fwhm, fwhm, symmetry=False)
+    lat = np.array(CELLS[name][0])
+    metric = _cosines(CELLS[name][1]) * np.outer(lat, lat)
+    star = np.linalg.inv(metric)
+    length = np.sqrt(np.diag(star))
+    inner = np.linalg.inv(star / np.outer(length, length))
+    x = np.random.default_rng(0).standard_normal((400_000, 3)) / lat
+    r = np.sqrt(((x @ metric) * x).sum(1))
+    s = x / length * np.array(fwhm) / FWHM_PER_SIGMA
+    shortest = (np.sqrt(2.0) * r / np.sqrt(((s @ inner) * s).sum(1))).min()
+    assert fit.ceiling_from == "resolution"
+    assert fit.ceiling == pytest.approx(shortest, rel=2e-3)
+    # every vector up to the ceiling is fitted: counted from the metric tensor
+    m = [int(N // 2 * STEP / a + 1e-9) for a in lat]
+    n = np.array(list(itertools.product(*[range(-k, k + 1) for k in m])), dtype=float)
+    d = np.sqrt(((n @ metric) * n).sum(1))
+    inside = (d >= fit.origin_radius) & (d <= fit.ceiling)
+    assert 2 * int((fit.r <= fit.ceiling).sum()) == int(inside.sum())
+
+
+@pytest.mark.parametrize("name, fwhm", [
+    ("orthorhombic", (0.25, 0.20, 0.12)), ("hexagonal", (0.25, 0.25, 0.12)),
+    ("trigonal", (0.12, 0.12, 0.25)), ("monoclinic", (0.25, 0.12, 0.20)),
+    ("triclinic", (0.20, 0.25, 0.12))])
+def test_the_vectors_kept_are_those_the_peaks_transform_leaves_above_1_over_e(name, fwhm):
+    """All of them, and no other: one value per pair ±n, no symmetry. The
+    damping of every lattice vector in the volume is the Fourier integral."""
+    fit = _fit(name, 12.0, fwhm, fwhm, symmetry=False)
+    lat = np.array(CELLS[name][0])
+    metric = _cosines(CELLS[name][1]) * np.outer(lat, lat)
+    m = [int(N // 2 * STEP / a + 1e-9) for a in lat]
+    want, past = [], 0
+    for n in itertools.product(*[range(-k, k + 1) for k in m]):
+        r = float(np.sqrt(np.array(n) @ metric @ np.array(n)))
+        if n <= (0, 0, 0) or r < fit.origin_radius:  # one of ±n
+            continue
+        damping = _damping_at(name, fwhm, n)
+        assert abs(damping - np.exp(-1.0)) > 1e-5, n  # none on the edge
+        if damping > np.exp(-1.0):
+            want.append((round(r, 6), damping))
+            past += r > fit.ceiling
+    assert past > 10  # a cut at one distance would lose these
+    got = sorted(zip(np.round(fit.r, 6), fit.damping))
+    assert len(got) == len(want)
+    assert np.array(got) == pytest.approx(np.array(sorted(want)), abs=2e-6)
+
+
+@pytest.mark.parametrize("name", OBLIQUE)
+def test_one_width_keeps_its_bits_on_a_slanted_cell(name):
+    """One width damps by the distance alone, σ_Q²·1 with no cell in it; three
+    equal widths are that width. To the last bit."""
+    basis = _basis(name)
+    for sigma in np.random.default_rng(0).uniform(0.005, 0.15, 1000):
+        assert np.array_equal(_resolution_tensor(np.full(3, sigma), basis),
+                              np.diag(np.full(3, sigma) ** 2))
+    one, three = _fit(name, 12.0, 0.15, 0.15), _fit(name, 12.0, 0.15, (0.15,) * 3)
+    assert one.xi == three.xi and one.xi_axes == three.xi_axes
+    assert one.ceiling == three.ceiling
+    assert np.array_equal(one.damping, three.damping)
 
 
 def test_right_angled_cells_keep_their_bits():
