@@ -18,7 +18,7 @@ import pytest
 
 from nebula3d.analysis import compute_delta_pdf
 from nebula3d.core import HKLVolume
-from nebula3d.io import load_delta_pdf, save_delta_pdf
+from nebula3d.io import load, load_delta_pdf, save, save_delta_pdf
 from nebula3d.pipeline import PipelineParams, resume_plan, run_pipeline
 from nebula3d.utils import ub_from_lattice
 
@@ -158,3 +158,21 @@ def test_a_saved_delta_pdf_is_made_again_only_without_a_cell(tmp_path, monkeypat
     run_pipeline(raw, p, proc_dir=proc)
     assert resume_plan(raw, p, proc_dir=proc) == {}
     assert load_delta_pdf(paths.delta_pdf).units[0] == ("a" if cell is None else "Å")
+
+
+@pytest.mark.parametrize("names, units, frame", [
+    (("Q_sample_x", "Q_sample_y", "Q_sample_z"), "Angstrom^-1", "QSample"),
+    (("Q_lab_x", "Q_lab_y", "Q_lab_z"), "Angstrom^-1", "QLab"),
+    (("Qx", "Qy", "Qz"), "A^-1", "General Frame")])
+def test_a_volume_on_q_axes_in_reciprocal_angstrom_is_refused(tmp_path, names, units, frame):
+    """Its ΔPDF would be in Å, not in units of a, b, c: it must not be read as
+    an h, k, l volume that records no cell."""
+    path = tmp_path / "q.nxs"
+    save(_volume(np.eye(3), n=9), path)
+    load(path)  # as h, k, l it is read
+    with h5py.File(path, "r+") as f:
+        for i, axis in enumerate(("D2", "D1", "D0")):
+            f["MDHistoWorkspace/data"][axis].attrs.update(
+                long_name=names[i], units=units, frame=frame)
+    with pytest.raises(ValueError, match="Cannot identify H/K/L"):
+        load(path)
