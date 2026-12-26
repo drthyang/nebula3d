@@ -48,32 +48,37 @@
   positions at 6.283 Å to a cell whatever was typed. The lengths typed are now
   kept, the ΔPDF is read in that cell with right angles, and the panel says so.
   On a constructed ΔPDF of a cell of 8, 10 and 12 Å with ξ = 16.00 Å planted,
-  the fit in that cell gave 4.46, 3.74 and 3.54 Å along a, b and c; it now
+  the fit in that cell gave 4.46, 3.73 and 3.55 Å along a, b and c; it now
   gives 16.00 Å along each. *Who is affected.* Correlation lengths fitted on a
   file without a cell since 0.6.0. *What to do.* Fit again with the real cell
   typed in.
-  - A cell typed belongs to its volume: it is not used for the next one, and a
-    file with a cell always shows its own. A cell typed in an earlier version
-    is forgotten once, since that version did not record for which volume.
-  - The panel says that the widths read on such a file's pages, which the
-    resolution takes in Å⁻¹, are in units of a*, b*, c* there.
-- **Fix: the UB check and the regrid of a file without a unit cell no longer
-  hold it to a cube.** The fit read the identity as a cube of 6.283 Å, and
-  with symmetry operations declared it kept that cube's shape. On a
+  - A cell typed belongs to its file: it is not used for the next one, nor for
+    a file of the same name in another data folder, and a file with a cell shows
+    its own. Of two open tabs, one no longer writes its older cell back over the
+    other's. A cell typed in an earlier version is forgotten once, since that
+    version did not record for which file.
+  - The panel says how the widths read on such a file's pages, which the
+    resolution takes in Å⁻¹, are turned into Å⁻¹.
+- **Fix: a file without a unit cell is no longer regridded, and its UB check
+  says that it was not done.** Both read the identity as a cube of 6.283 Å, and
+  with symmetry operations declared they kept that cube's shape. On a
   constructed hexagonal crystal (a = 4 Å, c = 12 Å, turned by 0.5°, 6/mmm
   declared) the regridded file had peaks up to 2.70 r.l.u. off their nodes,
-  where the raw file had 0.077. They are now within 0.0001.
-  - Without a cell the indices alone are fitted, freely. No angle and no cell
-    is reported, the distances are in r.l.u., and the declared operations are
-    said not to have been used. The regridded file is again one without a cell.
-  - The UB counts as off when the fit moves a peak by 0.087 % of its h, k, l or
-    more, which is what a turn of 0.05° does. A pure stretch now counts too.
-  - The free fit needs nine peaks, and two or more in each of the three
-    directions. With fewer, the check and the regrid say so and stop; with
-    operations declared they used to go on.
-  - *Who is affected.* Anyone who regridded a file without a UB matrix whose
-    raw file, or a symmetrised copy beside it, declares symmetry operations, if
-    the crystal is not cubic. *How to recognise it.* The peaks of the
-    regridded file are off their nodes. *What to do.* Regrid the raw file
-    again. A file regridded without a cell by an earlier version records a cell
-    of about 6.283 Å and goes on showing it.
+  where the raw file had 0.077.
+  - The regrid says "This volume records no unit cell: regridding needs one.
+    Nothing was written." A regridded or symmetrised file made from such a
+    volume is refused too. The UB check gives no number and no verdict, and auto
+    mode and the checks before a run go on.
+  - *What is lost.* The check could also find that the origin of the HKL grid
+    was shifted, which needs no cell. It no longer does on such a file.
+  - *Who is affected.* Anyone who checked the UB of a file without a UB matrix,
+    or regridded one. *How to recognise a file regridded earlier.* It records a
+    cell nobody gave: often a = b = c = 6.283 Å, but any other can be there, in
+    the example above 8.37, 8.37 and 6.28 Å with γ = 120°. It goes on showing
+    that cell, and its UB check still judges by it. *What to do.* Do not use it:
+    reduce the data again with the UB recorded, and regrid that.
+- **Fix: a ΔPDF file whose axes' units are missing or contradict one another is
+  not read 2π off.** Without a cell, one missing unit is taken from the other
+  two axes; where they do not settle it, the file is refused and the page says
+  why. With a cell such an axis is read in Å, as before; only a file that names
+  units of a, b, c beside a recorded cell is refused.

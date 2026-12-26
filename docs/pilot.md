@@ -680,8 +680,8 @@ miss is a note.
     as rings. Elsewhere it fits the rotation and the cell. The cell is
     constrained by the declared symmetry; an unsymmetrised export declares
     none, so it takes the symmetry of the symmetrised export that names it
-    as its `source_file`. A volume without a unit cell is fitted freely in
-    its indices, with no angle, no cell and no operations. It reports the
+    as its `source_file`. Of a volume without a unit cell it says that
+    neither its UB nor the origin of its grid was checked. It reports the
     peaks' offset along Q relative to |Q| by |Q| band and direction: an offset
     that changes with |Q| along a direction is not a UB error (see
     [UB refinement](algorithms/ub_refinement.md)). It also reports the peaks'

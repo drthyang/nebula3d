@@ -606,10 +606,14 @@ this file: distances are in units of a, b, c, not Å." The three directions are
 drawn at right angles and a, b and c equally long, since nothing else is known,
 and no distance |r| is given. The one exception is the Q–R page's radius band,
 labelled "Radius, taking a = b = c". |Q| is as it was: read from the UB, the
-identity, so it is in units of a*, b*, c*, and a width read there has to be
-multiplied by 2π/a (2π/b, 2π/c) to be one in Å⁻¹. NEBULA Pilot's results, its
-marks and highlights and the report use the same units. The UB check and the
-[regrid](regrid.md) fit the indices alone and give no angle and no cell.
+identity, so it is in units of a*, b*, c*. Where a, b and c are at right angles,
+the width of a straight cut along a*, b* or c* multiplied by 2π/a, 2π/b or 2π/c
+is the one in Å⁻¹. NEBULA Pilot's results, its
+marks and highlights and the report use the same units. The UB check says that
+it was not done, and the [regrid](regrid.md) is refused: both need the cell.
+
+A ΔPDF file whose axes' units contradict one another, or are missing with no
+cell recorded, is refused with the reason: read wrongly it would be off by 2π.
 
 A UB equal to the identity, to the last bit, is read as "no cell". A real cubic
 cell with a = 2π Å and no rotation gives the same matrix and cannot be told from
@@ -720,7 +724,8 @@ The fields describe the sample and the measurement:
   default; a cell 1 % off moves the far vectors off their features. The
   angles are the file's. A file [without a cell](#files-without-a-unit-cell)
   has none: type the three lengths, and the angles are taken as 90°. They are
-  kept for that volume.
+  kept for that file, in its data folder (in the browser build until a file is
+  loaded under the same name).
 - *Decay*: `exp(−r/ξ)`, or the Ornstein–Zernike `exp(−r/ξ)/r`. *Range*: the
   longest vector fitted. *One length for every direction*: an isotropic fit.
 
@@ -983,11 +988,11 @@ In-browser: Browser (React/TS SPA) ──RPC──►  Web Worker → Pyodide  �
 | --- | --- | --- |
 | GET | `/api/datasets` | discovered datasets with per-stage output status (tuning runs' chains included) and when each output was written (`mtime`, POSIX seconds; none for the raw input), and for the ΔPDF the output it was made from (`source`, from the input name its file records: `flattened`, `backfilled`, …, `raw`; none when not known): Configure marks an output older than one upstream of it, or made from a stale one, **stale**; and the raw input's `raw_file` `{size, mtime}` (bytes, POSIX seconds; none when it is not on disk; `mtime` null in the browser build), which a restored session checks its input against |
 | GET | `/api/datasets/{id}` | one dataset, or a tuning view: `<id>~tune~<run>` (the run's chain) or `<id>~tune~<run>~<stage>-<n>` (one trial) |
-| POST | `/api/datasets/{id}/regrid` | `{cell, q_max, symmetrise}` → the dataset's raw volume regridded onto the UB the UB check refines, written as a new dataset beside it (`<stem>_regridded.nxs`) and never over a file: `{written, dataset_id, file, ub_start, ub, turn_deg, symmetrised, voxels_outside, voxels_outside_share, …}`. A refusal (the file exists, a turn under 0.05°, a symmetrised volume without its source) is a 200 with `written: false` and `refusal: {code, reason}`. The bridge's `dataset_regrid_json` returns the same fields. See [regrid.md](regrid.md) |
+| POST | `/api/datasets/{id}/regrid` | `{cell, q_max, symmetrise}` → the dataset's raw volume regridded onto the UB the UB check refines, written as a new dataset beside it (`<stem>_regridded.nxs`) and never over a file: `{written, dataset_id, file, ub_start, ub, turn_deg, symmetrised, voxels_outside, voxels_outside_share, …}`. A refusal (the file exists, a turn under 0.05°, a symmetrised volume without its source, no unit cell) is a 200 with `written: false` and `refusal: {code, reason}`. The bridge's `dataset_regrid_json` returns the same fields. See [regrid.md](regrid.md) |
 | GET | `/api/volumes/{id}/meta` | HKLVolume shape, axis ranges, lattice, UB, the symmetry the file declares (`symmetry`, `symmetry_ops`; a stage output declares the one its data carry when the run applied one), the class declared *for* a file that declares none (`declared_for`: `{symmetry, symmetry_ops, from}`, by a symmetrized export beside it naming it as its source, or a regrid's record), and the settings the flatten that wrote it recorded (`flatten_settings`: its `fit_q_range`, `floor_percentile`, …; `null` for a stage the flatten did not write, or wrote before it recorded them) |
 | GET | `/api/volumes/{id}/slice?plane=&value=&interp=` | binary 2D slice |
 | GET | `/api/volumes/{id}/coverage` | where the counts begin and end in \|Q\|: the share of each shell's voxels holding counts, the edges where it crosses ½, where the shells stop being fully measured (the ΔPDF window's support), the shells' width, and the box's nearest face |
-| GET | `/api/volumes/{id}/ub?cell=&q_max=` | whether the UB puts the Bragg peaks on their nodes, and the refined UB. Without a cell (`no_cell`): the indices' own fit, distances in r.l.u., `moved` (the largest move of a peak, as a share of its h, k, l), no angle and no cell |
+| GET | `/api/volumes/{id}/ub?cell=&q_max=` | whether the UB puts the Bragg peaks on their nodes, and the refined UB. Without a cell only `{no_cell: true, reason}`: nothing is checked |
 | POST | `/api/volumes/{id}/laue-compare` | every candidate Laue class compared by R_int (`{params, extra, token}`: the run's `StageParamsIn`, whose edge trim, punch cell and footprint it reads; custom generators to compare beside the presets; a token to poll the progress under): the candidates with their readings and verdicts, the refused classes, whole \|Q\| shells for reference, the Bragg mask, the rule, the suggestion and the flag ([laue_compare.md](algorithms/laue_compare.md)); a volume symmetrized already is a 422. Cached by file, mtime and settings. The browser bridge's `volume_laue_compare_json` gives the same |
 | GET | `/api/volumes/{id}/laue-compare/progress?token=` | how far the comparison under that token has come: `{fraction, message, running}` |
 | GET | `/api/volumes/{id}/rings?q=&fwhm=` | which shells are powder rings: each rises in nearly every direction |

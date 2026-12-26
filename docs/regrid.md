@@ -26,12 +26,9 @@ after its own stem, so they never touch the original dataset's.
 same operations, the fit `auto_fit` picks, the one-layer edge trim and the
 passes. The turn the regrid acts on is therefore the one `ub_check` reports.
 
-**Without a unit cell.** A volume that records no UB matrix has no cell, only
-indices. The fit then finds the matrix that puts the peaks' indices on their
-nodes, with nine free numbers: it takes no angle, no cell and no declared
-operations, since the operations constrain a cell and the identity is not the
-crystal's. It needs nine peaks, and two or more in each of the three directions
-of h, k, l; otherwise it stops with the reason. Distances are in r.l.u.
+**Without a unit cell.** A volume that records no UB matrix has no cell to
+refine: the UB check says that it was not done, and the regrid is refused
+(`no_cell`). Reduce the data again with the UB recorded.
 
 ### Never overwriting
 
@@ -58,11 +55,12 @@ Nothing is written, and the reason comes back as data (`code`, `reason`):
 
 | `code` | When |
 | --- | --- |
-| `turn_below_noise` | The fit turns the UB by less than 0.05° (`UB_TURN`). That is the rule the UB check's reading applies (the app's `UB_TURN`): within the fit's own noise, a regrid would only resample. On synthetic crystals with the UB right, the fit reads 0.0002° to 0.0007°. Without a unit cell there is no angle: the fit is refused when it moves no peak by 0.087 % of its h, k, l or more, which is what 0.05° does. |
+| `turn_below_noise` | The fit turns the UB by less than 0.05° (`UB_TURN`). That is the rule the UB check's reading applies (the app's `UB_TURN`): within the fit's own noise, a regrid would only resample. On synthetic crystals with the UB right, the fit reads 0.0002° to 0.0007°. |
 | `symmetrised_without_source` | The volume is symmetrised under its operations, so only the symmetric fit applies, and it cannot turn the UB (see "Symmetrised volumes"). The unsymmetrised volume it was made from is not beside it, or is symmetrised too. |
 | `cannot_symmetrise` | Symmetrising was asked for without operations, or with operations that do not map the grid onto itself. |
 | `regridded_without_source` | The volume is itself regridded, and the volume it was regridded from (its `source_file`) is not beside it (see "σ after a regrid"). |
 | `target_exists` | The new file's name, or its dataset id, is in use. |
+| `no_cell` | The volume, or the one it was made from, records no unit cell. |
 
 Too few peaks to fit is an error (HTTP 422), as it is for the UB check.
 
@@ -93,11 +91,6 @@ The `/entry` attributes record what was done:
 - the cell before and after, the peaks' RMS distance from their nodes before
   and after, the peaks used, the node spacing and the edge trim;
 - `regrid_symmetrised`.
-
-Without a unit cell the new file is again one without: `ub_matrix` is the
-identity, the map between the old and the new indices is in `regrid_ub_start`
-and `regrid_ub`, the RMS distances are in r.l.u., and no turn and no cell is
-recorded.
 
 Only a symmetrised file declares `symmetry_ops` (and `symmetry`): the pipeline
 takes a file that declares them for symmetrised (`symmetry: auto`). The
