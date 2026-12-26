@@ -3767,9 +3767,8 @@ def _pdf_staleness(pdf_path: Path, expected_src: str, expected_config: str,
         return None
     if str(logs.get("source_record")) == maskless_record != expected_record:
         return _mask_reason(src_path.name if src_path is not None else expected_src)
-    if edge_trim is not None and (trimmed := recorded_edge_trim(logs)) != edge_trim:
-        return (f"it was made with edge trim {'unrecorded' if trimmed is None else trimmed}, "
-                f"now {edge_trim}")
+    if edge_trim is not None and str(logs.get("edge_trim", "")) != str(edge_trim):
+        return f"it was made with edge trim {logs.get('edge_trim', 'unrecorded')}, now {edge_trim}"
     if str(logs.get("source_record")) != expected_record:
         name = src_path.name if src_path is not None else expected_src
         return f"{name} changed since it was made"

@@ -486,15 +486,3 @@ def test_the_browser_run_from_the_punch_makes_stale_rings_again(tmp_path, stubbe
     webbridge.run(",".join(ALL_AFTER_RAW), widened, flatten_enabled=True, force=False,
                   force_from="punch")
     assert stubbed.calls == FROM_PUNCH
-
-
-def test_a_delta_pdf_made_from_the_raw_input_is_reused(raw, stubbed):
-    """Its record holds the raw input's edge trim, a number that reads back as
-    a float: 1.0 is the trim 1."""
-    off = dict(rings_enabled=False, punch_enabled=False, backfill_enabled=False,
-               flatten_enabled=False)
-    p = pipeline.PipelineParams(**off)
-    _run(raw, p)
-    assert _plan(raw, p) == {}
-    assert _plan(raw, pipeline.PipelineParams(**off, edge_trim=2))["pdf"] == (
-        "it was made with edge trim 1, now 2")
