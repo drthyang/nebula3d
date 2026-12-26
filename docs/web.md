@@ -93,10 +93,10 @@ WebAssembly). Users load **their own** data file; nothing is uploaded, nothing i
 hosted — the privacy-preserving path to a public, fully-functional app.
 
 - Hosted at **https://drthyang.com/nebula3d/** (`drthyang.github.io/nebula3d/`
-  redirects there; deployed by
-  `.github/workflows/pages.yml` once the CI workflow has passed on `main`; a
-  push that breaks tests, lint, types or the frontend build never reaches the
-  live site).
+  redirects there; published by `.github/workflows/pages.yml`, which is started
+  by hand and refuses a commit of `main` whose CI has not passed: a merge does
+  not publish, and a push that breaks tests, lint, types or the frontend build
+  never reaches the live site).
 - The pipeline ships as a data-free `nebula3d` wheel that the page micropip-installs
   at runtime (its content-addressed path `wheels/<sha256>/…` is resolved from
   `wheels/manifest.json`, both written by `scripts/build_web_wheel.py` — CI /
