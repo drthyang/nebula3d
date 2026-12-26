@@ -606,8 +606,10 @@ this file: distances are in units of a, b, c, not Å." The three directions are
 drawn at right angles and a, b and c equally long, since nothing else is known,
 and no distance |r| is given. The one exception is the Q–R page's radius band,
 labelled "Radius, taking a = b = c". |Q| is as it was: read from the UB, the
-identity. NEBULA Pilot's results, its marks and highlights and the report use
-the same units.
+identity, so it is in units of a*, b*, c*, and a width read there has to be
+multiplied by 2π/a (2π/b, 2π/c) to be one in Å⁻¹. NEBULA Pilot's results, its
+marks and highlights and the report use the same units. The UB check and the
+[regrid](regrid.md) fit the indices alone and give no angle and no cell.
 
 A UB equal to the identity, to the last bit, is read as "no cell". A real cubic
 cell with a = 2π Å and no rotation gives the same matrix and cannot be told from
@@ -717,7 +719,8 @@ The fields describe the sample and the measurement:
 - *Cell a, b, c* (Å): where the features repeat. The ΔPDF's own cell by
   default; a cell 1 % off moves the far vectors off their features. The
   angles are the file's. A file [without a cell](#files-without-a-unit-cell)
-  has none: type the three lengths, and the angles are taken as 90°.
+  has none: type the three lengths, and the angles are taken as 90°. They are
+  kept for that volume.
 - *Decay*: `exp(−r/ξ)`, or the Ornstein–Zernike `exp(−r/ξ)/r`. *Range*: the
   longest vector fitted. *One length for every direction*: an isotropic fit.
 
@@ -984,13 +987,13 @@ In-browser: Browser (React/TS SPA) ──RPC──►  Web Worker → Pyodide  �
 | GET | `/api/volumes/{id}/meta` | HKLVolume shape, axis ranges, lattice, UB, the symmetry the file declares (`symmetry`, `symmetry_ops`; a stage output declares the one its data carry when the run applied one), the class declared *for* a file that declares none (`declared_for`: `{symmetry, symmetry_ops, from}`, by a symmetrized export beside it naming it as its source, or a regrid's record), and the settings the flatten that wrote it recorded (`flatten_settings`: its `fit_q_range`, `floor_percentile`, …; `null` for a stage the flatten did not write, or wrote before it recorded them) |
 | GET | `/api/volumes/{id}/slice?plane=&value=&interp=` | binary 2D slice |
 | GET | `/api/volumes/{id}/coverage` | where the counts begin and end in \|Q\|: the share of each shell's voxels holding counts, the edges where it crosses ½, where the shells stop being fully measured (the ΔPDF window's support), the shells' width, and the box's nearest face |
-| GET | `/api/volumes/{id}/ub?cell=&q_max=` | whether the UB puts the Bragg peaks on their nodes, and the refined UB |
+| GET | `/api/volumes/{id}/ub?cell=&q_max=` | whether the UB puts the Bragg peaks on their nodes, and the refined UB. Without a cell (`no_cell`): the indices' own fit, distances in r.l.u., `moved` (the largest move of a peak, as a share of its h, k, l), no angle and no cell |
 | POST | `/api/volumes/{id}/laue-compare` | every candidate Laue class compared by R_int (`{params, extra, token}`: the run's `StageParamsIn`, whose edge trim, punch cell and footprint it reads; custom generators to compare beside the presets; a token to poll the progress under): the candidates with their readings and verdicts, the refused classes, whole \|Q\| shells for reference, the Bragg mask, the rule, the suggestion and the flag ([laue_compare.md](algorithms/laue_compare.md)); a volume symmetrized already is a 422. Cached by file, mtime and settings. The browser bridge's `volume_laue_compare_json` gives the same |
 | GET | `/api/volumes/{id}/laue-compare/progress?token=` | how far the comparison under that token has come: `{fraction, message, running}` |
 | GET | `/api/volumes/{id}/rings?q=&fwhm=` | which shells are powder rings: each rises in nearly every direction |
 | GET | `/api/volumes/{id}/shell-floors?q_step=&percentile=&min_count=` | the flatten's floor of every \|Q\| shell over the whole volume (`centres`, `floors`, `counts`, `totals`, `medians`); for the flattened stage also of its input, the backfilled stage (`floors_before`, …), and the diffuse `level` the pedestal's span is a share of. Unset settings are those the flatten recorded in the file (returned as `flatten`, its fit range included), else its 0.05 Å⁻¹ shells, 25th percentile and 20 voxels. The bridge's `volume_shell_floors_json` returns the same fields. See [the floors and the pedestal](pipeline.md#the-floors-and-the-pedestal) |
 | GET | `/api/volumes/{id}/texture?limit=&min_sigma=&one_way=&min_holes=&floor=` | for a backfilled stage, whether the fills sit systematically off the diffuse around their holes: the Pilot's `texture_check` rule on every punch hole of the dataset's punched stage (`punched_id`; the holes from the punch's record), each with its 3-D rim (`systematic_fill_bias`, `median_fill_bias_sigma`, `median_fill_bias_level`, `above_fraction`, `below_fraction`, the shares beyond the floor, and the `limit` holes farthest outside their range). Unset limits are the Pilot's: 0.5σ, three quarters of the holes, 5 holes, a fifth of the level. 400 for another stage, 404 without the punched stage. The bridge's `volume_texture_json` returns the same fields. See [the fills' texture](pipeline.md#the-fills-texture) |
-| GET | `/api/deltapdf/{id}/meta` | ΔPDF shape, ranges, lattice, `length_unit` (`"Å"`, or `"a, b, c"`, one per axis, without a cell; the lattice is then null), \|Q\|max |
+| GET | `/api/deltapdf/{id}/meta` | ΔPDF shape, ranges, lattice, `length_unit` (`"Å"`, or `"a, b, c"`, one per axis, without a cell; the lattice's six numbers are then null), \|Q\|max |
 | GET | `/api/deltapdf/{id}/slice?plane=xy\|xz\|yz&value=` | binary ΔPDF orthoslice |
 | GET | `/api/deltapdf/{id}/features?min_sigma=&limit=` | the strongest extrema outside the origin's disk, grouped by the point group the raw file declares, else by sign, length and size (`grouped_by`). Without a cell the vectors are in units of a, b, c, `length` and `origin_radius` are null, the declared operations are applied unchecked, and with none each ± pair is a group of its own |
 | POST | `/api/deltapdf/{id}/pair-signal` | the ΔPDF at a structure's pair vectors, in robust σ, for the [structure overlay](#structure-overlay). Body: `{"diffs": [[d0, d1, d2], …], "lat": [a, b, c]}`, the pair differences as fractions of the cell along the ΔPDF's a, b, c and the lengths (Å) the vectors are drawn at (1, 1, 1 without a cell). Answer: a uint32 header length, a JSON header (`sigma`, `origin_radius`, `n_vectors`, `n_values`, `max_values`, `skipped`), an int32 table with six numbers per difference (the first lattice translation inside the volume and the count along each axis) and the float32 values, NaN inside the origin's disk. `skipped` is `"too_many"`, with no values, above `max_values` vectors. Carries an ETag of the volume file and the body; `If-None-Match` gives 304. The bridge's `dpdf_pair_signal` returns the same bytes |
