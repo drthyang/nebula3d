@@ -27,9 +27,10 @@
   - A session loaded while an auto run waits for your answer no longer sets that
     run going, or changes the session's own cards.
   - A tuning asked for in the chat writes only the settings it changed, not one
-    it tried with the same value (0.04 for 0.040, or a blank field's default). An
-    edit of another setting made meanwhile is kept. One made in another browser tab
-    is kept only while the dataset is not the one open in this tab.
+    it tried with the same value (0.04 for 0.040, or what the server takes for a
+    blank field). An edit of another setting made meanwhile is kept. One made in
+    another browser tab is kept only while the dataset is not the one open in this
+    tab.
   - A report's "Settings used" are now those the outputs were made with, as the
     server compares them with the record in each output file. Where that cannot
     be told, the report says "Not known." A 3D-ΔPDF file from an older version,
