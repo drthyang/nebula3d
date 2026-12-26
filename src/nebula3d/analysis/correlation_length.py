@@ -516,8 +516,9 @@ def correlation_lengths(
         free = 1
 
     # The sign pattern c = the mean over the images of cos 2π k·u, and the
-    # resolution's damping E = exp(−½·rᵀ·C·r), C = Σ_i σ_i²·ê*_i·ê*_iᵀ over the
-    # reciprocal axes' unit vectors ê*_i (the rows of B⁻¹, normalised).
+    # resolution's damping E = exp(−½·rᵀ·C·r). One width σ_Q is C = σ_Q²·1, alike in
+    # every direction. Three are C = Σ_i σ_i²·ê*_i·ê*_iᵀ over the reciprocal axes'
+    # unit vectors ê*_i (the rows of B⁻¹, normalised).
     pattern = np.ones(len(reps))
     if wave is not None:
         pattern = np.zeros(len(reps))
@@ -534,9 +535,15 @@ def correlation_lengths(
     cut_by_resolution = False
     if widths is not None:
         sigma_q = widths / _FWHM_PER_SIGMA
-        star = np.linalg.inv(basis)
-        star /= np.linalg.norm(star, axis=1, keepdims=True)
-        damping = np.exp(-0.5 * _quadratic(x, (star.T * sigma_q ** 2) @ star))
+        if (sigma_q == sigma_q[0]).all() and (frame != np.eye(3)).any():
+            # Three equal widths are one. Σ_i ê*_i·ê*_iᵀ is 1 only where the axes are at
+            # right angles; there the sum below is kept, so its rounding does not change.
+            width = sigma_q[0] ** 2 * np.eye(3)
+        else:
+            star = np.linalg.inv(basis)
+            star /= np.linalg.norm(star, axis=1, keepdims=True)
+            width = (star.T * sigma_q ** 2) @ star
+        damping = np.exp(-0.5 * _quadratic(x, width))
         kept = damping >= MIN_DAMPING
         cut_by_resolution = not bool(kept.all())
         reps, values, x, r, y = reps[kept], values[kept], x[kept], r[kept], y[kept]

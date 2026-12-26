@@ -1,0 +1,33 @@
+- **Fix, a known error since 0.6.0: a correlation length corrected for one
+  resolution width was wrong on cells that are not right-angled.** One width
+  means the resolution is the same in every direction and damps the ΔPDF by
+  `exp(−σ_Q²·r²/2)`. On hexagonal, trigonal, monoclinic and triclinic cells
+  the fit made that damping too strong in some directions and too weak in
+  others, and it kept or left out the wrong vectors at the limit of the
+  resolution. The lengths came out too long or too short, by an amount that
+  depends on the direction.
+  - *Who is affected.* Lengths from the *Correlation lengths…* panel of the
+    3D-ΔPDF page, or from `correlation_lengths`, in 0.6.0 and 0.7.0, when a
+    *Resolution FWHM* was typed in and an angle of the cell is not 90°.
+    Lengths without a width, and all lengths on cubic, tetragonal and
+    orthorhombic cells, are the same to the last bit.
+  - *How to recognise it.* The panel lists a resolution FWHM, and α, β or γ is
+    not 90°. The result alone may look normal: lengths that differ with
+    direction where the sample's do not are the typical sign.
+  - *What to do.* Compute the length again. Nothing is saved with the volume
+    and no pipeline stage uses it, so no run has to be repeated.
+  - Constructed volumes with 12 Å planted in every direction, a FWHM of
+    0.15 Å⁻¹ given, and the cell's symmetry declared. The three principal
+    lengths (Å), before and after:
+
+    | cell | before | now |
+    |---|---|---|
+    | hexagonal | 11.8, 11.8, 10.6 | 12.0, 12.0, 12.0 |
+    | trigonal | 13.3, 13.3, 11.5 | 12.0, 12.0, 12.0 |
+    | rhombohedral (72°) | 12.8, 12.8, 9.9 | 11.9, 11.9, 11.9 |
+    | monoclinic (β = 115°) | 13.7, 11.8, 10.1 | 12.1, 12.0, 12.0 |
+    | triclinic | 12.9, 12.3, 10.7 | 12.1, 12.0, 12.0 |
+
+  - *Not changed:* three different widths along a\*, b\*, c\* on such a cell
+    are computed as before. What they should mean where the axes are not at
+    right angles is still to be decided.

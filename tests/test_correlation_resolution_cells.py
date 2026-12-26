@@ -7,6 +7,10 @@ The known answer is written here, not taken from the package: a peak at every
 lattice vector n of height exp(−r/ξ)·exp(−σ_Q²·r²/2), with r² = nᵀ·G·n and the
 metric tensor G_ij = a_i·a_j·cos θ_ij. The fit is given the width and has to
 return ξ along every axis. Every cell, length and width is made up.
+
+The cell lengths are whole numbers of voxels, so every peak sits on one: a peak
+between voxels is read to a few percent (tests/test_correlation_length.py),
+which here would hide a small error of the damping.
 """
 
 from __future__ import annotations
@@ -26,20 +30,20 @@ from tests.test_correlation_length_api import URL, write_decay_dataset
 
 STEP = 0.25  # Å per voxel
 WIDTH = 0.3  # the planted peaks' Gaussian σ, Å
-NOISE = 0.01  # of a height of 1 at r = 0
+NOISE = 0.003  # of a height of 1 at r = 0
 N = 121  # voxels along each axis: ±15 Å
 FWHM_PER_SIGMA = 2.0 * np.sqrt(2.0 * np.log(2.0))
 
 #: name: cell lengths, angles, the Laue class's name and generators on (h, k, l)
 CELLS = {
-    "cubic": ((4.2, 4.2, 4.2), (90.0, 90.0, 90.0), "m-3m", "-k,h,l; k,l,h; h,k,-l"),
-    "orthorhombic": ((4.0, 4.7, 5.6), (90.0, 90.0, 90.0), "mmm", "h,-k,-l; -h,k,-l"),
-    "hexagonal": ((4.4, 4.4, 5.3), (90.0, 90.0, 120.0), "6/mmm",
+    "cubic": ((4.25, 4.25, 4.25), (90.0, 90.0, 90.0), "m-3m", "-k,h,l; k,l,h; h,k,-l"),
+    "orthorhombic": ((4.0, 4.75, 5.5), (90.0, 90.0, 90.0), "mmm", "h,-k,-l; -h,k,-l"),
+    "hexagonal": ((4.5, 4.5, 5.25), (90.0, 90.0, 120.0), "6/mmm",
                   "h+k,-h,l; k,h,l; h,k,-l"),
-    "trigonal": ((4.6, 4.6, 5.0), (90.0, 90.0, 120.0), "-3m1", "k,-h-k,l; k,h,-l"),
-    "rhombohedral": ((4.8, 4.8, 4.8), (72.0, 72.0, 72.0), "-3m", "k,l,h; -k,-h,-l"),
-    "monoclinic": ((4.3, 5.0, 4.9), (90.0, 115.0, 90.0), "2/m", "-h,k,-l"),
-    "triclinic": ((4.3, 4.8, 5.2), (80.0, 105.0, 98.0), "-1", "-h,-k,-l"),
+    "trigonal": ((4.75, 4.75, 5.0), (90.0, 90.0, 120.0), "-3m1", "k,-h-k,l; k,h,-l"),
+    "rhombohedral": ((4.75, 4.75, 4.75), (72.0, 72.0, 72.0), "-3m", "k,l,h; -k,-h,-l"),
+    "monoclinic": ((4.25, 5.0, 4.75), (90.0, 115.0, 90.0), "2/m", "-h,k,-l"),
+    "triclinic": ((4.25, 4.75, 5.25), (80.0, 105.0, 98.0), "-1", "-h,-k,-l"),
 }
 OBLIQUE = [name for name, (_, angles, _, _) in CELLS.items() if angles != (90.0, 90.0, 90.0)]
 
@@ -90,8 +94,8 @@ def _fit(name, xi, fwhm, given, *, symmetry=True, **kw):
 def test_one_width_gives_the_planted_length_in_every_cell(name, xi, fwhm):
     fit = _fit(name, xi, fwhm, fwhm)
     assert "not applied" not in fit.grouped_by
-    assert fit.xi_axes == pytest.approx((xi,) * 3, rel=0.05)
-    assert fit.xi == pytest.approx((xi,) * 3, rel=0.05)
+    assert fit.xi_axes == pytest.approx((xi,) * 3, rel=0.03)
+    assert fit.xi == pytest.approx((xi,) * 3, rel=0.03)
     # The damping is that of the distance alone, and so is the cut at 1/e.
     sigma = fwhm / FWHM_PER_SIGMA
     assert fit.damping == pytest.approx(np.exp(-0.5 * (sigma * fit.r) ** 2), rel=1e-9)
@@ -102,7 +106,7 @@ def test_one_width_gives_the_planted_length_in_every_cell(name, xi, fwhm):
     else:  # the small volume ends first
         assert (fit.ceiling_from, fit.ceiling) == ("range", fit.r_range)
     assert fit.envelope(np.array([5.0 / xi]))[0] * fit.sigma == pytest.approx(
-        np.exp(-5.0 / xi), rel=0.05)  # the plotted curve
+        np.exp(-5.0 / xi), rel=0.03)  # the plotted curve
 
 
 @pytest.mark.parametrize("name", OBLIQUE)
@@ -118,7 +122,7 @@ def test_every_vector_within_the_reach_of_the_resolution_is_fitted(name):
     r = np.sqrt(((n @ metric) * n).sum(1))
     inside = (r >= fit.origin_radius) & (r <= np.sqrt(2.0) * FWHM_PER_SIGMA / fwhm)
     assert 2 * fit.n_values == int(inside.sum())
-    assert fit.xi_axes == pytest.approx((xi,) * 3, rel=0.05)
+    assert fit.xi_axes == pytest.approx((xi,) * 3, rel=0.03)
 
 
 @pytest.mark.parametrize("name", ["hexagonal", "triclinic"])
@@ -128,7 +132,7 @@ def test_one_width_is_three_equal_ones(name):
     one, three = (_fit(name, 12.0, 0.15, given, n_boot=20) for given in (0.15, (0.15,) * 3))
     assert (one.xi, one.xi_axes, one.xi_low, one.xi_high) == (
         three.xi, three.xi_axes, three.xi_low, three.xi_high)
-    assert all(lo <= 12.0 * 1.03 and hi >= 12.0 * 0.97
+    assert all(lo <= 12.0 * 1.02 and hi >= 12.0 * 0.98
                for lo, hi in zip(one.xi_axes_low, one.xi_axes_high))
     iso = _fit(name, 12.0, 0.15, 0.15, isotropic=True)
     assert iso.xi == pytest.approx((12.0,) * 3, rel=0.03)
@@ -143,6 +147,6 @@ def test_the_route_on_a_hexagonal_cell(tmp_path):
     r = client.post(URL, json={"resolution_fwhm": 0.15, "n_boot": 0})
     assert r.status_code == 200, r.text
     fit = r.json()["fit"]
-    assert fit["xi_axes"] == pytest.approx([12.0] * 3, rel=0.05)
+    assert fit["xi_axes"] == pytest.approx([12.0] * 3, rel=0.03)
     want = np.exp(-0.5 * (0.15 / FWHM_PER_SIGMA * np.array(fit["points"]["r"])) ** 2)
     assert fit["points"]["gain"] == pytest.approx(want, abs=2e-4)
