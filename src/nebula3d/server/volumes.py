@@ -674,6 +674,10 @@ def voxel_q(vol: HKLVolume) -> float:
     return float(min(np.linalg.norm(ub[:, i]) * abs(steps[i]) for i in range(3)))
 
 
+NO_CELL_UB = ("The volume records no unit cell: neither its UB nor the origin of its HKL "
+              "grid was checked.")
+
+
 def volume_ub_check(path: Path, cell: tuple[int, int, int] = (1, 1, 1),
                     q_max: float | None = None) -> dict:
     """Whether the volume's UB puts its Bragg peaks on their nodes
@@ -712,6 +716,9 @@ def _ub_check_in_turn(path: Path, cell: tuple[int, int, int], q_max: float | Non
 
     mtime = path.stat().st_mtime
     cached = load_volume(path)
+    if no_cell(cached.ub_matrix):
+        # Nothing to fit: the identity stands for a cell nobody recorded.
+        return {"no_cell": True, "reason": NO_CELL_UB}
 
     def own() -> HKLVolume:
         return working_copy(cached)

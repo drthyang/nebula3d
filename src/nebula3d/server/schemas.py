@@ -84,7 +84,7 @@ class RegridIn(BaseModel):
 class RegridRefusalOut(BaseModel):
     """Why nothing was written: a code to act on, a reason to show."""
     # target_exists | symmetrised_without_source | turn_below_noise | cannot_symmetrise
-    # | regridded_without_source
+    # | regridded_without_source | no_cell
     code: str
     reason: str
 
@@ -403,6 +403,13 @@ class UbCheckOut(BaseModel):
     voxel_q: float | None = None  # the grid's finest step in Q (Å⁻¹)
     # The peak centres' mean offset from their nodes, r.l.u., before and after the fit.
     mean_offset_rlu: UbMeanOffsetOut | None = None
+
+
+class UbNotCheckedOut(BaseModel):
+    """The UB check of a volume that records no unit cell: nothing was fitted."""
+    id: str
+    no_cell: Literal[True]
+    reason: str
 
 
 class LaueReadingOut(BaseModel):

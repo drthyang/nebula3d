@@ -49,6 +49,7 @@ from nebula3d.analysis.ub_refine import (
 )
 from nebula3d.core import HKLVolume
 from nebula3d.symmetry import GridSymmetry, _triplet, symmetry_average
+from nebula3d.utils.reciprocal_space import no_cell
 
 #: The new file is ``<stem>_regridded.nxs`` beside the raw ``<stem>.nxs``, and
 #: ``<stem>_regridded_sym.nxs`` when it is symmetrised (see :func:`regrid_target`).
@@ -60,6 +61,10 @@ SYMMETRISED_WITHOUT_SOURCE = "symmetrised_without_source"
 TURN_BELOW_NOISE = "turn_below_noise"
 CANNOT_SYMMETRISE = "cannot_symmetrise"
 REGRIDDED_WITHOUT_SOURCE = "regridded_without_source"
+NO_CELL = "no_cell"
+
+NO_CELL_REASON = ("This volume records no unit cell: regridding needs one. "
+                  "Nothing was written.")
 
 _VOLUME_SUFFIXES = (".nxs", ".h5", ".hdf5")
 
@@ -219,7 +224,11 @@ def regrid_dataset(
       ``source_file``) is not beside it.  When it is, the UB is refined as
       always, and that volume is regridded onto it: the data are interpolated
       once, so the new file's σ and the punch's tests follow its noise
-      (:mod:`~nebula3d.analysis.regrid_noise`).
+      (:mod:`~nebula3d.analysis.regrid_noise`);
+    - ``no_cell``: a volume the regrid would read (*source*, the unsymmetrised
+      volume it was made from, or the one it was regridded from) records no
+      unit cell (:func:`~nebula3d.utils.reciprocal_space.no_cell`): the fit
+      would take a cube of 2π Å for the crystal, and write a cell nobody gave.
 
     The new file says what its σ is (``regrid_sigma``: ``"propagated"``, each
     voxel's propagated σ; ``"estimated"`` when no σ came with the data: the
@@ -254,6 +263,8 @@ def regrid_dataset(
     why = taken(target) if taken is not None else None
     if why:
         return refuse(TARGET_EXISTS, why, fit=fit)
+    if no_cell(vol.ub_matrix):
+        return refuse(NO_CELL, NO_CELL_REASON, fit=None)
 
     refined_on = source
     sym_ops: Ops | None = None  # what the new file is symmetrised under
@@ -265,6 +276,8 @@ def regrid_dataset(
                           _symmetrised_reason(source, ops, broken, named, "missing"), fit=fit)
         del vol
         vol = nebula3d.load(unsym, dtype=dtype)
+        if no_cell(vol.ub_matrix):
+            return refuse(NO_CELL, _no_cell_in(unsym), fit=None)
         if auto_fit(vol, ops)[0] == "symmetric":
             return refuse(SYMMETRISED_WITHOUT_SOURCE,
                           _symmetrised_reason(source, ops, broken, named, "symmetrised"),
@@ -319,6 +332,8 @@ def regrid_dataset(
 
         del vol
         vol = nebula3d.load(data_from, dtype=dtype)
+        if no_cell(vol.ub_matrix):  # the cell *source* holds was fitted to none
+            return refuse(NO_CELL, _no_cell_in(data_from), fit=None)
         trim_coverage_edge(vol, edge_trim)
     measured_before = int(np.count_nonzero(vol.mask))
     # No σ came with the data: the new file holds none (the loader estimates
@@ -404,6 +419,11 @@ def _exists_reason(target: Path, source: Path) -> str:
     return (f"{target.name} already exists beside {source.name}: regridding never "
             "overwrites a file, and nothing was written. Use that dataset, or move the file "
             "away to regrid again.")
+
+
+def _no_cell_in(path: Path) -> str:
+    return (f"The volume this one was made from, {path.name}, records no unit cell: "
+            "regridding needs one. Nothing was written.")
 
 
 def _symmetrised_reason(source: Path, ops: Ops, broken: float, named: str | None,
