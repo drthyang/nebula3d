@@ -18,6 +18,10 @@ if TYPE_CHECKING:
 
 _PathLike = str | Path
 
+#: The columns NEBULA3D writes to a text file, and the header line that names
+#: them: the sixth is the mask (1 measured, 0 rejected).
+_ASCII_HEADER = "h k l I sigma valid"
+
 
 def load(
     path: _PathLike, *, dtype: np.dtype | type | None = np.float64,
@@ -30,7 +34,8 @@ def load(
       file, or one NEBULA3D or the NeXus Viewer's export wrote (:func:`save`)
       — or the legacy nebula3d HDF5 layout (``/entry/{data, sigma, mask,
       h_axis, k_axis, l_axis, ub_matrix}``): what both wrote before
-    - ``.txt`` / ``.dat`` / ``.hkl``: whitespace-delimited ASCII (h k l I [sigma])
+    - ``.txt`` / ``.dat`` / ``.hkl``: whitespace-delimited ASCII (h k l I [sigma]);
+      under the header line :func:`save` writes, the sixth column is the mask
 
     ``dtype`` sets the storage precision of ``data``/``sigma`` (float64
     default; the browser build loads float32 to halve its WASM-heap
@@ -187,6 +192,20 @@ def _load_hdf5(
 # ------------------------------------------------------------------
 
 
+def _names_our_columns(path: Path) -> bool:
+    """Whether a comment line above the data is the header :func:`save` writes.
+    The names decide, not the number of columns: a sixth column from elsewhere
+    can be anything."""
+    with path.open(encoding="utf-8", errors="replace") as f:
+        for line in f:
+            text = line.strip()
+            if text and not text.startswith("#"):
+                return False
+            if text.lstrip("#").split() == _ASCII_HEADER.split():
+                return True
+    return False
+
+
 def _load_ascii(path: Path) -> HKLVolume:
     cols = np.loadtxt(path)
     if cols.ndim != 2 or cols.shape[1] < 4:
@@ -213,6 +232,9 @@ def _load_ascii(path: Path) -> HKLVolume:
     mask = np.isfinite(data)
     data_filled: NDArray[np.float64] = np.asarray(np.where(mask, data, 0.0), dtype=np.float64)
     sig_filled: NDArray[np.float64] = np.asarray(np.where(mask, sig, 0.0), dtype=np.float64)
+    if cols.shape[1] >= 6 and _names_our_columns(path):
+        # A rejected voxel keeps the values stored for it, as in the HDF5 files.
+        mask[h_idx, k_idx, l_idx] &= cols[:, 5] != 0
 
     return HKLVolume(
         data=data_filled,
@@ -233,4 +255,4 @@ def _save_ascii(vol: HKLVolume, path: Path) -> None:
         vol.mask.ravel().astype(int),
     ])
     np.savetxt(path, rows, fmt="%10.4f %10.4f %10.4f %14.6e %14.6e %1d",
-               header="h k l I sigma valid")
+               header=_ASCII_HEADER)

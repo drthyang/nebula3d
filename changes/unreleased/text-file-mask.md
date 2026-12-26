@@ -1,0 +1,12 @@
+- **Fix: a text volume (`.hkl`, `.dat`, `.txt`) NEBULA3D saved keeps its
+  rejected voxels when it is read again.** The file's sixth column, `valid`,
+  says which voxels are measured, and it was not read: every rejected voxel
+  came back as measured, with the value it had been rejected for (a Bragg
+  peak, for example). The column is now read as the mask when the file has the
+  header line NEBULA3D writes, `# h k l I sigma valid`. Any other text file
+  reads as before, whatever its sixth column holds.
+  - Affected: every version since 0.3.0-beta.1, when a volume with rejected
+    voxels was saved as text and read again. Volumes saved as `.nxs` or `.h5`
+    are not affected.
+  - How to recognise it: the text file has zeros in its last column. Results
+    made from such a file should be made again, from the first stage on.
