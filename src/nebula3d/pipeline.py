@@ -1364,28 +1364,31 @@ def _backfill_without_nan(path: Path, _source: Path | None = None) -> bool:
     was therefore made as number 2 makes it.  The converse does not hold: NaN
     the raw input itself calls measured (an HDF5 file without a mask) stays,
     outside the punched holes, with either number, and looks the same here.
-    Such a backfill is made again once, with the same result.  The values are
-    read, a chunk's worth of planes at a time, once per version of the file; a
-    file that does not read so is made again."""
+    Such a backfill is made again once, with the same result.  The values and
+    the mask are read, a chunk's worth of planes at a time, once per version of
+    the file; a file where either does not read is made again."""
     try:
-        stat = path.stat()
-        return not _nan_marked_measured(path, stat.st_mtime_ns, stat.st_size)
+        st = path.stat()
+        # The inode and the change time too: a file put in this one's place
+        # can have its size and its date.
+        version = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        return not _nan_marked_measured(path, version)
     except Exception:
         return False
 
 
 @functools.lru_cache(maxsize=256)
-def _nan_marked_measured(path: Path, _mtime_ns: int, _size: int) -> bool:
-    """Whether the volume file *path* holds a NaN or an infinity at a voxel its
-    mask calls measured."""
+def _nan_marked_measured(path: Path, _version: tuple[int, ...]) -> bool:
+    """Whether the volume file *path*, in this version of it, holds a NaN or an
+    infinity at a voxel its mask calls measured."""
     import h5py
 
     with h5py.File(path, "r") as fh:
         signal, mask = (fh[f"MDHistoWorkspace/data/{name}"] for name in ("signal", "mask"))
         step = signal.chunks[0] if signal.chunks else 1
         for lo in range(0, signal.shape[0], step):
-            finite = np.isfinite(signal[lo:lo + step])
-            if not finite.all() and (~finite & (mask[lo:lo + step] == 0)).any():
+            measured = mask[lo:lo + step] == 0
+            if (measured & ~np.isfinite(signal[lo:lo + step])).any():
                 return True
     return False
 
@@ -3919,8 +3922,8 @@ def resume_plan(
 #: The start of the reason :func:`resume_plan` gives the first stage of a run
 #: that would read a saved output it does not make again, and that output, or
 #: one it was made from, is out of date (another number of its stage's
-#: calculation, another precision, or no record to check); :func:`run_pipeline`
-#: refuses such a run (:class:`StaleInputError`).
+#: calculation, another precision, or its own input made again since);
+#: :func:`run_pipeline` refuses such a run (:class:`StaleInputError`).
 INPUT_OUT_OF_DATE = "its input is out of date"
 
 
@@ -3936,17 +3939,37 @@ def _stage_of_file(path: Path) -> str | None:
     return None
 
 
+def _made_from(recorded: object, source: Path, *, pdf: bool) -> bool | None:
+    """Whether the output that recorded *recorded* of its input (a stage
+    record's ``source``; the ΔPDF's ``source_record`` with *pdf*) was made
+    from the stage output that lies at *source* now: the identity a resumed
+    run compares (:func:`_source_identity`).  None when it cannot be told:
+    nothing was recorded, or the file at *source* records nothing (it was
+    known by its size and date, and a copy has another date)."""
+    if not recorded or _read_text_attr(source, _STAGE_RECORD_ATTR) is None:
+        return None
+    now: object = _output_identity(source)
+    if pdf:
+        now = _digest(json.dumps(_canonical({"source": now}), sort_keys=True))
+    return bool(recorded == now)
+
+
 def _out_of_date_from(start: Path, raw: Path, p: PipelineParams,
                       pdf_input: tuple[Path, Path] | None = None,
+                      inputs: Mapping[str, Path] | None = None,
                       ) -> tuple[tuple[str, Path, str] | None, Path | None]:
     """The earliest output out of date among *start* and the outputs it was
     made from, back to the raw input *raw* (its stage, the file, why); None
     when every one is this version's.
 
-    Each file's record names its source (``source_file``, in the file's own
-    folder; the ΔPDF's run log alike).  A file is out of date when another
-    number of its stage's calculation made it, when it was written in another
-    precision than the run's.  A stage output that records nothing (one an
+    Each file's record names its source (``source_file``; the ΔPDF's run log
+    alike), which lies in the file's own folder or is one of the run's
+    *inputs* (a tuning trial's: a chosen flatten in the tuning run, its
+    backfill in ``processed/``): the one it was made from, by the identity it
+    recorded (:func:`_made_from`).  A file is out of date when another number
+    of its stage's calculation made it, when it was written in another
+    precision than the run's, or when the output it was made from has been
+    made again since (none that lies there is the one).  A stage output that records nothing (one an
     earlier version wrote, or one put there by hand) cannot be checked: the
     walk stops there and returns it as the second value, read as it is.  The
     raw input is never judged: what the user gives as the input is the input,
@@ -3964,6 +3987,8 @@ def _out_of_date_from(start: Path, raw: Path, p: PipelineParams,
             break
         record = read_stage_record(current)
         source: object = None
+        made_from: object = None
+        stage: object = None
         if record is not None:
             stage = record.get("stage")
             if isinstance(stage, str) and stage in STAGE:
@@ -3971,22 +3996,37 @@ def _out_of_date_from(start: Path, raw: Path, p: PipelineParams,
                        or precision_difference(current, p))
                 if why is not None:
                     found = (stage, current, why)
-            source = record.get("source_file")
+            source, made_from = record.get("source_file"), record.get("source")
         elif _stage_of_file(current) == "pdf":
+            stage = "pdf"
             why = _pdf_own_difference(
                 current, p, pdf_input[1] if pdf_input and pdf_input[0] == current else None)
             if why is not None:
                 found = ("pdf", current, why)
             try:
-                source = load_delta_pdf(current, read_data=False).logs.get("source_file")
+                logs = load_delta_pdf(current, read_data=False).logs
+                source, made_from = logs.get("source_file"), logs.get("source_record")
             except Exception:
                 source = None
         else:
             if _stage_of_file(current) is not None:
                 unchecked = current
             break  # nothing recorded: neither checked, nor followed further
-        current = (current.parent / source
-                   if isinstance(source, str) and source else None)
+        if not isinstance(source, str) or not source or source == raw.name:
+            break
+        there = [f for f in dict.fromkeys((*(inputs or {}).values(), current.parent / source))
+                 if f.name == source and f.exists()]
+        if not there:
+            break
+        is_it = [_made_from(made_from, f, pdf=stage == "pdf") for f in there]
+        if True in is_it:
+            current = there[is_it.index(True)]
+        elif None in is_it:
+            current = there[is_it.index(None)]
+        else:
+            if isinstance(stage, str) and stage in STAGE:
+                found = (stage, current, f"{source} changed since it was made")
+            current = there[0]
     return found, unchecked
 
 
@@ -4021,7 +4061,8 @@ def _out_of_date_reads(p: PipelineParams, paths: PipelinePaths, plan: Mapping[st
         for src in reads:
             if src in made_again or src == paths.input:
                 continue
-            found, blank = _out_of_date_from(src, paths.input, p, (paths.delta_pdf, pdf_in))
+            found, blank = _out_of_date_from(
+                src, paths.input, p, (paths.delta_pdf, pdf_in), inputs)
             if blank is not None and blank not in unchecked:
                 unchecked.append(blank)
             if found is None:
@@ -4056,7 +4097,8 @@ def _pdf_own_difference(pdf_path: Path, p: PipelineParams,
 class StaleInputError(ValueError):
     """A run reads an output it does not make again, and that output is out of
     date: another number of its stage's calculation, or another precision,
-    made it (:data:`INPUT_OUT_OF_DATE`).  Run from that stage."""
+    made it, or the output it was made from has been made again since
+    (:data:`INPUT_OUT_OF_DATE`).  Run from that stage."""
 
 
 def refuse_out_of_date_inputs(plan: Mapping[str, str]) -> None:
