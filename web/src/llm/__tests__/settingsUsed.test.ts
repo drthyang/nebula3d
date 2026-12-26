@@ -19,7 +19,7 @@ const NAMES = ["ringremoved", "braggpunched", "backfilled", "flattened", "delta_
 const PREFIX = { ringremoved: "rings_", braggpunched: "punch_", backfilled: "backfill_", flattened: "flatten_", delta_pdf: "pdf_" } as const;
 type Name = (typeof NAMES)[number];
 /** What each file says it was made with: only what was typed off the defaults. */
-let files: Partial<Record<Name, Record<string, unknown> | "no record">>;
+let files: Partial<Record<Name, Record<string, unknown> | "no record" | "another calculation">>;
 const own = (params: object, name: Name) =>
   Object.fromEntries(Object.entries(params).filter(([k]) => k.startsWith(PREFIX[name]) && !k.endsWith("_enabled") && k !== "punch_frame"));
 
@@ -32,6 +32,7 @@ function stale({ dataset_id, params, flatten_enabled }: StaleOutputsRequest): { 
     if (!record || (name === "flattened" && !flatten_enabled)) continue;
     if (before) out[name] = `its input x_${before}.h5 is made again first`;
     else if (record === "no record") out[name] = "it records no inputs (written by an earlier version)";
+    else if (record === "another calculation") out[name] = "the punch has changed since it was made (calculation 1, now 2)";
     else if (JSON.stringify(record) !== JSON.stringify(own(params, name))) out[name] = name === "delta_pdf" ? "it was made with other ΔPDF settings" : "it was made with other settings (x)";
     if (out[name]) before = name;
   }
@@ -110,6 +111,12 @@ it("after an edit with no run in this window, says it is not known from the edit
 it("a file without a record is not known, and nothing is claimed of its settings", async () => {
   typeA();
   files.braggpunched = "no record";
+  expect((await byStage()).notes).toEqual({ rings: "known", punch: NOT_KNOWN, backfill: NOT_KNOWN, flatten: NOT_KNOWN, pdf: NOT_KNOWN });
+});
+
+it("a file made by another version's calculation is not known, and no other settings are claimed", async () => {
+  typeA();
+  files.braggpunched = "another calculation";
   expect((await byStage()).notes).toEqual({ rings: "known", punch: NOT_KNOWN, backfill: NOT_KNOWN, flatten: NOT_KNOWN, pdf: NOT_KNOWN });
 });
 
