@@ -14,7 +14,9 @@
     names your input file, not a file ending in `_flattened` or
     `_backfilled`. In a ΔPDF saved from the page, the run logs name your
     input file as `source_file` and hold no `edge_trim`. One saved now holds
-    it, or says in `window_note` that the ΔPDF does not record it.
+    it if the ΔPDF does. If the ΔPDF records none, `window_note` says so; it
+    does not when the input is measured everywhere, where nothing is left out
+    and the numbers are right.
   - **What to do:** open the page again, and save again any such file. If the
     ΔPDF itself is from an earlier version, run it again first. The page uses
     this version's calculation, so any ΔPDF made by an earlier one, from the
@@ -23,11 +25,15 @@
   - The page always transforms the full grid. The ΔPDF of a run with a crop
     differs from the page's, as before.
   - The page says so when it cannot tell which edge voxels the run left out
-    (the input file has changed since, the run used a symmetry the page cannot
-    identify, or the ΔPDF does not record the trim), and when the input file
-    is newer than the ΔPDF. A file saved then says the same in its run log
-    `window_note`. An input file replaced by another while the console runs is
-    read again, also when both have the same date.
+    (the input file may have changed since, the run used a symmetry the page
+    cannot identify, or the ΔPDF does not record the trim), and when the input
+    file is newer than the ΔPDF. A file saved then says the same in its run
+    log `window_note`. An input file or a ΔPDF replaced by another while the
+    console runs is read again, also when both have the same size and date;
+    an input file only if the ΔPDF records the trim.
+  - A run now also notices, without a restart, that the input file was
+    replaced by another of the same size and date, where the two differ in
+    the parts it samples. Before, it could keep the old outputs.
   - The page now also computes in the run's precision. A run in the browser
     uses single precision, and the page took the input's own, often double:
     the numbers differed by rounding, and the input took twice the memory.
