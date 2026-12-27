@@ -316,7 +316,8 @@ class Misorientation:
 def _axis_text(uvw: tuple[float, float, float] | None) -> str:
     if uvw is None:
         return "?"
-    return "[" + " ".join(f"{v:.2f}".rstrip("0").rstrip(".") if v else "0" for v in uvw) + "]"
+    return "[" + " ".join("0" if abs(v) < 5e-3 else f"{v:.2f}".rstrip("0").rstrip(".")
+                          for v in uvw) + "]"
 
 
 def judge(fit: RotationFit, ub: NDArray[np.floating], node_q: NDArray[np.floating],

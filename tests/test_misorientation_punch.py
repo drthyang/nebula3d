@@ -27,6 +27,7 @@ from nebula3d.analysis.bragg_qa import bright_fill_fraction
 from nebula3d.analysis.footprint import capsule_inside
 from nebula3d.analysis.misorientation import (
     MIN_PEAKS,
+    _axis_text,
     diagnose,
     fit_rotation,
     judge,
@@ -117,6 +118,11 @@ def test_the_reported_axis_keeps_the_sense_of_the_turn(axis):
     assert np.abs(m.axis_uvw).max() == pytest.approx(1.0)
     n = 2 * np.pi * np.linalg.inv(ub).T @ np.array(m.axis_uvw)
     assert np.allclose(n / np.linalg.norm(n), omega / np.linalg.norm(omega), atol=1e-6)
+
+
+def test_the_log_writes_no_minus_zero():
+    assert _axis_text((-1e-16, 0.004, -1.0)) == "[0 0 -1]"
+    assert _axis_text((-0.25, 1.0, 0.5)) == "[-0.25 1 0.5]"
 
 
 def test_a_cell_error_along_q_is_no_rotation():

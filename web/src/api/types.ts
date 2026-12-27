@@ -312,7 +312,7 @@ export interface UbCheck {
   rms_start: number; // RMS distance of the peak centres from their nodes with the volume's UB (Å⁻¹)
   rms: number; // ... with the refined UB
   angle_deg: number; // the orientation's change
-  axis_uvw: number[];
+  axis_uvw: number[]; // a real-space direction; its sign is the sense of the (positive) turn
   cell_start: number[]; // a, b, c (Å), α, β, γ (°)
   cell: number[];
   transform: number[][]; // UB_start⁻¹·UB
@@ -467,7 +467,7 @@ export interface RegridResult {
   symmetrised: boolean; // the new file is symmetrised, and declares its operations
   turn_deg: number | null; // the fit's turn of the UB
   turn_threshold_deg: number; // the UB check's rule (UB_TURN): a smaller turn is within the fit's noise
-  axis_uvw: number[] | null;
+  axis_uvw: number[] | null; // a real-space direction; its sign is the sense of the (positive) turn
   ub_start: number[][] | null;
   ub: number[][] | null;
   cell_start: number[] | null; // a, b, c (Å), α, β, γ (°)

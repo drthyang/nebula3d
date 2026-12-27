@@ -198,6 +198,19 @@ def test_regrid_recovers_the_turn_and_puts_the_peaks_on_their_nodes(tmp_path):
     assert read_symmetry_ops(r.target) is None
 
 
+def test_the_file_records_the_sense_of_the_turn(tmp_path):
+    """The opposite turn: the recorded angle and axis give it, not the first one."""
+    root = _root(tmp_path)
+    raw = _raw(root, _crystal(TURN.T @ UB, half=2.5))
+    r = regrid_dataset(raw, data_root=root)
+    assert r.written
+    with h5py.File(r.target, "r") as h:
+        a = h["entry"].attrs
+        n = np.linalg.inv(a["regrid_ub_start"]).T @ a["regrid_turn_axis_uvw"]
+        turn = Rotation.from_rotvec(np.radians(a["regrid_turn_deg"]) * n / np.linalg.norm(n))
+    assert np.degrees((turn * Rotation.from_matrix(TURN)).magnitude()) < 0.01
+
+
 def test_an_estimated_sigma_stays_estimated(tmp_path):
     """No σ came with the data: the new file leaves it out, and the loader
     estimates it again from the regridded data and says so."""
