@@ -27,8 +27,9 @@
     between the axes cannot be corrected by one factor: take its x, y and z.
   - An older ΔPDF without a cell is still read: its positions are divided by
     2π on opening, and its values are not touched. The next pipeline run makes
-    it once more, because the ΔPDF's calculation number is now 3; a ΔPDF with
-    a cell stays valid. A ΔPDF read and saved again keeps its units.
+    it once more, because the ΔPDF's calculation number is now 4 (it was 1 in
+    0.7.0); a ΔPDF with a cell stays valid. A ΔPDF read and saved again keeps
+    its units.
   - *A file made now, opened in 0.7.0 or earlier, shows its numbers as Å*: x = 2
     a reads as 2 Å. Open such files with this version or a later one.
   - The oldest ΔPDF files, which hold the cell lengths as numbers and no UB,
@@ -55,7 +56,7 @@
   the fit in that cell gave 4.46, 3.73 and 3.55 Å along a, b and c; it now
   gives 16.00 Å along each. Nothing is fitted before all three lengths are
   there (the version in the browser showed a Python traceback), and an error
-  there shows its last line only. (Gaussian features of σ = 0.09 cells at every
+  there is shown without Python's traceback. (Gaussian features of σ = 0.09 cells at every
   lattice vector within ±4 cells, exp(−r/ξ) high; grid step 0.125 cells, two
   points past ±4 at each end; noise of σ = 0.0001, seed 1.) *Who is affected.* Correlation lengths fitted on a
   file without a cell since 0.6.0. *What to do.* Fit again with the real cell

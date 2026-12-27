@@ -904,8 +904,9 @@ numbers and, after a stage that changed, in the digests of their inputs; a
 stage record that differs in anything else counts. The ΔPDF's log
 `window_symmetry` may be new in the head when it names the operations that
 the head's own input file, beside the ΔPDF, declares, on a volume without a
-unit cell. One that names others, a changed or a lost one counts, and so does
-a new one whose input is not beside it (a ΔPDF made from the raw input).
+unit cell. One that names others, a changed or a lost one, or anything beside
+its one value counts, and so does a new one whose input is not beside it (a
+ΔPDF made from the raw input).
 On the code before pull request 241, the oblique run moves the punch: with its number raised to 2 the
 gate passes with the change declared, with the number left at 1 it fails and
 names the punch; the cubic demo passes either way.

@@ -802,9 +802,10 @@ def _is_record_field(d: Difference) -> bool:
     if d.where == "@".join(_STAGE_RECORD):
         return True
     if d.where.startswith(_LOGS):
-        log = d.where[len(_LOGS):].split("/")[0].split("@")[0]
-        return log in _RECORD_LOGS or (log == _NEW_RECORD_LOG
-                                       and d.what.endswith("is only in B"))
+        log = d.where[len(_LOGS):]
+        return log.split("/")[0].split("@")[0] in _RECORD_LOGS or (
+            log in (_NEW_RECORD_LOG, f"{_NEW_RECORD_LOG}/value")  # nothing beside the value
+            and d.what.endswith("is only in B"))
     return d.where == _JSON_NUMBER and d.file.endswith(".json")
 
 

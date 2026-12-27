@@ -1192,7 +1192,8 @@ async def _run_pdf_stages_gpu(
             window_shape=p.window_shape,
             support=vol.mask if p.window_support else None,
             fast_len=_five_smooth,
-            symmetry_ops=window_operations(run_params, vol, pdf_input, paths, progress=say))
+            symmetry_ops=window_operations(run_params, vol, pdf_input, paths.input,
+                                           progress=say))
         padded_real = await _gpu_forward(gpu, plan)
         if padded_real is None:
             return None

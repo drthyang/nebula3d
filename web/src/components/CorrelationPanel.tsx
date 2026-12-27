@@ -83,10 +83,13 @@ export function CorrelationPanel({
     () => correlationRequest({ k, resolution, rMax, centering, symmetry, lat, form, isotropic }, structureCentering),
     [k, resolution, rMax, centering, symmetry, lat, form, isotropic, structureCentering],
   );
-  // Without a cell nothing is asked until its three lengths are typed.
+  // Nothing is asked until the page knows whether the file has a cell and,
+  // without one, until its three lengths are typed.
+  const loading = !lattice;
   const cellMissing = noCell && !lat;
-  const q = useCorrelationLengths(volumeId, written, cellMissing ? null : request);
-  const answer = cellMissing ? undefined : q.data; // nor the fit in the lengths before
+  const waiting = loading || cellMissing;
+  const q = useCorrelationLengths(volumeId, written, waiting ? null : request);
+  const answer = waiting ? undefined : q.data; // nor the fit in the lengths before
   const fit = answer?.fit ?? null;
 
   // The run's declared modulation, offered for k while the field is blank.
@@ -249,7 +252,7 @@ export function CorrelationPanel({
             <DecayPlot fit={fit} />
           </>
         ) : (
-          !q.isError && !answer?.refused && <div className="corr-wait">{!request ? "Correct the field above to fit." : cellMissing ? "Type the three cell lengths above to fit." : "Fitting…"}</div>
+          !q.isError && !answer?.refused && <div className="corr-wait">{!request ? "Correct the field above to fit." : loading ? "Reading the file…" : cellMissing ? "Type the three cell lengths above to fit." : "Fitting…"}</div>
         )}
       </div>
     </section>

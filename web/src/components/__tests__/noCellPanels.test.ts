@@ -114,6 +114,15 @@ describe("the correlation panel on a file without a cell", () => {
     expect(asked(NONE, false, null)).toBe(true); // an old file in Å: the server judges it
   });
 
+  it("asks for no fit while the file's details load: whether it has a cell is not known yet", () => {
+    const client = new QueryClient();
+    const text = renderToStaticMarkup(createElement(QueryClientProvider, { client },
+      createElement(CorrelationPanel, { volumeId: "v", written: 1, datasetId: undefined, lattice: undefined, noCell: false, structureCentering: null, onClose: () => {} })));
+    expect(client.getQueryCache().getAll().find((q) => q.queryKey[0] === "dpdfCorrelation")!.queryKey[3]).toBe("");
+    expect(text).toContain("Reading the file…");
+    expect(text).not.toContain("Fitting…");
+  });
+
   it("gives an error's last line, not the browser engine's traceback", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
     const at = { file: JSON.stringify(["v", 1]), cell: [4, 5, 6] };

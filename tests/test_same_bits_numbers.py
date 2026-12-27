@@ -245,6 +245,17 @@ def test_a_new_record_of_other_operations_counts(without_cell, tmp_path, log):
     assert any("window_symmetry" in d.where for d in found.differences), found.report()
 
 
+@pytest.mark.parametrize("recorded", [None, "as the run"], ids=["new", "there before"])
+def test_the_record_of_the_operations_is_one_plain_value(without_cell, tmp_path, recorded):
+    """Anything beside the value counts."""
+    base = _side(without_cell, tmp_path / "base", recorded)
+    new = _side(without_cell, tmp_path / "new")
+    with h5py.File(next((new / "run").glob("*_delta_pdf.h5")), "r+") as fh:
+        fh["MDHistoWorkspace/experiment0/logs/window_symmetry"]["extra"] = [FOURFOLD]
+    found = same_bits.compare(base, new)
+    assert found.verdict == "different", found.report()
+
+
 def test_a_new_record_without_its_input_beside_it_counts(without_cell, tmp_path):
     """Nothing to hold it to."""
     sides = [_side(without_cell, tmp_path / name, log)

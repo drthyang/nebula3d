@@ -1312,7 +1312,10 @@ def _apodization_window(
         use = bool(np.any(np.count_nonzero(ops, axis=2) != 1))
         separable: tuple[NDArray[np.float64], ...] = _window_axes(shape, kind, sigma)
         if not use and np.all(half > 0.0):
-            separable = _symmetric_separable(axes, active, ops, half, kind, sigma)
+            reach = _swap_reaches(ops, half, _steps(axes, active))
+            if reach:
+                separable = _cut_to_reach(separable, axes,
+                                          {active[i]: r for i, r in reach.items()}, kind, sigma)
         if not use and support is not None:
             open_ = _open_space(support)
             use = _separable_weight_on(separable, open_) > tol
@@ -1437,19 +1440,6 @@ def _swap_reaches(
     return out
 
 
-def _symmetric_separable(
-    axes: tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]],
-    active: Sequence[int], ops: NDArray[np.int64], half: NDArray[np.float64],
-    kind: Window, sigma: float,
-) -> tuple[NDArray[np.float64], ...]:
-    """The separable window cut where *ops*, signed permutations of the axes
-    (:func:`_box_operations`), map an axis onto a shorter one
-    (:func:`_swap_reaches`)."""
-    window = _window_axes(tuple(len(ax) for ax in axes), kind, sigma)
-    reach = _swap_reaches(ops, half, _steps(axes, active))
-    return _cut_to_reach(window, axes, {active[i]: r for i, r in reach.items()}, kind, sigma)
-
-
 def _cut_to_reach(
     window_axes: tuple[NDArray[np.float64], ...],
     axes: tuple[NDArray[np.float64], ...], reach: dict[int, float],
@@ -1516,35 +1506,6 @@ def unequal_axes_window_note(
             f"directions {makes} equivalent the same weight only if those axes "
             "reach equally far, so the data beyond get no weight. window_shape "
             "\"separable\" keeps the separable window over the whole box.")
-
-
-def window_same_as_cubic(
-    axes: tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]],
-    window_shape: str, kind: Window, sigma: float, *,
-    ellipsoid: bool,
-    symmetry_ops: Sequence[NDArray[np.int64]] | None = None,
-) -> bool:
-    """Whether a volume without a cell, *symmetry_ops* declared for it, keeps,
-    on this box and to the last bit, the window it had when its UB, the
-    identity, was taken as a cubic lattice (*ellipsoid*: that window was one).
-    Both windows are made and compared.  The ΔPDF's number (THY-121) and the
-    Q-R page's note read it."""
-    if window_shape == "separable" or (window_shape == "auto" and kind == "none"):
-        return True  # no symmetry is read
-    active, cubic, half = _on_axes(axes, _lattice_point_group(np.eye(3)))
-    if np.any(half <= 0.0):
-        return True  # no reach was compared: separable over the whole box
-    _, now, _ = _box_operations(axes, np.eye(3), symmetry_ops)
-    if window_shape == "auto":
-        if np.any(np.count_nonzero(now, axis=2) != 1):
-            if not ellipsoid:
-                return False
-        elif not all(np.array_equal(a, b) for a, b in zip(
-                _symmetric_separable(axes, active, cubic, half, kind, sigma),
-                _symmetric_separable(axes, active, now, half, kind, sigma))):
-            return False  # so the ellipsoid might not be asked for either
-    return not ellipsoid or np.array_equal(_invariant_ellipsoid(cubic, half),
-                                           _invariant_ellipsoid(now, half))
 
 
 def _open_space(support: NDArray[np.bool_]) -> NDArray[np.bool_]:

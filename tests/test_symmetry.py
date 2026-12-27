@@ -20,7 +20,7 @@ from nebula3d.analysis.footprint import Footprint, Footprints, Place
 from nebula3d.core import HKLVolume
 from nebula3d.pipeline import PipelineParams, PunchParams, load_input, punch_bragg
 from nebula3d.preprocessing.sampling import trim_coverage_edge
-from nebula3d.symmetry import GridSymmetry, parse_symmetry_ops, read_symmetry_ops
+from nebula3d.symmetry import GridSymmetry, parse_symmetry_ops, point_group, read_symmetry_ops
 from nebula3d.utils import ub_from_lattice
 
 # The 6/m operations as the NeXus Viewer writes them.
@@ -512,3 +512,24 @@ def test_orbit_mean_in_place_rows_match_the_deferred_ones():
     gs._orbit_mean_rows(a, where)                 # noqa: SLF001
     gs._orbit_mean_rows(b, where, in_place=True)  # noqa: SLF001
     np.testing.assert_allclose(a, b, atol=1e-12)
+
+
+@pytest.mark.parametrize("text", [
+    "h+4611686018427387904k,k,l",  # a shear, whose fourth power is 1 in 64 bits
+    "h+" + "9" * 400 + "k,k,l", "h+1000k,k,l", "h+999k+999k,k,l"])
+def test_an_operation_with_a_huge_coefficient_is_refused_with_the_reason(text):
+    with pytest.raises(ValueError, match="coefficient above 999") as said:
+        point_group(parse_symmetry_ops(text))
+    assert len(str(said.value)) < 200
+
+
+def test_the_closure_judges_each_element_before_its_next_product():
+    """Matrices given as such, in 64 bits: this shear's powers would wrap round."""
+    shear = np.array([[1, 2**62, 0], [0, 1, 0], [0, 0, 1]])
+    with pytest.raises(ValueError, match="coefficient above 999"):
+        point_group([shear])
+
+
+def test_a_group_in_an_odd_setting_is_still_a_group():
+    """A twofold axis on a cell sheared by 400 cells: its coefficient is 800."""
+    assert len(point_group(parse_symmetry_ops("-h+800k,k,-l"))) == 2

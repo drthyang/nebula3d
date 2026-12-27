@@ -57,6 +57,7 @@ from _axis_units import axis_units
 import nebula3d
 from nebula3d.analysis import compute_delta_pdf
 from nebula3d.io import save_delta_pdf
+from nebula3d.stages import STAGE
 from nebula3d.symmetry import read_symmetry_ops
 from nebula3d.utils import no_cell
 
@@ -185,6 +186,9 @@ save_delta_pdf(
         "zero_pad": int(zero_pad),
         "subtract_mean": int(subtract_mean),
         "transform_config": transform_config,
+        # the operations the window took, and the number of this calculation
+        **({"window_symmetry": dpdf.window_symmetry} if dpdf.window_symmetry else {}),
+        "calculation": STAGE["pdf"].calculation,
     },
 )
 print(f"saved {out_h5.name}  ({out_h5.stat().st_size/1e6:.0f} MB)", flush=True)

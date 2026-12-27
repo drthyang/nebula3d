@@ -212,9 +212,7 @@ CALCULATION_HISTORY: dict[tuple[str, int], str] = {
                 "every bit",
     ("pdf", 4): "without a cell the window takes the symmetry of the declared operations, "
                 "or r ≡ −r alone, where the identity had counted as a cubic lattice: every "
-                "ΔPDF with a cell, or whose window is the cubic one all the same (without "
-                "declared operations, a box that reaches equally far along H, K and L), "
-                "kept every bit (an ellipsoid whose last digits differ is made again)",
+                "ΔPDF with a cell kept every bit",
     ("backfill", 2): "masked voxels stored as NaN or infinity are filled like the others "
                      "(pull request 267); they were skipped and marked as measured: a "
                      "volume with none under its mask kept every bit",

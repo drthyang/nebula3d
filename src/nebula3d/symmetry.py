@@ -76,8 +76,17 @@ METRIC_TOLERANCE = 0.02
 #: A point group has at most 48 operations (m-3m).
 MAX_ORDER = 48
 
+#: The largest coefficient of an operation.  In a reduced cell all are −1, 0
+#: or 1; three digits leave room for any setting in use, and the closure's
+#: products (at most 3 · 999²) and determinants far inside what 64 bits hold.
+MAX_COEFFICIENT = 999
+
 _IDENTITY = np.eye(3, dtype=np.int64)
 _GENERATOR_TERM = re.compile(r"([+-]?)(\d*)\*?([a-z])")
+
+
+_TOO_LARGE = ("symmetry operations with a coefficient above "
+              f"{MAX_COEFFICIENT}: not a crystallographic point group")
 
 
 def parse_symmetry_ops(text: str) -> tuple[NDArray[np.int64], ...]:
@@ -87,8 +96,9 @@ def parse_symmetry_ops(text: str) -> tuple[NDArray[np.int64], ...]:
     ``"h,k,l; h+k,-h,l; -h,-k,-l"`` — the NeXus Viewer's ``symmetry_ops``
     attribute.  Each triplet gives the new ``(h', k', l')`` in terms of
     ``(h, k, l)``, so its matrix ``M`` has ``(h', k', l') = M·(h, k, l)``.
-    Raises ``ValueError`` for a malformed triplet or a matrix that is not a
-    lattice symmetry (``|det M| ≠ 1``).
+    Raises ``ValueError`` for a malformed triplet, a coefficient above
+    :data:`MAX_COEFFICIENT` or a matrix that is not a lattice symmetry
+    (``|det M| ≠ 1``).
     """
     ops = []
     for triplet in (t.strip() for t in str(text).split(";")):
@@ -103,6 +113,8 @@ def parse_symmetry_ops(text: str) -> tuple[NDArray[np.int64], ...]:
             if not part or "".join("".join(t) for t in terms) != part:
                 raise ValueError(f"symmetry operation {triplet!r}: cannot read {part!r}")
             for sign, count, axis in terms:
+                if len(count.lstrip("0")) > len(str(MAX_COEFFICIENT)):  # not read as a number
+                    raise ValueError(_TOO_LARGE)
                 m[row, "hkl".index(axis)] += (-1 if sign == "-" else 1) * int(count or 1)
         if abs(round(float(np.linalg.det(m)))) != 1:
             raise ValueError(f"symmetry operation {triplet!r} is not a lattice symmetry")
@@ -137,7 +149,9 @@ def read_symmetry_ops(path: str | Path) -> tuple[NDArray[np.int64], ...] | None:
 
 
 def _group_closure(ops: tuple[NDArray[np.int64], ...]) -> tuple[NDArray[np.int64], ...]:
-    """The group *ops* generate, identity first; at most 48 elements."""
+    """The group *ops* generate, identity first; at most 48 elements, none
+    with a coefficient above :data:`MAX_COEFFICIENT` (each element is judged
+    before the next product, so none wraps round)."""
     seen = {np.eye(3, dtype=np.int64).tobytes(): np.eye(3, dtype=np.int64)}
     frontier = list(seen.values())
     while frontier:
@@ -145,6 +159,8 @@ def _group_closure(ops: tuple[NDArray[np.int64], ...]) -> tuple[NDArray[np.int64
         for a in frontier:
             for b in ops:
                 c = a @ np.asarray(b, dtype=np.int64)
+                if c.max() > MAX_COEFFICIENT or c.min() < -MAX_COEFFICIENT:
+                    raise ValueError(_TOO_LARGE)
                 key = c.tobytes()
                 if key not in seen:
                     seen[key] = c

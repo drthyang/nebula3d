@@ -381,9 +381,9 @@ server `pdf_window_shape`, the *Window shape* select in the web app):
   old window bit-for-bit (without a support; see below).
   A volume without a cell (its UB the identity) shows no lattice, so its only
   symmetry is `r ≡ −r`: `"auto"` keeps the separable window over the whole box
-  and `"ellipsoid"` touches all six faces, `ρ² = Σ (x_i/half_i)²`. Until the
-  ΔPDF's calculation 4 the identity counted as a cubic lattice, and an
-  unequal box was cut at its shortest side. Where the file or the run declares
+  and `"ellipsoid"` touches all six faces, `ρ² = Σ (x_i/half_i)²`. Before the
+  ΔPDF's calculation 4 the identity counted as a cubic lattice: an ellipsoid
+  ended at the shortest side, and in 2 and 3 so did `"auto"`'s cut. Where the file or the run declares
   operations that map one axis onto another or mix two, the window takes their
   symmetry as it takes a lattice's: 4/mmm cuts H and K to the shorter of the
   two and leaves L, 6/mmm gives the ellipsoid. The ΔPDF records them
