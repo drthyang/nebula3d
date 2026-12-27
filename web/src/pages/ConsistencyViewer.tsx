@@ -15,6 +15,7 @@ import { keepPreviousData, useQueries, useQuery } from "@tanstack/react-query";
 import { fetchConsistencyMeta, fetchConsistencySettings, fetchConsistencySlice, saveConsistencyDpdf } from "../api/client";
 import { PYODIDE_MODE } from "../api/pyodideEngine";
 import { useDatasets } from "../api/hooks";
+import { hasRoundTripInput } from "../api/roundTrip";
 import type { ConsistencySettings, Slice } from "../api/types";
 import { COLORMAPS, SEQUENTIAL_NAMES, DIVERGING_NAMES, DIVERGING_NAME } from "../colormaps/luts";
 import { fmtLevel } from "../components/colorScale";
@@ -110,19 +111,8 @@ export function ConsistencyViewer() {
   const datasets = useMemo(() => datasetsQ.data ?? [], [datasetsQ.data]);
   useInitializeDataset(datasets);
   const datasetId = useDatasetStore((s) => s.datasetId);
-  // Only datasets whose ΔPDF input (flattened/backfilled) exists can be inverted.
-  const usable = useMemo(
-    () =>
-      datasets.filter((d) =>
-        d.stages.some(
-          (s) =>
-            s.kind === "hkl" &&
-            s.exists &&
-            (s.name === "flattened" || s.name === "backfilled"),
-        ),
-      ),
-    [datasets],
-  );
+  // Only datasets with a volume to transform can be inverted (api/roundTrip.ts).
+  const usable = useMemo(() => datasets.filter((d) => hasRoundTripInput(d.stages)), [datasets]);
   const dataset = datasets.find((d) => d.id === datasetId);
   const selectedUsable = Boolean(dataset && usable.some((d) => d.id === dataset.id));
 
@@ -687,13 +677,13 @@ export function ConsistencyViewer() {
       {!datasetsQ.isError && usable.length === 0 && (
         <EmptyState
           title="No invertible volumes yet"
-          hint="Run the pipeline first — the background-corrected (or backfilled) volume feeds this back-FFT check."
+          hint="Run the pipeline first: this back-FFT check transforms the volume the ΔPDF was made from."
         />
       )}
       {!datasetsQ.isError && usable.length > 0 && dataset && !selectedUsable && (
         <EmptyState
           title="No invertible volume for this dataset"
-          hint="Run this dataset through backfill or background correction first — the background-corrected (or backfilled) volume feeds this back-FFT check."
+          hint="Run this dataset through the pipeline first: this back-FFT check transforms the volume the ΔPDF was made from."
         />
       )}
       {(metaQ.isError || settingsQ.isLoadingError) && (

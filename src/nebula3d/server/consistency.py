@@ -14,18 +14,22 @@ the volume its ΔPDF was made from, with the window, its σ, shape and support,
 the zero padding and the mean and smooth-background subtraction the run used.
 The ΔPDF records both in its provenance (``source_file`` and
 ``transform_config``, read back by
-:func:`nebula3d.pipeline.delta_pdf_settings_from_config`).  The view keeps the
-full |Q| range by design (no crop: see ``DeltaPdfParams.crop_hkl``), and its
-|Q| band is the request's.  A dataset whose ΔPDF records no transform (none on
+:func:`nebula3d.pipeline.delta_pdf_settings_from_config`).  A raw input (every
+cleanup stage off) is read by the run's own load
+(:func:`nebula3d.pipeline.load_input`), in the run's precision and with the
+edge of its coverage trimmed as the ΔPDF records (:func:`_trim_of`).  The view
+keeps the full |Q| range by design (no crop: see ``DeltaPdfParams.crop_hkl``),
+and its |Q| band is the request's.  A dataset whose ΔPDF records no transform (none on
 disk, or one that predates the record) gets the package defaults,
 ``DeltaPdfParams()``; without an input to follow, the view takes the flattened
 volume, else the backfilled one.  The response says so: :func:`run_settings`
 builds its ``settings`` field.
 
 A reconstruction (one forward+inverse FFT) is the expensive part, so it is LRU
-cached by ``(pdf-input path, mtime, transform, |Q| and |R| bands)``: changing
-the displayed plane/cut re-slices the cached volumes (cheap), and only a new
-band, or a ΔPDF re-run with other settings, recomputes.
+cached by ``(pdf-input path, mtime, file version, the raw load's settings,
+transform, |Q| and |R| bands)``: changing the displayed plane/cut re-slices the
+cached volumes (cheap), and only a new band, another input file, or a ΔPDF
+re-run with other settings, recomputes.
 
 :func:`saved_check` is the cheap counterpart: it re-reads the metrics the
 pipeline's own check stage saved for the ΔPDF it produced, with no FFT at all.
@@ -41,16 +45,25 @@ import threading
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
+import numpy as np
+
+from nebula3d.core import HKLVolume
 from nebula3d.io.delta_pdf_file import load_delta_pdf
 from nebula3d.pipeline import (
     DeltaPdfParams,
+    PipelineParams,
+    _file_version,
     check_metrics,
     check_staleness,
     consistency_reconstruction,
     delta_pdf_settings_from_config,
     delta_pdf_transform_config,
+    load_input,
+    recorded_edge_trim,
+    recorded_trim_symmetry,
+    stored_precision,
     write_delta_pdf_h5,
 )
 from nebula3d.server.config import ServerConfig
@@ -89,6 +102,21 @@ WINDOW_FIELDS: tuple[str, ...] = (
     "apodization", "gaussian_sigma", "zero_pad", "subtract_mean",
     "subtract_smooth_bg", "window_shape", "window_support")
 
+_Precision = Literal["float64", "float32"]
+
+#: The notes on a raw input the view cannot read as the run did for certain
+#: (:func:`_trim_of`): the first two only where the measured region has an
+#: edge, since elsewhere no trim can differ; the last for a file newer than
+#: the ΔPDF.
+TRIM_UNRECORDED = (
+    "{name} does not record whether its run left out the voxels at the edge of the "
+    "measured region, so this page keeps them")
+TRIM_SYMMETRY_UNKNOWN = (
+    "this page leaves out the voxels at the edge of the measured region, but perhaps not "
+    "the same ones as the run: {input} may have changed since {name} was made, "
+    "or the run used a symmetry this page cannot identify")
+INPUT_CHANGED = "{input} may have changed since {name} was made"
+
 
 @dataclass(frozen=True)
 class ViewInput:
@@ -98,11 +126,25 @@ class ViewInput:
     volume, else the backfilled one), ``params`` the transform the view runs
     (the run's, else the defaults; crop off), and ``settings`` the response's
     record of where both came from (:func:`run_settings`).
+
+    A raw input is read by the run's load with the run's ``edge_trim``,
+    ``symmetry`` and ``precision`` (``PipelineParams``).  ``edge_trim`` is
+    None for a stage output, which was trimmed before it was written, or for
+    no record of one: the file is then taken as it is.  ``doubt`` is the note
+    when the view may trim other voxels than the run did, or the file is newer
+    than the ΔPDF, and ``doubt_complete`` the one that takes its place when
+    the measured region has no edge to trim (:func:`_doubt`, once the volume
+    is read).
     """
 
     path: Path
     params: DeltaPdfParams
     settings: dict[str, Any]
+    edge_trim: int | None = None
+    symmetry: str | None = None
+    precision: _Precision = "float64"
+    doubt: str | None = None
+    doubt_complete: str | None = None
 
 
 def _input_volume(ds: Dataset) -> Path | None:
@@ -141,14 +183,64 @@ def _finite(obj: object) -> object:
 
 
 @functools.lru_cache(maxsize=16)
-def _record(path: str, mtime_ns: int, size: int) -> tuple[str, str]:
-    """``(source_file, transform_config)`` of the ΔPDF at *path*, as it was at
-    *mtime_ns*: read once per version of the file, not on every slice."""
+def _record(path: str, version: tuple[int, ...]
+            ) -> tuple[str, str, int | None, str, _Precision]:
+    """``(source_file, transform_config, edge_trim, source_record, precision)``
+    of the ΔPDF at *path*: read once per *version* of the file
+    (:func:`~nebula3d.pipeline._file_version`), not on every slice.  Only a
+    ΔPDF made from the raw input records an ``edge_trim``
+    (:func:`~nebula3d.pipeline.recorded_edge_trim`)."""
     logs = load_delta_pdf(path, read_data=False).logs
-    return str(logs.get("source_file") or ""), str(logs.get("transform_config") or "")
+    return (str(logs.get("source_file") or ""), str(logs.get("transform_config") or ""),
+            recorded_edge_trim(logs), str(logs.get("source_record") or ""),
+            "float32" if stored_precision(Path(path)) == "float32" else "float64")
 
 
-def run_settings(ds: Dataset) -> tuple[Path | None, DeltaPdfParams, dict[str, Any]]:
+@functools.lru_cache(maxsize=16)
+def _run_symmetry(source_record: str, path: Path, version: tuple[int, ...],
+                  edge_trim: int) -> tuple[bool, str | None]:
+    """:func:`~nebula3d.pipeline.recorded_trim_symmetry`, searched once per
+    ΔPDF record and *version* of the raw input *path*, not on every slice."""
+    return recorded_trim_symmetry(source_record, path, edge_trim)
+
+
+def _trim_of(ds: Dataset, record: Path, followed: Path, edge_trim: int | None,
+             source_record: str) -> dict[str, Any]:
+    """How the run trimmed *followed*, the input the ΔPDF *record* was made
+    from: the :class:`ViewInput`'s ``edge_trim``, ``symmetry`` and doubts.
+
+    A raw input is trimmed when it is loaded (:func:`nebula3d.pipeline.load_input`),
+    a stage output was trimmed before it was written.  The ΔPDF records the
+    raw input's *edge_trim* but, of the symmetry the trim was shared across,
+    a digest only; when that tells nothing the view takes the default, the
+    operations the file declares, and there is a doubt.  A raw input newer than
+    the ΔPDF may not be the run's, whatever the digest says (it samples the
+    file): that is a doubt too, with or without an edge.
+    """
+    if edge_trim is None and not any(s.name == "raw" and s.path == followed for s in ds.stages):
+        return {}
+    names = {"name": record.name, "input": followed.name}
+    newer = followed.stat().st_mtime > record.stat().st_mtime
+    changed = INPUT_CHANGED.format(**names) if newer else None
+    trim: dict[str, Any] = {"edge_trim": edge_trim, "doubt": changed, "doubt_complete": changed}
+    if edge_trim is None:
+        trim["doubt"] = "; ".join(filter(None, (TRIM_UNRECORDED.format(**names), changed)))
+    elif edge_trim > 0:
+        found, trim["symmetry"] = _run_symmetry(
+            source_record, followed, _file_version(followed), edge_trim)
+        if not found:  # its text names a changed input too
+            trim["doubt"] = TRIM_SYMMETRY_UNKNOWN.format(**names)
+    return trim
+
+
+def _doubt(view: ViewInput, res: dict) -> str | None:
+    """The view's doubt about its raw input, now that it was read for the
+    reconstruction *res*: where the measured region has no edge, only whether
+    the file has changed."""
+    return view.doubt_complete if res.get("no_edge") else view.doubt
+
+
+def run_settings(ds: Dataset) -> ViewInput | None:
     """What the view transforms for *ds* and how, and the response's record of it.
 
     The view transforms what the run transformed, as the run did: the volume
@@ -163,8 +255,10 @@ def run_settings(ds: Dataset) -> tuple[Path | None, DeltaPdfParams, dict[str, An
     ``note``, so none is silent; ``input`` is the volume the view transforms
     and ``same_input`` whether that is the record's (None when no record
     names one).  The run's crop and |Q| band are reported (``run_crop_hkl``,
-    ``run_q_band``), not applied.  The path is None when there is nothing to
-    transform.
+    ``run_q_band``), not applied.  A raw input is trimmed as the run trimmed
+    it (:func:`_trim_of`); a doubt about that is not in ``note`` yet, because
+    it needs the volume (:func:`consistency_meta` adds it).  None when there
+    is nothing to transform.
     """
     stage = next((s for s in ds.stages if s.name == "delta_pdf"), None)
     record = stage.path if stage is not None and stage.exists else None
@@ -172,12 +266,15 @@ def run_settings(ds: Dataset) -> tuple[Path | None, DeltaPdfParams, dict[str, An
     made_from: str | None = None
     notes: list[str] = []
     read = False
+    trim: int | None = None
+    source_record = ""
+    precision: _Precision = "float64"
     if record is None:
         notes.append("no ΔPDF on disk for this dataset")
     else:
         try:
-            stat = record.stat()
-            source, config = _record(str(record), stat.st_mtime_ns, stat.st_size)
+            source, config, trim, source_record, precision = _record(
+                str(record), _file_version(record))
             made_from = source or None
             recorded = delta_pdf_settings_from_config(config)
         except Exception as exc:  # noqa: BLE001 - an unreadable record means the defaults
@@ -197,6 +294,11 @@ def run_settings(ds: Dataset) -> tuple[Path | None, DeltaPdfParams, dict[str, An
         elif record is not None and read:
             notes.append(f"{record.name} does not name its input")
         notes.append(f"the view falls back to {path.name}")
+    if path is None:
+        return None
+    # The fallbacks are stage outputs, trimmed before they were written.
+    load = ({} if record is None or followed is None
+            else _trim_of(ds, record, followed, trim, source_record))
     run = DeltaPdfParams(**recorded)
     params = dataclasses.replace(run, crop_hkl=None, q_band=None)
     settings: dict[str, Any] = {
@@ -204,14 +306,15 @@ def run_settings(ds: Dataset) -> tuple[Path | None, DeltaPdfParams, dict[str, An
         "note": "; ".join(notes) or None,
         "delta_pdf": record.name if record is not None else None,
         "made_from": made_from,
-        "input": path.name if path is not None else None,
+        "input": path.name,
         "same_input": None if made_from is None else followed is not None,
         "defaulted": [f for f in WINDOW_FIELDS if f not in recorded],
         **{f: getattr(params, f) for f in WINDOW_FIELDS},
         "run_crop_hkl": run.crop_hkl,
         "run_q_band": run.q_band,
     }
-    return path, params, _finite(settings)  # type: ignore[return-value]
+    return ViewInput(path, params, _finite(settings),  # type: ignore[arg-type]
+                     precision=precision, **load)
 
 
 def view_input(cfg: ServerConfig, dataset_id: str) -> ViewInput | None:
@@ -220,15 +323,15 @@ def view_input(cfg: ServerConfig, dataset_id: str) -> ViewInput | None:
     dataset, or one with nothing to transform: no record to follow and
     neither a flattened nor a backfilled volume."""
     ds = find_dataset(cfg, dataset_id)
-    if ds is None:
-        return None
-    path, params, settings = run_settings(ds)
-    return None if path is None else ViewInput(path, params, settings)
+    return None if ds is None else run_settings(ds)
 
 
 def view_settings(cfg: ServerConfig, dataset_id: str) -> dict[str, Any] | None:
     """The response's ``settings`` alone (:func:`run_settings`), from the
-    ΔPDF's record: no volume is read and no round trip run.  The page asks for
+    ΔPDF's record: no volume is read and no round trip run.  (For a raw input
+    the file is sampled once per version, a text file's last column read, to
+    find the symmetry of the run's trim: :func:`_run_symmetry`.)  A doubt about
+    that trim is in :func:`consistency_meta`'s settings only.  The page asks for
     it first, to open at the run's |Q| band (``run_q_band``) instead of making
     the full range's round trip and then the band's.  None as
     :func:`view_input`."""
@@ -279,8 +382,11 @@ def reconstruction(
     that arrive while it is computed (the view's meta and its panels' slices)
     wait for it and share it."""
     path = view.path
-    key = (str(path), path.stat().st_mtime, delta_pdf_transform_config(view.params),
-           _band_key(q_band, r_band))
+    load = None if view.edge_trim is None else (view.edge_trim, view.symmetry, view.precision)
+    # The date is the caches' (server.versions); the version tells a file put in
+    # this one's place with its date.
+    key = (str(path), path.stat().st_mtime, _file_version(path), load,
+           delta_pdf_transform_config(view.params), _band_key(q_band, r_band))
     hit = _cached(key)
     if hit is not None:
         return hit
@@ -295,6 +401,17 @@ def _cached(key: tuple) -> dict | None:
         return hit
 
 
+def _input_as_the_run(view: ViewInput) -> HKLVolume:
+    """The volume the view transforms, as the run read it: a raw input by the
+    run's own load, which is the view's alone (the slice viewers' cached
+    volume is neither trimmed nor in the run's precision); a stage output as
+    it is, shared with that cache."""
+    if view.edge_trim is None:
+        return load_volume(view.path)
+    return load_input(view.path, PipelineParams(
+        edge_trim=view.edge_trim, symmetry=view.symmetry, precision=view.precision))
+
+
 def _reconstruct(
     view: ViewInput, key: tuple, q_band: tuple[float, float] | None,
     r_band: tuple[float, float] | None,
@@ -303,7 +420,6 @@ def _reconstruct(
     if hit is not None:
         return hit
     path = view.path
-    vol = load_volume(path)  # shared with the slice viewers' cache
     # Evict the previous reconstruction(s) BEFORE building the new one.  Each
     # entry holds three volume-sized arrays (data / recon / ΔPDF) —
     # dead weight during the new band's memory-heavy forward+inverse FFT.  In the
@@ -318,7 +434,13 @@ def _reconstruct(
             drop_other_versions(_cache, key)
         while len(_cache) >= _CACHE_MAX:
             _cache.popitem(last=False)
+    vol = _input_as_the_run(view)
+    # An edge is where measured meets unmeasured, and a trim leaves one there:
+    # so none now means that there was none to trim.
+    no_edge = ((view.edge_trim is not None or view.doubt is not None)
+               and bool((vol.mask & np.isfinite(vol.data)).all()))
     res = consistency_reconstruction(vol, view.params, q_band=q_band, r_band=r_band)
+    res["no_edge"] = no_edge
     if not is_current(path, key[1]):
         return res  # the file changed meanwhile: this version is not kept
     with _lock:
@@ -334,15 +456,20 @@ def clear_cache() -> None:
     with _lock:
         _cache.clear()
     _record.cache_clear()
+    _run_symmetry.cache_clear()
 
 
 def consistency_meta(
     view: ViewInput, q_band: tuple[float, float] | None, r_band: tuple[float, float] | None
 ) -> dict:
     """Grid ranges, available span, the agreement metrics, and the transform's
-    settings with where they came from (``settings``, :func:`run_settings`)."""
+    settings with where they came from (``settings``, :func:`run_settings`;
+    its ``note`` ends with the doubt about a raw input's trim: :func:`_doubt`)."""
     res = reconstruction(view, q_band, r_band)
     recon = res["recon"]
+    settings = view.settings
+    if (doubt := _doubt(view, res)) is not None:
+        settings = {**settings, "note": "; ".join(filter(None, (settings["note"], doubt)))}
     return {
         "shape": [int(n) for n in recon.data.shape],
         "h_range": [float(recon.h_axis[0]), float(recon.h_axis[-1])],
@@ -357,7 +484,7 @@ def consistency_meta(
         "q_data_max": res["metrics"]["q_data_max"],
         "r_data_max": res["metrics"]["r_data_max"],
         "metrics": res["metrics"],
-        "settings": view.settings,
+        "settings": settings,
     }
 
 
@@ -382,18 +509,23 @@ def save_reconstruction(
     ``res["dpdf"]`` is the cleaned real-space ΔPDF after the selected |Q| band
     (applied before the forward FFT) and |R| band (masked after) — i.e. exactly
     what the viewer shows, and its provenance records the transform it was
-    made with: the run's window and the view's band.  Reuses the cached
-    reconstruction, so saving right after viewing recomputes nothing.
+    made with: the run's window and the view's band.  A doubt about a raw
+    input's trim (:func:`_doubt`) goes with it, in its ``window_note``.
+    Reuses the cached reconstruction, so saving right after viewing reads and
+    recomputes nothing.
     """
     path = view.path
     res = reconstruction(view, q_band, r_band)
-    vol = load_volume(path)  # cached; supplies UB / lattice for provenance
+    dpdf = res["dpdf"]
+    if (doubt := _doubt(view, res)) is not None:
+        dpdf = dataclasses.replace(dpdf, window_note="; ".join(
+            filter(None, (dpdf.window_note, f"saved from the Q-R page: {doubt}"))))
     out_dir = Path(out_dir)
     out_path = out_dir / f"{path.stem}_delta_pdf_{_band_tag(q_band, r_band)}.h5"
     p = dataclasses.replace(view.params, q_band=q_band)
     write_delta_pdf_h5(
-        res["dpdf"], vol, p, source_name=path.name, out_path=out_path,
-        r_band=r_band)
+        dpdf, res["data"], p, source_name=path.name, out_path=out_path,  # the input's UB
+        r_band=r_band, edge_trim=view.edge_trim)
     return out_path
 
 

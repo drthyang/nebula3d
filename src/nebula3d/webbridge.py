@@ -1836,8 +1836,9 @@ def consistency_meta_json(
 
 def consistency_settings_json(dataset_id: str) -> str:
     """What the round trip would transform and how (mirrors
-    /api/consistency/{id}/settings).  Reads the ΔPDF's record only, so unlike
-    :func:`consistency_meta_json` it releases no caches."""
+    /api/consistency/{id}/settings).  Reads the ΔPDF's record, and of a raw
+    input its samples, but no volume, so unlike :func:`consistency_meta_json`
+    it releases no caches."""
     return _json(_view_input(dataset_id).settings)
 
 

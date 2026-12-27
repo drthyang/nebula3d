@@ -124,6 +124,7 @@ from nebula3d.stages import file_names as _file_names
 from nebula3d.stages import stage_files as _stage_files
 from nebula3d.stages import switched_on as _switched_on
 from nebula3d.symmetry import (
+    LAUE_PRESETS,
     METRIC_TOLERANCE,
     GridSymmetry,
     LaueGroup,
@@ -1058,7 +1059,7 @@ def _digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
-_RAW_DIGESTS: dict[tuple[str, int, int], str] = {}
+_RAW_DIGESTS: dict[tuple[str | int, ...], str] = {}
 
 
 def _raw_identity(path: Path) -> dict[str, Any] | None:
@@ -1067,20 +1068,21 @@ def _raw_identity(path: Path) -> dict[str, Any] | None:
     cannot be read.  Not its date: copying a data folder re-dates it, and the
     browser's copy of it is dated when it was loaded."""
     try:
-        st = path.stat()
-        key = (str(path), st.st_size, st.st_mtime_ns)
+        version = _file_version(path)
+        key: tuple[str | int, ...] = (str(path), *version)
+        size = version[2]
         if key not in _RAW_DIGESTS:
             import hashlib
 
-            h = hashlib.sha256(str(st.st_size).encode("ascii"))
+            h = hashlib.sha256(str(size).encode("ascii"))
             half = _RAW_SAMPLE_BYTES // 2
             with path.open("rb") as fh:
-                for offset in sorted({0, max(0, st.st_size // 2 - half),
-                                      max(0, st.st_size - _RAW_SAMPLE_BYTES)}):
+                for offset in sorted({0, max(0, size // 2 - half),
+                                      max(0, size - _RAW_SAMPLE_BYTES)}):
                     fh.seek(offset)
                     h.update(fh.read(_RAW_SAMPLE_BYTES))
             _RAW_DIGESTS[key] = h.hexdigest()[:16]
-        return {"size": st.st_size, "sample_sha256": _RAW_DIGESTS[key]}
+        return {"size": size, "sample_sha256": _RAW_DIGESTS[key]}
     except OSError:
         return None
 
@@ -3676,6 +3678,46 @@ def _pdf_source_record(src: Path, p: PipelineParams, paths: PipelinePaths, *,
     if src == paths.input:
         identity["symmetry"] = _symmetry_setting(p)
     return _digest(json.dumps(_canonical(identity), sort_keys=True))
+
+
+def recorded_edge_trim(logs: Mapping[str, Any]) -> int | None:
+    """The edge trim the *logs* of a ΔPDF made from the raw input record, in
+    voxel layers (a number written to the file reads back as a float); None
+    when they hold none, or no whole number of layers."""
+    try:
+        trim = float(logs["edge_trim"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return int(trim) if trim >= 0 and trim.is_integer() else None
+
+
+@functools.lru_cache(maxsize=1)
+def _symmetry_settings_tried() -> tuple[str | None, ...]:
+    """The symmetry settings :func:`recorded_trim_symmetry` tries: ``"auto"``
+    (the default), none, and each Laue class as its list of operations and as
+    its generators."""
+    classes = [text for name, gens in LAUE_PRESETS if name != "1"
+               for text in (laue_group(name).ops_text, gens)]
+    return ("auto", None, *classes)
+
+
+def recorded_trim_symmetry(source_record: str, src: str | Path,
+                           edge_trim: int) -> tuple[bool, str | None]:
+    """The symmetry setting of the run whose ΔPDF, made from the raw input
+    *src* with *edge_trim*, holds *source_record*: whether it was found, and
+    the setting (``PipelineParams.symmetry``).
+
+    The record is a digest (:func:`_pdf_source_record`), so the settings a run
+    is likely to have had are tried (:func:`_symmetry_settings_tried`).  Not
+    found: operations written another way, or a raw input that changed since;
+    the setting is then the default, ``"auto"``.
+    """
+    paths = pipeline_paths(src)
+    for symmetry in _symmetry_settings_tried():
+        p = PipelineParams(edge_trim=edge_trim, symmetry=symmetry)
+        if _pdf_source_record(paths.input, p, paths) == source_record:
+            return True, symmetry
+    return False, "auto"
 
 
 def _pdf_staleness(pdf_path: Path, expected_src: str, expected_config: str,
