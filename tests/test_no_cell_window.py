@@ -431,6 +431,8 @@ def test_a_raw_input_whose_operations_were_damaged_since_is_viewed(tmp_path, tex
         with h5py.File(paths.delta_pdf, "r+") as f:
             del f["MDHistoWorkspace/experiment0/logs/edge_trim"]
     pipeline._write_nebula3d_attrs(raw, symmetry_ops=text)
+    later = paths.delta_pdf.stat().st_mtime_ns + 1_000_000_000
+    os.utime(raw, ns=(later, later))  # two writes can share one tick of the clock
     assert np.array_equal(_view_data(tmp_path), want)
     assert "changed since" in _note(tmp_path)
 
