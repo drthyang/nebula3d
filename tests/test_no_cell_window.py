@@ -389,6 +389,18 @@ def test_a_damaged_record_of_the_operations_is_said_in_the_view(tmp_path, text, 
     assert np.array_equal(_view_data(tmp_path), want)
 
 
+@pytest.mark.parametrize("value", [0, 1.5, "", ["h,k,l", "h,k,l"]],
+                         ids=["zero", "number", "empty", "two texts"])
+def test_a_record_of_the_operations_that_is_not_one_text_is_unreadable(tmp_path, value):
+    """Also where the run took none: it is out of date, and the page says so."""
+    raw, p, proc = _raw(tmp_path), _params(), tmp_path / "processed"
+    paths = run_pipeline(raw, p, proc_dir=proc)
+    assert _note(tmp_path) is None and resume_plan(raw, p, proc_dir=proc) == {}
+    _record(paths.delta_pdf, window_symmetry=value)
+    assert _note(tmp_path) == DIFFER.format(name=paths.delta_pdf.name)
+    assert "records other symmetry operations than" in resume_plan(raw, p, proc_dir=proc)["pdf"]
+
+
 @pytest.mark.parametrize("flatten", [True, False])
 @pytest.mark.parametrize(("symmetry", "text"), [
     ("none", "h,k,l; k,l,h"), (DECLARED, "h,k,l; k,l,h"), (DECLARED, None)])
@@ -448,6 +460,17 @@ def test_the_view_of_an_older_delta_pdf_says_so_and_no_more(
     fresh = run_pipeline(raw, p, proc_dir=tmp_path / "fresh")
     assert np.array_equal(_view_data(tmp_path), load_delta_pdf(fresh.delta_pdf).data)
     assert _note(tmp_path) == EARLIER.format(name=paths.delta_pdf.name)
+
+
+def test_the_view_of_an_older_delta_pdf_whose_raw_input_is_gone_says_both(tmp_path):
+    raw, proc = _raw(tmp_path), tmp_path / "processed"
+    run_pipeline(raw, _params(), proc_dir=proc)
+    paths = run_pipeline(raw, _params(False), proc_dir=proc, stages=("pdf",), force=True)
+    _record(paths.delta_pdf, calculation=3)
+    raw.unlink()
+    note = _note(tmp_path)
+    assert "the view falls back to" in note
+    assert EARLIER.format(name=paths.delta_pdf.name) in note
 
 
 def test_the_view_of_an_older_delta_pdf_with_a_cell_says_nothing(tmp_path):
@@ -529,6 +552,24 @@ def test_the_check_run_alone_is_the_one_run_with_the_delta_pdf(tmp_path, flatten
     want = json.loads(paths.pdf_check_json.read_text())
     paths.pdf_check_json.unlink()
     run_pipeline(raw, p, proc_dir=proc, stages=("pdf_check",))
+    assert json.loads(paths.pdf_check_json.read_text()) == want
+
+
+@pytest.mark.parametrize("now", ["6/mmm", "none"])
+def test_the_check_alone_on_a_text_input_refuses_other_operations(tmp_path, now):
+    """A text file has no header to read the box from."""
+    raw, proc = tmp_path / "raw" / "synthetic.hkl", tmp_path / "p"
+    raw.parent.mkdir()
+    nebula3d.save(_volume(UNEQUAL), raw)
+    p = _params(False, DECLARED)
+    paths = run_pipeline(raw, p, proc_dir=proc)
+    want = json.loads(paths.pdf_check_json.read_text())
+    alone = {"proc_dir": proc, "stages": ("pdf_check",), "force": True}
+    run_pipeline(raw, p, **alone)
+    assert json.loads(paths.pdf_check_json.read_text()) == want
+    other = "none" if now == "none" else laue_group(now).ops_text
+    with pytest.raises(pipeline.StaleInputError, match="other symmetry operations"):
+        run_pipeline(raw, _params(False, other), **alone)
     assert json.loads(paths.pdf_check_json.read_text()) == want
 
 

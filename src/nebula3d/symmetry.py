@@ -76,17 +76,28 @@ METRIC_TOLERANCE = 0.02
 #: A point group has at most 48 operations (m-3m).
 MAX_ORDER = 48
 
-#: The largest coefficient of an operation.  In a reduced cell all are −1, 0
-#: or 1; three digits leave room for any setting in use, and the closure's
-#: products (at most 3 · 999²) and determinants far inside what 64 bits hold.
-MAX_COEFFICIENT = 999
-
 _IDENTITY = np.eye(3, dtype=np.int64)
 _GENERATOR_TERM = re.compile(r"([+-]?)(\d*)\*?([a-z])")
 
 
-_TOO_LARGE = ("symmetry operations with a coefficient above "
-              f"{MAX_COEFFICIENT}: not a crystallographic point group")
+def _count(digits: str) -> int:
+    """The coefficient *digits* (none: 1).  One longer than any 64-bit number
+    is not read: Python stops at some length itself, with other words."""
+    if len(digits.lstrip("0")) > 19:
+        raise ValueError(_TOO_LARGE)
+    return int(digits or 1)
+
+
+_TOO_LARGE = "a symmetry operation has a coefficient too large for a 64-bit integer"
+
+
+def _int64(m: NDArray[np.object_]) -> NDArray[np.int64]:
+    """The matrix *m* of Python integers, once nothing is computed with it that
+    could leave 64 bits."""
+    try:
+        return m.astype(np.int64)
+    except OverflowError:
+        raise ValueError(_TOO_LARGE) from None
 
 
 def parse_symmetry_ops(text: str) -> tuple[NDArray[np.int64], ...]:
@@ -96,9 +107,8 @@ def parse_symmetry_ops(text: str) -> tuple[NDArray[np.int64], ...]:
     ``"h,k,l; h+k,-h,l; -h,-k,-l"`` — the NeXus Viewer's ``symmetry_ops``
     attribute.  Each triplet gives the new ``(h', k', l')`` in terms of
     ``(h, k, l)``, so its matrix ``M`` has ``(h', k', l') = M·(h, k, l)``.
-    Raises ``ValueError`` for a malformed triplet, a coefficient above
-    :data:`MAX_COEFFICIENT` or a matrix that is not a lattice symmetry
-    (``|det M| ≠ 1``).
+    Raises ``ValueError`` for a malformed triplet, a coefficient that 64 bits
+    do not hold or a matrix that is not a lattice symmetry (``|det M| ≠ 1``).
     """
     ops = []
     for triplet in (t.strip() for t in str(text).split(";")):
@@ -107,18 +117,16 @@ def parse_symmetry_ops(text: str) -> tuple[NDArray[np.int64], ...]:
         parts = [p.replace(" ", "").lower() for p in triplet.split(",")]
         if len(parts) != 3:
             raise ValueError(f"symmetry operation {triplet!r}: need three components")
-        m = np.zeros((3, 3), dtype=np.int64)
+        m = np.zeros((3, 3), dtype=object)
         for row, part in enumerate(parts):
             terms = _TERM.findall(part)
             if not part or "".join("".join(t) for t in terms) != part:
                 raise ValueError(f"symmetry operation {triplet!r}: cannot read {part!r}")
             for sign, count, axis in terms:
-                if len(count.lstrip("0")) > len(str(MAX_COEFFICIENT)):  # not read as a number
-                    raise ValueError(_TOO_LARGE)
-                m[row, "hkl".index(axis)] += (-1 if sign == "-" else 1) * int(count or 1)
-        if abs(round(float(np.linalg.det(m)))) != 1:
+                m[row, "hkl".index(axis)] += (-1 if sign == "-" else 1) * _count(count)
+        if abs(_det3(m)) != 1:
             raise ValueError(f"symmetry operation {triplet!r} is not a lattice symmetry")
-        ops.append(m)
+        ops.append(_int64(m))
     if not ops:
         raise ValueError("no symmetry operations given")
     return tuple(ops)
@@ -149,19 +157,17 @@ def read_symmetry_ops(path: str | Path) -> tuple[NDArray[np.int64], ...] | None:
 
 
 def _group_closure(ops: tuple[NDArray[np.int64], ...]) -> tuple[NDArray[np.int64], ...]:
-    """The group *ops* generate, identity first; at most 48 elements, none
-    with a coefficient above :data:`MAX_COEFFICIENT` (each element is judged
-    before the next product, so none wraps round)."""
-    seen = {np.eye(3, dtype=np.int64).tobytes(): np.eye(3, dtype=np.int64)}
+    """The group *ops* generate, identity first; at most 48 elements.  The
+    products are of Python integers, which do not wrap round."""
+    gens = [np.asarray(b).astype(object) for b in ops]
+    seen = {_key(_IDENTITY): _IDENTITY.astype(object)}
     frontier = list(seen.values())
     while frontier:
         nxt = []
         for a in frontier:
-            for b in ops:
-                c = a @ np.asarray(b, dtype=np.int64)
-                if c.max() > MAX_COEFFICIENT or c.min() < -MAX_COEFFICIENT:
-                    raise ValueError(_TOO_LARGE)
-                key = c.tobytes()
+            for b in gens:
+                c = a @ b
+                key = _key(c)
                 if key not in seen:
                     seen[key] = c
                     nxt.append(c)
@@ -169,7 +175,7 @@ def _group_closure(ops: tuple[NDArray[np.int64], ...]) -> tuple[NDArray[np.int64
             raise ValueError("symmetry operations generate more than 48 elements: "
                              "not a crystallographic point group")
         frontier = nxt
-    return tuple(seen.values())
+    return tuple(_int64(m) for m in seen.values())
 
 
 def point_group(ops: Sequence[ArrayLike]) -> tuple[NDArray[np.int64], ...]:
@@ -239,6 +245,9 @@ class GridSymmetry:
                     f"symmetry operation {_triplet(m)} does not map this volume's "
                     f"HKL grid onto itself (steps {np.round(step, 6).tolist()}, "
                     f"start {np.round(start, 6).tolist()})")
+            if (np.abs(ri) @ vol.shape + np.abs(ti)).max() >= 2**53:  # no longer exact
+                raise ValueError(f"symmetry operation {_triplet(m)} has a coefficient too "
+                                 "large to apply to this volume's grid exactly")
             index_ops.append((ri.astype(np.int64), ti.astype(np.int64)))
         return cls(ops=group, index_ops=tuple(index_ops),
                    shape=(int(vol.shape[0]), int(vol.shape[1]), int(vol.shape[2])))
@@ -555,11 +564,11 @@ def _or_pullback(
 # against the viewer's own code).
 
 
-def _key(m: NDArray[np.int64]) -> tuple[int, ...]:
+def _key(m: NDArray[Any]) -> tuple[int, ...]:
     return tuple(int(x) for x in np.asarray(m).ravel())
 
 
-def _det3(m: NDArray[np.int64]) -> int:
+def _det3(m: NDArray[Any]) -> int:
     """The determinant of an integer 3×3 matrix, exactly."""
     a = [[int(x) for x in row] for row in m]
     return (a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1])
@@ -577,7 +586,7 @@ def _parse_generator(text: str) -> NDArray[np.int64]:
     if real and re.search(r"[hkl]", src) is not None:
         raise ValueError(f'"{text}" mixes h,k,l with x,y,z.')
     names = "xyz" if real else "hkl"
-    m = np.zeros((3, 3), dtype=np.int64)
+    m = np.zeros((3, 3), dtype=object)
     for row, part in enumerate(parts):
         pos = 0
         while pos < len(part):
@@ -588,17 +597,17 @@ def _parse_generator(text: str) -> NDArray[np.int64]:
             col = names.find(name)
             if col < 0:
                 raise ValueError(f'Unknown symbol "{name}" in "{text}".')
-            m[row, col] += (-1 if sign == "-" else 1) * (int(count) if count else 1)
+            m[row, col] += (-1 if sign == "-" else 1) * _count(count)
             pos = match.end()
         if pos != len(part):
             raise ValueError(f'Cannot read "{part}" in "{text}". Use integer combinations '
                              "such as h-k or -2l; translations are not allowed.")
-    r = m.T.copy() if real else m
+    r = m.T if real else m
     det = _det3(r)
     if abs(det) != 1:
         raise ValueError(f'"{text}" has determinant {det}; a point operation must have '
                          "determinant ±1.")
-    return r
+    return _int64(r)
 
 
 def parse_generators(text: str) -> tuple[NDArray[np.int64], ...]:
@@ -625,11 +634,12 @@ def close_group(generators: Sequence[ArrayLike]) -> tuple[NDArray[np.int64], ...
     until a pass adds none.  The order is that of the viewer's index maps, so
     the sums of :func:`symmetry_average` add in its order too.  ``ValueError``
     past :data:`MAX_ORDER` operations (not a crystallographic point group).
+    The products are of Python integers, which do not wrap round.
     """
-    ops: list[NDArray[np.int64]] = [_IDENTITY.copy()]
+    ops: list[NDArray[np.object_]] = [_IDENTITY.astype(object)]
     keys = {_key(_IDENTITY)}
 
-    def add(m: NDArray[np.int64]) -> bool:
+    def add(m: NDArray[np.object_]) -> bool:
         key = _key(m)
         if key in keys:
             return False
@@ -641,14 +651,14 @@ def close_group(generators: Sequence[ArrayLike]) -> tuple[NDArray[np.int64], ...
         return True
 
     for g in generators:
-        add(np.asarray(g, dtype=np.int64))
+        add(np.asarray(g).astype(object))
     grew = True
     while grew:
         grew = False
         for a in list(ops):
             for b in list(ops):
                 grew = add(a @ b) or grew
-    return tuple(ops)
+    return tuple(_int64(m) for m in ops)
 
 
 def format_op(m: ArrayLike) -> str:

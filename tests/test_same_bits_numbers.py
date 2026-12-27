@@ -256,6 +256,15 @@ def test_the_record_of_the_operations_is_one_plain_value(without_cell, tmp_path,
     assert found.verdict == "different", found.report()
 
 
+@pytest.mark.parametrize("on", ["", "/value"], ids=["log", "value"])
+def test_an_attribute_more_on_a_new_record_counts(without_cell, tmp_path, on):
+    base, new = _side(without_cell, tmp_path / "base", None), _side(without_cell, tmp_path / "new")
+    with h5py.File(next((new / "run").glob("*_delta_pdf.h5")), "r+") as fh:
+        fh[f"MDHistoWorkspace/experiment0/logs/window_symmetry{on}"].attrs["extra"] = 1
+    found = same_bits.compare(base, new)
+    assert found.verdict == "different", found.report()
+
+
 def test_a_new_record_without_its_input_beside_it_counts(without_cell, tmp_path):
     """Nothing to hold it to."""
     sides = [_side(without_cell, tmp_path / name, log)

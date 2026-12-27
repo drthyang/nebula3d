@@ -66,6 +66,7 @@ from nebula3d.pipeline import (
     delta_pdf_transform_config,
     load_input,
     recorded_edge_trim,
+    recorded_operations,
     recorded_trim_symmetry,
     records_operations,
     stored_precision,
@@ -130,13 +131,10 @@ INPUT_CHANGED = "{input} may have changed since {name} was made"
 PDF_EARLIER = "{name} was made by an earlier version's calculation: this page shows today's"
 OPERATIONS_DIFFER = "the symmetry operations {name} records differ from those this page uses"
 
-#: The run logs the window's operations are found from.
-_WINDOW_LOGS = ("calculation", "window_symmetry", "source_record")
-
 
 @dataclass(frozen=True)
 class RunRecord:
-    """The ΔPDF *name* whose input the view follows: whether that is the *raw*
+    """The ΔPDF *name* the view is of: whether the view transforms the *raw*
     input, and the logs that tell its window's operations, as text."""
 
     name: str
@@ -171,8 +169,8 @@ class ViewInput:
     precision: _Precision = "float64"
     doubt: str | None = None
     doubt_complete: str | None = None
-    #: The ΔPDF the input was followed from; None for a fallback.  Read for the
-    #: window of a volume without a cell (:func:`_window_operations`).
+    #: The dataset's ΔPDF, when it reads: for the window of a volume without a
+    #: cell (:func:`_window_operations`).
     run: RunRecord | None = None
 
 
@@ -218,13 +216,15 @@ def _record(path: str, version: tuple[int, ...]
     window logs)`` of the ΔPDF at *path*: read once per *version* of the file
     (:func:`~nebula3d.pipeline._file_version`), not on every slice.  Only a
     ΔPDF made from the raw input records an ``edge_trim``
-    (:func:`~nebula3d.pipeline.recorded_edge_trim`).  The window logs are
-    :data:`_WINDOW_LOGS`."""
+    (:func:`~nebula3d.pipeline.recorded_edge_trim`).  From the window logs the
+    window's operations are found (:func:`_window_operations`)."""
     logs = load_delta_pdf(path, read_data=False).logs
     return (str(logs.get("source_file") or ""), str(logs.get("transform_config") or ""),
             recorded_edge_trim(logs), str(logs.get("source_record") or ""),
             "float32" if stored_precision(Path(path)) == "float32" else "float64",
-            tuple((k, str(logs[k])) for k in _WINDOW_LOGS if k in logs))
+            (("calculation", str(logs.get("calculation", ""))),
+             ("window_symmetry", recorded_operations(Path(path))),
+             ("source_record", str(logs.get("source_record") or ""))))
 
 
 @functools.lru_cache(maxsize=16)
@@ -308,7 +308,7 @@ def _window_operations(view: ViewInput, vol: HKLVolume) -> tuple[Operations, str
         if not found:
             recorded, reason = usable_operations(logs.get("window_symmetry", ""))
             ops = recorded if reason is None else ops
-        if not records_operations(logs, ops):
+        if not records_operations(logs.get("window_symmetry", ""), ops):
             note = OPERATIONS_DIFFER.format(name=run.name)
     return ops, "; ".join(filter(None, (ignored, note))) or None
 
@@ -382,6 +382,7 @@ def run_settings(ds: Dataset) -> ViewInput | None:
     load: dict[str, Any] = {}
     if record is not None and followed is not None:
         load = _trim_of(ds, record, followed, trim, source_record)
+    if record is not None and read:
         load["run"] = RunRecord(record.name, raw=bool(load), logs=window)
     run = DeltaPdfParams(**recorded)
     params = dataclasses.replace(run, crop_hkl=None, q_band=None)

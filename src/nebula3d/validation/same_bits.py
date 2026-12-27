@@ -879,19 +879,25 @@ def _stage_record_change(a: Path, b: Path) -> str:
 
 def _names_its_input_s_operations(pdf: Path) -> bool:
     """Whether the ΔPDF *pdf* has no unit cell and its record of the operations
-    its window took names those its input declares, whatever their order.  The
+    its window took, a log as the others are (no attribute more), names those
+    its input declares, whatever their order.  The
     input is the file its ``source_file`` names, beside it; without that file
     there is nothing to hold the record to, and the answer is no."""
     from nebula3d.io import load_delta_pdf
-    from nebula3d.pipeline import usable_operations
+    from nebula3d.pipeline import recorded_operations, usable_operations
     from nebula3d.utils.reciprocal_space import no_cell
 
+    with h5py.File(pdf, "r") as fh:
+        new, other = ([{k: str(v) for k, v in fh[f"{_LOGS}{log}{of}"].attrs.items()}
+                       for of in ("", "/value")] for log in (_NEW_RECORD_LOG, "source_file"))
+    if new != other:
+        return False
     dpdf = load_delta_pdf(pdf, read_data=False)
     source = pdf.parent / Path(str(dpdf.logs.get("source_file") or "")).name
     if not source.is_file() or dpdf.ub_matrix is None or not no_cell(dpdf.ub_matrix):
         return False
     took, declared = (usable_operations(of)[0]
-                      for of in (str(dpdf.logs.get(_NEW_RECORD_LOG) or ""), source))
+                      for of in (recorded_operations(pdf), source))
     return took is not None and declared is not None and (
         {m.tobytes() for m in took} == {m.tobytes() for m in declared})
 

@@ -84,7 +84,7 @@ from nebula3d.analysis.regrid_noise import ESTIMATED, PROPAGATED, RegridNoise
 from nebula3d.analysis.tail_sweep import TailSweep
 from nebula3d.core import HKLVolume, sigma_note
 from nebula3d.io.delta_pdf_file import load_delta_pdf, save_delta_pdf
-from nebula3d.io.hkl_reader import text_mask_digest
+from nebula3d.io.hkl_reader import _ASCII_SUFFIXES, text_mask_digest
 from nebula3d.io.mantid_nxs import (
     NEBULA3D_GROUP,
     Compression,
@@ -1459,11 +1459,25 @@ def window_operations(p: PipelineParams, vol: HKLVolume, src: Path, raw: Path, *
 IGNORED_OPERATIONS = "ignoring the symmetry {name} declares: {reason}"
 
 
-def records_operations(logs: Mapping[str, Any], ops: Operations) -> bool:
-    """Whether a ΔPDF without a cell with the run logs *logs* records *ops* as
-    the operations its window took (``window_symmetry``).  Those that move no
+def recorded_operations(path: Path) -> str:
+    """The operations the ΔPDF *path* records its window took, the text of its
+    log ``window_symmetry``; ``""`` for none.  A log that is not one text (a
+    number, two values) gives words that read as no operation."""
+    import h5py
+
+    text = load_delta_pdf(path, read_data=False).logs.get("window_symmetry")
+    if isinstance(text, str) and text:
+        return text
+    with h5py.File(path, "r") as f:
+        there = "MDHistoWorkspace/experiment0/logs/window_symmetry" in f
+    return "not one text" if there else ""
+
+
+def records_operations(record: str, ops: Operations) -> bool:
+    """Whether a ΔPDF without a cell with the *record* of its window's
+    operations (:func:`recorded_operations`) took *ops*.  Those that move no
     axis are not recorded; a record that does not read is of other ones."""
-    recorded, reason = usable_operations(str(logs.get("window_symmetry") or ""))
+    recorded, reason = usable_operations(record)
 
     def group(of: Operations) -> set[bytes]:
         if of is None or not move_axes(of):
@@ -1476,18 +1490,26 @@ def _operations_difference(pdf_path: Path, p: PipelineParams, source: Path,
                            raw: Path) -> str | None:
     """Why the window of the ΔPDF *pdf_path* is not the one of the operations
     its input *source* gives now (None when it is, with a cell, or when the
-    input's header does not read: a text file declares none).  Compared as they
-    are, since a file can be changed and keep its date and its record."""
+    input's header does not read).  Compared as they are, since a file can be
+    changed and keep its date and its record.  A text file has no header, no
+    cell and no operations of its own: the settings' are taken as given, for
+    a grid that does not have them stops the run."""
     box = _box_of(source)
-    if box is None or not no_cell(box[1]):
+    text = source.suffix.lower() in _ASCII_SUFFIXES
+    if not text and (box is None or not no_cell(box[1])):
         return None
-    (h, k, l_ax), ub = box
-    grid = VolumeHeader((h.size, k.size, l_ax.size), h, k, l_ax, ub, sigma_estimated=False)
-    try:  # its operations are asked of the grid alone
-        ops = window_operations(p, cast(HKLVolume, grid), source, raw)
+    try:
+        if box is None:
+            given = str(p.symmetry or "none").strip()
+            ops = None if given.lower() in {"none", "auto"} else parse_symmetry_ops(given)
+        else:  # its operations are asked of the grid alone
+            (h, k, l_ax), ub = box
+            grid = VolumeHeader((h.size, k.size, l_ax.size), h, k, l_ax, ub,
+                                sigma_estimated=False)
+            ops = window_operations(p, cast(HKLVolume, grid), source, raw)
     except ValueError:  # the raw input's do not read: the run stops on them
         ops = None
-    if records_operations(load_delta_pdf(pdf_path, read_data=False).logs, ops):
+    if records_operations(recorded_operations(pdf_path), ops):
         return None
     return f"it records other symmetry operations than {source.name} gives now"
 
