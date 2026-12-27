@@ -38,8 +38,9 @@
     highlight's label follows its vector; the line under an old Pilot answer
     keeps the Å it was written with.
   - *Correlation lengths…* says what a typed length 1 % off does on such a file:
-    it puts the correlation length along it about 1 % off. An older ΔPDF whose
-    record of the radius band is damaged opens without that record.
+    it puts the correlation length along it about 1 % off. In an older ΔPDF, a
+    record of the radius band that cannot be converted to numbers no longer
+    stops the file from opening; it is left out.
   - NEBULA Pilot's list of the strongest ΔPDF features no longer groups them by
     equal length without a cell, which took a = b = c. Declared symmetry
     operations are applied as declared; with none, each ± pair is an entry of
@@ -72,9 +73,10 @@
   where the raw file had 0.077.
   - The regrid says "This volume records no unit cell: regridding needs one.
     Nothing was written." A regridded or symmetrised file made from such a
-    volume is refused too, and for that reason, before its turn is judged. The
-    UB check gives no number and no verdict, and auto mode and the checks before
-    a run go on.
+    volume is refused too. When that volume is an HDF5 file, this is the reason
+    given, before the turn is judged; when it is a text file, the refusal can
+    still speak of the turn. The UB check gives no number and no verdict, and
+    auto mode and the checks before a run go on.
   - *What is lost.* With no operations declared the regrid put the peaks on
     their nodes (on that crystal the fitted map was within 0.0001 r.l.u., the
     peaks in the written file within about 0.002), and only the cell it recorded

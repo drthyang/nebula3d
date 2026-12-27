@@ -27,7 +27,8 @@ builds its ``settings`` field.
 
 A reconstruction (one forward+inverse FFT) is the expensive part, so it is LRU
 cached by ``(pdf-input path, mtime, file version, the raw load's settings,
-transform, |Q| and |R| bands)``: changing the displayed plane/cut re-slices the
+transform, |Q| and |R| bands, what the ΔPDF records of its window's
+operations)``: changing the displayed plane/cut re-slices the
 cached volumes (cheap), and only a new band, another input file, or a ΔPDF
 re-run with other settings, recomputes.
 
@@ -580,7 +581,8 @@ def consistency_meta(
 ) -> dict:
     """Grid ranges, available span, the agreement metrics, and the transform's
     settings with where they came from (``settings``, :func:`run_settings`;
-    its ``note`` ends with the doubt about a raw input's trim: :func:`_doubt`)."""
+    its ``note`` ends with the doubt about a raw input's trim or the window's
+    operations: :func:`_doubt`)."""
     res = reconstruction(view, q_band, r_band)
     recon = res["recon"]
     settings = view.settings
