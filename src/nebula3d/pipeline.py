@@ -77,6 +77,7 @@ from nebula3d.analysis.delta_pdf import (
     _q_max_from_axes,
     move_axes,
     real_space_radius,
+    too_large_to_shape,
     unequal_axes_window_note,
 )
 from nebula3d.analysis.footprint import RESOLUTION_RADII_Q, Footprints
@@ -1418,19 +1419,39 @@ WINDOW_RECORDED_SINCE = 4
 Operations: TypeAlias = "tuple[NDArray[np.int64], ...] | None"
 
 
-def usable_operations(source: str | Path) -> tuple[Operations, str | None]:
+def usable_operations(source: str | Path, *, window: bool = True
+                      ) -> tuple[Operations, str | None]:
     """The symmetry operations *source* gives, the text of a ΔPDF's
     ``window_symmetry`` or the path of a volume file that declares them, and
-    why they are not taken: they do not read, or make no point group (then
-    None and the reason).  A run and the Q-R page take a stage output's so."""
+    why they are not taken: they do not read, make no point group or, for the
+    *window*, are :func:`~nebula3d.analysis.delta_pdf.too_large_to_shape` it
+    (then None and the reason).  A run and the Q-R page take a stage output's so."""
     try:
         ops = (read_symmetry_ops(source) if isinstance(source, Path)
                else parse_symmetry_ops(source) if source else None)
         if ops is not None:
             point_group(ops)
+            if window and (reason := too_large_to_shape(ops)) is not None:
+                return None, reason
     except (ValueError, OSError) as exc:
         return None, str(exc)
     return ops, None
+
+
+def shaping_operations(symmetry: GridSymmetry | None, p: PipelineParams, source: Path,
+                       progress: ProgressFn | None = None) -> Operations:
+    """The operations of *symmetry*, which the raw input *source* was taken with
+    (:func:`input_symmetry`), for the window: None, and *progress* says why,
+    when they are :func:`~nebula3d.analysis.delta_pdf.too_large_to_shape` it."""
+    if symmetry is None:
+        return None
+    reason = too_large_to_shape(symmetry.ops)
+    if reason is None:
+        return symmetry.ops
+    auto = str(p.symmetry).strip().lower() == "auto"
+    _emit(progress, "pdf", "progress", None, IGNORED_OPERATIONS.format(
+        name=source.name if auto else "the run's setting", reason=reason))
+    return None
 
 
 def window_operations(p: PipelineParams, vol: HKLVolume, src: Path, raw: Path, *,
@@ -1451,8 +1472,7 @@ def window_operations(p: PipelineParams, vol: HKLVolume, src: Path, raw: Path, *
             _emit(progress, "pdf", "progress", None,
                   IGNORED_OPERATIONS.format(name=src.name, reason=reason))
         return ops
-    symmetry = input_symmetry(vol, p, src)
-    return None if symmetry is None else symmetry.ops
+    return shaping_operations(input_symmetry(vol, p, src), p, src, progress)
 
 
 #: Said by a run, and by the Q-R page, of operations it does not take.
@@ -1501,7 +1521,7 @@ def _operations_difference(pdf_path: Path, p: PipelineParams, source: Path,
     try:
         if box is None:
             given = str(p.symmetry or "none").strip()
-            ops = None if given.lower() in {"none", "auto"} else parse_symmetry_ops(given)
+            ops, _ = usable_operations("" if given.lower() in {"none", "auto"} else given)
         else:  # its operations are asked of the grid alone
             (h, k, l_ax), ub = box
             grid = VolumeHeader((h.size, k.size, l_ax.size), h, k, l_ax, ub,

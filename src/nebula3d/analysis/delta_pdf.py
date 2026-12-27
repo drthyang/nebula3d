@@ -1352,6 +1352,20 @@ def move_axes(ops: Sequence[NDArray[np.int64]]) -> bool:
     return any(np.count_nonzero(m) != np.count_nonzero(np.diag(m)) for m in ops)
 
 
+#: The largest coefficient of declared operations the window takes.  Double
+#: precision no longer holds the ellipsoid from 10⁸ on (ρ² below 0, then NaN).
+MAX_WINDOW_COEFFICIENT = 10_000
+
+
+def too_large_to_shape(ops: Sequence[NDArray[np.int64]]) -> str | None:
+    """Why the group the declared *ops* make cannot shape the window of data
+    without a cell (:data:`MAX_WINDOW_COEFFICIENT`), or None when it can.  −1,
+    which the window adds, changes no coefficient's size."""
+    if max(abs(int(c)) for m in point_group(ops) for c in m.flat) <= MAX_WINDOW_COEFFICIENT:
+        return None
+    return f"a coefficient above {MAX_WINDOW_COEFFICIENT:,}, too large to shape the window"
+
+
 def _box_operations(
     axes: tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]],
     ub: NDArray[np.float64],
@@ -1364,11 +1378,13 @@ def _box_operations(
     Without a cell the UB is the identity, which would read as a cubic
     lattice nobody gave: the operations are then ±1 and, when the data
     declare some that move the axes (*symmetry_ops*, :func:`move_axes`), the
-    group they make."""
+    group they make; ``ValueError`` when it is :func:`too_large_to_shape` it."""
     if not no_cell(ub):
         return _on_axes(axes, _lattice_point_group(ub))
     if symmetry_ops is None or not move_axes(symmetry_ops):
         return _on_axes(axes, _FRIEDEL)
+    if (reason := too_large_to_shape(symmetry_ops)) is not None:
+        raise ValueError(f"symmetry_ops: {reason}")
     return _on_axes(axes, np.array(point_group([*symmetry_ops, *_FRIEDEL])))
 
 

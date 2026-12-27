@@ -70,6 +70,7 @@ from nebula3d.pipeline import (
     recorded_operations,
     recorded_trim_symmetry,
     records_operations,
+    shaping_operations,
     stored_precision,
     usable_operations,
     write_delta_pdf_h5,
@@ -236,7 +237,7 @@ def _run_symmetry(source_record: str, path: Path, version: tuple[int, ...],
     operations no run could take: none."""
     found, symmetry = ((False, "auto") if edge_trim is None
                        else recorded_trim_symmetry(source_record, path, edge_trim))
-    if not found and usable_operations(path)[1] is not None:
+    if not found and usable_operations(path, window=False)[1] is not None:
         return False, None
     return found, symmetry
 
@@ -295,9 +296,11 @@ def _window_operations(view: ViewInput, vol: HKLVolume) -> tuple[Operations, str
     if run is not None and run.raw:
         found, symmetry = _run_symmetry(
             logs.get("source_record", ""), path, _file_version(path), view.edge_trim)
-        taken = input_symmetry(vol, PipelineParams(symmetry=symmetry), path,
-                               progress=lambda *event: said.append(event[3]))
-        ops = None if taken is None else taken.ops
+        p = PipelineParams(symmetry=symmetry)
+
+        def say(*event: object) -> None:
+            said.append(str(event[3]))
+        ops = shaping_operations(input_symmetry(vol, p, path, progress=say), p, path, say)
     else:
         ops, reason = usable_operations(path)
         if reason is not None:

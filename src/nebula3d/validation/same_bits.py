@@ -879,7 +879,7 @@ def _stage_record_change(a: Path, b: Path) -> str:
 
 def _names_its_input_s_operations(pdf: Path) -> bool:
     """Whether the ΔPDF *pdf* has no unit cell and its record of the operations
-    its window took, a log as the others are (no attribute more), names those
+    its window took, a log as the writer makes one (no attribute more), names those
     its input declares, whatever their order.  The
     input is the file its ``source_file`` names, beside it; without that file
     there is nothing to hold the record to, and the answer is no."""
@@ -888,9 +888,10 @@ def _names_its_input_s_operations(pdf: Path) -> bool:
     from nebula3d.utils.reciprocal_space import no_cell
 
     with h5py.File(pdf, "r") as fh:
-        new, other = ([{k: str(v) for k, v in fh[f"{_LOGS}{log}{of}"].attrs.items()}
-                       for of in ("", "/value")] for log in (_NEW_RECORD_LOG, "source_file"))
-    if new != other:
+        attrs = [{k: v.decode() if isinstance(v, bytes) else str(v)
+                  for k, v in fh[there].attrs.items()} if there in fh else None
+                 for there in (f"{_LOGS}{_NEW_RECORD_LOG}{of}" for of in ("", "/value"))]
+    if attrs != [{"NX_class": "NXlog"}, {"units": " "}]:
         return False
     dpdf = load_delta_pdf(pdf, read_data=False)
     source = pdf.parent / Path(str(dpdf.logs.get("source_file") or "")).name

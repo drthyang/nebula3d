@@ -10,7 +10,8 @@
     L. Such a ΔPDF records the operations in its run log `window_symmetry`,
     and its note, where there is one, names them. Operations that only change
     the axes' signs (−1, and 2/m and mmm set along H, K and L) leave the whole
-    box.
+    box. Operations with a coefficient above 10,000 are too large to shape the
+    window: they are ignored for it, and the run and the Q–R page say so.
   - On a constructed volume (±4, ±2 and ±5 r.l.u., step 0.2, a peak planted at
     a + b + c) the peak's full widths along a, b and c, in cell edges, read by
     straight lines between the ΔPDF's own points (0.12, 0.24 and 0.09 apart):
@@ -49,5 +50,6 @@
     changed since.
   - Whether declared operations make a group is now decided in exact integers,
     with a cell too. Coefficients near 2⁶³ could overflow and pass for a
-    symmetry; such operations are refused with the reason. Every group a file
-    can really declare is taken as before.
+    symmetry; such operations are refused with the reason. Every other group
+    is taken as before, but for huge coefficients (2⁵⁰ on a small grid), which
+    can be refused although the grid would still map exactly.

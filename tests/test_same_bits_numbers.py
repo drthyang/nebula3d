@@ -265,6 +265,28 @@ def test_an_attribute_more_on_a_new_record_counts(without_cell, tmp_path, on):
     assert found.verdict == "different", found.report()
 
 
+def _attribute_on_both(base, new):
+    for logs in (base, new):
+        for on in ("", "/value"):
+            logs[f"source_file{on}"].attrs["extra"] = 1
+    for on in ("", "/value"):
+        new[f"window_symmetry{on}"].attrs["extra"] = 1
+
+
+@pytest.mark.parametrize("damage", [
+    lambda _, new: new["window_symmetry"].pop("value"),
+    lambda base, new: (base.pop("source_file"), new.pop("source_file")),
+    _attribute_on_both], ids=["no value", "no source_file", "attributes on both sides"])
+def test_a_new_record_in_a_damaged_file_counts(without_cell, tmp_path, damage):
+    base, new = _side(without_cell, tmp_path / "base", None), _side(without_cell, tmp_path / "new")
+    files = [h5py.File(next((side / "run").glob("*_delta_pdf.h5")), "r+") for side in (base, new)]
+    damage(*(f["MDHistoWorkspace/experiment0/logs"] for f in files))
+    for f in files:
+        f.close()
+    found = same_bits.compare(base, new)
+    assert found.verdict == "different", found.report()
+
+
 def test_a_new_record_without_its_input_beside_it_counts(without_cell, tmp_path):
     """Nothing to hold it to."""
     sides = [_side(without_cell, tmp_path / name, log)

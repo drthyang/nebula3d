@@ -31,7 +31,7 @@ from nebula3d.analysis.delta_pdf import _apodization_window, compute_delta_pdf
 from nebula3d.core import HKLVolume
 from nebula3d.io import load_delta_pdf
 from nebula3d.pipeline import DeltaPdfParams, PipelineParams, resume_plan, run_pipeline
-from nebula3d.symmetry import laue_group
+from nebula3d.symmetry import laue_group, parse_symmetry_ops
 from nebula3d.utils import ub_from_lattice
 
 UNEQUAL, EQUAL = (4.0, 2.0, 5.0), (4.0, 4.0, 4.0)
@@ -448,6 +448,86 @@ def test_a_raw_input_whose_operations_the_run_ignored_says_why_in_the_view(tmp_p
     assert note.startswith(f"ignoring the symmetry {raw.name} declares: ") and why in note
     assert any(note in s for s in said)
     assert np.array_equal(_view_data(tmp_path), load_delta_pdf(paths.delta_pdf).data)
+
+
+def _sheared(a):
+    """A twofold axis in a setting whose largest coefficient is a + 1."""
+    return f"{a}h+{a + 1}k,-{a - 1}h-{a}k,-l"
+
+
+#: Groups whose ellipsoid double precision does not hold (a taper of 10⁴³, or
+#: NaN), and one that −1 takes out of 64 bits.
+TOO_LARGE = [_sheared(10_000), _sheared(2**30), _sheared(10**10), f"-h-{2**63 - 1}k-k,k,-l"]
+TOO_LARGE_IDS = ["just above", "2^30", "1e10", "-2^63"]
+
+
+@pytest.mark.parametrize("half", [UNEQUAL, EQUAL, (1.0, 20.0, 3.0)])
+@pytest.mark.parametrize("text", [
+    _sheared(9_999), "-h+10000k,k,-l", "-h+100k-5000l,k,l; h-5000l,k-200l,-l",
+    "99h-9802k,h-99k,l", "100h-9901k,h-99k,l"],
+    ids=["sheared", "twofold", "of four", "fourfold", "sixfold"])
+def test_the_window_holds_up_to_the_largest_coefficient_taken(text, half):
+    ops = parse_symmetry_ops(text)
+    axes = tuple(np.linspace(-m, m, 21) for m in half)
+    ell = _apodization_window("ellipsoid", "gaussian", SIGMA, axes, NO_CELL, symmetry_ops=ops)[1]
+    weight = np.array(list(ell.planes()))
+    assert np.isfinite(ell.form).all() and np.linalg.eigvalsh(ell.form).min() > 0
+    assert min(p.min() for p in ell.rho2_planes()) >= 0
+    assert weight.min() >= 0 and weight.max() == weight[10, 10, 10] == 1
+
+
+@pytest.mark.parametrize("flatten", [True, False])
+@pytest.mark.parametrize("text", TOO_LARGE, ids=TOO_LARGE_IDS)
+def test_operations_too_large_to_shape_the_window_are_ignored_with_the_reason(
+        tmp_path, text, flatten):
+    raw, proc = _raw(tmp_path), tmp_path / "processed"
+    paths = run_pipeline(raw, _params(flatten), proc_dir=proc)
+    want = load_delta_pdf(paths.delta_pdf).data
+    pipeline._write_nebula3d_attrs(paths.flattened if flatten else raw, symmetry_ops=text)
+    said = []
+    run_pipeline(raw, _params(flatten, "none" if flatten else "auto"), proc_dir=proc,
+                 stages=("pdf", "pdf_check"), force=True,
+                 progress=lambda *a: said.append(str(a)))
+    assert sum("ignoring the symmetry" in s for s in said) == 1, said
+    assert np.array_equal(load_delta_pdf(paths.delta_pdf).data, want)
+    assert "window_symmetry" not in _logs(paths)
+    assert np.array_equal(_view_data(tmp_path), want)
+    note = _note(tmp_path)
+    assert note.startswith("ignoring the symmetry ") and "too large" in note
+    assert any(note in s for s in said)
+
+
+@pytest.mark.parametrize("text", TOO_LARGE, ids=TOO_LARGE_IDS)
+def test_operations_too_large_given_to_the_transform_are_refused(text):
+    axes = tuple(np.linspace(-m, m, 5) for m in UNEQUAL)
+    with pytest.raises(ValueError, match="too large to shape the window"):
+        _apodization_window("ellipsoid", "gaussian", SIGMA, axes, NO_CELL,
+                            symmetry_ops=parse_symmetry_ops(text))
+
+
+@pytest.mark.parametrize("suffix", [".nxs", ".hkl"])
+def test_a_setting_too_large_to_shape_the_window_is_ignored_with_the_reason(tmp_path, suffix):
+    raw = (tmp_path / "raw" / "synthetic").with_suffix(suffix)
+    raw.parent.mkdir()
+    nebula3d.save(_volume(UNEQUAL), raw)
+    said, alone = [], {"stages": ("pdf_check",), "force": True}
+    p, proc = _params(False, _sheared(10_000)), tmp_path / "p"
+    paths = run_pipeline(raw, p, proc_dir=proc, progress=lambda *a: said.append(str(a)))
+    assert sum("ignoring the symmetry the run's setting declares" in s for s in said) == 1
+    assert "window_symmetry" not in _logs(paths)
+    run_pipeline(raw, p, proc_dir=proc, **alone)  # and the check alone agrees
+
+
+def test_operations_too_large_for_the_window_still_share_the_trim_of_a_file_with_a_cell(tmp_path):
+    raw = _raw(tmp_path, EQUAL, ub_from_lattice(4, 4, 4, 90, 90, 90))
+    pipeline._write_nebula3d_attrs(raw, symmetry_ops=_sheared(10_000))
+    p = dataclasses.replace(_params(False, "auto"), edge_trim=1)
+    said = []
+    paths = run_pipeline(raw, p, proc_dir=tmp_path / "processed",
+                         progress=lambda *a: said.append(str(a)))
+    assert not any("ignoring" in s for s in said)
+    _record(paths.delta_pdf, source_record="another")
+    assert _view(tmp_path).symmetry == "auto"
 
 
 @pytest.mark.parametrize("trim", [0, 1, None])
