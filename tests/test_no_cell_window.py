@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import dataclasses
 import gzip
+import json
 import re
 from pathlib import Path
 
@@ -282,16 +283,6 @@ def test_a_delta_pdf_this_leaves_as_it_was_is_kept(tmp_path, monkeypatch, half, 
     _settles(raw, p, proc)
 
 
-def test_an_ellipsoid_whose_last_digits_differ_is_made_again():
-    same = {m: mod.window_same_as_cubic(_axes((m, m, m)), True) for m in (4.0, 2.2)}
-    for m, kept in same.items():
-        vol = _volume((m, m, m))
-        new, old = (compute_delta_pdf(vol, window_shape="ellipsoid", symmetry_ops=ops)
-                    for ops in (None, TETRAGONAL))
-        assert not kept or np.array_equal(new.data, old.data)
-        np.testing.assert_allclose(new.data, old.data, atol=1e-9 * np.abs(old.data).max())
-
-
 def _record(path, **logs):
     """*path* with these run logs beside its own."""
     import h5py
@@ -304,7 +295,6 @@ def _record(path, **logs):
             have.create_group(name)["value"] = [value]
 
 
-@pytest.mark.parametrize("recorded", [True, False])
 @pytest.mark.parametrize("flatten", [True, False])
 @pytest.mark.parametrize(("laue", "half", "pdf", "kept"), [
     ("4/mmm", UNEQUAL, {}, False),
@@ -315,17 +305,14 @@ def _record(path, **logs):
     ("m-3m", UNEQUAL, {}, True),
 ])
 def test_a_delta_pdf_with_declared_operations_made_by_number_3(
-        tmp_path, monkeypatch, laue, half, pdf, kept, flatten, recorded):
-    """Kept only where the operations' window is the cubic one; *recorded*: the
-    file names them (``window_symmetry``), as those made just before this did."""
+        tmp_path, monkeypatch, laue, half, pdf, kept, flatten):
+    """Kept only where the operations' window is the cubic one."""
     ops = laue_group(laue).ops_text
     raw, p, proc = _raw(tmp_path, half), _params(flatten, ops, **pdf), tmp_path / "p"
     paths = _before(monkeypatch, lambda: run_pipeline(raw, p, proc_dir=proc))
-    if recorded:
-        _record(paths.delta_pdf, window_symmetry=ops)
     assert _logs(paths)["calculation"] == 3
     # one made from the raw input names no setting: kept where none is read
-    kept = kept and (recorded or flatten or pdf.get("window_shape") == "separable")
+    kept = kept and (flatten or pdf.get("window_shape") == "separable")
     assert (_reason(raw, p, proc) is None) == kept
     if not kept:
         run_pipeline(raw, p, proc_dir=proc, force=True)
@@ -395,20 +382,183 @@ def test_the_q_r_view_of_an_earlier_delta_pdf_with_declared_operations(tmp_path,
     np.testing.assert_allclose(_view_data(tmp_path), want, atol=1e-9 * np.abs(want).max())
 
 
-def test_a_damaged_record_of_the_operations_is_said_in_the_view(tmp_path):
-    """The view takes those the ΔPDF's input declares, and its note says so."""
+def _note(root):
+    """The page's note, with what needs the volume."""
+    from nebula3d.server import consistency
+
+    return consistency.consistency_meta(_view(root), None, None)["settings"]["note"]
+
+
+HUGE = "h,k,l; h+" + "9" * 400 + "k,k,l"
+DAMAGED = ["h,k,l; damaged", "h+k,k,l", HUGE]  # no operation; no finite group; no number
+
+
+@pytest.mark.parametrize("flatten", [True, False])
+@pytest.mark.parametrize("text", DAMAGED)
+def test_a_damaged_record_of_the_operations_is_said_in_the_view(tmp_path, text, flatten):
+    """The view takes those the run took, and its note says so."""
     raw = _raw(tmp_path)
-    paths = run_pipeline(raw, _params(True, DECLARED), proc_dir=tmp_path / "processed")
-    assert _view(tmp_path).settings["note"] is None
-    want = _view_data(tmp_path)
-    _record(paths.delta_pdf, window_symmetry="h,k,l; damaged")
-    note = _view(tmp_path).settings["note"]
-    assert "declared symmetry operations cannot be read" in note and "flattened" in note
+    p = _params(flatten, DECLARED)
+    paths = run_pipeline(raw, p, proc_dir=tmp_path / "processed")
+    want = load_delta_pdf(paths.delta_pdf).data
+    assert _note(tmp_path) is None and np.array_equal(_view_data(tmp_path), want)
+    _record(paths.delta_pdf, window_symmetry=text)
+    note = _note(tmp_path)
+    assert "record of the declared symmetry operations cannot be read" in note
+    assert len(note) < 500  # not the 400 digits
     assert _view(tmp_path).settings["source"] == "run"
     assert np.array_equal(_view_data(tmp_path), want)
-    # nor is such a ΔPDF this version's: the next run makes it again
-    _record(paths.delta_pdf, calculation=3)
-    assert _reason(raw, _params(True, DECLARED), tmp_path / "processed") is not None
+
+
+@pytest.mark.parametrize("flatten", [True, False])
+@pytest.mark.parametrize(("symmetry", "text"), [
+    ("none", "h,k,l; k,l,h"), (DECLARED, "h,k,l; k,l,h"), (DECLARED, None)])
+def test_a_record_that_contradicts_the_run_is_said_and_not_followed(
+        tmp_path, symmetry, text, flatten):
+    paths = run_pipeline(_raw(tmp_path), _params(flatten, symmetry),
+                         proc_dir=tmp_path / "processed")
+    want = load_delta_pdf(paths.delta_pdf).data
+    _record(paths.delta_pdf, window_symmetry=text or "")
+    note = _note(tmp_path)
+    assert "records other symmetry operations than" in note
+    assert np.array_equal(_view_data(tmp_path), want)
+
+
+def test_number_3_recorded_no_operations_so_none_are_read_from_it(tmp_path, monkeypatch):
+    """The input of this one declares none: the cubic record does not keep it."""
+    raw, p, proc = _raw(tmp_path), _params(), tmp_path / "p"
+    paths = _before(monkeypatch, lambda: run_pipeline(raw, p, proc_dir=proc))
+    _record(paths.delta_pdf, window_symmetry="h,k,l; k,l,h")
+    assert "calculation 3, now 4" in _reason(raw, p, proc)
+
+
+@pytest.mark.parametrize("text", DAMAGED)
+def test_a_stage_output_whose_operations_make_no_group_is_taken_without_them(tmp_path, text):
+    """By the run, which says so, and by the view."""
+    raw, p, proc = _raw(tmp_path), _params(), tmp_path / "processed"
+    paths = run_pipeline(raw, p, proc_dir=proc)
+    want = load_delta_pdf(paths.delta_pdf).data
+    pipeline._write_nebula3d_attrs(paths.flattened, symmetry_ops=text)
+    said = []
+    run_pipeline(raw, p, proc_dir=proc, stages=("pdf", "pdf_check"), force=True,
+                 progress=lambda *a: said.append(str(a)))
+    assert sum("ignoring the symmetry" in s and "flattened" in s for s in said) == 1
+    assert np.array_equal(load_delta_pdf(paths.delta_pdf).data, want)
+    assert np.array_equal(_view_data(tmp_path), want)
+    assert "ignoring the symmetry" in _note(tmp_path)
+
+
+@pytest.mark.parametrize("trim", [0, 1])
+@pytest.mark.parametrize("text", DAMAGED)
+def test_a_raw_input_whose_operations_were_damaged_since_is_viewed(tmp_path, text, trim):
+    """Such a file stops a run; the view of the run made before goes on."""
+    raw, proc = _raw(tmp_path), tmp_path / "processed"
+    pipeline._write_nebula3d_attrs(raw, symmetry="4/mmm", symmetry_ops=DECLARED)
+    p = dataclasses.replace(_params(False, "auto"), edge_trim=trim)
+    paths = run_pipeline(raw, p, proc_dir=proc)
+    want = load_delta_pdf(paths.delta_pdf).data
+    pipeline._write_nebula3d_attrs(raw, symmetry_ops=text)
+    assert np.array_equal(_view_data(tmp_path), want)
+    assert "changed since" in _note(tmp_path)
+
+
+@pytest.mark.parametrize("trim", [0, 1])
+@pytest.mark.parametrize(("symmetry", "moved"), [
+    ("none", True), (DECLARED, True), ("mmm", True), ("6/mmm", True), ("m-3m", False)])
+def test_the_view_of_an_older_delta_pdf_of_the_raw_input(
+        tmp_path, monkeypatch, symmetry, moved, trim):
+    """In the window a new run makes, with the run's own operations, which the
+    raw file does not declare; and it says that this is not the file's."""
+    if symmetry in ("mmm", "6/mmm", "m-3m"):
+        symmetry = laue_group(symmetry).ops_text
+    raw, proc = _raw(tmp_path), tmp_path / "processed"
+    p = dataclasses.replace(_params(False, symmetry), edge_trim=trim)
+    paths = _before(monkeypatch, lambda: run_pipeline(raw, p, proc_dir=proc))
+    old = load_delta_pdf(paths.delta_pdf).data
+    fresh = run_pipeline(raw, p, proc_dir=tmp_path / "fresh")
+    want = load_delta_pdf(fresh.delta_pdf).data
+    assert np.array_equal(old, want) != moved
+    assert np.array_equal(_view_data(tmp_path), want)
+    note = _note(tmp_path)
+    assert (note is not None) == moved
+    if moved:
+        assert "earlier version, with another window" in note and "a new run makes" in note
+
+
+@pytest.mark.parametrize(("half", "pdf", "moved"), [
+    (UNEQUAL, {}, True), (EQUAL, {}, False), (UNEQUAL, {"window_shape": "separable"}, False)])
+def test_the_view_of_an_older_delta_pdf_of_a_stage_output(
+        tmp_path, monkeypatch, half, pdf, moved):
+    raw = _raw(tmp_path, half)
+    _before(monkeypatch, lambda: run_pipeline(raw, _params(**pdf),
+                                              proc_dir=tmp_path / "processed"))
+    note = _note(tmp_path)
+    assert (note is not None and "with another window" in note) == moved
+
+
+@pytest.mark.parametrize("cell", [False, True])
+def test_an_older_delta_pdf_whose_symmetry_is_unknown_is_said(tmp_path, monkeypatch, cell):
+    raw, p = _raw(tmp_path), _params(False)
+    if cell:
+        raw.unlink()
+        nebula3d.save(_volume(UNEQUAL, ub_from_lattice(4, 4, 6, 90, 90, 90)), raw,
+                      compression=None)
+        paths = run_pipeline(raw, p, proc_dir=tmp_path / "processed")
+        _record(paths.delta_pdf, calculation=3, source_record="another")
+        assert _note(tmp_path) is None
+        return
+    paths = _before(monkeypatch, lambda: run_pipeline(raw, p, proc_dir=tmp_path / "processed"))
+    _record(paths.delta_pdf, source_record="another")
+    assert "not known which symmetry operations" in _note(tmp_path)
+
+
+def test_a_delta_pdf_that_took_no_operations_is_viewed_without_any(tmp_path):
+    """The raw file declares some that the run was told to leave out, and the
+    record of its settings no longer tells."""
+    raw = _raw(tmp_path)
+    pipeline._write_nebula3d_attrs(raw, symmetry="4/mmm", symmetry_ops=DECLARED)
+    paths = run_pipeline(raw, _params(False, "none"), proc_dir=tmp_path / "processed")
+    _record(paths.delta_pdf, source_record="another")
+    assert np.array_equal(_view_data(tmp_path), load_delta_pdf(paths.delta_pdf).data)
+
+
+def test_two_records_of_one_input_are_two_views(tmp_path):
+    """The view's cache tells them apart (the operations of a run whose
+    settings are not known are those its ΔPDF records)."""
+    paths = run_pipeline(_raw(tmp_path), _params(False, DECLARED),
+                         proc_dir=tmp_path / "processed")
+    _record(paths.delta_pdf, source_record="another")
+    first = _view_data(tmp_path)
+    _record(paths.delta_pdf, window_symmetry=laue_group("m-3m").ops_text)
+    assert not np.array_equal(_view_data(tmp_path), first)
+
+
+@pytest.mark.parametrize("flatten", [True, False])
+def test_the_check_run_alone_is_the_one_run_with_the_delta_pdf(tmp_path, flatten):
+    raw, p, proc = _raw(tmp_path), _params(flatten, DECLARED), tmp_path / "p"
+    paths = run_pipeline(raw, p, proc_dir=proc)
+    want = json.loads(paths.pdf_check_json.read_text())
+    paths.pdf_check_json.unlink()
+    run_pipeline(raw, p, proc_dir=proc, stages=("pdf_check",))
+    assert json.loads(paths.pdf_check_json.read_text()) == want
+
+
+@pytest.mark.parametrize("ops", [None, TETRAGONAL])
+@pytest.mark.parametrize(("half", "shape"), [
+    (half, shape) for shape in ("auto", "ellipsoid")
+    for half in (EQUAL, (2.2,) * 3, (4.2,) * 3, (2.0, 1.0, 1.0), (1.0, 1.0, 2.0), UNEQUAL)])
+def test_same_as_cubic_is_the_two_windows_compared(half, shape, ops):
+    """Kept exactly where the windows are equal to the last bit."""
+    def weights(symmetry_ops):
+        window, ell = _apodization_window(shape, "gaussian", SIGMA, _axes(half), NO_CELL,
+                                          symmetry_ops=symmetry_ops)
+        return [ell.form] if window is None else window
+    equal = all(np.array_equal(a, b) for a, b in
+                zip(weights(ops), weights(laue_group("m-3m").ops)))
+    assert mod.window_same_as_cubic(_axes(half), shape, "gaussian", SIGMA,
+                                    ellipsoid=shape == "ellipsoid", symmetry_ops=ops) == equal
+    if half == EQUAL and shape == "auto":
+        assert equal
 
 
 def test_the_view_s_record_is_read_once_and_forgotten_with_the_caches(tmp_path, monkeypatch):

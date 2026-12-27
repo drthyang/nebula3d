@@ -42,7 +42,7 @@ import sys
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Protocol, get_args
+from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeAlias, get_args
 
 import numpy as np
 
@@ -135,6 +135,7 @@ from nebula3d.symmetry import (
     laue_group,
     metric_change,
     parse_symmetry_ops,
+    point_group,
     read_symmetry_ops,
     symmetry_average,
 )
@@ -1422,59 +1423,65 @@ def _transformed_box(
 
 
 #: From this number on a ΔPDF without a cell records the operations its window
-#: took (``window_symmetry``): with none recorded, it took none.
-_WINDOW_RECORDED_SINCE = 4
+#: took (``window_symmetry``): with none recorded, it took none that move an axis.
+WINDOW_RECORDED_SINCE = 4
+
+#: Symmetry operations as HKL matrices, or None for none.
+Operations: TypeAlias = "tuple[NDArray[np.int64], ...] | None"
 
 
-def window_operations(p: PipelineParams, vol: HKLVolume, src: Path,
-                      paths: PipelinePaths) -> tuple[NDArray[np.int64], ...] | None:
+def usable_operations(source: str | Path) -> tuple[Operations, str | None]:
+    """The symmetry operations *source* gives, the text of a ΔPDF's
+    ``window_symmetry`` or the path of a volume file that declares them, and
+    why they are not taken: they do not read, or make no point group (then
+    None and the reason).  A run and the Q-R page take a stage output's so."""
+    try:
+        ops = (read_symmetry_ops(source) if isinstance(source, Path)
+               else parse_symmetry_ops(source) if source else None)
+        if ops is not None:
+            point_group(ops)
+    except OverflowError:
+        return None, "a coefficient is too large"
+    except (ValueError, OSError) as exc:
+        return None, str(exc)
+    return ops, None
+
+
+def window_operations(p: PipelineParams, vol: HKLVolume, src: Path, paths: PipelinePaths, *,
+                      progress: ProgressFn | None = None) -> Operations:
     """The symmetry operations declared for the ΔPDF's input *vol*, read from
     *src*, when it has no cell (the transform's ``symmetry_ops``); None with a
     cell, whose lattice the UB gives, and when none are declared.
 
     The raw input's are those the run took it with (:func:`input_symmetry`:
     none where its grid does not have what the file declares); a stage output
-    declares those its data carry."""
+    declares those its data carry, and one whose operations are not usable
+    (:func:`usable_operations`) is taken without them, which *progress* says."""
     if not no_cell(vol.ub_matrix):
         return None
     if src != paths.input:
-        return read_symmetry_ops(src)
+        ops, reason = usable_operations(src)
+        if reason is not None:
+            _emit(progress, "pdf", "progress", None,
+                  IGNORED_OPERATIONS.format(name=src.name, reason=reason))
+        return ops
     symmetry = input_symmetry(vol, p, src)
     return None if symmetry is None else symmetry.ops
 
 
-def recorded_window_operations(logs: Mapping[str, Any], src: Path,
-                               ) -> tuple[NDArray[np.int64], ...] | None:
-    """The declared operations the ΔPDF with the run logs *logs*, made from
-    *src*, was transformed with: those it records (``window_symmetry``), none
-    when its number is one that records them, else (an earlier ΔPDF, or none)
-    those *src* declares; those too when its record is damaged
-    (:func:`damaged_window_operations`)."""
-    text = str(logs.get("window_symmetry") or "")
-    if text and damaged_window_operations(logs) is None:
-        return parse_symmetry_ops(text)
-    try:
-        made = int(logs.get("calculation", 1))
-    except (TypeError, ValueError, OverflowError):
-        made = 1
-    if not text and made >= _WINDOW_RECORDED_SINCE:
-        return None
-    try:
-        return read_symmetry_ops(src)
-    except (ValueError, OSError):
-        return None
+#: Said by a run, and by the Q-R page, of operations it does not take.
+IGNORED_OPERATIONS = "ignoring the symmetry {name} declares: {reason}"
 
 
-def damaged_window_operations(logs: Mapping[str, Any]) -> str | None:
-    """Why the declared operations a ΔPDF records in its run logs *logs*
-    (``window_symmetry``) cannot be read; None when they can, or it records none."""
-    text = str(logs.get("window_symmetry") or "")
-    try:
-        if text:
-            parse_symmetry_ops(text)
-    except ValueError as exc:
-        return str(exc)
-    return None
+def window_changed_since_3(logs: Mapping[str, Any], axes: tuple[
+        NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]], ops: Operations) -> bool:
+    """Whether number 4 changed the window on the box *axes* of a volume
+    without a cell, *ops* declared for it, whose ΔPDF an earlier number made
+    with the run logs *logs* (:func:`window_same_as_cubic`)."""
+    p = DeltaPdfParams(**delta_pdf_settings_from_config(str(logs.get("transform_config", ""))))
+    return not window_same_as_cubic(
+        axes, p.window_shape, p.apodization, p.gaussian_sigma,  # type: ignore[arg-type]
+        ellipsoid=logs.get("window_shape") != "separable", symmetry_ops=ops)
 
 
 def _window_without_cell_kept(path: Path, source: Path | None = None) -> bool:
@@ -1482,32 +1489,26 @@ def _window_without_cell_kept(path: Path, source: Path | None = None) -> bool:
     a window that reads no symmetry (``"separable"``, or ``"auto"`` with no
     taper); or where the declared operations, or r ≡ −r alone, give the window
     of the cubic lattice the identity had counted as
-    (:func:`window_same_as_cubic`).
+    (:func:`window_changed_since_3`).
 
-    Declared operations are read from the ΔPDF's own record, else from its
-    input when that is a stage output.  The raw input's depend on the run's
-    setting, which an earlier ΔPDF does not name: it is made again, once.  So
-    is one whose record or input cannot be read."""
+    Declared operations are read from its input when that is a stage output.
+    The raw input's depend on the run's setting, which such a ΔPDF does not
+    name: it is made again, once.  So is one whose record or input cannot be
+    read."""
     if _in_angstrom(path):
         return True
     try:
         logs = load_delta_pdf(path, read_data=False).logs
         settings = delta_pdf_settings_from_config(str(logs.get("transform_config", "")))
-        if damaged_window_operations(logs) is not None:
-            return False
         shape = settings.get("window_shape", "auto")
         if shape == "separable" or (
                 shape == "auto" and settings.get("apodization", "gaussian") == "none"):
             return True
         source = _pdf_source(path, logs, source)
         box = _transformed_box(source, settings.get("crop_hkl"))
-        if source is None or box is None:
+        if source is None or box is None or "edge_trim" in logs:  # a raw input's records it
             return False
-        text = str(logs.get("window_symmetry") or "")
-        if not text and "edge_trim" in logs:  # only a ΔPDF of the raw input records it
-            return False
-        ops = parse_symmetry_ops(text) if text else read_symmetry_ops(source)
-        return window_same_as_cubic(box[0], logs.get("window_shape") != "separable", ops)
+        return not window_changed_since_3(logs, box[0], usable_operations(Path(source))[0])
     except Exception:
         return False
 
@@ -4603,7 +4604,8 @@ def _pdf_step(run: _Run) -> None:
         _emit(progress, "pdf", "progress", None, notice)
     run.pdf_vol = run.load(pdf_input, "pdf")
     run.dpdf = delta_pdf(run.pdf_vol, p.delta_pdf, progress=progress,
-                         symmetry_ops=window_operations(p, run.pdf_vol, pdf_input, paths))
+                         symmetry_ops=window_operations(p, run.pdf_vol, pdf_input, paths,
+                                                        progress=progress))
     write_pdf_stage(run.dpdf, run.pdf_vol, p, pdf_input, paths, source_record=source_record)
     # sigma is unused by the ΔPDF and the back-FFT check that follow;
     # free it so it does not sit under the check's inverse-FFT transient.
