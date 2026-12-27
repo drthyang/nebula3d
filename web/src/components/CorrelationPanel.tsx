@@ -7,6 +7,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 
+import { errorWords } from "../api/dataError";
 import { useBraggProfile, useCorrelationLengths } from "../api/hooks";
 import type { CorrelationFit, Lattice } from "../api/types";
 import {
@@ -82,8 +83,10 @@ export function CorrelationPanel({
     () => correlationRequest({ k, resolution, rMax, centering, symmetry, lat, form, isotropic }, structureCentering),
     [k, resolution, rMax, centering, symmetry, lat, form, isotropic, structureCentering],
   );
-  const q = useCorrelationLengths(volumeId, written, request);
-  const answer = q.data;
+  // Without a cell nothing is asked until its three lengths are typed.
+  const cellMissing = noCell && !lat;
+  const q = useCorrelationLengths(volumeId, written, cellMissing ? null : request);
+  const answer = cellMissing ? undefined : q.data; // nor the fit in the lengths before
   const fit = answer?.fit ?? null;
 
   // The run's declared modulation, offered for k while the field is blank.
@@ -120,7 +123,7 @@ export function CorrelationPanel({
         </button>
       </div>
 
-      {q.isError && <div className="struct-note err">{(q.error as Error).message}</div>}
+      {q.isError && <div className="struct-note err">{errorWords((q.error as Error).message)}</div>}
       {answer?.refused && <div className="struct-note warn">{answer.refused}</div>}
       {Object.values(errors).map((e) => (
         <div key={e} className="struct-note err">{e}</div>
@@ -246,7 +249,7 @@ export function CorrelationPanel({
             <DecayPlot fit={fit} />
           </>
         ) : (
-          !q.isError && !answer?.refused && <div className="corr-wait">{request ? "Fitting…" : "Correct the field above to fit."}</div>
+          !q.isError && !answer?.refused && <div className="corr-wait">{!request ? "Correct the field above to fit." : cellMissing ? "Type the three cell lengths above to fit." : "Fitting…"}</div>
         )}
       </div>
     </section>

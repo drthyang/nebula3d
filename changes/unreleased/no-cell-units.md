@@ -53,7 +53,9 @@
   kept, the ΔPDF is read in that cell with right angles, and the panel says so.
   On a constructed ΔPDF of a cell of 8, 10 and 12 Å with ξ = 16.00 Å planted,
   the fit in that cell gave 4.46, 3.73 and 3.55 Å along a, b and c; it now
-  gives 16.00 Å along each. (Gaussian features of σ = 0.09 cells at every
+  gives 16.00 Å along each. Nothing is fitted before all three lengths are
+  there (the version in the browser showed a Python traceback), and an error
+  there shows its last line only. (Gaussian features of σ = 0.09 cells at every
   lattice vector within ±4 cells, exp(−r/ξ) high; grid step 0.125 cells, two
   points past ±4 at each end; noise of σ = 0.0001, seed 1.) *Who is affected.* Correlation lengths fitted on a
   file without a cell since 0.6.0. *What to do.* Fit again with the real cell

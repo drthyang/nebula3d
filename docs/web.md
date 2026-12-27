@@ -727,7 +727,7 @@ The fields describe the sample and the measurement:
 - *Cell a, b, c* (Å): where the features repeat. The ΔPDF's own cell by
   default; a cell 1 % off moves the far vectors off their features. The
   angles are the file's. A file [without a cell](#files-without-a-unit-cell)
-  has none: type the three lengths, and the angles are taken as 90°. A typed cell
+  has none: type the three lengths (nothing is fitted before), and the angles are taken as 90°. A typed cell
   is not saved: it lasts while its file is open, and is gone at another volume
   or data folder, on closing or reloading, and when the file is loaded or its
   ΔPDF made anew.
