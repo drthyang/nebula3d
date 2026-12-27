@@ -394,6 +394,26 @@ def test_a_delta_pdf_replaced_at_the_same_size_and_date_is_read_again(tmp_path):
     _same_as_the_run(tmp_path, paths)
 
 
+def test_the_listing_reads_a_replaced_delta_pdf_again(tmp_path):
+    """The input the dataset listing names is the new ΔPDF's."""
+    paths = _run(tmp_path, _volume(), flatten_enabled=True)
+
+    def source():
+        ds = find_dataset(ServerConfig(data_root=tmp_path), SLUG)
+        listed = webbridge._dataset_dict(ds)["stages"]
+        return next(s["source"] for s in listed if s["name"] == "delta_pdf")
+
+    other = tmp_path / "other.h5"
+    old = load_delta_pdf(paths.delta_pdf)
+    save_delta_pdf(other, old.data, old.x_axis, old.y_axis, old.z_axis,
+                   ub_matrix=_ub("hexagonal"), logs={**old.logs, "source_file": paths.input.name})
+    # As both dates read back: Pyodide's file system rounds them.
+    os.utime(paths.delta_pdf, (1_700_000_000, 1_700_000_000))
+    assert source() == "flattened"
+    _replace_unseen(paths.delta_pdf, other)
+    assert source() == "raw"
+
+
 def test_a_complete_input_replaced_by_one_with_an_edge(tmp_path):
     """The run left nothing out then: the note must not say that it did."""
     paths = _run(tmp_path, _volume(complete=True))
