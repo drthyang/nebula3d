@@ -1,0 +1,1 @@
+The axis of a UB turn could be reported pointing the opposite way: a turn about [0 0 -1] read as one about [0 0 1]. It now keeps its direction, in the UB check, the regrid record and the Bragg page. The refined UB, the regridded data and the angle were right and do not change; the axis in the record of a file regridded earlier may still have the wrong sign.

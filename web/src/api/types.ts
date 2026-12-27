@@ -818,7 +818,7 @@ export interface Misorientation {
   angle_deg: number | null;
   sigma_deg: number | null;
   axis: number[] | null;
-  axis_uvw: number[] | null; // the axis as a real-space direction, largest component 1
+  axis_uvw: number[] | null; // the axis as a real-space direction, largest component ±1
   axis_sigma_deg: number | null;
   r2: number | null; // share of the transverse offset variance the rotation explains
   f_stat: number | null;

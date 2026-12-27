@@ -29,6 +29,7 @@ from nebula3d.analysis.misorientation import (
     MIN_PEAKS,
     diagnose,
     fit_rotation,
+    judge,
 )
 from nebula3d.modulation import Modulation
 from nebula3d.pipeline import (
@@ -103,6 +104,19 @@ def test_the_fit_uncertainty_is_calibrated():
 def _judged(q_hkl: np.ndarray, dq: np.ndarray, voxel: float = 0.04):
     centres = q_hkl + dq @ np.linalg.inv(UB).T
     return diagnose(UB, q_hkl, centres, np.full(len(q_hkl), 50.0), q_hkl, voxel)
+
+
+@pytest.mark.parametrize("axis", [(0.2, -0.3, 1.0), (-0.2, 0.3, -1.0)])
+def test_the_reported_axis_keeps_the_sense_of_the_turn(axis):
+    # The angle is positive: turns by +ω and −ω differ in the axis alone.
+    ub, h = _hex_ub(), _nodes()
+    q = h @ ub.T
+    omega = np.radians(0.5) * np.array(axis) / np.linalg.norm(axis)
+    m = judge(fit_rotation(q, np.cross(omega, q)), ub, q, 0.04, 0)
+    assert m.axis_uvw is not None
+    assert np.abs(m.axis_uvw).max() == pytest.approx(1.0)
+    n = 2 * np.pi * np.linalg.inv(ub).T @ np.array(m.axis_uvw)
+    assert np.allclose(n / np.linalg.norm(n), omega / np.linalg.norm(omega), atol=1e-6)
 
 
 def test_a_cell_error_along_q_is_no_rotation():

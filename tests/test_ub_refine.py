@@ -134,7 +134,19 @@ def test_fit_recovers_a_rotation():
     # The axis as a real-space direction: Q-space [1 2 3] is UBᵀ·n/2π in the cell.
     n = np.array([1, 2, 3]) / np.linalg.norm([1, 2, 3])
     uvw = UB.T @ n
-    assert np.allclose(f.axis_uvw, uvw / uvw[np.argmax(np.abs(uvw))], atol=0.02)
+    assert np.allclose(f.axis_uvw, uvw / np.abs(uvw).max(), atol=0.02)
+
+
+@pytest.mark.parametrize("axis", [[0, 0, 1], [0, 0, -1], [1, 2, 3], [-1, -2, -3], [2, -3, 1]])
+def test_the_axis_and_the_angle_give_back_the_rotation(axis):
+    # The angle is positive, so the axis carries the sense of the turn: [0 0 -1] is not [0 0 1].
+    rot = _rot(axis, 0.9)
+    g = _nodes(8.0)
+    f = fit_ub(_centres(rot @ UB, g), g, UB)
+    assert np.abs(f.axis_uvw).max() == pytest.approx(1.0)
+    # n ∝ u·a + v·b + w·c, the direct cell's columns a_i = 2π·UB⁻ᵀ.
+    n = 2 * np.pi * np.linalg.inv(UB).T @ f.axis_uvw
+    assert np.allclose(_rot(n, f.angle_deg), rot, atol=1e-8)
 
 
 def test_fit_recovers_a_hexagonal_cell_and_keeps_the_orientation():
