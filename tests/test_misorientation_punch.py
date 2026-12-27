@@ -116,8 +116,10 @@ def test_the_reported_axis_keeps_the_sense_of_the_turn(axis):
     m = judge(fit_rotation(q, np.cross(omega, q)), ub, q, 0.04, 0)
     assert m.axis_uvw is not None
     assert np.abs(m.axis_uvw).max() == pytest.approx(1.0)
-    n = 2 * np.pi * np.linalg.inv(ub).T @ np.array(m.axis_uvw)
-    assert np.allclose(n / np.linalg.norm(n), omega / np.linalg.norm(omega), atol=1e-6)
+    # The value, and the punch record the Bragg page reads (four decimals).
+    for uvw, tol in ((m.axis_uvw, 1e-6), (m.to_json()["axis_uvw"], 1e-3)):
+        n = 2 * np.pi * np.linalg.inv(ub).T @ np.array(uvw)
+        assert np.allclose(n / np.linalg.norm(n), omega / np.linalg.norm(omega), atol=tol)
 
 
 def test_the_log_writes_no_minus_zero():
