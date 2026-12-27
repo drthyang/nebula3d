@@ -788,7 +788,8 @@ _STAGE_RECORD = ("/MDHistoWorkspace/nebula3d", "stage_record")
 _LOGS = "/MDHistoWorkspace/experiment0/logs/"
 _RECORD_LOGS = ("calculation", "source_record")
 #: A run log that says which declared operations the ΔPDF's window took: a
-#: record where only B holds it, and compared like any value where A does.
+#: record where only B holds it and it names what B's own input declares
+#: (:func:`_names_its_input_s_operations`), else compared like any value.
 _NEW_RECORD_LOG = "window_symmetry"
 #: The key of a stage's JSON that holds its number (the check's).
 _JSON_NUMBER = "/calculation"
@@ -875,6 +876,25 @@ def _stage_record_change(a: Path, b: Path) -> str:
     return "input" if ra.get("source") != rb.get("source") else "number"
 
 
+def _names_its_input_s_operations(pdf: Path) -> bool:
+    """Whether the ΔPDF *pdf* has no unit cell and its record of the operations
+    its window took names those its input declares, whatever their order.  The
+    input is the file its ``source_file`` names, beside it; without that file
+    there is nothing to hold the record to, and the answer is no."""
+    from nebula3d.io import load_delta_pdf
+    from nebula3d.pipeline import usable_operations
+    from nebula3d.utils.reciprocal_space import no_cell
+
+    dpdf = load_delta_pdf(pdf, read_data=False)
+    source = pdf.parent / Path(str(dpdf.logs.get("source_file") or "")).name
+    if not source.is_file() or dpdf.ub_matrix is None or not no_cell(dpdf.ub_matrix):
+        return False
+    took, declared = (usable_operations(of)[0]
+                      for of in (str(dpdf.logs.get(_NEW_RECORD_LOG) or ""), source))
+    return took is not None and declared is not None and (
+        {m.tobytes() for m in took} == {m.tobytes() for m in declared})
+
+
 def _record_declared(d: Difference, out: Comparison, changed_before: bool) -> bool:
     """Whether the record field *d* differs as the calculation numbers explain:
     a number (recorded or not; whether it went down is judged apart), or the
@@ -886,7 +906,9 @@ def _record_declared(d: Difference, out: Comparison, changed_before: bool) -> bo
         log = d.where[len(_LOGS):].split("/")[0].split("@")[0]
         if log == "source_record":
             return changed_before
-        return True  # the ΔPDF's number, or its new record of the window's operations
+        if log == _NEW_RECORD_LOG:
+            return _names_its_input_s_operations(out.b / d.file)
+        return True  # the ΔPDF's number
     return True  # the check's number
 
 
