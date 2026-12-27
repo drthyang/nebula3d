@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -336,21 +337,70 @@ def test_an_input_newer_than_the_delta_pdf_is_said(tmp_path, case, complete):
     assert _saved_logs(tmp_path)["window_note"].endswith(said)
 
 
+def _replace_unseen(path, other):
+    """Put *other* in *path*'s place at the same date, and at the same size
+    unless it is larger (an HDF5 file may end in unused bytes)."""
+    old = path.stat()
+    if other.stat().st_size < old.st_size:
+        os.truncate(other, old.st_size)
+    os.replace(other, path)
+    os.utime(path, ns=(old.st_atime_ns, old.st_mtime_ns))
+    # Pyodide's file system rounds the date it is given, below a millisecond.
+    assert abs(path.stat().st_mtime_ns - old.st_mtime_ns) < 1_000_000
+
+
 @pytest.mark.parametrize("trim", [0, 1])
 def test_an_input_replaced_at_the_same_date_is_read_again(tmp_path, trim):
     """The page's cache tells two files apart by more than their date."""
     paths = _run(tmp_path, _volume(), edge_trim=trim)
-    old = paths.input.stat()
     shown = cons.reconstruction(_view(tmp_path), None, None)["dpdf"].data.copy()
     vol = _volume()
     vol.data[8, 8, 8] += 50.0
     other = tmp_path / "other.nxs"
     nebula3d.save(vol, other)
-    os.utime(other, ns=(old.st_atime_ns, old.st_mtime_ns))
-    os.replace(other, paths.input)
-    os.utime(paths.input, ns=(old.st_atime_ns, old.st_mtime_ns))
+    _replace_unseen(paths.input, other)
     again = cons.reconstruction(_view(tmp_path), None, None)["dpdf"].data
     assert np.abs(again - shown).max() > 1.0
+
+
+def test_a_raw_input_replaced_at_the_same_size_and_date_is_said(tmp_path):
+    """The digest kept from the file before is not taken for the new one's."""
+    paths = _run(tmp_path, _volume(bright=2.0))
+    assert _note(tmp_path) is None
+    size, other = paths.input.stat().st_size, tmp_path / "other.nxs"
+    nebula3d.save(_volume(), other)
+    _replace_unseen(paths.input, other)
+    assert paths.input.stat().st_size == size
+    assert _note(tmp_path) == _unknown(paths)
+
+
+def test_a_delta_pdf_replaced_at_the_same_size_and_date_is_read_again(tmp_path):
+    """The trim is the new ΔPDF's, on the page and in the file it saves."""
+    paths = _run(tmp_path, _volume(bright=20.0))
+    _same_as_the_run(tmp_path, paths)
+    first, one = paths.delta_pdf.stat(), tmp_path / "one.h5"
+    shutil.copy2(paths.delta_pdf, one)
+    run_pipeline(paths.input, PipelineParams(**OFF, edge_trim=2),
+                 proc_dir=tmp_path / "processed", force=True)
+    two = tmp_path / "two.h5"
+    shutil.copy2(paths.delta_pdf, two)
+    os.replace(one, paths.delta_pdf)
+    os.utime(paths.delta_pdf, ns=(first.st_atime_ns, first.st_mtime_ns))
+    cons.clear_cache()
+    assert _view(tmp_path).edge_trim == 1
+    size = paths.delta_pdf.stat().st_size
+    _replace_unseen(paths.delta_pdf, two)
+    assert paths.delta_pdf.stat().st_size == size
+    _same_as_the_run(tmp_path, paths)
+
+
+def test_a_complete_input_replaced_by_one_with_an_edge(tmp_path):
+    """The run left nothing out then: the note must not say that it did."""
+    paths = _run(tmp_path, _volume(complete=True))
+    nebula3d.save(_volume(), paths.input)
+    note = _note(tmp_path)
+    assert note == _unknown(paths)
+    assert "may have changed" in note and "the run left out" not in note
 
 
 @pytest.mark.parametrize("unrecorded", [False, True])

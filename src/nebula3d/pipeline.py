@@ -1065,7 +1065,7 @@ def _digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
-_RAW_DIGESTS: dict[tuple[str, int, int], str] = {}
+_RAW_DIGESTS: dict[tuple[str | int, ...], str] = {}
 
 
 def _raw_identity(path: Path) -> dict[str, Any] | None:
@@ -1074,20 +1074,21 @@ def _raw_identity(path: Path) -> dict[str, Any] | None:
     cannot be read.  Not its date: copying a data folder re-dates it, and the
     browser's copy of it is dated when it was loaded."""
     try:
-        st = path.stat()
-        key = (str(path), st.st_size, st.st_mtime_ns)
+        version = _file_version(path)
+        key: tuple[str | int, ...] = (str(path), *version)
+        size = version[2]
         if key not in _RAW_DIGESTS:
             import hashlib
 
-            h = hashlib.sha256(str(st.st_size).encode("ascii"))
+            h = hashlib.sha256(str(size).encode("ascii"))
             half = _RAW_SAMPLE_BYTES // 2
             with path.open("rb") as fh:
-                for offset in sorted({0, max(0, st.st_size // 2 - half),
-                                      max(0, st.st_size - _RAW_SAMPLE_BYTES)}):
+                for offset in sorted({0, max(0, size // 2 - half),
+                                      max(0, size - _RAW_SAMPLE_BYTES)}):
                     fh.seek(offset)
                     h.update(fh.read(_RAW_SAMPLE_BYTES))
             _RAW_DIGESTS[key] = h.hexdigest()[:16]
-        return {"size": st.st_size, "sample_sha256": _RAW_DIGESTS[key]}
+        return {"size": size, "sample_sha256": _RAW_DIGESTS[key]}
     except OSError:
         return None
 

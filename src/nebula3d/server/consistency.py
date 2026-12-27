@@ -122,8 +122,8 @@ TRIM_UNRECORDED = (
     "{name} does not record whether its run left out the voxels at the edge of the "
     "measured region, so this page keeps them")
 TRIM_SYMMETRY_UNKNOWN = (
-    "the run left out the voxels at the edge of the measured region; this page does too, "
-    "but perhaps not exactly the same ones: {input} has changed since {name} was made, "
+    "this page leaves out the voxels at the edge of the measured region, but perhaps not "
+    "the same ones as the run: {input} may have changed since {name} was made, "
     "or the run used a symmetry this page cannot identify")
 INPUT_CHANGED = "{input} may have changed since {name} was made"
 
@@ -225,13 +225,14 @@ def _finite(obj: object) -> object:
 
 
 @functools.lru_cache(maxsize=16)
-def _record(path: str, mtime_ns: int, size: int
+def _record(path: str, version: tuple[int, ...]
             ) -> tuple[str, str, int | None, str, _Precision, tuple[tuple[str, str], ...]]:
     """``(source_file, transform_config, edge_trim, source_record, precision,
-    window logs)`` of the ΔPDF at *path*, as it was at *mtime_ns*: read once per
-    version of the file, not on every slice.  Only a ΔPDF made from the raw
-    input records an ``edge_trim`` (:func:`~nebula3d.pipeline.recorded_edge_trim`).
-    The window logs are :data:`_WINDOW_LOGS`."""
+    window logs)`` of the ΔPDF at *path*: read once per *version* of the file
+    (:func:`~nebula3d.pipeline._file_version`), not on every slice.  Only a
+    ΔPDF made from the raw input records an ``edge_trim``
+    (:func:`~nebula3d.pipeline.recorded_edge_trim`).  The window logs are
+    :data:`_WINDOW_LOGS`."""
     logs = load_delta_pdf(path, read_data=False).logs
     return (str(logs.get("source_file") or ""), str(logs.get("transform_config") or ""),
             recorded_edge_trim(logs), str(logs.get("source_record") or ""),
@@ -382,9 +383,8 @@ def run_settings(ds: Dataset) -> ViewInput | None:
         notes.append("no ΔPDF on disk for this dataset")
     else:
         try:
-            stat = record.stat()
             source, config, trim, source_record, precision, window = _record(
-                str(record), stat.st_mtime_ns, stat.st_size)
+                str(record), _file_version(record))
             made_from = source or None
             recorded = delta_pdf_settings_from_config(config)
         except Exception as exc:  # noqa: BLE001 - an unreadable record means the defaults
