@@ -161,12 +161,13 @@ def test_without_a_cell_the_gpu_takes_the_cpu_path_s_window(bridge, declared):
     import dataclasses
 
     import nebula3d
+    from nebula3d.analysis.delta_pdf import compute_delta_pdf
     from nebula3d.io import load_delta_pdf
     from nebula3d.pipeline import _declare_symmetry
     from nebula3d.symmetry import GridSymmetry, laue_group
 
     vol = nebula3d.load(bridge.flattened)
-    mid = slice(vol.shape[1] // 2 - 6, vol.shape[1] // 2 + 7)
+    mid = slice(vol.shape[1] // 2 - 7, vol.shape[1] // 2 + 8)
     cut = dataclasses.replace(
         vol, data=vol.data[:, mid], sigma=vol.sigma[:, mid], mask=vol.mask[:, mid],
         k_axis=vol.k_axis[mid], ub_matrix=np.eye(3))
@@ -181,3 +182,15 @@ def test_without_a_cell_the_gpu_takes_the_cpu_path_s_window(bridge, declared):
         webbridge._view_input(webbridge._ds.discover_datasets(webbridge._require_cfg())[0].id),
         None, None)["dpdf"]
     assert (dpdf.window_note is not None) == declared
+    # The same ΔPDF: the CPU's transform in double precision, the GPU's input
+    # in single; on this box both pad to the same grid
+    # (elsewhere the GPU's core may take a larger one).
+    cpu = compute_delta_pdf(
+        nebula3d.load(bridge.flattened),
+        symmetry_ops=laue_group("4/mmm").ops if declared else None)
+    top = np.abs(cpu.data).max()
+    assert gpu.data.shape == cpu.data.shape and top > 0
+    for ours, theirs in zip((gpu.x_axis, gpu.y_axis, gpu.z_axis),
+                            (cpu.x_axis, cpu.y_axis, cpu.z_axis)):
+        np.testing.assert_allclose(ours, theirs, atol=1e-9)
+    np.testing.assert_allclose(gpu.data, cpu.data, atol=1e-6 * top, rtol=0)
