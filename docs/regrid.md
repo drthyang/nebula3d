@@ -90,8 +90,8 @@ The `/entry` attributes record what was done:
 - `regrid_fit`, `regrid_turn_deg` and `regrid_turn_axis_uvw`: the turn the fit
   found, a positive angle about a real-space direction [u v w] whose sign gives
   the sense (right-handed). It is measured from the UB of the file the peaks
-  were refined on, which on a second regrid is the first one's result and not
-  `regrid_ub_start`. Files written by 0.7.0 or earlier may hold the opposite
+  were refined on. After a second regrid that can be the first one's result,
+  and then it is not the turn from `regrid_ub_start` to `regrid_ub`. Files written by 0.7.0 or earlier may hold the opposite
   direction; for a file regridded once, the turn from `regrid_ub_start` to
   `regrid_ub` is the right one;
 - the cell before and after, the peaks' RMS distance from their nodes before
