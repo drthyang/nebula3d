@@ -430,6 +430,26 @@ def test_a_stage_output_whose_operations_make_no_group_is_taken_without_them(tmp
     assert "ignoring the symmetry" in _note(tmp_path)
 
 
+@pytest.mark.parametrize(("text", "why"), [
+    ("h+k,k,l", "more than 48"), (DECLARED, "does not map")], ids=["no group", "steps"])
+def test_a_raw_input_whose_operations_the_run_ignored_says_why_in_the_view(tmp_path, text, why):
+    raw = tmp_path / "raw" / "synthetic.nxs"
+    raw.parent.mkdir()
+    axes = [np.linspace(-m, m, n) for m, n in ((2.0, 21), (2.0, 17), (2.0, 21))]
+    h, k, l_ax = np.meshgrid(*axes, indexing="ij")
+    vol = HKLVolume.from_arrays(10 + np.cos(2 * np.pi * (h + k + l_ax)), *[(-2.0, 2.0)] * 3,
+                                sigma=np.ones(h.shape), ub_matrix=NO_CELL)
+    nebula3d.save(vol, raw, compression=None)
+    pipeline._write_nebula3d_attrs(raw, symmetry_ops=text)
+    said = []
+    paths = run_pipeline(raw, _params(False, "auto"), proc_dir=tmp_path / "processed",
+                         progress=lambda *a: said.append(str(a)))
+    note = _note(tmp_path)
+    assert note.startswith(f"ignoring the symmetry {raw.name} declares: ") and why in note
+    assert any(note in s for s in said)
+    assert np.array_equal(_view_data(tmp_path), load_delta_pdf(paths.delta_pdf).data)
+
+
 @pytest.mark.parametrize("trim", [0, 1, None])
 @pytest.mark.parametrize("text", DAMAGED)
 def test_a_raw_input_whose_operations_were_damaged_since_is_viewed(tmp_path, text, trim):

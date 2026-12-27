@@ -9,7 +9,8 @@
     gives the ellipsoid, also on a box that reaches equally far along H, K and
     L. Such a ΔPDF records the operations in its run log `window_symmetry`,
     and its note, where there is one, names them. Operations that only change
-    the axes' signs (−1, 2/m, mmm) leave the whole box.
+    the axes' signs (−1, and 2/m and mmm set along H, K and L) leave the whole
+    box.
   - On a constructed volume (±4, ±2 and ±5 r.l.u., step 0.2, a peak planted at
     a + b + c) the peak's full widths along a, b and c, in cell edges, read by
     straight lines between the ΔPDF's own points (0.12, 0.24 and 0.09 apart):

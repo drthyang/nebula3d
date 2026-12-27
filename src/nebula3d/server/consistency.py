@@ -64,6 +64,7 @@ from nebula3d.pipeline import (
     consistency_reconstruction,
     delta_pdf_settings_from_config,
     delta_pdf_transform_config,
+    input_symmetry,
     load_input,
     recorded_edge_trim,
     recorded_operations,
@@ -71,7 +72,6 @@ from nebula3d.pipeline import (
     records_operations,
     stored_precision,
     usable_operations,
-    window_operations,
     write_delta_pdf_h5,
 )
 from nebula3d.server.config import ServerConfig
@@ -283,34 +283,36 @@ def _window_operations(view: ViewInput, vol: HKLVolume) -> tuple[Operations, str
     """The declared symmetry operations the window of *vol*, the view's input,
     a volume without a cell, takes, and what the page says of the ΔPDF.
 
-    They are those the run took (:func:`~nebula3d.pipeline.window_operations`):
+    They are those the run took (as :func:`~nebula3d.pipeline.window_operations`):
     what a stage output declares, or for the raw input what its setting gave,
     found from the ΔPDF's digest of it.  When that tells nothing, those the
     ΔPDF records (``window_symmetry``, from calculation 4 on), else those the
     raw input declares."""
     path, run = view.path, view.run
     logs = dict(run.logs) if run is not None else {}
-    found, ignored = True, None
+    found = True
+    said: list[str] = []
     if run is not None and run.raw:
         found, symmetry = _run_symmetry(
             logs.get("source_record", ""), path, _file_version(path), view.edge_trim)
-        ops = window_operations(PipelineParams(symmetry=symmetry), vol, path, path)
+        taken = input_symmetry(vol, PipelineParams(symmetry=symmetry), path,
+                               progress=lambda *event: said.append(event[3]))
+        ops = None if taken is None else taken.ops
     else:
         ops, reason = usable_operations(path)
         if reason is not None:
-            ignored = IGNORED_OPERATIONS.format(name=path.name, reason=reason)
+            said.append(IGNORED_OPERATIONS.format(name=path.name, reason=reason))
     if run is None:
-        return ops, ignored
-    note: str | None = None
+        return ops, "; ".join(said) or None
     if _whole(logs.get("calculation")) < WINDOW_RECORDED_SINCE:
-        note = PDF_EARLIER.format(name=run.name)
+        said.append(PDF_EARLIER.format(name=run.name))
     else:
         if not found:
             recorded, reason = usable_operations(logs.get("window_symmetry", ""))
             ops = recorded if reason is None else ops
         if not records_operations(logs.get("window_symmetry", ""), ops):
-            note = OPERATIONS_DIFFER.format(name=run.name)
-    return ops, "; ".join(filter(None, (ignored, note))) or None
+            said.append(OPERATIONS_DIFFER.format(name=run.name))
+    return ops, "; ".join(said) or None
 
 
 def _whole(text: str | None) -> int:
