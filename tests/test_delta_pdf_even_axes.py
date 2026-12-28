@@ -88,5 +88,8 @@ def test_only_a_delta_pdf_the_window_moved_is_made_again(tmp_path, monkeypatch, 
     with monkeypatch.context() as old:
         old.setitem(pipeline.STAGE, "pdf", dataclasses.replace(stages.STAGE["pdf"], calculation=4))
         run_pipeline(raw, params, proc_dir=tmp_path / "p")
+    if more.get("apodization") == "none" or more.get("window_shape") == "ellipsoid":
+        pdf = next((tmp_path / "p").glob("*_delta_pdf.h5"))  # known without the input
+        assert pipeline._odd_box_kept(pdf, tmp_path / "gone.h5")
     plan = resume_plan(raw, params, proc_dir=tmp_path / "p")
     assert plan == {} if kept else "calculation 4, now 5" in plan["pdf"]

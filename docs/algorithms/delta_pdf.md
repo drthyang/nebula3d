@@ -380,8 +380,8 @@ server `pdf_window_shape`, the *Window shape* select in the web app):
   nearly tetragonal cell, b/a within about 2.5 % of 1, counts as tetragonal
   here, and a monoclinic cell with a = c swaps H and L. Cells whose symmetry
   swaps no two axes (orthorhombic, and monoclinic or triclinic ones without
-  two equal axes), and boxes whose swapped axes reach equally far, keep the
-  old window bit-for-bit (without a support; see below).
+  two equal axes), and boxes whose swapped axes reach equally far, take
+  `"separable"`'s window (without a support; see below).
   A volume without a cell (its UB the identity) shows no lattice, so its only
   symmetry is `r ≡ −r`: `"auto"` keeps the separable window over the whole box
   and `"ellipsoid"` touches all six faces, `ρ² = Σ (x_i/half_i)²`. Before the
