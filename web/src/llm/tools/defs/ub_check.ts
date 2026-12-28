@@ -122,7 +122,7 @@ export const ub_check: ChatTool = {
                 }`,
               ]
             : shift
-              ? [`Beside that, every peak sits ${rlu(shift)} r.l.u. off its node, the same vector for all: the HKL origin is shifted, fitted apart from the turn and the cell.`]
+              ? [built`Beside that, every peak sits ${rlu(shift)} r.l.u. off its node, one vector fitted apart from the turn and the cell${UB_ORIGIN_SHIFTED}.`]
               : []),
         ],
         " ",

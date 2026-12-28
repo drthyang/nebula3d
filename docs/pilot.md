@@ -688,7 +688,8 @@ miss is a note.
     mean offset from their nodes in r.l.u., before and after the fit: a UB
     error averages out over a centrosymmetric set of nodes and the fit removes
     it, while a shifted HKL origin moves every peak by one vector that stays,
-    which it then names as the origin's shift. `dpdf_peaks`
+    fitted beside the UB where the peaks clearly show it, which it then names
+    as the origin's shift. `dpdf_peaks`
     (`analysis/dpdf_features.py`, `GET /api/deltapdf/{id}/features`) lists the
     3D-ΔPDF's strongest extrema from the whole volume: local extrema above a
     few robust σ (default 5) outside the origin's disk, one per ± pair, each

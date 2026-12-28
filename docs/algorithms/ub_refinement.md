@@ -150,3 +150,15 @@ A UB maps HKL to Q linearly, so any UB error gives a relative radial offset that
 depends on direction but is the same at every |Q| along it. A relative offset
 that changes with |Q| along one direction cannot be a UB error. It comes from
 how |Q| itself was assigned, and refining the UB only averages it.
+
+**A shifted HKL origin** moves every peak by the same vector, which no UB makes.
+Where the measured region reaches equally far to both sides of the origin, a UB
+fit hardly sees it. Where it lies mostly to one side, the fit took the shift for
+a turn or another cell: on a synthetic crystal with nothing turned, k measured
+from −0.5 to 4.5, a shift of 0.04 along l read as a turn of 0.78°, and the regrid
+wrote it. So the last fit also moves all peaks by one vector, fitted together
+with the UB. It is kept only when the peaks clearly show it: ten or more peaks,
+and an F test that gives scatter less than one chance in a thousand. The same
+crystal then reads 0.002° and the whole shift. Without a shift the fit is the
+one without it, to the bit. The regrid corrects the turn; the shift stays in the
+data. With fewer than ten peaks a shift can still be taken for a turn.

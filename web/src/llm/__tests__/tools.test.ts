@@ -1653,6 +1653,26 @@ describe("ub_check", () => {
     expect(r.summary).toMatch(/origin shifted \(0\.0305, 0\.0195, 0\.0000\) r\.l\.u\.$/);
   });
 
+  it("names a shift fitted beside a turn, from a quarter voxel (D-NEBULA3D-0035)", async () => {
+    // Turned 0.5° and shifted by 0.04 along l, k measured to one side: the fit removes much of the offset.
+    const both = {
+      ...shifted, rms_start: 0.12, rms: 0.0645, angle_deg: 0.5, origin_fitted: true,
+      mean_offset_rlu: { before: [0.004, 0.011, 0.031], after: [0, 0, 0.04], standard_error: [0.002, 0.002, 0.002], n: 27 },
+    };
+    api.fetchUbCheck.mockResolvedValue(both);
+    const r = await run("ub_check", {});
+    const out = JSON.parse(r.text);
+    expect([out.unexplained, out.origin_shift_rlu]).toEqual([false, [0, 0, 0.04]]);
+    expect(out.verdict).toMatch(/turned by 0\.5°.*the HKL origin is shifted by \(0, 0, 0\.04\) r\.l\.u\./);
+    expect(out.reading).toMatch(/Beside that, every peak sits \(0\.0000, 0\.0000, 0\.0400\) r\.l\.u\. off its node.*the HKL origin shifted/);
+    expect(r.summary).toMatch(/turned 0\.500°; origin shifted \(0\.0000, 0\.0000, 0\.0400\) r\.l\.u\.$/);
+    // Under a quarter voxel the vector is in mean_offset_rlu alone; not fitted, the old rule holds.
+    api.fetchUbCheck.mockResolvedValue({ ...both, rms: 0.0163, mean_offset_rlu: { ...both.mean_offset_rlu, after: [0, 0, 0.01] } });
+    expect(JSON.parse((await run("ub_check", {})).text).origin_shift_rlu).toBeNull();
+    api.fetchUbCheck.mockResolvedValue({ ...both, origin_fitted: false });
+    expect(JSON.parse((await run("ub_check", {})).text).origin_shift_rlu).toBeNull();
+  });
+
   it("names no origin shift for a turned UB, a clean volume, or offsets with no common vector", async () => {
     // A turned UB (0.6°): the offsets average out over the nodes, and the fit removes them.
     api.fetchUbCheck.mockResolvedValue({
