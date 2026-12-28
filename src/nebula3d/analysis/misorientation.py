@@ -316,7 +316,8 @@ class Misorientation:
 def _axis_text(uvw: tuple[float, float, float] | None) -> str:
     if uvw is None:
         return "?"
-    return "[" + " ".join(f"{v:.2f}".rstrip("0").rstrip(".") if v else "0" for v in uvw) + "]"
+    return "[" + " ".join("0" if abs(v) < 5e-3 else f"{v:.2f}".rstrip("0").rstrip(".")
+                          for v in uvw) + "]"
 
 
 def judge(fit: RotationFit, ub: NDArray[np.floating], node_q: NDArray[np.floating],
@@ -332,9 +333,10 @@ def judge(fit: RotationFit, ub: NDArray[np.floating], node_q: NDArray[np.floatin
     uvw = None
     if axis is not None:
         # The axis n̂ (Cartesian Q frame) as a real-space direction [uvw]: n̂ = u·a + v·b + w·c
-        # and a_i·a*_j = 2π·δ_ij give (u, v, w) = UBᵀ·n̂ / 2π; scaled to largest |component| 1.
+        # and a_i·a*_j = 2π·δ_ij give (u, v, w) = UBᵀ·n̂ / 2π; scaled to largest |component| 1,
+        # its sign kept (the angle is positive).
         u = np.asarray(ub, dtype=np.float64).T @ axis / (2.0 * np.pi)
-        uvw = u / u[np.argmax(np.abs(u))]
+        uvw = u / np.abs(u).max()
     nq = np.asarray(node_q, dtype=np.float64).reshape(-1, 3)
     # Largest predicted shift max |ω × q| over the punched nodes (Å⁻¹).
     max_shift = float(np.max(np.linalg.norm(np.cross(omega, nq), axis=1))) if len(nq) else 0.0

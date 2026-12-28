@@ -87,7 +87,13 @@ The `/entry` attributes record what was done:
 - `regrid_dataset_file`: the dataset that was asked for;
 - `regrid_ub_start` and `regrid_ub`: the UB before and after (`ub_matrix` holds
   the latter);
-- `regrid_fit`, `regrid_turn_deg` and `regrid_turn_axis_uvw`;
+- `regrid_fit`, `regrid_turn_deg` and `regrid_turn_axis_uvw`: the turn the fit
+  found, a positive angle about a real-space direction [u v w] whose sign gives
+  the sense (right-handed). It is measured from the UB of the file the peaks
+  were refined on. After a second regrid that can be the first one's result,
+  and then it is not the turn from `regrid_ub_start` to `regrid_ub`. Files written by 0.7.0 or earlier may hold the opposite
+  direction; for a file regridded once, the turn from `regrid_ub_start` to
+  `regrid_ub` is the right one;
 - the cell before and after, the peaks' RMS distance from their nodes before
   and after, the peaks used, the node spacing and the edge trim;
 - `regrid_symmetrised`.

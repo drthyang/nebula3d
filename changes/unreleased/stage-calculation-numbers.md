@@ -11,15 +11,15 @@
     it was made (calculation 1, now 2)"). Outputs of stages whose number did
     not change stay valid, and so do outputs written before the numbers (they
     read as the first, 1).
-  - The punch's number is 2, for pull request 241. Its change touched the
+  - The punch's number was raised to 2 for pull request 241. Its change touched the
     own-width footprint on oblique cells only, so an earlier punch on a cubic,
     tetragonal or orthorhombic cell, written by 0.5.0 or later, stays valid
     (read from the file's cell and version, at no cost); on a hexagonal,
     monoclinic or triclinic cell the punch and every stage after it are made
     once more, a punch made with another footprint than "own" too (no hashes
     were taken of those). A right-angled punch from before 0.5.0 is made once
-    more as well: pull request 215 changed the peak widths it records. The
-    other stages, the ΔPDF and the consistency check are 1.
+    more as well: pull request 215 changed the peak widths it records. Later
+    raises have notes of their own.
   - Before a run starts, every saved output it reads or keeps, and the
     outputs those were made from, back to the raw input, is checked: if one
     is out of date and the run does not make it again (a forced run of later

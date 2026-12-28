@@ -591,12 +591,13 @@ def fit_ub(
 
     # Change of orientation R = U′·U₀ᵀ (U from UB = U·B).  Its axis n (unit vector in Q) as
     # a real-space direction [uvw]: n = u·a + v·b + w·c with a_i·a*_j = 2π·δ_ij, so
-    # (u, v, w) = UB₀ᵀ·n / 2π, then scaled to largest |component| 1.
+    # (u, v, w) = UB₀ᵀ·n / 2π, then scaled to largest |component| 1, its sign kept: the angle is
+    # positive, so the axis carries the sense of the turn.
     rotation = _orientation(ub_fit) @ _orientation(ub0).T
     angle, axis = _angle_axis(rotation)
     uvw = ub0.T @ axis / _TWO_PI
     if np.abs(uvw).max() > 0:
-        uvw = uvw / uvw[np.argmax(np.abs(uvw))]
+        uvw = uvw / np.abs(uvw).max()
     start_residual = np.linalg.norm(q - h @ ub0.T, axis=1)
     return UBFit(
         ub=ub_fit, ub_start=ub0, fit=fit, transform=np.linalg.inv(ub0) @ ub_fit,
