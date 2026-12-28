@@ -325,64 +325,176 @@ def test_each_file_of_a_run_is_its_stages():
 # ---------------------------------------------------------------------------
 # The preflight records' numbers
 # ---------------------------------------------------------------------------
-def _preflight(folder: Path, axis: list[float], **more) -> Path:
-    """A folder as the gate compares it: a dataset, a stage-less file and two
-    preflight records, the UB check's with *axis* and *more*."""
-    (folder / "preflight").mkdir(parents=True)
+def _records(folder: Path, files: dict[str, object]) -> Path:
+    """A folder as the gate compares it: a dataset, and *files* (JSON)."""
+    folder.mkdir()
     with h5py.File(folder / "x.h5", "w") as fh:
         fh["data"] = np.arange(3.0)
-    (folder / "preflight/ub_check.json").write_text(
-        json.dumps({"axis_uvw": axis, "angle_deg": 0.9, **more}))
-    (folder / "preflight/laue_compare.json").write_text(
-        json.dumps({"suggestion": "mmm", "calculation": 1}))
+    for name, value in files.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(json.dumps(value))
     return folder
 
 
+@pytest.fixture
+def judged(tmp_path, monkeypatch):
+    """Compare two sides' JSON files, every number from 2 to 4 explained."""
+    for record in same_bits.PREFLIGHT_RECORDS:
+        for n in (2, 3, 4):
+            monkeypatch.setitem(stages.CALCULATION_HISTORY, (record, n), f"why {record} {n}")
+
+    def compare(a: dict[str, object], b: dict[str, object]) -> same_bits.Comparison:
+        return same_bits.compare(_records(tmp_path / "a", a), _records(tmp_path / "b", b))
+    return compare
+
+
+@pytest.mark.parametrize("record", same_bits.PREFLIGHT_RECORDS)
 @pytest.mark.parametrize("before", [{}, {"calculation": 1}])
-def test_a_raised_number_declares_a_moved_preflight_record(tmp_path, monkeypatch, before):
-    monkeypatch.setitem(stages.CALCULATION_HISTORY, ("ub_check", 2), "the axis keeps its sign")
-    found = same_bits.compare(_preflight(tmp_path / "a", [0, 0, 1], **before),
-                              _preflight(tmp_path / "b", [0, 0, -1], calculation=2))
+def test_a_raised_number_declares_a_moved_preflight_record(judged, record, before):
+    place = f"demo/preflight/{record}"
+    found = judged({place + ".json": {"v": [0, 0, 1], **before}},
+                   {place + ".json": {"v": [0, 0, -1], "calculation": 2}})
     assert found.verdict == "declared" and found.exit_code == 0, found.report()
-    assert found.numbers == {"ub_check": (1, 2)} and not found.forgotten
+    assert found.numbers == {place: (1, 2)} and not found.forgotten
     # by name, with its reason, and the moved field
     report = found.report()
-    assert "calculation number of the ub_check: A 1, B 2" in report
-    assert "2: the axis keeps its sign" in report and "/axis_uvw/2" in report
+    assert f"calculation number of the {place}: A 1, B 2\n  2: why {record} 2\n" in report
+    assert "/v/2" in report
 
 
-def test_a_preflight_record_that_moved_without_a_raise_fails_the_gate(tmp_path):
-    found = same_bits.compare(_preflight(tmp_path / "a", [0, 0, 1], calculation=2),
-                              _preflight(tmp_path / "b", [0, 0, -1], calculation=2))
+def test_a_raised_number_declares_a_changed_refusal(judged):
+    found = judged({"preflight/ub_check.json": {"refused": "x", "calculation": 1}},
+                   {"preflight/ub_check.json": {"angle_deg": 0.9, "calculation": 2}})
+    assert found.verdict == "declared", found.report()
+
+
+def test_a_preflight_record_that_moved_without_a_raise_fails_the_gate(judged):
+    found = judged({"preflight/ub_check.json": {"v": 1, "calculation": 2}},
+                   {"preflight/ub_check.json": {"v": 2, "calculation": 2}})
     assert found.verdict == "different" and found.exit_code == 1
-    assert found.forgotten == [("preflight/ub_check.json", 2)]
+    assert found.forgotten == [("preflight/ub_check", 2)]
     assert "its calculation number did not" in found.report()
 
 
-def test_one_record_s_number_declares_no_other_record(tmp_path):
-    a = _preflight(tmp_path / "a", [0, 0, 1], calculation=1)
-    b = _preflight(tmp_path / "b", [0, 0, -1], calculation=2)
-    (b / "preflight/laue_compare.json").write_text(
-        json.dumps({"suggestion": "-1", "calculation": 1}))
-    found = same_bits.compare(a, b)
+def test_a_first_number_written_out_moves_nothing(judged):
+    """No number and 1 are the same: declared as a record, not counted."""
+    found = judged({"preflight/ub_check.json": {"v": 1}},
+                   {"preflight/ub_check.json": {"v": 1, "calculation": 1}})
+    assert found.verdict == "declared" and not found.numbers, found.report()
+
+
+@pytest.mark.parametrize("other", [
+    "preflight/laue_compare.json",  # another record
+    "other/preflight/ub_check.json",  # the same record of another run
+    "metadata/ub_check.json",  # the name, in no folder of preflight records
+    "ub_check.json",
+    "preflight/notes.json",  # the folder, but no record
+    "preflight/ub_check.txt",
+])
+def test_a_raise_covers_its_own_file_only(judged, monkeypatch, other):
+    """Beside a raised record: a file that is no record is not covered even
+    with a raised number of its own; a record is not without one."""
+    monkeypatch.setitem(stages.CALCULATION_HISTORY, ("notes", 2), "a reason is not enough")
+    own = 1 if other in ("preflight/laue_compare.json", "other/preflight/ub_check.json") else 2
+    found = judged({"preflight/ub_check.json": {"v": 1, "calculation": 1},
+                    other: {"v": 1, "calculation": 1}},
+                   {"preflight/ub_check.json": {"v": 2, "calculation": 2},
+                    other: {"v": 2, "calculation": own}})
+    assert found.verdict == "different", found.report()
+    assert {d.file for d in found.differences} == {other}
+
+
+@pytest.mark.parametrize("a, b, what", [
+    (3, 2, "went down"),
+    (1, 2.75, "no whole number"), (1, "2", "no whole number"), (1, True, "no whole number"),
+    ("3.0", 4, "no whole number"), (1, 0, "no whole number"), (1, None, "no whole number"),
+    (1, 5, "without a reason"), (1, 10001, "without a reason"),
+])
+def test_an_odd_preflight_number_fails_the_gate(judged, a, b, what):
+    found = judged({"preflight/ub_check.json": {"v": 1, "calculation": a}},
+                   {"preflight/ub_check.json": {"v": 2, "calculation": b}})
+    assert found.verdict == "different"
+    assert any(what in d.what for d in found.differences), found.report()
+    assert any(d.where == "/v" for d in found.differences)
+    assert len(found.report().splitlines()) < 40
+
+
+def test_a_blank_reason_is_none(judged, monkeypatch):
+    monkeypatch.setitem(stages.CALCULATION_HISTORY, ("ub_check", 2), "  ")
+    found = judged({"preflight/ub_check.json": {"v": 1, "calculation": 1}},
+                   {"preflight/ub_check.json": {"v": 2, "calculation": 2}})
+    assert found.verdict == "different" and "NO REASON" in found.report()
+
+
+def test_a_raise_does_not_cover_a_record_only_on_one_side(judged):
+    found = judged({"preflight/ub_check.json": {"calculation": 1},
+                    "preflight/laue_compare.json": {"calculation": 1}},
+                   {"preflight/ub_check.json": {"calculation": 2}})
     assert found.verdict == "different"
     assert {d.file for d in found.differences} == {"preflight/laue_compare.json"}
 
 
-def test_a_preflight_number_that_went_down_fails_the_gate(tmp_path):
-    found = same_bits.compare(_preflight(tmp_path / "a", [0, 0, 1], calculation=3),
-                              _preflight(tmp_path / "b", [0, 0, 1], calculation=2))
-    assert found.verdict == "different"
-    assert any("went down" in d.what and "3 in A, 2 in B" in d.detail for d in found.differences)
+def test_a_preflight_folder_behind_a_link_is_not_compared_as_a_record(tmp_path, judged):
+    elsewhere = _records(tmp_path / "c", {"preflight/ub_check.json": {"calculation": 2}})
+    (tmp_path / "b").mkdir()
+    (tmp_path / "b/preflight").symlink_to(elsewhere / "preflight", target_is_directory=True)
+    (tmp_path / "b").rename(tmp_path / "linked")
+    a = _records(tmp_path / "a", {"preflight/ub_check.json": {"calculation": 1}})
+    (tmp_path / "linked/x.h5").write_bytes((a / "x.h5").read_bytes())
+    assert same_bits.compare(a, tmp_path / "linked").verdict != "declared"
 
 
-def test_a_raise_does_not_cover_a_record_only_on_one_side(tmp_path):
-    a = _preflight(tmp_path / "a", [0, 0, 1], calculation=1)
-    b = _preflight(tmp_path / "b", [0, 0, 1], calculation=2)
-    (b / "preflight/laue_compare.json").unlink()
-    found = same_bits.compare(a, b)
+def test_two_runs_raises_are_both_named(judged):
+    found = judged({"a/preflight/ub_check.json": {"calculation": 1},
+                    "b/preflight/ub_check.json": {"calculation": 2}},
+                   {"a/preflight/ub_check.json": {"calculation": 2},
+                    "b/preflight/ub_check.json": {"calculation": 3}})
+    assert found.verdict == "declared"
+    assert "why ub_check 2" in found.report() and "why ub_check 3" in found.report()
+
+
+def test_every_moved_field_of_a_record_is_named(judged):
+    found = judged({"preflight/ub_check.json": {"v": list(range(150)), "calculation": 1}},
+                   {"preflight/ub_check.json": {"v": [x + 1 for x in range(150)],
+                                                "calculation": 2}})
+    assert all(f"/v/{i}" in found.report() for i in range(150))
+
+
+def test_a_stage_and_a_preflight_record_do_not_declare_each_other(raw, head, tmp_path,
+                                                                  monkeypatch):
+    """A raised stage does not cover a moved record, nor a raised record a
+    moved stage."""
+    monkeypatch.setitem(stages.CALCULATION_HISTORY, ("ub_check", 2), "why")
+    _moved_backfill(monkeypatch)
+    moved = _run(raw, tmp_path / "moved")
+    now = stages.STAGE["backfill"].calculation
+    _number(monkeypatch, "backfill", now + 1)
+    raised = _run(raw, tmp_path / "raised")
+
+    def beside(folder: Path, name: str, v: int, number: int) -> Path:
+        shutil.copytree(folder, tmp_path / name)
+        (tmp_path / name / "preflight").mkdir()
+        (tmp_path / name / "preflight/ub_check.json").write_text(
+            json.dumps({"v": v, "calculation": number}))
+        return tmp_path / name
+    a = beside(head, "a", 1, 1)
+    found = same_bits.compare(a, beside(raised, "b", 2, 1))
+    assert {d.file for d in found.differences} == {"preflight/ub_check.json"}
+    # a raise of each: the record is listed first, whatever the report's limit
+    found = same_bits.compare(a, beside(raised, "d", 2, 2))
+    assert found.verdict == "declared" and len(found.declared) > 3
+    assert "preflight/ub_check.json :: /v" in found.report(limit=2)
+    found = same_bits.compare(a, beside(moved, "c", 2, 2))
     assert found.verdict == "different"
-    assert {d.file for d in found.differences} == {"preflight/laue_compare.json"}
+    assert all("_backfilled.h5" in d.file for d in found.differences), found.report()
+
+
+def test_a_result_with_a_field_named_calculation_is_refused(raw, tmp_path, monkeypatch):
+    from nebula3d.server import volumes
+
+    monkeypatch.setattr(volumes, "volume_ub_check", lambda _raw: {"calculation": "its own"})
+    with pytest.raises(RuntimeError, match="a field named 'calculation' of its own"):
+        same_bits.write_preflight_records(raw, tmp_path, records=("ub_check",))
 
 
 def test_a_preflight_record_holds_its_own_package_s_number(raw, tmp_path, monkeypatch):
@@ -390,13 +502,16 @@ def test_a_preflight_record_holds_its_own_package_s_number(raw, tmp_path, monkey
     package imported there, 1 from one before the numbers."""
     assert tuple(stages.PREFLIGHT_CALCULATION) == same_bits.PREFLIGHT_RECORDS
 
-    def number(name: str) -> int:
-        path = same_bits.write_preflight_records(raw, tmp_path / name, records=("ub_check",))
-        return json.loads(path["ub_check"].read_text())["calculation"]
+    two = ("ub_check", "ring_survey")
+
+    def numbers(name: str) -> list[int]:
+        paths = same_bits.write_preflight_records(raw, tmp_path / name, records=two)
+        return [json.loads(paths[r].read_text())["calculation"] for r in two]
     monkeypatch.setitem(stages.PREFLIGHT_CALCULATION, "ub_check", 7)
-    assert number("head") == 7
+    monkeypatch.setitem(stages.PREFLIGHT_CALCULATION, "ring_survey", 5)
+    assert numbers("head") == [7, 5]
     monkeypatch.delattr(stages, "PREFLIGHT_CALCULATION")
-    assert number("before") == 1
+    assert numbers("before") == [1, 1]
 
 
 # ---------------------------------------------------------------------------

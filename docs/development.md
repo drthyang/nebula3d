@@ -935,9 +935,10 @@ results in memory only, so a new version computes them anew and nothing saved
 goes by the number. It is there for the gate: a change meant to move such a
 result raises its number by one and says why in `CALCULATION_HISTORY`. The gate
 then lists the move as declared, by name and with that reason; a record that
-moved without a raise, or whose number went down, fails it. A raise covers the
-whole record, so read the listed differences: every one must be the change that
-was meant. A stage that moved does not declare a preflight record: the shell
+moved without a raise, whose number went down or is no whole number, or whose
+raise has no reason, fails it. A raise covers the whole record, so read the
+listed differences (every moved field of a record is named): every
+one must be the change that was meant. A stage that moved does not declare a preflight record: the shell
 floors, which read a run's flattened output, need a raise of their own when it
 moves.
 

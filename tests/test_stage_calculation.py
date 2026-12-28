@@ -191,11 +191,11 @@ def test_every_number_is_explained():
     for s in stages.STAGE_TABLE:
         assert isinstance(s.calculation, int) and s.calculation >= 1, s.name
         for n in range(2, s.calculation + 1):
-            assert stages.CALCULATION_HISTORY.get((s.name, n)), (s.name, n)
+            assert stages.CALCULATION_HISTORY.get((s.name, n), "").strip(), (s.name, n)
     for name, number in stages.PREFLIGHT_CALCULATION.items():
         assert isinstance(number, int) and number >= 1, name
         for n in range(2, number + 1):
-            assert stages.CALCULATION_HISTORY.get((name, n)), (name, n)
+            assert stages.CALCULATION_HISTORY.get((name, n), "").strip(), (name, n)
     assert set(stages.CALCULATION_HISTORY) <= {
         (s.name, n) for s in stages.STAGE_TABLE for n in range(2, s.calculation + 1)} | {
         (name, n) for name, number in stages.PREFLIGHT_CALCULATION.items()

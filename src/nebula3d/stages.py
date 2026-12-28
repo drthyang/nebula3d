@@ -212,7 +212,8 @@ PREFLIGHT_CALCULATION: dict[str, int] = {
 }
 
 #: Why each number was raised, a stage's or a preflight calculation's:
-#: (its name, number) → what changed, the pull request and the outputs it moved.  Every number above 1 is here.
+#: (its name, number) → what changed, the pull request and the outputs it
+#: moved.  Every number above 1 is here.
 CALCULATION_HISTORY: dict[tuple[str, int], str] = {
     ("punch", 2): "the own-width footprint in the reciprocal metric on oblique cells "
                   "(THY-113 P0-A, pull request 241): punches on cells whose reciprocal axes "
