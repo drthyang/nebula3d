@@ -189,7 +189,7 @@ STAGE_TABLE: tuple[Stage, ...] = (
     Stage("pdf", "ΔPDF",
           output=StageFile("delta_pdf", "backfilled", "_delta_pdf.h5"),
           record="source", tune="pdf", listing="delta_pdf", reused="is current",
-          calculation=4),
+          calculation=5),
     Stage("pdf_check", "consistency check",
           output=None,
           side_files=(StageFile("pdf_check_json", "delta_pdf", "_consistency.json"),
@@ -233,6 +233,9 @@ CALCULATION_HISTORY: dict[tuple[str, int], str] = {
     ("pdf", 4): "without a cell the window takes the symmetry of the declared operations, "
                 "or r ≡ −r alone, where the identity had counted as a cubic lattice: every "
                 "ΔPDF with a cell kept every bit",
+    ("pdf", 5): "the separable window on an axis with an even number of points is centred on "
+                "Q = 0 and reaches zero at the last point both sides have (D-NEBULA3D-0034); it "
+                "was centred half a step below: every ΔPDF on odd axes kept every bit",
     ("backfill", 2): "masked voxels stored as NaN or infinity are filled like the others "
                      "(pull request 267); they were skipped and marked as measured: a "
                      "volume with none under its mask kept every bit",

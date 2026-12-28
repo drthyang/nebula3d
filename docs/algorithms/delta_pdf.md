@@ -240,10 +240,13 @@ therefore also compares the round trip with `E` over the voxels where both `Q`
 and `−Q` are measured (`pearson_r_even`, `normalized_rms_even`), which reads 1
 to rounding on all of them, and reports the odd share of the data's variance
 (`odd_share`). The Pilot judges the stage by `pearson_r_even ≥ 0.999`
-(docs/pilot-review.md, finding 3). The separable window on an **even** axis is
-centred half a voxel off the origin, so there the comparison takes the even part
-of the windowed data and divides the window out, as the inverse does; on odd
-grids, and with the ellipsoid window, that is `E` itself.
+(docs/pilot-review.md, finding 3).
+
+An axis with an **even** number of points has one plane more below `Q = 0`
+(index `n // 2`) than above. The separable window gives that plane no weight and
+reaches zero at the last point both sides have, as the ellipsoid does. Until
+ΔPDF calculation 4 it ran from face to face, centred half a step below `Q = 0`,
+and the ΔPDF of mirror-symmetric data was not quite mirror-symmetric.
 
 ## The centring bug (fixed 2026-06-05)
 
@@ -366,7 +369,7 @@ server `pdf_window_shape`, the *Window shape* select in the web app):
   cubic box cropped unequally, such as 4/mmm with `crop_hkl=(4, 8, 8)`),
   the taper along every axis of such a set, the shortest included, is the
   same function of h about `Q = 0`, reaching zero at the shortest reach, so
-  the window keeps the lattice's symmetry on an even axis too; the data
+  the window keeps the lattice's symmetry; the data
   beyond get no weight. Where those axes' steps differ, their grids hold
   different values of h and a small asymmetry is left that no window
   removes (0.12 % of the profiles along a and b on a 0.3 against 0.25 step).

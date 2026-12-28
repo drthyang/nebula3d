@@ -1393,6 +1393,33 @@ def _box_of(path: Path) -> tuple[tuple[NDArray[np.float64], ...], NDArray[np.flo
         return None
 
 
+def _transformed_box(path: Path, source: Path | None) -> tuple[
+        dict[str, Any], tuple[NDArray[np.float64], ...], NDArray[np.float64]] | None:
+    """The settings of the ΔPDF *path*, the H, K and L axes it was transformed
+    from and their UB: its input's axes cut by the recorded ``crop_hkl``, read
+    from its input's header only (*source* when the caller has it, else the file
+    its ``source_file`` names beside it); None when they cannot be read so."""
+    try:
+        logs = load_delta_pdf(path, read_data=False).logs
+        settings = delta_pdf_settings_from_config(str(logs.get("transform_config", "")))
+    except Exception:
+        return None
+    if source is None:
+        name = logs.get("source_file")
+        source = path.parent / Path(str(name)).name if name else None
+    box = None if source is None else _box_of(source)
+    if box is None:
+        return None
+    axes, ub = box
+    crop = settings.get("crop_hkl")
+    if crop is not None:  # as the transform crops: |h| ≤ h_max on each axis
+        kept = [np.where(np.abs(a) <= m)[0] for a, m in zip(axes, crop)]
+        if any(k.size == 0 for k in kept):
+            return None
+        axes = tuple(a[k[0]:k[-1] + 1] for a, k in zip(axes, kept))
+    return settings, axes, ub
+
+
 def _auto_window_kept(path: Path, source: Path | None = None) -> bool:
     """A ΔPDF made by number 1 that THY-113 P2-A left as it was.  That change
     made ``"auto"``'s window reach zero at the shortest reach of axes the
@@ -1402,35 +1429,27 @@ def _auto_window_kept(path: Path, source: Path | None = None) -> bool:
     no such axes, whichever window it took (where the coverage ends inside the
     box an earlier ``"auto"`` could take the ellipsoid and this one the cut
     separable window)
-    (:func:`~nebula3d.analysis.delta_pdf.unequal_axes_window_note`).  That box
-    is its input's axes cut by the recorded ``crop_hkl``, read from its input's
-    header only: *source* when the caller has it, else the file its
-    ``source_file`` names beside it.  A ΔPDF whose record or input cannot be
-    read so is made again."""
-    try:
-        logs = load_delta_pdf(path, read_data=False).logs
-        settings = delta_pdf_settings_from_config(str(logs.get("transform_config", "")))
-    except Exception:
+    (:func:`~nebula3d.analysis.delta_pdf.unequal_axes_window_note`).  A ΔPDF
+    whose record or input cannot be read is made again."""
+    if (box := _transformed_box(path, source)) is None:
         return False
-    if (settings.get("window_shape", "auto") != "auto"
-            or settings.get("apodization", "gaussian") == "none"):
-        return True
-    if source is None:
-        name = logs.get("source_file")
-        source = path.parent / Path(str(name)).name if name else None
-    if source is None:
+    settings, (h, k, l_), ub = box
+    return (settings.get("window_shape", "auto") != "auto"
+            or settings.get("apodization", "gaussian") == "none"
+            or unequal_axes_window_note((h, k, l_), ub) is None)
+
+
+def _odd_box_kept(path: Path, source: Path | None = None) -> bool:
+    """A ΔPDF whose window D-NEBULA3D-0034 did not move: no taper, the ellipsoid
+    by setting, or an odd number of points along every axis.  Some that ``"auto"``
+    gave the ellipsoid are made again with the same result: whether it does
+    depends on the taper too."""
+    if (box := _transformed_box(path, source)) is None:
         return False
-    box = _box_of(source)
-    if box is None:
-        return False
-    axes, ub = list(box[0]), box[1]
-    crop = settings.get("crop_hkl")
-    if crop is not None:  # as the transform crops: |h| ≤ h_max on each axis
-        kept = [np.where(np.abs(a) <= m)[0] for a, m in zip(axes, crop)]
-        if any(k.size == 0 for k in kept):
-            return False
-        axes = [a[k[0]:k[-1] + 1] for a, k in zip(axes, kept)]
-    return unequal_axes_window_note((axes[0], axes[1], axes[2]), ub) is None
+    settings, axes, _ub = box
+    return (settings.get("window_shape", "auto") == "ellipsoid"
+            or settings.get("apodization", "gaussian") == "none"
+            or all(len(a) % 2 for a in axes))
 
 
 #: From this number on a ΔPDF without a cell records the operations its window
@@ -1623,6 +1642,8 @@ _RAISES_THAT_KEPT: dict[tuple[str, int], Callable[[Path, Path | None], bool]] = 
     ("pdf", 3): _in_angstrom,
     # Only the window of a volume without a cell; which of them kept theirs is not asked.
     ("pdf", 4): _in_angstrom,
+    # Only the separable taper along an even axis moved.
+    ("pdf", 5): _odd_box_kept,
     # Masked voxels stored as NaN are filled: nothing else moved.
     ("backfill", 2): _backfill_without_nan,
 }
@@ -3499,11 +3520,9 @@ def _even_part_metrics(
 
     The transform takes the even part of the *windowed* data, w·(I − c), and
     the inverse divides the window out. With a window even about the origin
-    (the ellipsoid; the separable one on an odd grid) that is E itself; the
-    separable window on an even axis is centred half a voxel off the origin
-    (``linspace(−1, 1, n)``), so with its *window_axes* and the subtracted
-    *mean* c, E is taken as c + ½(w·(I − c) + w′·(I′ − c))/w, primes at −Q,
-    which is E wherever w′ = w.
+    that is E itself, and every window is.  With *window_axes* and the
+    subtracted *mean* c, E is taken as c + ½(w·(I − c) + w′·(I′ − c))/w, primes
+    at −Q, which is E wherever w′ = w.
 
     Returns ``pearson_r_even`` and ``normalized_rms_even`` (as
     :func:`_consistency_metrics` defines them, with E for the data),
