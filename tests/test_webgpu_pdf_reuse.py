@@ -177,7 +177,7 @@ def test_without_a_cell_the_gpu_takes_the_cpu_path_s_window(bridge, declared):
     assert _gpu(force=True)[0]
     gpu = load_delta_pdf(bridge.delta_pdf)
     assert ("window_note" in gpu.logs) == ("window_symmetry" in gpu.logs) == declared
-    assert gpu.logs["calculation"] == 4
+    assert gpu.logs["calculation"] == 5
     dpdf = webbridge._cons.reconstruction(
         webbridge._view_input(webbridge._ds.discover_datasets(webbridge._require_cfg())[0].id),
         None, None)["dpdf"]

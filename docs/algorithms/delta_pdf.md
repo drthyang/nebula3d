@@ -240,10 +240,16 @@ therefore also compares the round trip with `E` over the voxels where both `Q`
 and `−Q` are measured (`pearson_r_even`, `normalized_rms_even`), which reads 1
 to rounding on all of them, and reports the odd share of the data's variance
 (`odd_share`). The Pilot judges the stage by `pearson_r_even ≥ 0.999`
-(docs/pilot-review.md, finding 3). The separable window on an **even** axis is
-centred half a voxel off the origin, so there the comparison takes the even part
-of the windowed data and divides the window out, as the inverse does; on odd
-grids, and with the ellipsoid window, that is `E` itself.
+(docs/pilot-review.md, finding 3).
+
+An axis with an **even** number of points has one plane more below `Q = 0`
+(index `n // 2`) than above. The separable window (Gaussian or Hann) gives that
+plane no weight and reaches zero at the last point both sides have, as the
+ellipsoid does; `"separable"` with no taper keeps it. The smooth background,
+when subtracted, is blurred over it too, which leaves mirror-symmetric data's
+ΔPDF off its mirror image (0.2 % on an 80³ grid of step 0.1 with a blur of 1.5 r.l.u.). Until
+ΔPDF calculation 4 the separable window ran from face to face, centred half a step below `Q = 0`,
+and the ΔPDF of mirror-symmetric data was not quite mirror-symmetric.
 
 ## The centring bug (fixed 2026-06-05)
 
@@ -366,7 +372,7 @@ server `pdf_window_shape`, the *Window shape* select in the web app):
   cubic box cropped unequally, such as 4/mmm with `crop_hkl=(4, 8, 8)`),
   the taper along every axis of such a set, the shortest included, is the
   same function of h about `Q = 0`, reaching zero at the shortest reach, so
-  the window keeps the lattice's symmetry on an even axis too; the data
+  the window keeps the lattice's symmetry; the data
   beyond get no weight. Where those axes' steps differ, their grids hold
   different values of h and a small asymmetry is left that no window
   removes (0.12 % of the profiles along a and b on a 0.3 against 0.25 step).
@@ -377,8 +383,8 @@ server `pdf_window_shape`, the *Window shape* select in the web app):
   nearly tetragonal cell, b/a within about 2.5 % of 1, counts as tetragonal
   here, and a monoclinic cell with a = c swaps H and L. Cells whose symmetry
   swaps no two axes (orthorhombic, and monoclinic or triclinic ones without
-  two equal axes), and boxes whose swapped axes reach equally far, keep the
-  old window bit-for-bit (without a support; see below).
+  two equal axes), and boxes whose swapped axes reach equally far, take
+  `"separable"`'s window (without a support; see below).
   A volume without a cell (its UB the identity) shows no lattice, so its only
   symmetry is `r ≡ −r`: `"auto"` keeps the separable window over the whole box
   and `"ellipsoid"` touches all six faces, `ρ² = Σ (x_i/half_i)²`. Before the

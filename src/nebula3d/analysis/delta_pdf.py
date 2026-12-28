@@ -1088,7 +1088,8 @@ def _window_axes(
 ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
     """The three separable 1-D apodization factors (kept for exact inversion).
 
-    Every window but ``"none"`` reaches zero at the box edge: the data stop
+    Every window but ``"none"`` reaches zero at the box edge, the nearer one on
+    an even axis: the data stop
     there, and a window that does not vanish where the data are cut leaves a
     step whose transform is a streak along the axis normal to that face.  The
     Gaussian is therefore shifted down by its edge value and rescaled to peak
@@ -1100,9 +1101,15 @@ def _window_axes(
 
 
 def _taper_1d(n: int, kind: Window, sigma: float) -> NDArray[np.float64]:
-    """The separable window along one axis of *n* points, from face to face."""
+    """The separable window along one axis of *n* points, from face to face.
+
+    Q = 0 is index n // 2, so an even axis has one plane more below it than
+    above: it is that plane, with no weight, and the odd axis of the others.
+    """
     if n == 1:
         return np.ones(1, dtype=np.float64)
+    if n % 2 == 0 and kind != "none":
+        return np.concatenate([np.zeros(1), _taper_1d(n - 1, kind, sigma)])
     if kind == "hann":
         # Hann: w_i = ½·(1 − cos(2π·i / (n − 1))) = cos²(π·x / 2), x = −1 … 1 across the axis.
         return np.hanning(n).astype(np.float64)
@@ -1288,7 +1295,7 @@ def _apodization_window(
     every axis of such a set, the shortest included, is one function of h
     about ``Q = 0`` reaching zero at the set's shortest reach
     (:func:`_swap_reaches`, :func:`_cut_to_reach`), so the window has the
-    lattice's symmetry, on an even axis too; the data beyond get no weight.  With a
+    lattice's symmetry; the data beyond get no weight.  With a
     *support*, unsupported space that reaches the box faces
     (:func:`_open_space`) is where the coverage ends: ``"auto"`` also takes
     the ellipsoid when that separable window puts more than *tol* of its

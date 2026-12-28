@@ -396,9 +396,8 @@ def test_the_cut_taper_is_one_function_of_h_on_every_axis_of_the_set(h, k, kind)
                 assert w[np.argmin(np.abs(ax - hv))] == pytest.approx(w[j[0]], abs=1e-12)
 
 
-def test_an_even_box_that_nothing_cuts_keeps_its_window_bit_for_bit():
-    """Even axes that reach equally far: the old window, half a voxel off
-    Q = 0 as before (docs/algorithms/delta_pdf.md), untouched."""
+def test_an_even_box_that_nothing_cuts_takes_the_separable_window():
+    """Even axes that reach equally far: ``"separable"``'s window, to the bit."""
     ub = ub_from_lattice(*TETRAGONAL)
     ax = np.arange(-2.0, 1.75 + 1e-9, 0.25)
     axes = (ax, ax.copy(), np.linspace(-1.0, 1.0, 9))
