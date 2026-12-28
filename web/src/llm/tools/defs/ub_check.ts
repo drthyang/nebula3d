@@ -21,20 +21,19 @@ const unexplainedOffset = (u: { rms_start: number; rms: number; voxel_q?: number
 
 /**
  * The HKL origin's shift (r.l.u.), or null: the centres' mean offset from their
- * nodes after the fit, when the offsets are unexplained by any UB and that one
- * vector makes 0.8 or more of the RMS the fit leaves. A UB error offsets node h
- * by (T − I)·h, which averages to zero over a centrosymmetric set of nodes and
- * which the fit removes; a shifted origin moves every peak by the same vector,
- * which no UB (a linear map) can remove, so it is the mean after the fit, and
- * |UB·mean| is then most of the RMS. The 0.8 is unexplainedOffset's.
+ * nodes after the fit, when it makes 0.8 or more of the RMS the fit leaves. A UB
+ * error offsets node h by (T − I)·h, which the fit removes; a shifted origin
+ * moves every peak by the same vector. Where the fit found that vector beside
+ * the UB (origin_fitted), it counts from a quarter voxel, as an offset does
+ * above; else (too few peaks) when no UB explains the offsets.
  */
-function originShift(u: Pick<UbCheck, "rms_start" | "rms" | "voxel_q" | "ub" | "mean_offset_rlu">): number[] | null {
+function originShift(u: Pick<UbCheck, "rms_start" | "rms" | "voxel_q" | "ub" | "mean_offset_rlu" | "origin_fitted">): number[] | null {
   const after = u.mean_offset_rlu?.after;
-  if (!unexplainedOffset(u) || !after || after.some((x) => x == null || !Number.isFinite(x))) return null;
+  if (!(u.origin_fitted || unexplainedOffset(u)) || !after || after.some((x) => x == null || !Number.isFinite(x))) return null;
   const v = after as number[];
   // q = |UB·v|: the mean offset v (r.l.u.) as a length in reciprocal space, in the units of rms
   const q = Math.hypot(...[0, 1, 2].map((i) => u.ub[i][0] * v[0] + u.ub[i][1] * v[1] + u.ub[i][2] * v[2]));
-  return q >= 0.8 * u.rms ? v : null;
+  return q >= 0.8 * u.rms && (!u.origin_fitted || q > 0.25 * (u.voxel_q ?? 0)) ? v : null;
 }
 
 const rlu = (v: (number | null)[]): string => `(${v.map((x) => (x == null ? "–" : x.toFixed(4))).join(", ")})`;
@@ -122,7 +121,9 @@ export const ub_check: ChatTool = {
                     : UB_LOOK_ELSEWHERE
                 }`,
               ]
-            : []),
+            : shift
+              ? [`Beside that, every peak sits ${rlu(shift)} r.l.u. off its node, the same vector for all: the HKL origin is shifted, fitted apart from the turn and the cell.`]
+              : []),
         ],
         " ",
       ).text(skillsOn(ctx)),

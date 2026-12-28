@@ -4,6 +4,8 @@
 should find them: a turned UB by the UB fit, a shifted origin as offsets no UB
 removes, a coverage cut by the raw counts' edge, rings at their |Q|."""
 
+import dataclasses
+
 import numpy as np
 import pytest
 
@@ -63,6 +65,24 @@ def test_the_mean_offset_is_the_origin_shift_and_zero_for_a_turned_ub(vol):
     assert np.abs(t.before).max() < 3e-3  # and it averages out over the nodes
     clean = ub_refine.refine_ub(vol, fit="both")
     assert np.abs(ub_refine.mean_offset(clean.fit, clean.centres).before).max() < 1e-3
+
+
+@pytest.mark.parametrize("deg", [0.0, 0.5])
+@pytest.mark.parametrize("shift", [(0.0, 0.0, 0.04), (0.0, 0.03, 0.0), (0.01, 0.01, 0.01)])
+def test_on_one_sided_coverage_a_shifted_origin_is_no_turn(vol, deg, shift):
+    """D-NEBULA3D-0035: only k from -0.6 up measured, a UB alone takes the shift for a turn of
+    up to a degree or another cell; fitted beside it, both come out."""
+    bad = faults.shift_origin(faults.misorient(vol, deg, (1, 1, 0)) if deg else vol, shift)
+    keep = bad.k_axis > -0.6
+    bad = dataclasses.replace(bad, data=bad.data[:, keep], sigma=bad.sigma[:, keep],
+                              mask=bad.mask[:, keep], k_axis=bad.k_axis[keep])
+    r = ub_refine.refine_ub(bad, fit="both")
+    assert r.fit.origin_fitted
+    assert r.fit.angle_deg == pytest.approx(deg, abs=0.03)
+    assert r.fit.cell == pytest.approx(r.fit.cell_start, rel=2e-3)
+    assert ub_refine.mean_offset(r.fit, r.centres).after == pytest.approx(shift, abs=2e-3)
+    # the distances stay the peaks' from their nodes, shift and all
+    assert r.fit.rms > 0.8 * np.linalg.norm(r.fit.ub @ np.array(shift))
 
 
 def test_voxel_q_is_the_finest_step_in_q(vol):

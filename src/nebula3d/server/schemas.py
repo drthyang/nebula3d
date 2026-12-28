@@ -403,6 +403,7 @@ class UbCheckOut(BaseModel):
     voxel_q: float | None = None  # the grid's finest step in Q (Å⁻¹)
     # The peak centres' mean offset from their nodes, r.l.u., before and after the fit.
     mean_offset_rlu: UbMeanOffsetOut | None = None
+    origin_fitted: bool = False  # that shift was fitted beside the UB
 
 
 class UbNotCheckedOut(BaseModel):

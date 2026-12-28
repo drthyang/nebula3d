@@ -204,7 +204,7 @@ STAGE_TABLE: tuple[Stage, ...] = (
 #: these results in memory only, so nothing saved goes by the number: it tells
 #: the same-bits gate that the move is wanted.
 PREFLIGHT_CALCULATION: dict[str, int] = {
-    "ub_check": 2,
+    "ub_check": 3,
     "laue_compare": 1,
     "ring_survey": 1,
     "bragg_sense": 1,
@@ -223,6 +223,9 @@ CALCULATION_HISTORY: dict[tuple[str, int], str] = {
                   "recorded axis was right is kept",
     ("ub_check", 2): "the axis of the turn keeps its sign (pull request 274): it could point the "
                      "opposite way; the UB, the cell and the angle did not move",
+    ("ub_check", 3): "a shifted HKL origin is fitted beside the UB in the last fit where the "
+                     "peaks clearly show one (D-NEBULA3D-0035): on coverage to one side it was "
+                     "read as a turn or another cell; without a shift no number moves",
     ("pdf", 2): "the automatic window reaches zero at the shortest reach of axes the "
                 "lattice maps onto each other, on a box whose extents along them differ, a "
                 "tetragonal or cubic box cropped unequally (THY-113 P2-A, pull request "

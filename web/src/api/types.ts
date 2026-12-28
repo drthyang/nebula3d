@@ -322,9 +322,10 @@ export interface UbCheck {
   radial: { q_lo: number; q_hi: number | null; direction: string; n: number; before: number; after: number }[];
   voxel_q?: number | null; // the grid's finest step in Q (Å⁻¹)
   // The peak centres' mean offset (centre − node) in r.l.u., with the volume's
-  // UB and the refined one, and the first's standard error: a shifted HKL
-  // origin is this vector, which no UB removes.
+  // UB and the refined one, and the first's standard error: what a shifted HKL
+  // origin is, the whole of it after the fit where it was fitted beside the UB.
   mean_offset_rlu?: { before: (number | null)[]; after: (number | null)[]; standard_error: (number | null)[]; n: number } | null;
+  origin_fitted?: boolean;
 }
 
 /** The UB check of a volume that records no unit cell: nothing was fitted, and no number is given. */

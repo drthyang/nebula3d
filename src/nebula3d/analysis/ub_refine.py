@@ -141,6 +141,7 @@ class UBFit:
     residual: NDArray[np.float64]  # |Q_centre − UB·node| per centre, refined UB (Å⁻¹)
     rms_start: float  # RMS of that distance over the centres kept, with ub_start
     rms: float  # ... with the refined UB
+    origin_fitted: bool = False  # a shift of the HKL origin was fitted beside the UB (refine_ub)
 
     @property
     def n_used(self) -> int:
@@ -589,6 +590,13 @@ def fit_ub(
     else:
         ub_fit, residual = solve(used)
 
+    return _ub_fit(fit, q, h, ub0, ub_fit, used)
+
+
+def _ub_fit(fit: str, q: NDArray[np.float64], h: NDArray[np.float64], ub0: NDArray[np.float64],
+            ub_fit: NDArray[np.float64], used: NDArray[np.bool_],
+            origin_fitted: bool = False) -> UBFit:
+    """The :class:`UBFit` of the refined *ub_fit*, over the centres *used*."""
     # Change of orientation R = U′·U₀ᵀ (U from UB = U·B).  Its axis n (unit vector in Q) as
     # a real-space direction [uvw]: n = u·a + v·b + w·c with a_i·a*_j = 2π·δ_ij, so
     # (u, v, w) = UB₀ᵀ·n / 2π, then scaled to largest |component| 1, its sign kept: the angle is
@@ -598,6 +606,7 @@ def fit_ub(
     uvw = ub0.T @ axis / _TWO_PI
     if np.abs(uvw).max() > 0:
         uvw = uvw / np.abs(uvw).max()
+    residual = np.linalg.norm(q - h @ ub_fit.T, axis=1)
     start_residual = np.linalg.norm(q - h @ ub0.T, axis=1)
     return UBFit(
         ub=ub_fit, ub_start=ub0, fit=fit, transform=np.linalg.inv(ub0) @ ub_fit,
@@ -605,8 +614,47 @@ def fit_ub(
         axis_uvw=uvw, cell_start=cell_parameters(ub0), cell=cell_parameters(ub_fit),
         used=used, residual=residual,
         rms_start=float(np.sqrt(np.mean(start_residual[used] ** 2))),
-        rms=float(np.sqrt(np.mean(residual[used] ** 2))),
+        rms=float(np.sqrt(np.mean(residual[used] ** 2))), origin_fitted=origin_fitted,
     )
+
+
+#: A shift of the HKL origin is fitted beside the UB from this many peaks ...
+ORIGIN_MIN_PEAKS = 10
+#: ... and kept when scatter alone would do as well with less than this chance.
+ORIGIN_P = 1e-3
+
+
+def _with_origin(f: UBFit, centres: Centres, ops: Ops | None) -> UBFit:
+    """*f*, or the fit of the same kind and centres that also moves every peak by
+    one vector, where the peaks clearly show one.
+
+    On coverage to one side of the origin a shifted HKL origin looks like a
+    turn or a longer cell, which the UB alone takes up.  The vector t that
+    minimises Σ|Q − UB′·node − t|² for a given UB′ is the mean of Q − UB′·node,
+    so UB′ is the fit of the centres and nodes less their means.  Kept when an
+    F test of the three numbers of t gives scatter a chance below
+    :data:`ORIGIN_P`; the residuals stay the distances from the nodes, shift
+    and all.  Only in the last fit: from the few peaks of the first pass t and
+    UB′ are not told apart.  Not on a symmetrised volume.
+    """
+    h = centres.nodes[f.used].astype(np.float64)
+    q = centres.hkl[f.used] @ f.ub_start.T
+    dh, dq = h - h.mean(axis=0), q - q.mean(axis=0)
+    if f.fit == "symmetric" or len(h) < ORIGIN_MIN_PEAKS or np.linalg.matrix_rank(dh) < 3:
+        return f
+    from scipy.stats import f as f_distribution
+
+    group = _group(ops)
+    basis = _metric_basis(group)
+    ub_fit = _solve(f.fit, dq, dh, np.ones(len(h)), f.ub_start, group, basis)
+    left = float(np.sum((dq - dh @ ub_fit.T) ** 2))
+    gained = float(np.sum((q - h @ f.ub.T) ** 2)) - left
+    # A UB has at most 9 parameters, t has 3.
+    free = 3 * len(h) - 12
+    if gained <= 0 or f_distribution.sf(gained / 3 * free / max(left, 1e-300), 3, free) >= ORIGIN_P:
+        return f
+    return _ub_fit(f.fit, centres.hkl @ f.ub_start.T, centres.nodes.astype(np.float64),
+                   f.ub_start, ub_fit, f.used, origin_fitted=True)
 
 
 #: |Q| bands (Å⁻¹) for :func:`radial_offsets`.
@@ -695,10 +743,10 @@ def mean_offset(fit: UBFit, centres: Centres) -> MeanOffset:
     A UB error maps node h to T·h, a linear offset (T − I)·h that averages to
     zero over a centrosymmetric set of nodes (h and −h both measured), and the
     refined UB removes it whatever the set. A shifted HKL origin adds the same
-    vector to every centre, which no UB (a linear map) can take away: it is
-    the mean, before the fit and after it. So the mean is the size of an
-    origin shift, where :func:`fit_ub`'s RMS only says that something other
-    than the UB moved the peaks.
+    vector to every centre: over such a set it is the mean, before the fit and
+    after it. On coverage to one side a UB takes up part of it, unless the
+    shift was fitted beside the UB (``UBFit.origin_fitted``): the mean after
+    the fit is then the whole shift.
     """
     used = fit.used
     before = centres.hkl[used] - centres.nodes[used]
@@ -742,7 +790,9 @@ def refine_ub(
     (see the module docstring), and any other raises ``ValueError``. Operations
     that do not map the grid onto itself are not checked; they constrain the
     cell only.  The
-    other arguments are :func:`measure_centres`'s and :func:`fit_ub`'s.
+    other arguments are :func:`measure_centres`'s and :func:`fit_ub`'s.  The
+    last fit also moves every peak by one vector where they clearly show a
+    shifted origin (:func:`_with_origin`).
     """
     from nebula3d.analysis.coverage import box_extent_q
 
@@ -782,8 +832,8 @@ def refine_ub(
                                       n_used=result.n_used, rms_start=result.rms_start,
                                       rms=result.rms, angle_deg=result.angle_deg))
     assert result is not None and centres is not None
-    return Refinement(fit=result, centres=centres, passes=tuple(history),
-                      symmetry_break=broken)
+    return Refinement(fit=_with_origin(result, centres, ops), centres=centres,
+                      passes=tuple(history), symmetry_break=broken)
 
 
 def check_ub(vol: HKLVolume, ops: Ops | None, *, cell: tuple[int, int, int] = (1, 1, 1),
