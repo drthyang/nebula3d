@@ -258,9 +258,9 @@ def test_a_delta_pdf_this_moves_is_made_again_once(tmp_path, monkeypatch, shape,
     paths = _before(monkeypatch, lambda: run_pipeline(raw, p, proc_dir=proc))
     assert _logs(paths)["calculation"] == 3
     assert resume_plan(raw, p, proc_dir=proc)["pdf"] == (
-        "the ΔPDF has changed since it was made (calculation 3, now 4)")
+        "the ΔPDF has changed since it was made (calculation 3, now 5)")
     run_pipeline(raw, p, proc_dir=proc)
-    assert _logs(paths)["calculation"] == 4 and "window_symmetry" not in _logs(paths)
+    assert _logs(paths)["calculation"] == 5 and "window_symmetry" not in _logs(paths)
     _settles(raw, p, proc)
 
 
@@ -279,7 +279,7 @@ def test_every_older_delta_pdf_without_a_cell_is_made_again_once(
     """Whatever its window was: which ones kept theirs is not worked out."""
     raw, p, proc = _raw(tmp_path, half), _params(True, symmetry, **pdf), tmp_path / "p"
     _before(monkeypatch, lambda: run_pipeline(raw, p, proc_dir=proc))
-    assert "calculation 3, now 4" in _reason(raw, p, proc)
+    assert "calculation 3, now 5" in _reason(raw, p, proc)
     run_pipeline(raw, p, proc_dir=proc)
     assert resume_plan(raw, p, proc_dir=proc) == {}
     _settles(raw, p, proc)
@@ -315,7 +315,7 @@ def test_declaring_operations_or_taking_them_back_makes_it_again(tmp_path, flatt
         run_pipeline(raw, p, proc_dir=proc)
         assert "pdf" in resume_plan(raw, q, proc_dir=proc)
         paths = run_pipeline(raw, q, proc_dir=proc)
-        assert _logs(paths)["calculation"] == 4
+        assert _logs(paths)["calculation"] == 5
         assert ("window_symmetry" in _logs(paths)) == (q is declared)
 
 
