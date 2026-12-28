@@ -41,6 +41,7 @@ export type CheckId = Stage | "coverage" | "symmetry" | "texture" | "grain" | "u
 
 /** Why an outcome is what it is. */
 export type Reason =
+  | "origin in doubt"
   | "nothing to judge"
   | "ring left"
   | "ring dent"
@@ -712,9 +713,11 @@ const ubTurn = (u: Readonly<Record<string, unknown>>): number | null => num(u.or
  * either: a claim that it is right is still sent back. The answer checks send
  * a claim back only against an outcome that needs attention (one not judged
  * decides no claim: contradictions, answerChecks.ts), so its outcome needs
- * attention, for the reason "symmetrised".
+ * attention, for the reason "symmetrised". Nor is a UB judged whose turn may
+ * as well be a shifted origin (origin_doubt).
  */
-export const UB_NOT_JUDGED = (u: Readonly<Record<string, unknown>>): boolean => u.symmetrised === true || u.fit === "symmetric";
+export const UB_NOT_JUDGED = (u: Readonly<Record<string, unknown>>): boolean =>
+  u.symmetrised === true || u.fit === "symmetric" || typeof u.origin_doubt === "string";
 
 /**
  * D4, unified (plan 2.4.4, the user's decision of 2026-10-19): one "UB

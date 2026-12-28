@@ -684,11 +684,10 @@ miss is a note.
     neither its UB nor the origin of its grid was checked. It reports the
     peaks' offset along Q relative to |Q| by |Q| band and direction: an offset
     that changes with |Q| along a direction is not a UB error (see
-    [UB refinement](algorithms/ub_refinement.md)). It also reports the peaks'
-    mean offset from their nodes in r.l.u., before and after the fit: a UB
-    error averages out over a centrosymmetric set of nodes and the fit removes
-    it, while a shifted HKL origin moves every peak by one vector that stays,
-    which it then names as the origin's shift. `dpdf_peaks`
+    [UB refinement](algorithms/ub_refinement.md)). It also fits a shifted HKL
+    origin beside the UB: where no UB explains the offsets it names that shift,
+    and where the shift would give another UB it says both answers and claims
+    neither. `dpdf_peaks`
     (`analysis/dpdf_features.py`, `GET /api/deltapdf/{id}/features`) lists the
     3D-ΔPDF's strongest extrema from the whole volume: local extrema above a
     few robust σ (default 5) outside the origin's disk, one per ± pair, each

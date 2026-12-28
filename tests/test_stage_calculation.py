@@ -622,6 +622,22 @@ def test_a_new_file_never_replaces_one_and_a_link_is_written_through(tmp_path, m
     assert link.read_text() == "free"
 
 
+def test_a_side_file_the_disk_does_not_answer_for_stops_the_output(tmp_path, monkeypatch):
+    """Codex on #277: read as "not written", it was left out without a message."""
+    out, side, real = tmp_path / "x.h5", tmp_path / "x.json", Path.stat
+
+    def stat(self, **kwargs):
+        if self.name == side.name and self.parent != tmp_path:
+            raise OSError(errno.EIO, "Input/output error")
+        return real(self, **kwargs)
+    with monkeypatch.context() as m, pytest.raises(OSError, match="Input/output"), whole_file(
+            out, side) as part:
+        part.write_text("volume")
+        part.with_name(side.name).write_text("record")
+        m.setattr(Path, "stat", stat)
+    assert not out.exists()
+
+
 def test_a_side_file_with_an_accented_name_is_found_however_the_drive_lists_it(tmp_path,
                                                                               monkeypatch):
     """macOS lists names on exFAT and HFS+ drives with letter and accent apart."""

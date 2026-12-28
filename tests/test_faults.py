@@ -4,6 +4,8 @@
 should find them: a turned UB by the UB fit, a shifted origin as offsets no UB
 removes, a coverage cut by the raw counts' edge, rings at their |Q|."""
 
+import dataclasses
+
 import numpy as np
 import pytest
 
@@ -47,22 +49,35 @@ def test_a_shifted_origin_leaves_offsets_no_ub_removes(vol):
     assert clean.rms_start < 0.25 * voxel_q(vol)  # the clean volume does not trip it
 
 
-def test_the_mean_offset_is_the_origin_shift_and_zero_for_a_turned_ub(vol):
-    """docs/pilot-review.md finding 2: a shifted origin's size is the peaks' mean
-    offset from their nodes, before the fit and after it; a UB error averages out."""
-    shift = (0.03, 0.02, 0.0)
-    r = ub_refine.refine_ub(faults.shift_origin(vol, shift), fit="both")
-    m = ub_refine.mean_offset(r.fit, r.centres)
-    assert m.n == r.fit.n_used
-    assert m.before == pytest.approx(shift, abs=3e-3)
-    assert m.after == pytest.approx(shift, abs=3e-3)  # no UB (a linear map) removes it
-    assert max(m.standard_error) < 1e-3
-    turned = ub_refine.refine_ub(faults.misorient(vol, 0.5, (1, 1, 0)), fit="both")
-    t = ub_refine.mean_offset(turned.fit, turned.centres)
-    assert np.abs(t.after).max() < 1e-3  # the fit removes the turn
-    assert np.abs(t.before).max() < 3e-3  # and it averages out over the nodes
-    clean = ub_refine.refine_ub(vol, fit="both")
-    assert np.abs(ub_refine.mean_offset(clean.fit, clean.centres).before).max() < 1e-3
+def _one_side(vol):
+    """Only k from −0.6 up measured: to one side of the origin."""
+    keep = vol.k_axis > -0.6
+    return dataclasses.replace(vol, data=vol.data[:, keep], sigma=vol.sigma[:, keep],
+                               mask=vol.mask[:, keep], k_axis=vol.k_axis[keep])
+
+
+@pytest.mark.parametrize("deg, shift, side, doubt", [
+    (0.5, None, False, False),
+    (0.5, None, True, False),
+    (0.0, (0.03, 0.02, 0.0), False, False),  # to both sides a UB does not take a shift up
+    (0.0, (0.0, 0.0, 0.04), True, True),  # read as a turn of 0.8° before
+    (0.5, (0.01, 0.01, 0.01), True, True),
+    (0.5, (0.0, 0.04, 0.0), True, True),  # the turn is right, the cell is not
+])
+def test_a_shifted_origin_is_told_and_never_taken_for_a_turn_in_silence(vol, deg, shift, side,
+                                                                        doubt):
+    """D-NEBULA3D-0038: the fit with a shifted origin beside it finds what was planted; where
+    the two fits are apart the peaks do not tell which is right, and that is said."""
+    bad = faults.misorient(vol, deg, (1, 1, 0)) if deg else vol
+    if shift is not None:
+        bad = faults.shift_origin(bad, shift)
+    r = ub_refine.refine_ub(_one_side(bad) if side else bad, fit="both")
+    assert r.shifted.angle_deg == pytest.approx(deg, abs=0.03)
+    assert r.shifted.origin_shift == pytest.approx(shift or (0, 0, 0), abs=3e-3)
+    assert (r.origin_doubt is not None) == doubt
+    if doubt:
+        assert f"{r.fit.angle_deg:.3f}°" in r.origin_doubt
+        assert f"{r.shifted.angle_deg:.3f}°" in r.origin_doubt
 
 
 def test_voxel_q_is_the_finest_step_in_q(vol):

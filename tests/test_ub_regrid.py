@@ -10,6 +10,7 @@ UB: a symmetrised volume without its unsymmetrised source, or a turn under
 the UB check's 0.05° rule.
 """
 
+import dataclasses
 import hashlib
 import json
 import os
@@ -32,6 +33,7 @@ from nebula3d.analysis.ub_refine import (
 )
 from nebula3d.analysis.ub_regrid import (
     CANNOT_SYMMETRISE,
+    ORIGIN_IN_DOUBT,
     SYMMETRISED_WITHOUT_SOURCE,
     TARGET_EXISTS,
     TURN_BELOW_NOISE,
@@ -324,6 +326,22 @@ def test_a_turn_under_the_rule_is_refused(tmp_path):
     assert not r.written and r.refusal.code == TURN_BELOW_NOISE
     assert r.check.refinement.fit.angle_deg < UB_TURN == 0.05
     assert "0.05°" in r.refusal.reason
+    assert not regrid_target(raw).exists()
+
+
+def test_a_turn_that_may_be_a_shifted_origin_is_refused(tmp_path):
+    """D-NEBULA3D-0038: a straight crystal, k measured to one side, its origin off by 0.04 in l:
+    the UB alone reads a turn, which was written.  Both answers are said, nothing is written."""
+    root = _root(tmp_path)
+    vol = _crystal(UB, half=2.5)
+    keep = vol.k_axis > -0.6
+    raw = _raw(root, dataclasses.replace(
+        vol, data=vol.data[:, keep], sigma=vol.sigma[:, keep], mask=vol.mask[:, keep],
+        k_axis=vol.k_axis[keep], l_axis=vol.l_axis + 0.04))
+    r = regrid_dataset(raw, data_root=root)
+    assert r.check.refinement.fit.angle_deg > 10 * UB_TURN
+    assert not r.written and r.refusal.code == ORIGIN_IN_DOUBT
+    assert r.check.refinement.origin_doubt in r.refusal.reason
     assert not regrid_target(raw).exists()
 
 

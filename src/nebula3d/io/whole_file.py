@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import shutil
 import tempfile
@@ -57,12 +58,16 @@ def whole_file(path: Path, *sides: Path, new: bool = False) -> Iterator[Path]:
         part.stat()  # it is there, before anything goes
         target.unlink(missing_ok=True)
         for side in sides:
-            if os.path.exists(folder / side.name):
-                side.unlink(missing_ok=True)
-                shutil.move(folder / side.name, side)  # a copy where *path* leads to another disk
-            else:
-                with contextlib.suppress(OSError):  # a name too long to be there
+            try:
+                (folder / side.name).stat()
+            except OSError as exc:  # not written; a disk that does not answer is no such case
+                if exc.errno not in (errno.ENOENT, errno.ENAMETOOLONG):
+                    raise
+                with contextlib.suppress(OSError):
                     side.unlink()
+                continue
+            side.unlink(missing_ok=True)
+            shutil.move(folder / side.name, side)  # a copy where *path* leads to another disk
         os.replace(part, target)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
