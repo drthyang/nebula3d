@@ -4132,7 +4132,7 @@ def resume_plan(
 
     The single source of truth for the resume rule, shared by
     ``run_pipeline`` itself (every stage, the check included), by the
-    browser's out-of-band ring stage (:func:`ring_stage_pending`) and its
+    browser's out-of-band ring stage and its
     WebGPU ΔPDF (``nebula3d.webbridge``), and by the Configure page's stage
     track, which shows the outputs a run would make again.  Each stage it computes
     maps to the reason: :data:`FORCED_REASON`, :data:`MISSING_REASON`, or
@@ -4350,8 +4350,10 @@ def _out_of_date_reads(p: PipelineParams, paths: PipelinePaths, plan: Mapping[st
         if stage not in selected or not _switched_on(stage, p):
             continue
         source = _stage_input(stage, p, paths, selected, inputs)
-        if not (source in made_again or source == paths.input or source.exists()):
-            name = STAGE[_stage_of_file(source) or stage].log_name
+        if (stage in plan or stage != "pdf_check") and not (  # a check kept reads the ΔPDF only
+                source in made_again or source == paths.input or source.exists()):
+            name = next(STAGE[s].log_name for s in _CLEANUP_STAGES
+                        if source in (_output_of(s, paths), (inputs or {}).get(s)))
             return (stage, (f"{INPUT_MISSING}: the {name} is switched on but has no output "
                             f"({source.name}), and this run does not make it: run from the "
                             f"{name}, or switch it off")), unchecked
@@ -4414,32 +4416,6 @@ def refuse_out_of_date_inputs(plan: Mapping[str, str]) -> None:
                for stage, reason in plan.items() if reason.startswith(_REFUSED)]
     if refused:
         raise StaleInputError("; ".join(refused))
-
-
-def ring_stage_pending(
-    input_path: str | Path,
-    params: PipelineParams | None = None,
-    *,
-    proc_dir: str | Path | None = None,
-    stages: Sequence[str] = STAGES,
-    force: bool = False,
-    force_from: str | None = None,
-    inputs: Mapping[str, Path] | None = None,
-) -> bool:
-    """Would :func:`run_pipeline` (re)compute the ring stage with these args?
-
-    The stage-1 resume gate of callers that run the ring stage out-of-band
-    (the browser's ``webbridge.run_async`` fan-out), from :func:`resume_plan`,
-    the rule ``run_pipeline`` itself follows — so resume/force semantics can
-    never drift between the two.
-    """
-    p = params or PipelineParams()
-    if "rings" not in set(stages) or not p.rings_enabled:
-        return False
-    plan = resume_plan(input_path, p, proc_dir=proc_dir, stages=stages,
-                       force=force, force_from=force_from, inputs=inputs)
-    refuse_out_of_date_inputs(plan)
-    return "rings" in plan
 
 
 # ---------------------------------------------------------------------------

@@ -876,11 +876,12 @@ from (their records' `source_file`, in the same folder or among a tuning
 trial's inputs), back to the raw input: if one is out of date, or was made from
 an output that has been made again since (the identity in its record is not
 that of the file there), the run refuses (`pipeline.StaleInputError`) and names
-the earliest such stage to run from, as it does where a stage switched on has no
-output for the stage after it, whatever the reason each stage runs
-(forced, missing, a run of later stages, a tuning trial). The page and NEBULA Pilot run every
-enabled stage and let the resume rule make it again instead. What the user
-gives as the raw input is never judged. A stage output that records nothing
+the earliest such stage to run from, whatever the reason each stage runs
+(forced, missing, a run of later stages, a tuning trial). It refuses, too,
+where the stage before one it runs is switched on and has no output, and names
+that stage. The page and NEBULA Pilot run every enabled stage and let the
+resume rule make it again instead. What the user gives as the raw input is
+never judged. A stage output that records nothing
 (an earlier version's, or one put there by hand) cannot be checked: a full
 run makes it again, a run of later stages reads it as it is and says so in
 its log. Raise a stage's number by one, by hand, with any change that moves

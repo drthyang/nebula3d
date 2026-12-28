@@ -356,6 +356,17 @@ def test_a_stage_switched_on_with_no_output_stops_the_stages_after_it(tmp_path, 
     assert stubbed.calls[0] == "punch"
 
 
+def test_a_missing_input_is_named_by_its_stage_and_a_kept_check_needs_none(tmp_path, stubbed):
+    """A path given by hand has no stage in its name; a check kept reads the ΔPDF alone."""
+    inp = _seed_input(tmp_path)
+    with pytest.raises(pipeline.StaleInputError, match=r"the ring removal is .*\(mine\.h5\)"):
+        pipeline.run_pipeline(inp, proc_dir=tmp_path, stages=("punch",),
+                              inputs={"rings": tmp_path / "mine.h5"})
+    pipeline.run_pipeline(inp, proc_dir=tmp_path)
+    pipeline.pipeline_paths(inp, proc_dir=tmp_path).flattened.unlink()
+    assert pipeline.resume_plan(inp, proc_dir=tmp_path, stages=("pdf_check",)) == {}
+
+
 def test_flatten_disabled_routes_backfilled_into_pdf(tmp_path, stubbed):
     inp = _seed_input(tmp_path)
     params = pipeline.PipelineParams(flatten_enabled=False)
@@ -473,8 +484,8 @@ def test_pdf_input_is_the_output_of_the_last_stage_switched_on(tmp_path):
 
 def test_the_ring_stage_is_not_pending_when_switched_off(tmp_path):
     inp = tmp_path / "s.nxs"
-    assert pipeline.ring_stage_pending(inp, proc_dir=tmp_path)  # no output yet
-    assert not pipeline.ring_stage_pending(inp, _switched_off("rings"),
+    assert "rings" in pipeline.resume_plan(inp, proc_dir=tmp_path)  # no output yet
+    assert "rings" not in pipeline.resume_plan(inp, _switched_off("rings"),
                                            proc_dir=tmp_path, force=True)
 
 
