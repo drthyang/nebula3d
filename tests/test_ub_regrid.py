@@ -344,6 +344,7 @@ def test_a_turn_that_may_be_a_shifted_origin_is_refused(tmp_path, turn, layers):
     assert (r.check.refinement.fit.angle_deg < UB_TURN) == any(turn)
     assert not r.written and r.refusal.code == ORIGIN_IN_DOUBT
     assert r.check.refinement.origin_doubt in r.refusal.reason
+    assert "the peaks do not tell which" in vol_mod._ub_check(raw, (1, 1, 1), None)["origin_doubt"]
     assert not regrid_target(raw).exists()
 
 

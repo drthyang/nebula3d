@@ -622,6 +622,19 @@ def test_a_new_file_never_replaces_one_and_a_link_is_written_through(tmp_path, m
     assert link.read_text() == "free"
 
 
+@pytest.mark.parametrize("again", [False, True])
+def test_an_old_side_file_that_cannot_go_leaves_the_earlier_output(tmp_path, again):
+    """Here a folder of its name; a locked file is the same."""
+    out, side = tmp_path / "x.h5", tmp_path / "x.json"
+    out.write_text("earlier volume")
+    side.mkdir()
+    with pytest.raises(OSError), whole_file(out, side) as part:
+        part.write_text("volume")
+        if again:
+            part.with_name(side.name).write_text("record")
+    assert out.read_text() == "earlier volume"
+
+
 @pytest.mark.parametrize("new", [False, True])
 def test_a_name_the_disk_does_not_answer_for_stops_the_output(tmp_path, monkeypatch, new):
     """Codex on #277 and #279: a side file was read as "not written" and left out without a

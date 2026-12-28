@@ -43,8 +43,8 @@ def whole_file(path: Path, *sides: Path, new: bool = False) -> Iterator[Path]:
     A run stopped anywhere in the block, killed too, leaves the *path* there was,
     or none, so nothing later takes a half-written file for a finished one.
     The files *sides* that belong to *path* are written beside the place yielded
-    and move with it: the old *path* goes, then each of theirs, the new ones
-    come, *path* last; one not written this time is gone.  In lean memory
+    and move with it: the old ones go, *path* last, and the new ones come, *path*
+    last; one not written this time is gone.  In lean memory
     (the browser, whose files are in memory) the old one goes before the block,
     so there is never room taken for two.  With *new*, a file at *path* by then
     is never replaced: FileExistsError.
@@ -68,13 +68,11 @@ def whole_file(path: Path, *sides: Path, new: bool = False) -> Iterator[Path]:
         # file that is replaced, and gives it back when the new one goes.
         part.stat()  # it is there, before anything goes
         written = [side for side in sides if _is_there(folder / side.name)]
-        target.unlink(missing_ok=True)
-        for side in sides:
-            if side in written:
-                side.unlink(missing_ok=True)
-                shutil.move(folder / side.name, side)  # a copy where *path* leads to another disk
-            elif _is_there(side):
-                side.unlink()
+        for old in (*sides, target):  # one that cannot go stops it with the old *path* there
+            if _is_there(old):
+                old.unlink()
+        for side in written:
+            shutil.move(folder / side.name, side)  # a copy where *path* leads to another disk
         os.replace(part, target)
     finally:
         shutil.rmtree(folder, ignore_errors=True)

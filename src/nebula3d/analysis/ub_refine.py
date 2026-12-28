@@ -1096,7 +1096,11 @@ def _solve(fit: str, q: NDArray[np.float64], h: NDArray[np.float64], w: NDArray[
         # UB′ = UB₀·D.
         sw = np.repeat(np.sqrt(w), 3)
         design = np.stack([(h @ (ub0 @ e).T).ravel() for e in basis], axis=1)
-        coef, *_ = np.linalg.lstsq(design * sw[:, None], q.ravel() * sw, rcond=None)
+        coef, _, rank, _ = np.linalg.lstsq(design * sw[:, None], q.ravel() * sw, rcond=None)
+        if rank < len(basis):  # the peaks do not fix all of D: its least change from 1
+            coef, *_ = np.linalg.lstsq(design * sw[:, None], (q - h @ ub0.T).ravel() * sw,
+                                       rcond=None)
+            return np.asarray(ub0 + ub0 @ np.tensordot(coef, basis, axes=1), dtype=np.float64)
         return np.asarray(ub0 @ np.tensordot(coef, basis, axes=1), dtype=np.float64)
     from scipy.optimize import least_squares
     from scipy.spatial.transform import Rotation

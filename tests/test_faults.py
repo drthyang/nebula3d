@@ -14,6 +14,7 @@ from nebula3d.analysis import ub_refine
 from nebula3d.analysis.coverage import q_coverage
 from nebula3d.demo import demo_volume
 from nebula3d.server.volumes import voxel_q
+from nebula3d.symmetry import parse_symmetry_ops
 
 
 @pytest.fixture(scope="module")
@@ -81,6 +82,19 @@ def test_a_shifted_origin_is_told_and_never_taken_for_a_turn_in_silence(vol, deg
         assert f"{r.fit.angle_deg:.3f}°" in r.origin_doubt
         assert f"{r.shifted.angle_deg:.3f}°" in r.origin_doubt
         assert all(f"{f.cell[1]:.4f}" in r.origin_doubt for f in (r.fit, r.shifted))
+
+
+@pytest.mark.parametrize("ls", [(-1, 0, 1), (0, 1, 2), (1,)])
+def test_the_symmetric_fit_finds_a_shift_along_a_polar_axis(ls):
+    """Under a fourfold axis alone l may be shifted.  With l = 1 only the peaks do not tell the
+    shift from c: neither fit fails, and c stays."""
+    ops = parse_symmetry_ops("-k,h,l")
+    ub = np.diag([1.5, 1.5, 1.0])
+    h = np.array([(a, b, c) for a in range(-3, 4) for b in range(-3, 4) for c in ls])
+    for origin in (False, True):
+        f = ub_refine.fit_ub(h + [0, 0, 0.04], h, ub, fit="symmetric", ops=ops, origin=origin)
+    assert f.cell == pytest.approx(ub_refine.cell_parameters(ub))
+    assert f.origin_shift == pytest.approx([0, 0, 0.04], abs=1e-9)
 
 
 def test_voxel_q_is_the_finest_step_in_q(vol):
