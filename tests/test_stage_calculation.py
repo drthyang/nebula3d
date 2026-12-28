@@ -638,7 +638,7 @@ def test_a_name_the_disk_does_not_answer_for_stops_the_output(tmp_path, monkeypa
         part.write_text("volume")
         part.with_name(side.name).write_text("record")
         m.setattr(Path, "lstat", lstat)
-        m.delattr(os, "link")
+        m.delattr(os, "link", raising=False)  # the browser has none
     assert out.read_text() == "earlier volume"
 
 

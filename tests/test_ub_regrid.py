@@ -14,7 +14,6 @@ import dataclasses
 import hashlib
 import json
 import os
-import re
 
 import h5py
 import numpy as np
@@ -28,6 +27,7 @@ from nebula3d.analysis import ub_regrid
 from nebula3d.analysis.ub_refine import (
     SYMMETRISED,
     UB_TURN,
+    check_ub,
     measure_centres,
     outside_grid,
     symmetry_break,
@@ -345,8 +345,12 @@ def test_a_turn_that_may_be_a_shifted_origin_is_refused(tmp_path, turn, layers):
     assert (r.check.refinement.fit.angle_deg < UB_TURN) == any(turn)
     assert not r.written and r.refusal.code == ORIGIN_IN_DOUBT
     assert r.check.refinement.origin_doubt in r.refusal.reason
-    said = vol_mod._ub_check(raw, (1, 1, 1), None)["origin_doubt"]
-    assert re.search(r"turned by \d.*, or turned by \d.* the peaks do not tell which", said)
+    # The server's check (no operations here) says both answers, and gives the mean offset the
+    # first fit leaves, which is not the shift the second one finds.
+    served, here = vol_mod._ub_check(raw, (1, 1, 1), None), check_ub(nebula3d.load(raw), None)
+    assert served["origin_doubt"] == here.refinement.origin_doubt is not None
+    assert served["mean_offset_rlu"] == pytest.approx(here.refinement.fit.mean_offset, abs=1e-6)
+    assert served["mean_offset_rlu"] != pytest.approx(here.refinement.shifted.mean_offset, abs=1e-3)
     assert not regrid_target(raw).exists()
 
 
