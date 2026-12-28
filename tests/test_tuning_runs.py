@@ -22,7 +22,7 @@ from fastapi.testclient import TestClient
 import nebula3d
 from nebula3d import webbridge
 from nebula3d.demo import demo_volume
-from nebula3d.pipeline import PipelineParams, pipeline_paths, run_pipeline
+from nebula3d.pipeline import PipelineParams, StaleInputError, pipeline_paths, run_pipeline
 from nebula3d.server import tuning
 from nebula3d.server import volumes as vol_mod
 from nebula3d.server.app import create_app
@@ -539,6 +539,20 @@ def test_trial_1_is_computed_when_the_output_is_missing_or_stale(root: Path) -> 
     # No output at all.
     proc.flattened.unlink()
     folder, _, reused = _target(cfg, run.id, "flatten-1", PipelineParams())
+    assert not reused and not any(folder.iterdir())
+
+
+def test_a_trial_after_a_stage_with_no_output_is_refused(root: Path) -> None:
+    """D-NEBULA3D-0037: the punch switched on and never run, a backfill trial worked on data
+    with all Bragg peaks in them, without a word."""
+    cfg = ServerConfig(data_root=root)
+    (base,) = discover_datasets(cfg)
+    pipeline_paths(base.raw_path, proc_dir=cfg.processed_dir).braggpunched.unlink()
+    run = tuning.new_run(cfg, base.id, base.raw_path, "backfill")
+    folder, inputs, reused = _target(cfg, run.id, "backfill-1", PipelineParams())
+    with pytest.raises(StaleInputError, match="backfill: its input is missing: the Bragg punch"):
+        run_pipeline(base.raw_path, PipelineParams(), proc_dir=folder, stages=("backfill",),
+                     inputs=inputs)
     assert not reused and not any(folder.iterdir())
 
 

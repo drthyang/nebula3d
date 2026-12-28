@@ -4071,24 +4071,17 @@ def _stage_input(stage: str, p: PipelineParams, paths: PipelinePaths,
     """The volume *stage* (a cleanup stage, ``"pdf"`` or ``"pdf_check"``)
     reads in a run of the *selected* stages with the settings *p*.
 
-    Walk back from the stage before it.  A stage *p* switches off is passed
-    through without looking: an output an earlier run left on disk is not
-    this run's.  The first stage switched on gives its output: the one this
-    run writes when it is selected; for a partial re-run, where it is left
-    out, the file on disk (from *inputs* when given — a tuning trial reads
-    its run's), or, when there is none, the walk goes on.  The raw input when
-    nothing before *stage* gives a volume.
+    The output of the last stage before it that *p* switches on: the file this
+    run writes when that stage is selected, else the one on disk, from *inputs*
+    where it names it (a tuning trial reads its run's); where it is not there
+    the run is refused (:data:`INPUT_MISSING`).  Else the raw input.
     """
     upto = (_CLEANUP_STAGES.index(stage)
             if stage in _CLEANUP_STAGES else len(_CLEANUP_STAGES))
     for prev in reversed(_CLEANUP_STAGES[:upto]):
-        if not p.stage_enabled(prev):
-            continue
-        if prev in selected:
-            return _output_of(prev, paths)
-        out = _output_of(prev, paths) if inputs is None else inputs.get(prev)
-        if out is not None and out.exists():
-            return out
+        if p.stage_enabled(prev):
+            out = _output_of(prev, paths)
+            return out if inputs is None or prev in selected else inputs.get(prev, out)
     return paths.input
 
 
@@ -4227,6 +4220,9 @@ def resume_plan(
 #: calculation, another precision, or its own input made again since);
 #: :func:`run_pipeline` refuses such a run (:class:`StaleInputError`).
 INPUT_OUT_OF_DATE = "its input is out of date"
+#: ... and where that output is not there.
+INPUT_MISSING = "its input is missing"
+_REFUSED = (INPUT_OUT_OF_DATE, INPUT_MISSING)
 
 
 def _stage_of_file(path: Path) -> str | None:
@@ -4336,10 +4332,10 @@ def _out_of_date_from(start: Path, raw: Path, p: PipelineParams,
 def _out_of_date_reads(p: PipelineParams, paths: PipelinePaths, plan: Mapping[str, str],
                        selected: Collection[str], inputs: Mapping[str, Path] | None
                        ) -> tuple[tuple[str, str] | None, list[Path]]:
-    """The first stage of the run that reads, or keeps, a saved output it does
-    not make again and that is out of date, or made from one that is
-    (:func:`_out_of_date_from`), with the reason to refuse; None when there is
-    none.  Decided from the files themselves, never from why a stage runs: a
+    """The first stage of the run whose input is not there, or that reads, or
+    keeps, a saved output it does not make again and that is out of date, or
+    made from one that is (:func:`_out_of_date_from`), with the reason to
+    refuse; None when there is none.  Decided from the files themselves: a
     stage *plan* makes again reads its input (the check also the ΔPDF); a
     selected stage it reuses keeps its output on disk as the run's result.
     The second value: the stage outputs read that record nothing, which
@@ -4353,10 +4349,14 @@ def _out_of_date_reads(p: PipelineParams, paths: PipelinePaths, plan: Mapping[st
     for stage in STAGES:
         if stage not in selected or not _switched_on(stage, p):
             continue
+        source = _stage_input(stage, p, paths, selected, inputs)
+        if not (source in made_again or source == paths.input or source.exists()):
+            name = STAGE[_stage_of_file(source) or stage].log_name
+            return (stage, (f"{INPUT_MISSING}: the {name} is switched on but has no output "
+                            f"({source.name}), and this run does not make it: run from the "
+                            f"{name}, or switch it off")), unchecked
         if stage in plan:
-            reads = ([paths.delta_pdf, _stage_input("pdf", p, paths, selected, inputs)]
-                     if stage == "pdf_check"
-                     else [_stage_input(stage, p, paths, selected, inputs)])
+            reads = [paths.delta_pdf, source] if stage == "pdf_check" else [source]
         elif stage == "pdf_check":
             reads = [paths.delta_pdf]  # the check kept describes the ΔPDF on disk
         else:
@@ -4401,7 +4401,8 @@ class StaleInputError(ValueError):
     """A run reads an output it does not make again, and that output is out of
     date: another number of its stage's calculation, or another precision,
     made it, or the output it was made from has been made again since
-    (:data:`INPUT_OUT_OF_DATE`).  Run from that stage."""
+    (:data:`INPUT_OUT_OF_DATE`); or it is not there (:data:`INPUT_MISSING`).
+    Run from that stage."""
 
 
 def refuse_out_of_date_inputs(plan: Mapping[str, str]) -> None:
@@ -4410,7 +4411,7 @@ def refuse_out_of_date_inputs(plan: Mapping[str, str]) -> None:
     (:class:`StaleInputError`, naming the stage and the output): what it
     would make would build on a result this version no longer computes."""
     refused = [f"{_STAGE_NAMES.get(stage, stage)}: {reason}"
-               for stage, reason in plan.items() if reason.startswith(INPUT_OUT_OF_DATE)]
+               for stage, reason in plan.items() if reason.startswith(_REFUSED)]
     if refused:
         raise StaleInputError("; ".join(refused))
 
@@ -4435,8 +4436,10 @@ def ring_stage_pending(
     p = params or PipelineParams()
     if "rings" not in set(stages) or not p.rings_enabled:
         return False
-    return "rings" in resume_plan(input_path, p, proc_dir=proc_dir, stages=stages,
-                                  force=force, force_from=force_from, inputs=inputs)
+    plan = resume_plan(input_path, p, proc_dir=proc_dir, stages=stages,
+                       force=force, force_from=force_from, inputs=inputs)
+    refuse_out_of_date_inputs(plan)
+    return "rings" in plan
 
 
 # ---------------------------------------------------------------------------
@@ -4784,8 +4787,8 @@ def run_pipeline(
     inputs:
         Where to read an upstream cleanup stage's output (``"rings"``,
         ``"punch"``, ``"backfill"``, ``"flatten"`` → path) when that stage is
-        not run in this call, instead of from ``proc_dir``.  A stage left out
-        of the mapping counts as absent.  Lets a run write its outputs to one
+        not run in this call, instead of from ``proc_dir``, where one the
+        mapping leaves out is read.  Lets a run write its outputs to one
         directory while reading its inputs from others — a tuning trial
         writes into its own folder and never touches the processed outputs it
         builds on.
@@ -4813,9 +4816,6 @@ def run_pipeline(
         paths = _run_paths(input_path, p, proc_dir=proc_dir)
         paths.delta_pdf.parent.mkdir(parents=True, exist_ok=True)
 
-        # Pass-through chaining: a stage switched off is not run and its input
-        # flows to the next stage; a stage left out of `stages` hands on its
-        # output on disk (a partial re-run).  See _stage_input.
         run = _Run(p, paths, selected, inputs, progress,
                    pdf_input=_stage_input("pdf", p, paths, selected, inputs))
         # What this run computes, and why (resume_plan): forced, missing, or an

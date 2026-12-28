@@ -316,9 +316,10 @@ def test_punch_record_survives_a_resume_from_disk(tmp_path, stubbed, monkeypatch
 
     monkeypatch.setattr(pipeline, "punch_bragg_output", punch_stub)
     monkeypatch.setattr(pipeline, "backfill", backfill_stub)
-    pipeline.run_pipeline(inp, proc_dir=tmp_path, stages=("punch",))
+    p = pipeline.PipelineParams(rings_enabled=False)
+    pipeline.run_pipeline(inp, p, proc_dir=tmp_path, stages=("punch",))
     events = []
-    pipeline.run_pipeline(inp, proc_dir=tmp_path, stages=("backfill",),
+    pipeline.run_pipeline(inp, p, proc_dir=tmp_path, stages=("backfill",),
                           progress=lambda *a: events.append(a))
 
     np.testing.assert_array_equal(seen[0], record)
@@ -333,22 +334,26 @@ def test_stage_subset_runs_only_requested(tmp_path, stubbed):
     assert stubbed.calls == ["backfill"]
 
 
-def test_a_stage_left_out_with_no_output_on_disk_passes_input_through(tmp_path, stubbed):
-    """A cleanup stage left out of `stages` is not run; with no output of it
-    on disk, its input flows to the next stage: punch runs on the raw input
-    and the ring-removed output is never written. (With one on disk, the
-    next stage reads it: a partial re-run. The switches turn a stage off.)"""
+@pytest.mark.parametrize("kept", [False, True])
+def test_a_stage_switched_on_with_no_output_stops_the_stages_after_it(tmp_path, stubbed, kept):
+    """D-NEBULA3D-0037: left out of `stages`, with no output on disk, the ring removal was
+    walked past and the punch ran on the raw input without a word.  Refused before anything
+    is computed or, the punch's own output still there, kept; switched off, it is passed."""
     inp = _seed_input(tmp_path)
     paths = pipeline.pipeline_paths(inp, proc_dir=tmp_path)
-    pipeline.run_pipeline(
-        inp, proc_dir=tmp_path,
-        stages=("punch", "backfill", "flatten", "pdf", "pdf_check"),
-    )
-    assert "rings" not in stubbed.calls          # left out: not run
-    assert stubbed.calls[0] == "punch"           # punch ran first (on the raw input)
-    assert not paths.ringremoved.exists()        # not run → no output written
-    assert paths.braggpunched.exists()           # downstream still produced
-    assert paths.delta_pdf.exists()
+    if kept:
+        pipeline.run_pipeline(inp, proc_dir=tmp_path)
+        paths.ringremoved.unlink()
+        stubbed.calls.clear()
+    later = ("punch", "backfill", "flatten", "pdf", "pdf_check")
+    with pytest.raises(pipeline.StaleInputError, match="Bragg punch: its input is missing: the "
+                       "ring removal is switched on but has no output .*: run from the ring "
+                       "removal, or switch it off"):
+        pipeline.run_pipeline(inp, proc_dir=tmp_path, stages=later)
+    assert stubbed.calls == []
+    pipeline.run_pipeline(inp, pipeline.PipelineParams(rings_enabled=False), stages=later,
+                          proc_dir=tmp_path)
+    assert stubbed.calls[0] == "punch"
 
 
 def test_flatten_disabled_routes_backfilled_into_pdf(tmp_path, stubbed):

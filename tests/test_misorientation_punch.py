@@ -563,7 +563,8 @@ def test_the_run_writes_the_record_and_the_api_serves_it(tmp_path):
     nebula3d.save(_crystal("t05").vol, raw)  # type: ignore[attr-defined]
 
     def params(**kw):
-        return build_params(SimpleNamespace(flatten_enabled=False, params=StageParamsIn(**kw)))
+        return build_params(SimpleNamespace(
+            flatten_enabled=False, params=StageParamsIn(rings_enabled=False, **kw)))
 
     p = params()
     assert (p.punch.rotation_aware, p.punch.tail_sweep) == (False, "auto")

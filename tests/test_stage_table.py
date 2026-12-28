@@ -160,14 +160,15 @@ def test_each_stage_reads_as_the_table_says(tmp_path, on_disk):
 
 
 def test_the_reuse_rule_looks_at_the_tables_files(tmp_path):
-    """A stage run alone: missing with no file; with its files there, not
-    missing (an empty file records nothing; the check's empty JSON cannot be
+    """A stage run alone, those before it switched off: missing with no file; with
+    its files there, not missing (an empty file records nothing; the check's empty JSON cannot be
     read, so it is made again, THY-121)."""
     raw = tmp_path / "raw" / "s.nxs"
-    p = _params({"symmetry_average_enabled": True})
-    p.symmetry_average = SymmetryAverageParams(laue="mmm")
     names = stages.file_names(raw.stem)
+    cleanup = [s.name for s in STAGE_TABLE if s.cleanup]
     for stage in STAGE_TABLE:
+        p = _params({f"{name}_enabled": name == stage.name for name in cleanup})
+        p.symmetry_average = SymmetryAverageParams(laue="mmm")
         folder = tmp_path / stage.name
         assert resume_plan(raw, p, proc_dir=folder, stages=(stage.name,)) == {
             stage.name: MISSING_REASON}
