@@ -931,19 +931,23 @@ def _record_declared(d: Difference, out: Comparison, changed_before: bool) -> bo
 
 def _reason(name: str, number: int) -> str:
     """Why the calculation number of *name* (a stage, or the place of a
-    preflight record) was raised to *number*; empty when nothing says so."""
+    preflight record) was raised to *number*; empty when no words say so."""
     from nebula3d import stages
 
-    return stages.CALCULATION_HISTORY.get((Path(name).name, number), "").strip()
+    why = stages.CALCULATION_HISTORY.get((Path(name).name, number), "").strip()
+    return why if any(c.isalnum() for c in why) else ""
 
 
-def _raises(name: str, n_a: int, n_b: int, limit: int = 20) -> list[str]:
-    """The report's lines on a number raised from *n_a* to *n_b*: each step's
-    reason, for the first *limit* of them."""
-    steps = range(n_a + 1, n_b + 1)
-    lines = [f"  {n}: {_reason(name, n) or 'NO REASON in CALCULATION_HISTORY'}"
-             for n in steps[:limit]]
-    return lines + ([f"  ... and {len(steps) - limit} more"] if len(steps) > limit else [])
+def _raises(name: str, n_a: int, n_b: int) -> list[str]:
+    """The report's lines on a number raised from *n_a* to *n_b*: the reason of
+    each step, up to the first that has none (a damaged number has no end of
+    them)."""
+    lines: list[str] = []
+    n = n_a + 1
+    while n <= n_b and (why := _reason(name, n)):
+        lines.append(f"  {n}: {why}")
+        n += 1
+    return lines + ([f"  {n}: NO REASON in CALCULATION_HISTORY"] if n <= n_b else [])
 
 
 def _preflight_of(name: str) -> str | None:
