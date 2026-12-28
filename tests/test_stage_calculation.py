@@ -38,6 +38,7 @@ from nebula3d.core import HKLVolume
 from nebula3d.io import mantid_nxs
 from nebula3d.io.whole_file import whole_file
 from nebula3d.pipeline import PipelineParams, RingParams, resume_plan, run_pipeline
+from nebula3d.run_policy import RunPolicy, use_policy
 from nebula3d.utils import ub_from_lattice
 
 HEXAGONAL = (4.5, 4.5, 6.0, 90.0, 90.0, 120.0)
@@ -472,8 +473,8 @@ def test_a_punch_is_made_again_only_where_its_turn_axis_pointed_the_wrong_way(
     ("flattened", pipeline, "_write_flatten_settings"),
     ("delta_pdf", mantid_nxs, "_write_oriented_lattice"),
 ])
-def test_a_run_stopped_while_an_output_is_written_leaves_none(tmp_path, monkeypatch,
-                                                              output, where, cut):
+def test_a_run_stopped_while_an_output_is_written_leaves_the_old_one_or_none(
+        tmp_path, monkeypatch, output, where, cut):
     """Half of one was taken for whole: a punch without some of its holes (a ΔPDF
     24.7 % off), a ΔPDF without its cell."""
     raw = _raw(tmp_path, ORTHORHOMBIC, n=33)
@@ -490,11 +491,16 @@ def test_a_run_stopped_while_an_output_is_written_leaves_none(tmp_path, monkeypa
         if cut == "_write_oriented_lattice" and "delta_pdf" not in args[0].file.filename:
             return real(*args, **kwargs)
         raise KeyboardInterrupt
-    with monkeypatch.context() as broken:
-        broken.setattr(where, cut, stop)
-        with pytest.raises(KeyboardInterrupt):
-            run_pipeline(raw, params, proc_dir=proc, force=True)
-    assert not out.exists() and not list(proc.glob(".writing"))
+    before = out.read_bytes()
+    for there in (True, False):
+        if not there:
+            out.unlink()
+        with monkeypatch.context() as broken:
+            broken.setattr(where, cut, stop)
+            with pytest.raises(KeyboardInterrupt):
+                run_pipeline(raw, params, proc_dir=proc, force=there)
+        assert (out.read_bytes() == before) if there else not out.exists()
+        assert not list(proc.glob(".writing*"))
     assert resume_plan(raw, params, proc_dir=proc)
     run_pipeline(raw, params, proc_dir=proc)
     assert resume_plan(raw, params, proc_dir=proc) == {}
@@ -503,19 +509,44 @@ def test_a_run_stopped_while_an_output_is_written_leaves_none(tmp_path, monkeypa
 def test_a_file_is_moved_to_its_name_when_whole_and_not_when_killed(tmp_path):
     out = tmp_path / "x.h5"
     out.write_text("old")
-    with whole_file(out) as part:
-        assert part.name == out.name and not out.exists()
+    with whole_file(out) as part, whole_file(out) as other:  # two writers do not meet
+        assert part.name == out.name and part != other and out.read_text() == "old"
         part.write_text("new")
+        other.write_text("other")
     assert out.read_text() == "new" and list(tmp_path.iterdir()) == [out]
     subprocess.run([sys.executable, "-c", "import os, pathlib, sys\n"
                     "from nebula3d.io.whole_file import whole_file\n"
                     "with whole_file(pathlib.Path(sys.argv[1])) as part:\n"
                     "    part.write_text('half')\n"
                     "    os._exit(9)\n", str(out)], check=False)
-    assert not out.exists() and not list(tmp_path.glob("*.h5"))
-    with whole_file(out) as part:  # over what the killed run left
+    (left,) = tmp_path.glob(".writing-*")
+    assert out.read_text() == "new"
+    os.utime(left, (1, 1))  # what a killed run left goes, once it is old
+    with whole_file(out) as part:
         part.write_text("whole")
     assert out.read_text() == "whole" and list(tmp_path.iterdir()) == [out]
+
+
+def test_a_new_file_never_replaces_one_and_a_link_is_written_through(tmp_path):
+    out = tmp_path / "x.h5"
+    with pytest.raises(FileExistsError), whole_file(out, new=True) as part:
+        part.write_text("mine")
+        out.write_text("another program's")
+    assert out.read_text() == "another program's"
+    link = tmp_path / "link.h5"
+    link.symlink_to(out)
+    with whole_file(link) as part:
+        part.write_text("through")
+    assert link.is_symlink() and out.read_text() == "through"
+
+
+def test_in_lean_memory_the_old_file_goes_first(tmp_path):
+    out = tmp_path / "x.h5"
+    out.write_text("old")
+    with use_policy(RunPolicy(lean_memory=True)), whole_file(out) as part:
+        assert not out.exists()
+        part.write_text("new")
+    assert out.read_text() == "new"
 
 
 @pytest.mark.parametrize("left", ["no record", "an older punch's record"])

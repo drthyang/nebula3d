@@ -521,28 +521,27 @@ def _provenance(source: Path, refined_on: Path, check: UBCheck, *,
 
 def _write_new(target: Path, vol: HKLVolume, attrs: dict[str, object], *,
                sigma_estimated: bool | None = None) -> bool:
-    """Write *vol* to *target* in the NeXus Viewer's layout, creating the file
-    exclusively (``O_CREAT | O_EXCL``: never an existing file, nor one behind a
-    link): ``False``, writing nothing, when *target* exists by then.  σ is
-    left out when it was estimated (*sigma_estimated*; *vol*'s own flag when
-    None), so the loader estimates it again (√|I|) and says so."""
+    """Write *vol* to *target* in the NeXus Viewer's layout, never over an
+    existing file, nor one behind a link: ``False`` when *target* exists by the
+    time the file is whole.  σ is left out when it was estimated
+    (*sigma_estimated*; *vol*'s own flag when None), so the loader estimates it
+    again (√|I|) and says so."""
     import h5py
 
     if sigma_estimated is None:
         sigma_estimated = bool(vol.sigma_estimated)
     try:
-        target.open("x").close()  # the name is ours
+        with whole_file(target, new=True) as part, h5py.File(part, "w") as f:
+            entry = f.create_group("entry")
+            entry.create_dataset("data", data=vol.data)
+            if not sigma_estimated:
+                entry.create_dataset("sigma", data=vol.sigma)
+            for name, values in (("mask", vol.mask), ("h_axis", vol.h_axis),
+                                 ("k_axis", vol.k_axis), ("l_axis", vol.l_axis),
+                                 ("ub_matrix", vol.ub_matrix)):
+                entry.create_dataset(name, data=values)
+            for key, value in attrs.items():
+                entry.attrs[key] = value
     except FileExistsError:
         return False
-    with whole_file(target) as part, h5py.File(part, "w") as f:
-        entry = f.create_group("entry")
-        entry.create_dataset("data", data=vol.data)
-        if not sigma_estimated:
-            entry.create_dataset("sigma", data=vol.sigma)
-        for name, values in (("mask", vol.mask), ("h_axis", vol.h_axis),
-                             ("k_axis", vol.k_axis), ("l_axis", vol.l_axis),
-                             ("ub_matrix", vol.ub_matrix)):
-            entry.create_dataset(name, data=values)
-        for key, value in attrs.items():
-            entry.attrs[key] = value
     return True

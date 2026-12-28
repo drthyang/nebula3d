@@ -37,7 +37,7 @@ refine: the UB check says that it was not done, and the regrid is refused
   normalised first (`..` resolved), and a target outside the data root or equal
   to the raw file raises `ValueError` before anything is read.
 - **An existing target is refused.** That holds for a file, and for a link,
-  even one pointing nowhere. The file is created exclusively (`O_CREAT | O_EXCL`), so
+  even one pointing nowhere. The file gets its name only when it is whole and only if the name is free, so
   one that appears while the regrid runs is refused too, never overwritten. A
   write that fails removes its own partial file.
 - **The server refuses a dataset id already in use.** Another file whose name
