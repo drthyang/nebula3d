@@ -219,8 +219,8 @@ CALCULATION_HISTORY: dict[tuple[str, int], str] = {
                   "(THY-113 P0-A, pull request 241): punches on cells whose reciprocal axes "
                   "meet at right angles kept every bit",
     ("punch", 3): "the axis of a UB turn in the punch's record keeps its sign (pull request "
-                  "274): it could point the opposite way; no voxel moved, and a punch whose "
-                  "recorded axis was right is kept",
+                  "274): it could point the opposite way; no voxel moved, and a punch of "
+                  "number 2 whose recorded axis was right is kept",
     ("ub_check", 2): "the axis of the turn keeps its sign (pull request 274): it could point the "
                      "opposite way; the UB, the cell and the angle did not move",
     ("pdf", 2): "the automatic window reaches zero at the shortest reach of axes the "
