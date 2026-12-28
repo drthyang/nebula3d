@@ -469,7 +469,7 @@ export interface RegridResult {
   turn_deg: number | null; // the fit's turn of the UB
   turn_threshold_deg: number; // the UB check's rule (UB_TURN): a smaller turn is within the fit's noise
   axis_uvw: number[] | null; // a real-space direction; its sign is the sense of the (positive) turn
-  origin_fit_rlu?: number[] | null; // a shifted origin, which stays in the data
+  origin_fit_rlu?: number[] | null; // a shifted origin: found, not corrected
   ub_start: number[][] | null;
   ub: number[][] | null;
   cell_start: number[] | null; // a, b, c (Å), α, β, γ (°)

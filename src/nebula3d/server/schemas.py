@@ -106,7 +106,7 @@ class RegridOut(BaseModel):
     turn_deg: float | None = None
     turn_threshold_deg: float  # the UB check's rule: a smaller turn is within the fit's noise
     axis_uvw: list[float] | None = None
-    origin_fit_rlu: list[float] | None = None  # a shifted origin: it stays in the data
+    origin_fit_rlu: list[float] | None = None  # a shifted origin: found, not corrected
     ub_start: list[list[float]] | None = None
     ub: list[list[float]] | None = None
     cell_start: list[float] | None = None

@@ -622,30 +622,37 @@ def fit_ub(
 
 #: A shift of the HKL origin is fitted beside the UB from this many peaks, ...
 ORIGIN_MIN_PEAKS = 10
-#: ... when scatter alone would do as well with less than this chance, ...
-ORIGIN_P = 1e-3
-#: ... and it explains at least this share of what the freest UB leaves.
-ORIGIN_EXPLAINS = 0.5
+#: ... when it explains at least this share of what the freest UB leaves.  Measured on
+#: constructed crystals: |Q| errors, a second grain and errors along one axis reach
+#: 0.6 on coverage to one side, shifts well above the peaks' scatter 0.8 to 1.  From
+#: ten peaks on, scatter alone does so once in 80 000 (an F test, 3 and 18 degrees).
+ORIGIN_EXPLAINS = 0.75
 
 
 def _shows_origin(h: NDArray[np.float64], q: NDArray[np.float64]) -> bool:
     """Whether the peaks *q* of the nodes *h* clearly show one common shift.
 
-    Tested against a UB with all nine numbers free, so that a cell the declared
-    operations do not allow is no shift.  An error that grows with |Q| is partly
-    taken up by one, and among many peaks no scatter: hence the share.
+    Weighed against a UB with all nine numbers free, so that a cell the declared
+    operations do not allow is no shift, and against that UB with an error that
+    grows with |Q|, which to one side of the origin looks like one.  Nodes in one
+    or two planes cannot tell a shift across them from another cell.
     """
-    if len(h) < ORIGIN_MIN_PEAKS or np.linalg.matrix_rank(h - h.mean(axis=0)) < 3:
+    planes = (len(np.unique(h @ d)) for d in np.ndindex(3, 3, 3) if d > (1, 1, 1)
+              for d in [np.array(d) - 1])
+    if len(h) < ORIGIN_MIN_PEAKS or min(planes) < 3:
         return False
-    from scipy.stats import f as f_distribution
 
-    def left(x: NDArray[np.float64]) -> float:  # Σ|Q − the best linear map of x|²
-        return float(np.sum((q - x @ np.linalg.lstsq(x, q, rcond=None)[0]) ** 2))
+    def beyond_ub(y: NDArray[np.float64]) -> NDArray[np.float64]:  # what no linear map of h gives
+        return np.asarray(y - h @ np.linalg.lstsq(h, y, rcond=None)[0])
 
-    ub_only, with_shift = left(h), left(np.column_stack([h, np.ones(len(h))]))
-    gained, free = ub_only - with_shift, 3 * (len(h) - 4)
-    return bool(gained > ORIGIN_EXPLAINS * ub_only and f_distribution.sf(
-        gained / 3 * free / max(with_shift, 1e-300), 3, free) < ORIGIN_P)
+    rest, one, grows = (beyond_ub(y) for y in (
+        q, np.ones((len(h), 1)), (q ** 2).sum(axis=1, keepdims=True) * q))
+    left = float((rest ** 2).sum())
+    if left < 1e-12 * len(h):  # Å⁻²: rounding, no offset
+        return False
+    shift = float(((one * rest).sum(axis=0) ** 2).sum() / (one ** 2).sum())
+    radial = float((grows * rest).sum() ** 2 / (grows ** 2).sum())
+    return bool(shift >= ORIGIN_EXPLAINS * left and shift > radial)
 
 
 #: |Q| bands (Å⁻¹) for :func:`radial_offsets`.

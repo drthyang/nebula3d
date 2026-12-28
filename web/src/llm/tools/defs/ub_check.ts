@@ -7,7 +7,7 @@ import { settingsOf } from "../../../state/pipelineStore";
 import { hklVolumeId, stageVolumeId } from "../../context/loadContext";
 import { built, evidence, inference, joined } from "../../inference";
 import { skillsOn } from "../../skills";
-import { judge, UB_TURNED } from "../../verdicts/rules";
+import { judge } from "../../verdicts/rules";
 import { num } from "../shared/args";
 import { described, description } from "../shared/describe";
 import { ToolArgError, type ChatTool } from "../types";
@@ -76,8 +76,8 @@ export const ub_check: ChatTool = {
     }
     const cellText = (c: number[]) => `${c.slice(0, 3).map((x) => x.toFixed(4)).join(", ")} Å; ${c.slice(3).map((x) => x.toFixed(3)).join("°, ")}°`;
     const shift = originShift(u);
-    // Beside a turn the RMS stays large by the shift alone: the UB did explain its part.
-    const unexplained = unexplainedOffset(u) && !(u.origin_fit_rlu && UB_TURNED({ fit: u.fit, symmetrised: u.symmetrised, orientation_change_deg: u.angle_deg }));
+    // With a shift fitted, the RMS stays large by the shift alone: the UB may have explained its part.
+    const unexplained = !u.origin_fit_rlu && unexplainedOffset(u);
     const fitted = u.origin_fit_rlu ? "The rotation, the cell and a common shift of all peaks" : "The rotation and the cell";
     const measured = {
       fit: u.fit,
@@ -124,8 +124,8 @@ export const ub_check: ChatTool = {
                     : UB_LOOK_ELSEWHERE
                 }`,
               ]
-            : shift
-              ? [built`Beside that, every peak sits ${rlu(shift)} r.l.u. off its node, one vector fitted apart from the turn and the cell${UB_ORIGIN_SHIFTED}.`]
+            : u.origin_fit_rlu
+              ? [built`Beside that, every peak sits ${rlu(u.origin_fit_rlu)} r.l.u. off its node, one vector fitted apart from the turn and the cell${UB_ORIGIN_SHIFTED}.`]
               : []),
         ],
         " ",

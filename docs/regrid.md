@@ -95,7 +95,7 @@ The `/entry` attributes record what was done:
   direction; for a file regridded once, the turn from `regrid_ub_start` to
   `regrid_ub` is the right one;
 - `regrid_origin_shift_rlu`, only where the fit found a shifted HKL origin
-  beside the UB: it stays in the data;
+  beside the UB in the file refined on: it is not corrected;
 - the cell before and after, the peaks' RMS distance from their nodes before
   and after, the peaks used, the node spacing and the edge trim;
 - `regrid_symmetrised`.

@@ -158,11 +158,13 @@ a turn or another cell: on a synthetic crystal with nothing turned, k measured
 from −0.5 to 4.5, a shift of 0.04 along l read as a turn of 0.78°, and the regrid
 wrote it. So after the passes the fit
 is made once more with one vector that moves all peaks. It is kept only when the
-peaks clearly show it (`_shows_origin`): ten or more peaks; against a UB with all
-nine numbers free, an F test that gives scatter less than one chance in a
-thousand; and at least half of what that UB leaves explained, as an error that
-grows with |Q| is partly taken up by a shift. The same crystal then reads 0.002°
-and the whole shift. Else the fit without it stands, to the bit. The regrid
-corrects the turn; the shift stays in the data, and the new file says so
-(`regrid_origin_shift_rlu`). With fewer than ten peaks, or a shift lost in the
-scatter, part of it can still be taken for a turn.
+peaks clearly show it (`_shows_origin`): ten or more peaks, in at least three
+planes whichever way one looks, and the vector must explain at least three
+quarters of what a UB with all nine numbers free leaves, and more than an error
+that grows with |Q| would (seen from one side of the origin that looks like a
+shift). The same crystal then reads 0.002° and the whole shift. Else the fit
+without it stands, to the bit. The regrid corrects the turn, not the shift, and
+the new file says so (`regrid_origin_shift_rlu`). A shift that is not much larger
+than the peaks' scatter can still be taken for a turn in part, and offsets the
+same for every peak that have another cause (satellites on one side) are called a
+shifted origin. A volume symmetrised already is fitted without it.

@@ -496,8 +496,8 @@ def _provenance(source: Path, refined_on: Path, check: UBCheck, *,
             f"{f.angle_deg:.4f} deg; regridded"
             + (f" from {data_from.name}" if data_from is not None else "")
             + (" and symmetrised" if ops_text else "")
-            + ("" if f.origin_shift is None else "; the HKL origin's shift of ({:.4f}, {:.4f}, "
-               "{:.4f}) r.l.u. stays in the data".format(*f.origin_shift))),
+            + ("" if f.origin_shift is None else "; a shift of the HKL origin by ({:.4f}, {:.4f}, "
+               "{:.4f}) r.l.u. was found and not corrected".format(*f.origin_shift))),
         "nebula3d_version": __version__,
         # What the file's σ is: each voxel's propagated σ, or none, estimated
         # again by the loader (a file without the attribute holds the

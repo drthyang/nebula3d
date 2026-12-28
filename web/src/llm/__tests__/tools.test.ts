@@ -1673,9 +1673,14 @@ describe("ub_check", () => {
     expect(small.verdict).toMatch(/turned by 0\.179°/);
     expect(small.reading).toMatch(/^The rotation, the cell and a common shift of all peaks were fitted together/);
     expect(small.reading).not.toMatch(/no UB change explains it|not the UB/);
-    // Under a quarter voxel the vector is in mean_offset_rlu alone; not fitted, the old rule holds.
-    api.fetchUbCheck.mockResolvedValue({ ...both, rms: 0.0163, mean_offset_rlu: { ...both.mean_offset_rlu, after: [0, 0, 0.01] } });
-    expect(JSON.parse((await run("ub_check", {})).text).origin_shift_rlu).toBeNull();
+    // A shift and another cell, no turn: neither is said to be all there is.
+    api.fetchUbCheck.mockResolvedValue({ ...both, rms_start: 0.06, rms: 0.0601, angle_deg: 0.004, cell: [4.02, 4, 4, 90, 90, 90] });
+    expect(JSON.parse((await run("ub_check", {})).text).reading).not.toMatch(/no UB change explains it|not the UB|before it/);
+    // Under a quarter voxel it is no problem of the data's, and still told; not fitted, the old rule holds.
+    api.fetchUbCheck.mockResolvedValue({ ...both, rms: 0.0163, mean_offset_rlu: { ...both.mean_offset_rlu, after: [0, 0, 0.01] }, origin_fit_rlu: [0, 0, 0.01] });
+    const little = JSON.parse((await run("ub_check", {})).text);
+    expect(little.origin_shift_rlu).toBeNull();
+    expect(little.reading).toMatch(/every peak sits \(0\.0000, 0\.0000, 0\.0100\)/);
     api.fetchUbCheck.mockResolvedValue({ ...both, origin_fit_rlu: null });
     expect(JSON.parse((await run("ub_check", {})).text).origin_shift_rlu).toBeNull();
   });

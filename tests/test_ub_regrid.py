@@ -223,7 +223,7 @@ def test_a_shifted_origin_is_told_and_stays_in_the_data(tmp_path):
     with h5py.File(r.target, "r") as h:
         a = h["entry"].attrs
         assert a["regrid_origin_shift_rlu"] == pytest.approx([0, 0, 0.04], abs=2e-3)
-        assert "stays in the data" in a["ub_refinement"]
+        assert "was found and not corrected" in a["ub_refinement"]
     again = check_ub(nebula3d.load(r.target, dtype=None), None).refinement.fit
     assert again.origin_shift == pytest.approx([0, 0, 0.04], abs=3e-3)
 

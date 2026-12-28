@@ -143,12 +143,12 @@ describe("regrid_refined_ub's result", () => {
     invalidate.mockRestore();
   });
 
-  it("says when a shifted origin stays in the data (D-NEBULA3D-0035)", async () => {
+  it("says when a shifted origin was found and not corrected (D-NEBULA3D-0035)", async () => {
     api.regridDataset.mockResolvedValueOnce({ ...regridAnswer(DATASET.id, { turned: true }), origin_fit_rlu: [0, 0, 0.04] });
     const r = await regrid(ASKED);
     const out = JSON.parse(r.text);
     expect(out.origin_shift_rlu).toEqual([0, 0, 0.04]);
-    expect(r.summary).toMatch(/; the origin's shift of \(0, 0, 0\.04\) r\.l\.u\. stays in the data$/);
+    expect(r.summary).toMatch(/; a shift of the origin by \(0, 0, 0\.04\) r\.l\.u\. was found and not corrected$/);
     expect(contractDisagreements("regrid_refined_ub", out)).toEqual([]);
   });
 

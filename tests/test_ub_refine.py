@@ -185,18 +185,40 @@ def _one_side(q_max=8.0):
     return g[g[:, 1] >= 0]
 
 
-@pytest.mark.parametrize("what", ["|Q| assigned wrong", "a cell not allowed", "scatter"])
-def test_what_is_no_shifted_origin_is_not_taken_for_one(what):
+def _wrong(what, g, q):
+    if what == "|Q|":  # as strong as a shift on nodes that begin away from the origin
+        return q * (1 + 1e-4 * (q ** 2).sum(axis=1, keepdims=True))
+    if what == "a cell not allowed":
+        return g @ (UB @ np.diag([1, 1.004, 1])).T
+    if what == "a second pattern":  # a shift that is only 60 % of what the UB leaves
+        other = np.where((g.sum(axis=1) % 2 == 0)[:, None], 1.0, -1.0) * [0, 0, 0.0065]
+        return q + [0, 0, 0.03] + other
+    return q
+
+
+@pytest.mark.parametrize("what", ["|Q|", "a cell not allowed", "a second pattern", "scatter"])
+@pytest.mark.parametrize("start", [0, 5])
+def test_what_is_no_shifted_origin_is_not_taken_for_one(what, start):
     """D-NEBULA3D-0035: on nodes to one side a common vector takes up part of these too."""
-    g = _one_side()
-    if what == "|Q| assigned wrong":
-        q = g @ UB.T
-        q = q * (1 + 1e-4 * (q ** 2).sum(axis=1, keepdims=True))
-    else:
-        q = g @ (UB @ np.diag([1, 1.004 if "cell" in what else 1, 1])).T
-    q = q + np.random.default_rng(1).normal(0, 5e-4, q.shape)
+    g = np.array([n for n in np.ndindex(5, 5, 5) if any(n)]) + [0, start, 0]
+    scatter = np.random.default_rng(1).normal(0, 5e-4, g.shape)
+    q = _wrong(what, g, g @ UB.T) + scatter
     assert not _shows_origin(g.astype(float), q)
-    assert _shows_origin(g.astype(float), q + UB @ [0, 0, 0.04])
+    assert _shows_origin(g.astype(float), g @ UB.T + scatter + UB @ [0, 0, 0.04])
+
+
+def test_few_peaks_two_planes_and_rounding_show_no_origin():
+    box = np.array(list(np.ndindex(5, 5, 5)), dtype=float) + [0, 1, 0]
+    shifted = (box + [0, 0, 0.04]) @ UB.T + np.random.default_rng(2).normal(0, 1e-4, box.shape)
+    some = np.random.default_rng(3).permutation(len(box))
+    assert _shows_origin(box[some[:10]], shifted[some[:10]])
+    assert not _shows_origin(box[some[:9]], shifted[some[:9]])
+    for across in ([1, 0, 0], [1, 1, 0], [0, 1, -1]):
+        two = np.isin(box @ across, (2, 3))
+        assert two.sum() >= 10 and not _shows_origin(box[two], shifted[two])
+    # What is left of an exact cell is rounding (Codex's case on #276).
+    g = np.array([n for n in np.ndindex(3, 5, 3)]) - [1, 0, 1]
+    assert not _shows_origin(g.astype(float), 1.5 * g * [1, 33 / 32, 1])
 
 
 def test_bad_peaks_beside_a_shifted_origin_are_left_out():

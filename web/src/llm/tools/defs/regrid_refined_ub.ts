@@ -85,7 +85,7 @@ export const regrid_refined_ub: ChatTool = {
     return {
       result,
       summary: r.written
-        ? `wrote ${r.file} (dataset ${r.dataset_id})${turn}, RMS ${r.rms_start!.toFixed(4)} → ${r.rms!.toFixed(4)} Å⁻¹${shift ? `; the origin's shift of (${shift.join(", ")}) r.l.u. stays in the data` : ""}`
+        ? `wrote ${r.file} (dataset ${r.dataset_id})${turn}, RMS ${r.rms_start!.toFixed(4)} → ${r.rms!.toFixed(4)} Å⁻¹${shift ? `; a shift of the origin by (${shift.join(", ")}) r.l.u. was found and not corrected` : ""}`
         : `nothing written: ${r.refusal?.code ?? "refused"}${turn}`,
     };
   },
