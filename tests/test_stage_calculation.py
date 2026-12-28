@@ -541,6 +541,13 @@ def test_a_file_and_those_that_belong_to_it_take_their_names_together(tmp_path, 
     with whole_file(out, side) as part:  # one of another kind has no side file
         part.write_text("newest")
     assert out.read_text() == "newest" and not side.exists()
+    others = tmp_path / "another run's.json"
+    others.write_text("kept")
+    side.symlink_to(others)
+    with whole_file(out, side, tmp_path / ("n" * 300)) as part:  # nor a name nothing can have
+        part.write_text("last")
+    assert out.read_text() == "last" and others.read_text() == "kept" and not side.is_symlink()
+    others.unlink()
     # Stopped between the moves: no file with another one's side file, and none half there.
     real = os.replace
     for stop_at in ("x.json", "x.h5"):

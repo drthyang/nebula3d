@@ -127,6 +127,22 @@ def test_trial_reads_the_chain_not_processed(root: Path) -> None:
     assert inputs["punch"].parent == cfg.processed_dir  # before the run's first stage
 
 
+def test_a_trial_stopped_before_its_volume_does_not_replace_the_choice(root: Path) -> None:
+    """A trial's volume takes its name last: with its side file alone it is no trial."""
+    cfg = ServerConfig(data_root=root)
+    (base,) = discover_datasets(cfg)
+    run = tuning.new_run(cfg, base.id, base.raw_path, "punch")
+    _trial(cfg, run.id, "punch-1", PipelineParams())
+    tuning.promote(cfg, run.id, "punch-1")
+    chosen = _snapshot(run.chain)
+    left = _trial(cfg, run.id, "punch-2", PipelineParams())
+    next(left.glob("*.h5")).unlink()
+    assert [f.suffix for f in left.iterdir()] == [".json"]
+    with pytest.raises(ValueError, match="no output to promote"):
+        tuning.promote(cfg, run.id, "punch-2")
+    assert chosen and _snapshot(run.chain) == chosen
+
+
 def test_views_resolve_each_stage_to_its_folder(root: Path) -> None:
     cfg = ServerConfig(data_root=root)
     (base,) = discover_datasets(cfg)
