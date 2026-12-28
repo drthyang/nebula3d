@@ -7,6 +7,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 
+import { errorWords } from "../api/dataError";
 import { useBraggProfile, useCorrelationLengths } from "../api/hooks";
 import type { CorrelationFit, Lattice } from "../api/types";
 import {
@@ -33,7 +34,7 @@ import { useCorrelationStore } from "../state/correlationStore";
 import { LAUE_PRESETS } from "../state/laue";
 import { CENTERINGS, type Centering } from "../structure/symops";
 import { CommitInput } from "./CommitInput";
-import { NO_CELL_CORRELATION, NO_CELL_WIDTHS } from "./lengthUnit";
+import { NO_CELL_CORRELATION, NO_CELL_REPEAT, NO_CELL_WIDTHS } from "./lengthUnit";
 import { Switch } from "./ui";
 
 const CENTERING_WORDS: Record<Centering, string> = {
@@ -82,8 +83,13 @@ export function CorrelationPanel({
     () => correlationRequest({ k, resolution, rMax, centering, symmetry, lat, form, isotropic }, structureCentering),
     [k, resolution, rMax, centering, symmetry, lat, form, isotropic, structureCentering],
   );
-  const q = useCorrelationLengths(volumeId, written, request);
-  const answer = q.data;
+  // Nothing is asked until the page knows whether the file has a cell and,
+  // without one, until its three lengths are typed.
+  const loading = !lattice;
+  const cellMissing = noCell && !lat;
+  const waiting = loading || cellMissing;
+  const q = useCorrelationLengths(volumeId, written, waiting ? null : request);
+  const answer = waiting ? undefined : q.data; // nor the fit in the lengths before
   const fit = answer?.fit ?? null;
 
   // The run's declared modulation, offered for k while the field is blank.
@@ -120,7 +126,7 @@ export function CorrelationPanel({
         </button>
       </div>
 
-      {q.isError && <div className="struct-note err">{(q.error as Error).message}</div>}
+      {q.isError && <div className="struct-note err">{errorWords((q.error as Error).message)}</div>}
       {answer?.refused && <div className="struct-note warn">{answer.refused}</div>}
       {Object.values(errors).map((e) => (
         <div key={e} className="struct-note err">{e}</div>
@@ -205,7 +211,7 @@ export function CorrelationPanel({
               )}
             </div>
             <span className="struct-hint">
-              Where the features repeat. A cell 1 % off moves the far vectors off their features.
+              {noCell ? NO_CELL_REPEAT : "Where the features repeat. A cell 1 % off moves the far vectors off their features."}
             </span>
             {noCell && <span className="struct-hint">{NO_CELL_CORRELATION}</span>}
           </div>
@@ -246,7 +252,7 @@ export function CorrelationPanel({
             <DecayPlot fit={fit} />
           </>
         ) : (
-          !q.isError && !answer?.refused && <div className="corr-wait">{request ? "Fitting…" : "Correct the field above to fit."}</div>
+          !q.isError && !answer?.refused && <div className="corr-wait">{!request ? "Correct the field above to fit." : loading ? "Reading the file…" : cellMissing ? "Type the three cell lengths above to fit." : "Fitting…"}</div>
         )}
       </div>
     </section>

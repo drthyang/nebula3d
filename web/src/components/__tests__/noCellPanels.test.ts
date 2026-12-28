@@ -25,6 +25,13 @@ describe("the correlation panel on a file without a cell", () => {
   const initial = useCorrelationStore.getInitialState();
   afterEach(() => void Object.assign(initial, { typed: null }));
 
+  it("says what a length 1 % off does: without a cell the vectors move with it", () => {
+    const [none, cell] = [panel(NONE, true), panel(CELL, false)];
+    expect(none).toContain("1 % off puts the correlation length along it about 1 % off");
+    expect(none).not.toContain("off their features");
+    expect(cell).toContain("A cell 1 % off moves the far vectors off their features.");
+  });
+
   it("says where its lengths come from; with a cell it does not", () => {
     expect(panel(NONE, true)).toContain(said);
     expect(panel(CELL, false)).not.toContain(said);
@@ -70,22 +77,66 @@ describe("the correlation panel on a file without a cell", () => {
     const query = client.getQueryCache().getAll().find((q) => q.queryKey[0] === "dpdfCorrelation")!;
     const [, volume, time, body] = query.queryKey;
     expect([volume, time]).toEqual([volumeId, written]);
-    return { boxes, lat: JSON.parse(body as string).lat };
+    return { boxes, lat: body === "" ? "no fit asked" : JSON.parse(body as string).lat };
   };
 
   it("shows and fits a typed cell on its own file only: no other volume's, no namesake's, not on the ΔPDF made anew", () => {
     for (const cell of [[4, 5, null], [4, 5, 6]]) {
       const typed = { file: JSON.stringify(["sample", 10]), cell };
-      const lat = cell[2] === null ? undefined : cell;
+      const lat = cell[2] === null ? "no fit asked" : cell;
       expect(shown("sample", 10, NONE, true, typed)).toEqual({ boxes: cell.map((c) => String(c ?? "")), lat });
       for (const [id, written] of [["other", 10], ["sample", 11], ["sample", null]] as const) {
-        expect(shown(id, written, NONE, true, typed)).toEqual({ boxes: ["", "", ""], lat: undefined });
+        expect(shown(id, written, NONE, true, typed)).toEqual({ boxes: ["", "", ""], lat: "no fit asked" });
         // a file with a cell of its own shows and fits that one
         expect(shown(id, written, { ...CELL, a: 9 }, false, typed)).toEqual({ boxes: ["9", "5", "6"], lat: undefined });
       }
     }
     // in place of a file's own, while it is open
     expect(shown("sample", 10, CELL, false, { file: JSON.stringify(["sample", 10]), cell: [8, 5, 6] })).toEqual({ boxes: ["8", "5", "6"], lat: [8, 5, 6] });
+  });
+
+  it("asks for no fit before all three lengths are typed; with a cell, or in Å, it does at once", () => {
+    /** Whether a fit is asked for on a file, and the panel's words under the boxes. */
+    const asked = (lattice: Lattice, noCell: boolean, cell: TypedCell | null) => {
+      Object.assign(initial, { typed: cell && { file: JSON.stringify(["v", 1]), cell } });
+      const client = new QueryClient();
+      const text = renderToStaticMarkup(createElement(QueryClientProvider, { client },
+        createElement(CorrelationPanel, { volumeId: "v", written: 1, datasetId: undefined, lattice, noCell, structureCentering: null, onClose: () => {} })));
+      const query = client.getQueryCache().getAll().find((q) => q.queryKey[0] === "dpdfCorrelation")!;
+      expect(text.includes("Type the three cell lengths above to fit.")).toBe(query.queryKey[3] === "");
+      expect(text.includes("Fitting…")).toBe(query.queryKey[3] !== "");
+      return query.queryKey[3] !== "";
+    };
+    expect(asked(NONE, true, null)).toBe(false);
+    expect(asked(NONE, true, [4, 5, null])).toBe(false);
+    expect(asked(NONE, true, [4, 5, 6])).toBe(true);
+    expect(asked(CELL, false, null)).toBe(true);
+    expect(asked(NONE, false, null)).toBe(true); // an old file in Å: the server judges it
+  });
+
+  it("asks for no fit while the file's details load: whether it has a cell is not known yet", () => {
+    const client = new QueryClient();
+    const text = renderToStaticMarkup(createElement(QueryClientProvider, { client },
+      createElement(CorrelationPanel, { volumeId: "v", written: 1, datasetId: undefined, lattice: undefined, noCell: false, structureCentering: null, onClose: () => {} })));
+    expect(client.getQueryCache().getAll().find((q) => q.queryKey[0] === "dpdfCorrelation")!.queryKey[3]).toBe("");
+    expect(text).toContain("Reading the file…");
+    expect(text).not.toContain("Fitting…");
+  });
+
+  it("gives an error's last line, not the browser engine's traceback", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retryOnMount: false } } });
+    const at = { file: JSON.stringify(["v", 1]), cell: [4, 5, 6] };
+    Object.assign(initial, { typed: at });
+    const show = () => renderToStaticMarkup(createElement(QueryClientProvider, { client },
+      createElement(CorrelationPanel, { volumeId: "v", written: 1, datasetId: undefined, lattice: NONE, noCell: true, structureCentering: null, onClose: () => {} })));
+    show();
+    const query = client.getQueryCache().getAll().find((q) => q.queryKey[0] === "dpdfCorrelation")!;
+    const error = new Error('Traceback (most recent call last):\n  File "/lib/x.py", line 3, in fit\n    raise ValueError(why)\nValueError: no feature stands out\n');
+    query.setState({ ...query.state, status: "error", error, fetchStatus: "idle" });
+    const text = show();
+    expect(text).toContain("ValueError: no feature stands out");
+    expect(text).not.toContain("Traceback");
+    expect(text).not.toContain("/lib/x.py");
   });
 
   it("shows no fit of another volume, or of the ΔPDF before it was made anew, while its own is made; of the same file it does", () => {

@@ -701,7 +701,7 @@ code:
 | verdict | exit code | when |
 |---|---|---|
 | identical | 0 | at least one file and one HDF5 dataset were compared, and nothing differs: no bit moved but in the clock fields |
-| declared | 0 | nothing differs but what the stages' calculation numbers declare (below): a stage whose number was raised, the stages after one that moved, and their records. Not identical: the report names the stages, and the gate script says "passed with declared changes" |
+| declared | 0 | nothing differs but what the calculation numbers declare (below): a stage whose number was raised, the stages after one that moved, and their records, or a preflight record whose own number was raised. Not identical: the report names the stages, and the gate script says "passed with declared changes" |
 | different | 1 | something differs |
 | could not compare | 2 | a file or an object could not be read or compared: an unreadable file, variable-length numbers, references, a compound with variable-length fields. Never a pass, never "different" |
 | nothing compared | 2 | no file, or no HDF5 dataset, was compared: a gate that compared nothing has not passed |
@@ -901,8 +901,13 @@ as declared, and the verdict is "declared", which passes but is not
 with neither fails the gate, and the report says to raise its number; a
 number that went down fails too. The records themselves may differ in their
 numbers and, after a stage that changed, in the digests of their inputs; a
-stage record that differs in anything else counts. On the code before pull
-request 241, the oblique run moves the punch: with its number raised to 2 the
+stage record that differs in anything else counts. The ΔPDF's log
+`window_symmetry` may be new in the head when it names the operations that
+the head's own input file, beside the ΔPDF, declares, on a volume without a
+unit cell. One that names others, a changed or a lost one, or anything beside
+its one value counts, and so does a new one whose input is not beside it (a
+ΔPDF made from the raw input).
+On the code before pull request 241, the oblique run moves the punch: with its number raised to 2 the
 gate passes with the change declared, with the number left at 1 it fails and
 names the punch; the cubic demo passes either way.
 
@@ -921,9 +926,21 @@ results only on data none of them holds. Not covered: monoclinic and
 triclinic cells (the oblique run is hexagonal), the oblique cell in
 low-memory mode or in float32, the second settings on an oblique cell, the
 preflight records on one, a turned UB (the punch's tail sweep), a declared
-modulation, real measured data and its sizes. The preflight records have no
-numbers: the server keeps them in memory only, so a new version computes them
-anew.
+modulation, real measured data and its sizes.
+
+**The preflight records have numbers of their own**
+(`nebula3d.stages.PREFLIGHT_CALCULATION`: the UB check, the Laue comparison,
+the ring survey, the Bragg sensing, the shell floors). The server keeps these
+results in memory only, so a new version computes them anew and nothing saved
+goes by the number. It is there for the gate: a change meant to move such a
+result raises its number by one and says why in `CALCULATION_HISTORY`. The gate
+then lists the move as declared, by name and with that reason; a record that
+moved without a raise, whose number went down or is no whole number, or whose
+raise has no reason, fails it. A raise covers the whole record, so read the
+listed differences (every moved field of a record is named): every
+one must be the change that was meant. A stage that moved does not declare a preflight record: the shell
+floors, which read a run's flattened output, need a raise of their own when it
+moves.
 
 ### The replay tests: the dev cases through the Pages path
 

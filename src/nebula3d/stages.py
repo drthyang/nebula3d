@@ -60,6 +60,7 @@ __all__ = [
     "STAGE_TABLE",
     "CALCULATION_HISTORY",
     "CLEANUP_STAGES",
+    "PREFLIGHT_CALCULATION",
     "TUNE_STAGES",
     "TRIAL_STAGES",
     "Stage",
@@ -174,7 +175,7 @@ STAGE_TABLE: tuple[Stage, ...] = (
           # The punch record is a dataset of the output itself.
           side_files=(StageFile("bragg_profile_json", "braggpunched", "_profile.json"),),
           switch="punch_enabled", cleanup=True, left_undone="no Bragg peaks punched",
-          record="stage", tune="punch", listing="hkl", calculation=2),
+          record="stage", tune="punch", listing="hkl", calculation=3),
     Stage("backfill", "backfill",
           output=StageFile("backfilled", "braggpunched", "_backfilled.h5"),
           switch="backfill_enabled", cleanup=True, left_undone="no punched voxels filled",
@@ -188,7 +189,7 @@ STAGE_TABLE: tuple[Stage, ...] = (
     Stage("pdf", "ΔPDF",
           output=StageFile("delta_pdf", "backfilled", "_delta_pdf.h5"),
           record="source", tune="pdf", listing="delta_pdf", reused="is current",
-          calculation=3),
+          calculation=4),
     Stage("pdf_check", "consistency check",
           output=None,
           side_files=(StageFile("pdf_check_json", "delta_pdf", "_consistency.json"),
@@ -197,12 +198,31 @@ STAGE_TABLE: tuple[Stage, ...] = (
           switch="pdf_check_enabled", tune="pdf"),
 )
 
-#: Why each stage's number was raised: (stage, number) → what changed, the
-#: pull request and the outputs it moved.  Every number above 1 is here.
+#: The number of each calculation the server makes before a run (its record in
+#: ``nebula3d.validation.same_bits.PREFLIGHT_RECORDS``), raised by one, by hand,
+#: with any change that moves its result, like a stage's.  The server keeps
+#: these results in memory only, so nothing saved goes by the number: it tells
+#: the same-bits gate that the move is wanted.
+PREFLIGHT_CALCULATION: dict[str, int] = {
+    "ub_check": 2,
+    "laue_compare": 1,
+    "ring_survey": 1,
+    "bragg_sense": 1,
+    "shell_floors": 1,
+}
+
+#: Why each number was raised, a stage's or a preflight calculation's:
+#: (its name, number) → what changed, the pull request and the outputs it
+#: moved.  Every number above 1 is here.
 CALCULATION_HISTORY: dict[tuple[str, int], str] = {
     ("punch", 2): "the own-width footprint in the reciprocal metric on oblique cells "
                   "(THY-113 P0-A, pull request 241): punches on cells whose reciprocal axes "
                   "meet at right angles kept every bit",
+    ("punch", 3): "the axis of a UB turn in the punch's record keeps its sign (pull request "
+                  "274): it could point the opposite way; no voxel moved, and a punch whose "
+                  "recorded axis was right is kept",
+    ("ub_check", 2): "the axis of the turn keeps its sign (pull request 274): it could point the "
+                     "opposite way; the UB, the cell and the angle did not move",
     ("pdf", 2): "the automatic window reaches zero at the shortest reach of axes the "
                 "lattice maps onto each other, on a box whose extents along them differ, a "
                 "tetragonal or cubic box cropped unequally (THY-113 P2-A, pull request "
@@ -210,6 +230,9 @@ CALCULATION_HISTORY: dict[tuple[str, int], str] = {
     ("pdf", 3): "a volume without a cell (its UB the identity) has its ΔPDF's axes in units "
                 "of a, b and c; they were 2π per cell, called Å: every ΔPDF with a cell kept "
                 "every bit",
+    ("pdf", 4): "without a cell the window takes the symmetry of the declared operations, "
+                "or r ≡ −r alone, where the identity had counted as a cubic lattice: every "
+                "ΔPDF with a cell kept every bit",
     ("backfill", 2): "masked voxels stored as NaN or infinity are filled like the others "
                      "(pull request 267); they were skipped and marked as measured: a "
                      "volume with none under its mask kept every bit",

@@ -24,6 +24,7 @@ from nebula3d.pipeline import (
     FORCED_REASON,
     MISSING_REASON,
     PipelineParams,
+    _file_version,
     pipeline_paths,
     resume_plan,
 )
@@ -69,8 +70,9 @@ def output_mtime(stage: StageStatus) -> float | None:
 
 
 @functools.lru_cache(maxsize=256)
-def _recorded_source(path: str, mtime_ns: int) -> str | None:
-    """The input file name a ΔPDF file records (read once per version of it)."""
+def _recorded_source(path: str, version: tuple[int, ...]) -> str | None:
+    """The input file name a ΔPDF file records (read once per *version*
+    of it, :func:`~nebula3d.pipeline._file_version`)."""
     from nebula3d.io import load_delta_pdf  # noqa: PLC0415
 
     try:
@@ -88,7 +90,7 @@ def output_source(ds: Dataset, stage: StageStatus) -> str | None:
     if stage.kind != "delta_pdf" or not stage.exists:
         return None
     try:
-        src = _recorded_source(str(stage.path), stage.path.stat().st_mtime_ns)
+        src = _recorded_source(str(stage.path), _file_version(stage.path))
     except OSError:
         return None
     if not src:

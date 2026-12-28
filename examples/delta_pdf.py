@@ -57,6 +57,9 @@ from _axis_units import axis_units
 import nebula3d
 from nebula3d.analysis import compute_delta_pdf
 from nebula3d.io import save_delta_pdf
+from nebula3d.stages import STAGE
+from nebula3d.symmetry import read_symmetry_ops
+from nebula3d.utils import no_cell
 
 # ------------------------------------------------------------------
 # locate backfilled file
@@ -133,6 +136,7 @@ dpdf = compute_delta_pdf(
     real_space_angstrom=True,
     crop_hkl=crop_hkl,
     subtract_smooth_bg=subtract_bg,
+    symmetry_ops=read_symmetry_ops(proc_path) if no_cell(vol.ub_matrix) else None,
 )
 print(f"  output shape: {dpdf.data.shape}", flush=True)
 print(f"  |Q|_max = {dpdf.q_max:.2f} Å⁻¹", flush=True)
@@ -182,6 +186,9 @@ save_delta_pdf(
         "zero_pad": int(zero_pad),
         "subtract_mean": int(subtract_mean),
         "transform_config": transform_config,
+        # the operations the window took, and the number of this calculation
+        **({"window_symmetry": dpdf.window_symmetry} if dpdf.window_symmetry else {}),
+        "calculation": STAGE["pdf"].calculation,
     },
 )
 print(f"saved {out_h5.name}  ({out_h5.stat().st_size/1e6:.0f} MB)", flush=True)

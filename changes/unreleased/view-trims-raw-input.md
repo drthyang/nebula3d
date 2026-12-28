@@ -15,13 +15,14 @@
     `_backfilled`. In a ΔPDF saved from the page, the run logs name your
     input file as `source_file` and hold no `edge_trim`. One saved now holds
     it if the ΔPDF does. If the ΔPDF records none, `window_note` says so; it
-    does not when the input is measured everywhere, where nothing is left out
-    and the numbers are right.
+    does not when the input is measured everywhere: nothing is left out there,
+    and the numbers are the run's but for rounding (such a ΔPDF is viewed in
+    the input file's own precision).
   - **What to do:** open the page again, and save again any such file. If the
     ΔPDF itself is from an earlier version, run it again first. The page uses
     this version's calculation, so any ΔPDF made by an earlier one, from the
-    raw input or not, can differ from the page's, and the page does not say
-    so.
+    raw input or not, can differ from the page's. The page says so only for
+    a file without a unit cell.
   - The page always transforms the full grid. The ΔPDF of a run with a crop
     differs from the page's, as before.
   - The page says so when it cannot tell which edge voxels the run left out

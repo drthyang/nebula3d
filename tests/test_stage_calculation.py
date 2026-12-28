@@ -96,7 +96,7 @@ def test_an_oblique_punch_from_before_241_is_made_again_with_the_stages_after_it
     # the punch and every stage after it; the rings were not changed and are reused
     assert set(plan) == {"punch", *LATER}
     assert "rings" not in plan
-    assert "calculation 1, now 2" in plan["punch"]
+    assert "calculation 1, now 3" in plan["punch"]
     assert all("made again first" in plan[s] for s in ("backfill", "flatten", "pdf"))
     run_pipeline(raw, _params(), proc_dir=proc)
     assert _punched_voxels(paths) > before  # the hole now reaches between the axes
@@ -191,10 +191,17 @@ def test_every_number_is_explained():
     for s in stages.STAGE_TABLE:
         assert isinstance(s.calculation, int) and s.calculation >= 1, s.name
         for n in range(2, s.calculation + 1):
-            assert stages.CALCULATION_HISTORY.get((s.name, n)), (s.name, n)
+            assert stages.CALCULATION_HISTORY.get((s.name, n), "").strip(), (s.name, n)
+    for name, number in stages.PREFLIGHT_CALCULATION.items():
+        assert isinstance(number, int) and number >= 1, name
+        for n in range(2, number + 1):
+            assert stages.CALCULATION_HISTORY.get((name, n), "").strip(), (name, n)
     assert set(stages.CALCULATION_HISTORY) <= {
-        (s.name, n) for s in stages.STAGE_TABLE for n in range(2, s.calculation + 1)}
-    assert stages.STAGE["punch"].calculation == 2
+        (s.name, n) for s in stages.STAGE_TABLE for n in range(2, s.calculation + 1)} | {
+        (name, n) for name, number in stages.PREFLIGHT_CALCULATION.items()
+        for n in range(2, number + 1)}
+    assert not set(stages.PREFLIGHT_CALCULATION) & set(stages.STAGES)
+    assert stages.STAGE["punch"].calculation == 3
 
 
 def test_the_check_keeps_its_number_out_of_its_metrics(made):
@@ -224,7 +231,7 @@ def test_a_run_of_later_stages_on_an_out_of_date_punch_refuses(tmp_path, monkeyp
     plan = resume_plan(raw, _params(), proc_dir=proc, stages=LATER_ONLY)
     assert plan["backfill"].startswith(pipeline.INPUT_OUT_OF_DATE)
     assert "run from the Bragg punch" in plan["backfill"]
-    assert "calculation 1, now 2" in plan["backfill"]
+    assert "calculation 1, now 3" in plan["backfill"]
     with pytest.raises(pipeline.StaleInputError, match="run from the Bragg punch"):
         run_pipeline(raw, _params(), proc_dir=proc, stages=LATER_ONLY)
     # the whole run makes the punch again, and the stages after it
@@ -422,7 +429,49 @@ def test_a_right_angled_punch_from_before_050_is_made_again(tmp_path, monkeypatc
     with h5py.File(paths.braggpunched, "a") as fh:
         fh["MDHistoWorkspace/nebula3d"].attrs["version"] = "0.4.0"
     plan = resume_plan(raw, _params(), proc_dir=proc)
-    assert "calculation 1, now 2" in plan["punch"] and set(plan) == {"punch", *LATER}
+    assert "calculation 1, now 3" in plan["punch"] and set(plan) == {"punch", *LATER}
+
+
+@pytest.mark.parametrize("cell", [ORTHORHOMBIC, HEXAGONAL], ids=["orthorhombic", "hexagonal"])
+@pytest.mark.parametrize("sense", [1, -1])
+def test_a_punch_is_made_again_only_where_its_turn_axis_pointed_the_wrong_way(
+        tmp_path, monkeypatch, cell, sense):
+    """Number 2 divided the axis by its largest component, sign included (pull
+    request 274): a punch whose record holds the axis the right way is kept, the
+    other is made again, with the stages after it."""
+    raw = _raw(tmp_path, cell, n=41)
+    proc = tmp_path / "processed"
+    monkeypatch.setitem(pipeline.STAGE, "punch",
+                        dataclasses.replace(stages.STAGE["punch"], calculation=2))
+    paths = run_pipeline(raw, _params(), proc_dir=proc)
+    monkeypatch.undo()
+    record = json.loads(paths.bragg_profile_json.read_text())
+    # the turn as number 2 recorded it, about ±(0.2, -0.3, 0.9) in Cartesian Q
+    n = sense * np.array([0.2, -0.3, 0.9]) / np.linalg.norm([0.2, -0.3, 0.9])
+    uvw = nebula3d.load(paths.braggpunched).ub_matrix.T @ n
+    record["misorientation"] = {**(record["misorientation"] or {}), "axis": list(n),
+                                "axis_uvw": list(uvw / uvw[np.argmax(np.abs(uvw))])}
+    paths.bragg_profile_json.write_text(json.dumps(record))
+    plan = resume_plan(raw, _params(), proc_dir=proc)
+    if sense > 0:
+        assert plan == {}
+    else:
+        assert set(plan) == {"punch", *LATER} and "calculation 2, now 3" in plan["punch"]
+
+
+def test_what_a_punch_s_record_says_of_its_axis(tmp_path):
+    punched = tmp_path / "x_braggpunched.h5"
+    record = tmp_path / "x_braggpunched_profile.json"
+    nebula3d.save(nebula3d.load(_raw(tmp_path, ORTHORHOMBIC, n=9)), punched)
+    assert pipeline._turn_axis_kept(punched)  # no record: nothing wrong is shown
+    for text, kept in (('{}', True), ('{"misorientation": null}', True),
+                       ('{"misorientation": {"axis_uvw": null}}', True),
+                       ('{"misorientation": {"axis": [0, 0, -1], "axis_uvw": [0, 0, -1]}}', True),
+                       ('{"misorientation": {"axis": [0, 0, -1], "axis_uvw": [0, 0, 1]}}', False),
+                       ('{"misorientation": {"axis_uvw": [0, 0, 1]}}', False),
+                       ('not json', False), ('[]', False)):
+        record.write_text(text)
+        assert pipeline._turn_axis_kept(punched) is kept, text
 
 
 # ---------------------------------------------------------------------------

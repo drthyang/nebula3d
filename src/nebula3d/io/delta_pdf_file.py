@@ -215,8 +215,11 @@ def _load_md_histo(
         axes = [a / (2.0 * np.pi) for a in axes]
         band = str(logs.get("r_band", ""))
         if band:
-            logs["r_band"] = ",".join(
-                f"{float(v) / (2.0 * np.pi):.12g}" for v in band.split(","))
+            try:
+                logs["r_band"] = ",".join(
+                    f"{float(v) / (2.0 * np.pi):.12g}" for v in band.split(","))
+            except ValueError:  # damaged: no numbers to bring to these units
+                del logs["r_band"]
     return DeltaPdfFile(
         data=(read_signal(data_grp, resolve_dtype(dtype, extra)) if read_data
               else None),

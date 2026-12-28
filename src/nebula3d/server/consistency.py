@@ -27,7 +27,8 @@ builds its ``settings`` field.
 
 A reconstruction (one forward+inverse FFT) is the expensive part, so it is LRU
 cached by ``(pdf-input path, mtime, file version, the raw load's settings,
-transform, |Q| and |R| bands)``: changing the displayed plane/cut re-slices the
+transform, |Q| and |R| bands, what the ΔPDF records of its window's
+operations)``: changing the displayed plane/cut re-slices the
 cached volumes (cheap), and only a new band, another input file, or a ΔPDF
 re-run with other settings, recomputes.
 
@@ -52,7 +53,10 @@ import numpy as np
 from nebula3d.core import HKLVolume
 from nebula3d.io.delta_pdf_file import load_delta_pdf
 from nebula3d.pipeline import (
+    IGNORED_OPERATIONS,
+    WINDOW_RECORDED_SINCE,
     DeltaPdfParams,
+    Operations,
     PipelineParams,
     _file_version,
     check_metrics,
@@ -60,10 +64,15 @@ from nebula3d.pipeline import (
     consistency_reconstruction,
     delta_pdf_settings_from_config,
     delta_pdf_transform_config,
+    input_symmetry,
     load_input,
     recorded_edge_trim,
+    recorded_operations,
     recorded_trim_symmetry,
+    records_operations,
+    shaping_operations,
     stored_precision,
+    usable_operations,
     write_delta_pdf_h5,
 )
 from nebula3d.server.config import ServerConfig
@@ -71,6 +80,7 @@ from nebula3d.server.datasets import Dataset, artifact_path, find_dataset
 from nebula3d.server.singleflight import SingleFlight
 from nebula3d.server.versions import drop_other_versions, is_current
 from nebula3d.server.volumes import PLANES, lattice_parameters, load_volume, pack_slice
+from nebula3d.utils import no_cell
 from nebula3d.visualization import extract_slice
 from nebula3d.visualization.slices import extract_slice_dpdf
 
@@ -117,6 +127,21 @@ TRIM_SYMMETRY_UNKNOWN = (
     "or the run used a symmetry this page cannot identify")
 INPUT_CHANGED = "{input} may have changed since {name} was made"
 
+#: The notes on the ΔPDF of a volume without a cell, whose window takes the
+#: symmetry of the declared operations (:func:`_window_operations`).
+PDF_EARLIER = "{name} was made by an earlier version's calculation: this page shows today's"
+OPERATIONS_DIFFER = "the symmetry operations {name} records differ from those this page uses"
+
+
+@dataclass(frozen=True)
+class RunRecord:
+    """The ΔPDF *name* the view is of: whether the view transforms the *raw*
+    input, and the logs that tell its window's operations, as text."""
+
+    name: str
+    raw: bool
+    logs: tuple[tuple[str, str], ...]
+
 
 @dataclass(frozen=True)
 class ViewInput:
@@ -145,6 +170,9 @@ class ViewInput:
     precision: _Precision = "float64"
     doubt: str | None = None
     doubt_complete: str | None = None
+    #: The dataset's ΔPDF, when it reads: for the window of a volume without a
+    #: cell (:func:`_window_operations`).
+    run: RunRecord | None = None
 
 
 def _input_volume(ds: Dataset) -> Path | None:
@@ -184,24 +212,34 @@ def _finite(obj: object) -> object:
 
 @functools.lru_cache(maxsize=16)
 def _record(path: str, version: tuple[int, ...]
-            ) -> tuple[str, str, int | None, str, _Precision]:
-    """``(source_file, transform_config, edge_trim, source_record, precision)``
-    of the ΔPDF at *path*: read once per *version* of the file
+            ) -> tuple[str, str, int | None, str, _Precision, tuple[tuple[str, str], ...]]:
+    """``(source_file, transform_config, edge_trim, source_record, precision,
+    window logs)`` of the ΔPDF at *path*: read once per *version* of the file
     (:func:`~nebula3d.pipeline._file_version`), not on every slice.  Only a
     ΔPDF made from the raw input records an ``edge_trim``
-    (:func:`~nebula3d.pipeline.recorded_edge_trim`)."""
+    (:func:`~nebula3d.pipeline.recorded_edge_trim`).  From the window logs the
+    window's operations are found (:func:`_window_operations`)."""
     logs = load_delta_pdf(path, read_data=False).logs
     return (str(logs.get("source_file") or ""), str(logs.get("transform_config") or ""),
             recorded_edge_trim(logs), str(logs.get("source_record") or ""),
-            "float32" if stored_precision(Path(path)) == "float32" else "float64")
+            "float32" if stored_precision(Path(path)) == "float32" else "float64",
+            (("calculation", str(logs.get("calculation", ""))),
+             ("window_symmetry", recorded_operations(Path(path))),
+             ("source_record", str(logs.get("source_record") or ""))))
 
 
 @functools.lru_cache(maxsize=16)
 def _run_symmetry(source_record: str, path: Path, version: tuple[int, ...],
-                  edge_trim: int) -> tuple[bool, str | None]:
+                  edge_trim: int | None) -> tuple[bool, str | None]:
     """:func:`~nebula3d.pipeline.recorded_trim_symmetry`, searched once per
-    ΔPDF record and *version* of the raw input *path*, not on every slice."""
-    return recorded_trim_symmetry(source_record, path, edge_trim)
+    ΔPDF record and *version* of the raw input *path*, not on every slice.  Not
+    found (nor without an *edge_trim* recorded), and the file now declares
+    operations no run could take: none."""
+    found, symmetry = ((False, "auto") if edge_trim is None
+                       else recorded_trim_symmetry(source_record, path, edge_trim))
+    if not found and usable_operations(path, window=False)[1] is not None:
+        return False, None
+    return found, symmetry
 
 
 def _trim_of(ds: Dataset, record: Path, followed: Path, edge_trim: int | None,
@@ -236,8 +274,56 @@ def _trim_of(ds: Dataset, record: Path, followed: Path, edge_trim: int | None,
 def _doubt(view: ViewInput, res: dict) -> str | None:
     """The view's doubt about its raw input, now that it was read for the
     reconstruction *res*: where the measured region has no edge, only whether
-    the file has changed."""
-    return view.doubt_complete if res.get("no_edge") else view.doubt
+    the file has changed.  Without a cell, also what is to be said of its
+    window (:func:`_window_operations`)."""
+    said = view.doubt_complete if res.get("no_edge") else view.doubt
+    return "; ".join(filter(None, (said, res.get("window_doubt")))) or None
+
+
+def _window_operations(view: ViewInput, vol: HKLVolume) -> tuple[Operations, str | None]:
+    """The declared symmetry operations the window of *vol*, the view's input,
+    a volume without a cell, takes, and what the page says of the ΔPDF.
+
+    They are those the run took (as :func:`~nebula3d.pipeline.window_operations`):
+    what a stage output declares, or for the raw input what its setting gave,
+    found from the ΔPDF's digest of it.  When that tells nothing, those the
+    ΔPDF records (``window_symmetry``, from calculation 4 on), else those the
+    raw input declares."""
+    path, run = view.path, view.run
+    logs = dict(run.logs) if run is not None else {}
+    found = True
+    said: list[str] = []
+    if run is not None and run.raw:
+        found, symmetry = _run_symmetry(
+            logs.get("source_record", ""), path, _file_version(path), view.edge_trim)
+        p = PipelineParams(symmetry=symmetry)
+
+        def say(*event: object) -> None:
+            said.append(str(event[3]))
+        ops = shaping_operations(input_symmetry(vol, p, path, progress=say), p, path, say)
+    else:
+        ops, reason = usable_operations(path)
+        if reason is not None:
+            said.append(IGNORED_OPERATIONS.format(name=path.name, reason=reason))
+    if run is None:
+        return ops, "; ".join(said) or None
+    if _whole(logs.get("calculation")) < WINDOW_RECORDED_SINCE:
+        said.append(PDF_EARLIER.format(name=run.name))
+    else:
+        if not found:
+            recorded, reason = usable_operations(logs.get("window_symmetry", ""))
+            ops = recorded if reason is None else ops
+        if not records_operations(logs.get("window_symmetry", ""), ops):
+            said.append(OPERATIONS_DIFFER.format(name=run.name))
+    return ops, "; ".join(said) or None
+
+
+def _whole(text: str | None) -> int:
+    """A ΔPDF's calculation number as recorded; 1 for none, or none that reads."""
+    try:
+        return int(float(text or 1))
+    except (ValueError, OverflowError):
+        return 1
 
 
 def run_settings(ds: Dataset) -> ViewInput | None:
@@ -269,11 +355,12 @@ def run_settings(ds: Dataset) -> ViewInput | None:
     trim: int | None = None
     source_record = ""
     precision: _Precision = "float64"
+    window: tuple[tuple[str, str], ...] = ()
     if record is None:
         notes.append("no ΔPDF on disk for this dataset")
     else:
         try:
-            source, config, trim, source_record, precision = _record(
+            source, config, trim, source_record, precision, window = _record(
                 str(record), _file_version(record))
             made_from = source or None
             recorded = delta_pdf_settings_from_config(config)
@@ -297,8 +384,11 @@ def run_settings(ds: Dataset) -> ViewInput | None:
     if path is None:
         return None
     # The fallbacks are stage outputs, trimmed before they were written.
-    load = ({} if record is None or followed is None
-            else _trim_of(ds, record, followed, trim, source_record))
+    load: dict[str, Any] = {}
+    if record is not None and followed is not None:
+        load = _trim_of(ds, record, followed, trim, source_record)
+    if record is not None and read:
+        load["run"] = RunRecord(record.name, raw=bool(load), logs=window)
     run = DeltaPdfParams(**recorded)
     params = dataclasses.replace(run, crop_hkl=None, q_band=None)
     settings: dict[str, Any] = {
@@ -386,7 +476,8 @@ def reconstruction(
     # The date is the caches' (server.versions); the version tells a file put in
     # this one's place with its date.
     key = (str(path), path.stat().st_mtime, _file_version(path), load,
-           delta_pdf_transform_config(view.params), _band_key(q_band, r_band))
+           delta_pdf_transform_config(view.params), _band_key(q_band, r_band),
+           view.run)
     hit = _cached(key)
     if hit is not None:
         return hit
@@ -439,8 +530,11 @@ def _reconstruct(
     # so none now means that there was none to trim.
     no_edge = ((view.edge_trim is not None or view.doubt is not None)
                and bool((vol.mask & np.isfinite(vol.data)).all()))
-    res = consistency_reconstruction(vol, view.params, q_band=q_band, r_band=r_band)
-    res["no_edge"] = no_edge
+    ops, window_doubt = (_window_operations(view, vol) if no_cell(vol.ub_matrix)
+                         else (None, None))
+    res = consistency_reconstruction(vol, view.params, q_band=q_band, r_band=r_band,
+                                     symmetry_ops=ops)
+    res.update(no_edge=no_edge, window_doubt=window_doubt)
     if not is_current(path, key[1]):
         return res  # the file changed meanwhile: this version is not kept
     with _lock:
@@ -464,7 +558,8 @@ def consistency_meta(
 ) -> dict:
     """Grid ranges, available span, the agreement metrics, and the transform's
     settings with where they came from (``settings``, :func:`run_settings`;
-    its ``note`` ends with the doubt about a raw input's trim: :func:`_doubt`)."""
+    its ``note`` ends with the doubt about a raw input's trim or the window's
+    operations: :func:`_doubt`)."""
     res = reconstruction(view, q_band, r_band)
     recon = res["recon"]
     settings = view.settings

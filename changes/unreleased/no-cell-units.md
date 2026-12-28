@@ -27,8 +27,9 @@
     between the axes cannot be corrected by one factor: take its x, y and z.
   - An older ΔPDF without a cell is still read: its positions are divided by
     2π on opening, and its values are not touched. The next pipeline run makes
-    it once more, because the ΔPDF's calculation number is now 3; a ΔPDF with
-    a cell stays valid. A ΔPDF read and saved again keeps its units.
+    it once more, because the ΔPDF's calculation number is now 4 (it was 1 in
+    0.7.0); a ΔPDF with a cell stays valid. A ΔPDF read and saved again keeps
+    its units.
   - *A file made now, opened in 0.7.0 or earlier, shows its numbers as Å*: x = 2
     a reads as 2 Å. Open such files with this version or a later one.
   - The oldest ΔPDF files, which hold the cell lengths as numbers and no UB,
@@ -37,6 +38,10 @@
     list, the cut and the zoom they open are in units of a, b, c. An old
     highlight's label follows its vector; the line under an old Pilot answer
     keeps the Å it was written with.
+  - *Correlation lengths…* says what a typed length 1 % off does on such a file:
+    it puts the correlation length along it about 1 % off. In an older ΔPDF, a
+    record of the radius band that cannot be converted to numbers no longer
+    stops the file from opening; it is left out.
   - NEBULA Pilot's list of the strongest ΔPDF features no longer groups them by
     equal length without a cell, which took a = b = c. Declared symmetry
     operations are applied as declared; with none, each ± pair is an entry of
@@ -49,10 +54,13 @@
   kept, the ΔPDF is read in that cell with right angles, and the panel says so.
   On a constructed ΔPDF of a cell of 8, 10 and 12 Å with ξ = 16.00 Å planted,
   the fit in that cell gave 4.46, 3.73 and 3.55 Å along a, b and c; it now
-  gives 16.00 Å along each. (Gaussian features of σ = 0.09 cells at every
-  lattice vector within ±4 cells, exp(−r/ξ) high; grid step 0.125 cells, two
-  points past ±4 at each end; noise of σ = 0.0001, seed 1.) *Who is affected.* Correlation lengths fitted on a
-  file without a cell since 0.6.0. *What to do.* Fit again with the real cell
+  gives 16.00 Å along each. Nothing is fitted before all three lengths are
+  there (the version in the browser showed a Python traceback), and an error
+  there is shown without Python's traceback. (Gaussian features of σ = 0.09
+  cells at every lattice vector within ±4 cells, exp(−r/ξ) high; grid step
+  0.125 cells, two points past ±4 at each end; noise of σ = 0.0001, seed 1.)
+  *Who is affected.* Correlation lengths fitted on a file without a cell since
+  0.6.0. *What to do.* Fit again with the real cell
   typed in.
   - A typed cell is no longer saved, with or without a cell in the file. It
     lasts while its file is open, and is gone at another volume or data folder,
@@ -69,8 +77,10 @@
   where the raw file had 0.077.
   - The regrid says "This volume records no unit cell: regridding needs one.
     Nothing was written." A regridded or symmetrised file made from such a
-    volume is refused too. The UB check gives no number and no verdict, and auto
-    mode and the checks before a run go on.
+    volume is refused too. When that volume is an HDF5 file, this is the reason
+    given, before the turn is judged; when it is a text file, the refusal can
+    still speak of the turn. The UB check gives no number and no verdict, and
+    auto mode and the checks before a run go on.
   - *What is lost.* With no operations declared the regrid put the peaks on
     their nodes (on that crystal the fitted map was within 0.0001 r.l.u., the
     peaks in the written file within about 0.002), and only the cell it recorded
@@ -84,8 +94,8 @@
     or length of such a file, and none at all of one made with operations
     declared: reduce the data again with the UB recorded, and regrid that.
 - **Fix: a ΔPDF file whose axes' units are missing or contradict one another is
-  not read 2π off.** Without a cell, one missing unit is taken from the other
-  two axes; where they do not settle it, the file is refused, and the page and
-  NEBULA Pilot say why. A file that has lost both its units and NEBULA3D's own
+  not read 2π off.** Without a cell, an axis without a unit takes it from the
+  axes that have one; where they do not settle it, the file is refused, and the
+  page and NEBULA Pilot say why. A file that has lost both its units and NEBULA3D's own
   record is still read in Å. With a cell such an axis is read in Å, as before; only a file that names
   units of a, b, c beside a recorded cell is refused.

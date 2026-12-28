@@ -130,6 +130,17 @@ def test_an_earlier_file_without_a_cell_is_read_in_units_of_a_b_c(tmp_path):
         assert [float(v) for v in str(back.logs["r_band"]).split(",")] == pytest.approx([0, 6])
 
 
+@pytest.mark.parametrize("r_band", ["0,six", "damaged", "0,"])
+def test_a_damaged_r_band_does_not_stop_an_earlier_file(tmp_path, r_band):
+    """It is a record beside the ΔPDF: left out, since its numbers cannot be
+    brought to units of a, b, c."""
+    path = tmp_path / "old.h5"
+    _save(path, np.eye(3), r_band=r_band)
+    _as_before(path)
+    back = load_delta_pdf(path)
+    assert back.units == ("a", "b", "c") and "r_band" not in back.logs
+
+
 def _set_units(path, units):
     with h5py.File(path, "r+") as f:
         for d, unit in zip(("D2", "D1", "D0"), units):

@@ -152,3 +152,45 @@ def test_the_stages_before_it_do_not_decide_for_it(bridge):
     os.utime(bridge.ringremoved)  # newer than the punched volume made from it
     done, events = _gpu(stages=STAGES)
     assert done and _seen(events, lines) == ["pdf current", "check exists"]
+
+
+@pytest.mark.parametrize("declared", [False, True])
+def test_without_a_cell_the_gpu_takes_the_cpu_path_s_window(bridge, declared):
+    """A box that reaches less far along K, its UB the identity: the whole box
+    without declared operations, and the CPU's window with them."""
+    import dataclasses
+
+    import nebula3d
+    from nebula3d.analysis.delta_pdf import compute_delta_pdf
+    from nebula3d.io import load_delta_pdf
+    from nebula3d.pipeline import _declare_symmetry
+    from nebula3d.symmetry import GridSymmetry, laue_group
+
+    vol = nebula3d.load(bridge.flattened)
+    mid = slice(vol.shape[1] // 2 - 7, vol.shape[1] // 2 + 8)
+    cut = dataclasses.replace(
+        vol, data=vol.data[:, mid], sigma=vol.sigma[:, mid], mask=vol.mask[:, mid],
+        k_axis=vol.k_axis[mid], ub_matrix=np.eye(3))
+    nebula3d.save(cut, bridge.flattened, compression=None)
+    if declared:
+        _declare_symmetry(bridge.flattened, GridSymmetry.for_volume(cut, laue_group("4/mmm").ops))
+    assert _gpu(force=True)[0]
+    gpu = load_delta_pdf(bridge.delta_pdf)
+    assert ("window_note" in gpu.logs) == ("window_symmetry" in gpu.logs) == declared
+    assert gpu.logs["calculation"] == 4
+    dpdf = webbridge._cons.reconstruction(
+        webbridge._view_input(webbridge._ds.discover_datasets(webbridge._require_cfg())[0].id),
+        None, None)["dpdf"]
+    assert (dpdf.window_note is not None) == declared
+    # The same ΔPDF: the CPU's transform in double precision, the GPU's input
+    # in single; on this box both pad to the same grid
+    # (elsewhere the GPU's core may take a larger one).
+    cpu = compute_delta_pdf(
+        nebula3d.load(bridge.flattened),
+        symmetry_ops=laue_group("4/mmm").ops if declared else None)
+    top = np.abs(cpu.data).max()
+    assert gpu.data.shape == cpu.data.shape and top > 0
+    for ours, theirs in zip((gpu.x_axis, gpu.y_axis, gpu.z_axis),
+                            (cpu.x_axis, cpu.y_axis, cpu.z_axis)):
+        np.testing.assert_allclose(ours, theirs, atol=1e-9)
+    np.testing.assert_allclose(gpu.data, cpu.data, atol=1e-6 * top, rtol=0)

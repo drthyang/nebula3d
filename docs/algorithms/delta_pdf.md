@@ -379,6 +379,18 @@ server `pdf_window_shape`, the *Window shape* select in the web app):
   swaps no two axes (orthorhombic, and monoclinic or triclinic ones without
   two equal axes), and boxes whose swapped axes reach equally far, keep the
   old window bit-for-bit (without a support; see below).
+  A volume without a cell (its UB the identity) shows no lattice, so its only
+  symmetry is `r ≡ −r`: `"auto"` keeps the separable window over the whole box
+  and `"ellipsoid"` touches all six faces, `ρ² = Σ (x_i/half_i)²`. Before the
+  ΔPDF's calculation 4 the identity counted as a cubic lattice: an ellipsoid
+  ended at the shortest side, and in 2 and 3 so did `"auto"`'s cut. Where the
+  file or the run declares operations that map one axis onto another or mix
+  two, the window takes their
+  symmetry as it takes a lattice's: 4/mmm cuts H and K to the shorter of the
+  two and leaves L, 6/mmm gives the ellipsoid. The ΔPDF records them
+  (`window_symmetry`), and `window_note` names them, not the UB. Operations
+  that only turn axes round (−1, and 2/m and mmm set along H, K and L) change
+  nothing.
   `apodization="none"` stays no window.
 
 **Finding the ellipsoid.** The lattice point group is read off the UB: the
@@ -396,8 +408,8 @@ touch the nearest face. For a hexagonal box this gives
     ρ² = (4/3)(h² + hk + k²)/X² + l²/X_L² = (Q⊥/d_ab)² + (Q∥/d_c)²
 
 with `d = 2π·X/|a_i|` the distances of the box faces from `Q = 0`. Without
-axis-mixing symmetry it is the index-space
-sphere `Σ (x_i/X_i)²`. Axes with a single plane take no part.
+axis-mixing symmetry, and with no axes mapped onto each other that reach
+unequally far, it is the index-space sphere `Σ (x_i/X_i)²`. Axes with a single plane take no part.
 
 **Memory and inversion.** The window is stored as its 3×3 form and evaluated
 one H plane at a time (`EllipsoidWindow.planes()`, ~5 float64 planes of

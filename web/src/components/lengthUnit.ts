@@ -20,6 +20,9 @@ export const NO_CELL_LATTICE = "none in this file";
 /** Under the correlation panel's cell boxes. */
 export const NO_CELL_CORRELATION =
   "This file has no cell: the lengths come from the cell you type here, with right angles between a, b and c.";
+/** The hint above it: the vectors are placed in cells, so they move with the length typed. */
+export const NO_CELL_REPEAT =
+  "Where the features repeat. A length 1 % off puts the correlation length along it about 1 % off.";
 /** Under its resolution box: Q is read from the identity, so a width's unit is the index. */
 export const NO_CELL_WIDTHS =
   "Widths of straight cuts along H, K or L on this file's pages are in reciprocal lattice units. If a, b and c are at right angles, multiply by 2π/a, 2π/b or 2π/c for Å⁻¹.";
