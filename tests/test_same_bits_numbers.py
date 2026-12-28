@@ -323,6 +323,83 @@ def test_each_file_of_a_run_is_its_stages():
 
 
 # ---------------------------------------------------------------------------
+# The preflight records' numbers
+# ---------------------------------------------------------------------------
+def _preflight(folder: Path, axis: list[float], **more) -> Path:
+    """A folder as the gate compares it: a dataset, a stage-less file and two
+    preflight records, the UB check's with *axis* and *more*."""
+    (folder / "preflight").mkdir(parents=True)
+    with h5py.File(folder / "x.h5", "w") as fh:
+        fh["data"] = np.arange(3.0)
+    (folder / "preflight/ub_check.json").write_text(
+        json.dumps({"axis_uvw": axis, "angle_deg": 0.9, **more}))
+    (folder / "preflight/laue_compare.json").write_text(
+        json.dumps({"suggestion": "mmm", "calculation": 1}))
+    return folder
+
+
+@pytest.mark.parametrize("before", [{}, {"calculation": 1}])
+def test_a_raised_number_declares_a_moved_preflight_record(tmp_path, monkeypatch, before):
+    monkeypatch.setitem(stages.CALCULATION_HISTORY, ("ub_check", 2), "the axis keeps its sign")
+    found = same_bits.compare(_preflight(tmp_path / "a", [0, 0, 1], **before),
+                              _preflight(tmp_path / "b", [0, 0, -1], calculation=2))
+    assert found.verdict == "declared" and found.exit_code == 0, found.report()
+    assert found.numbers == {"ub_check": (1, 2)} and not found.forgotten
+    # by name, with its reason, and the moved field
+    report = found.report()
+    assert "calculation number of the ub_check: A 1, B 2" in report
+    assert "2: the axis keeps its sign" in report and "/axis_uvw/2" in report
+
+
+def test_a_preflight_record_that_moved_without_a_raise_fails_the_gate(tmp_path):
+    found = same_bits.compare(_preflight(tmp_path / "a", [0, 0, 1], calculation=2),
+                              _preflight(tmp_path / "b", [0, 0, -1], calculation=2))
+    assert found.verdict == "different" and found.exit_code == 1
+    assert found.forgotten == [("preflight/ub_check.json", 2)]
+    assert "its calculation number did not" in found.report()
+
+
+def test_one_record_s_number_declares_no_other_record(tmp_path):
+    a = _preflight(tmp_path / "a", [0, 0, 1], calculation=1)
+    b = _preflight(tmp_path / "b", [0, 0, -1], calculation=2)
+    (b / "preflight/laue_compare.json").write_text(
+        json.dumps({"suggestion": "-1", "calculation": 1}))
+    found = same_bits.compare(a, b)
+    assert found.verdict == "different"
+    assert {d.file for d in found.differences} == {"preflight/laue_compare.json"}
+
+
+def test_a_preflight_number_that_went_down_fails_the_gate(tmp_path):
+    found = same_bits.compare(_preflight(tmp_path / "a", [0, 0, 1], calculation=3),
+                              _preflight(tmp_path / "b", [0, 0, 1], calculation=2))
+    assert found.verdict == "different"
+    assert any("went down" in d.what and "3 in A, 2 in B" in d.detail for d in found.differences)
+
+
+def test_a_raise_does_not_cover_a_record_only_on_one_side(tmp_path):
+    a = _preflight(tmp_path / "a", [0, 0, 1], calculation=1)
+    b = _preflight(tmp_path / "b", [0, 0, 1], calculation=2)
+    (b / "preflight/laue_compare.json").unlink()
+    found = same_bits.compare(a, b)
+    assert found.verdict == "different"
+    assert {d.file for d in found.differences} == {"preflight/laue_compare.json"}
+
+
+def test_a_preflight_record_holds_its_own_package_s_number(raw, tmp_path, monkeypatch):
+    """The gate runs the head's writer on both sides: the number comes from the
+    package imported there, 1 from one before the numbers."""
+    assert tuple(stages.PREFLIGHT_CALCULATION) == same_bits.PREFLIGHT_RECORDS
+
+    def number(name: str) -> int:
+        path = same_bits.write_preflight_records(raw, tmp_path / name, records=("ub_check",))
+        return json.loads(path["ub_check"].read_text())["calculation"]
+    monkeypatch.setitem(stages.PREFLIGHT_CALCULATION, "ub_check", 7)
+    assert number("head") == 7
+    monkeypatch.delattr(stages, "PREFLIGHT_CALCULATION")
+    assert number("before") == 1
+
+
+# ---------------------------------------------------------------------------
 # The oblique run of the gate (scripts/same_bits_run.py --oblique)
 # ---------------------------------------------------------------------------
 @pytest.fixture(scope="module")

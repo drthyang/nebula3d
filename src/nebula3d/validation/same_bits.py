@@ -45,7 +45,8 @@ places it could not compare (``errors``), what was compared, a readable
   fields;
 - ``declared``: nothing differs but what the stages' calculation numbers
   declare (:func:`_stage_numbers`): a stage whose number was raised, the
-  stages after one that moved, and their records. No bit of the rest moved.
+  stages after one that moved, and their records; or a preflight record whose
+  own number was raised. No bit of the rest moved.
   Exit code 0 too, but never reported as identical;
 - ``different``: something differs (exit code 1 on the command line);
 - ``could not compare``: a file or an object could not be read or compared,
@@ -254,6 +255,7 @@ class Comparison:
                          "version attribute compared against its own side's)")
         for stage, (n_a, n_b) in sorted(self.numbers.items()):
             lines.append(f"calculation number of the {stage}: A {n_a}, B {n_b}")
+            lines += [f"  {n}: {_reason(stage, n)}" for n in range(n_a + 1, n_b + 1)]
         if self.declared:
             lines.append(f"declared by the calculation numbers: {len(self.declared)} places "
                          "(a raised number, a stage before that moved, or a record)")
@@ -791,7 +793,7 @@ _RECORD_LOGS = ("calculation", "source_record")
 #: record where only B holds it and it names what B's own input declares
 #: (:func:`_names_its_input_s_operations`), else compared like any value.
 _NEW_RECORD_LOG = "window_symmetry"
-#: The key of a stage's JSON that holds its number (the check's).
+#: The key of a JSON file that holds its number (the check's, a preflight record's).
 _JSON_NUMBER = "/calculation"
 
 
@@ -829,22 +831,30 @@ def _stage_of(name: str, ends: list[tuple[str, str]]) -> tuple[str, str] | None:
     return None
 
 
+def _whole(value: object) -> int:
+    """A recorded calculation number: a whole number from 1, else 1."""
+    try:
+        number = int(value)  # type: ignore[call-overload]
+    except (TypeError, ValueError, OverflowError):
+        return 1
+    return number if number >= 1 else 1
+
+
+def _json_number(path: Path) -> int:
+    """The calculation number a JSON file records (the check's, a preflight
+    record's); 1 when it records none (written before the numbers)."""
+    saved = json.loads(path.read_text())
+    return _whole(saved.get(_JSON_NUMBER[1:], 1)) if isinstance(saved, dict) else 1
+
+
 def _number_in(path: Path, stage: str) -> int | None:
     """The calculation number a stage's file records: its stage record's, the
     ΔPDF's ``calculation`` log, the check's JSON key; 1 when it records none
     (written before the numbers); None when it is no file of a stage's number."""
-    def whole(value: object) -> int:
-        try:
-            number = int(value)  # type: ignore[call-overload]
-        except (TypeError, ValueError, OverflowError):
-            return 1
-        return number if number >= 1 else 1
-
     if path.suffix == ".json":
         if stage != "pdf_check":
             return None
-        saved = json.loads(path.read_text())
-        return whole(saved.get(_JSON_NUMBER[1:], 1)) if isinstance(saved, dict) else 1
+        return _json_number(path)
     if path.suffix.lower() not in _HDF5_SUFFIXES:
         return None
     with h5py.File(path, "r") as fh:
@@ -852,10 +862,10 @@ def _number_in(path: Path, stage: str) -> int | None:
         text = group.attrs.get(_STAGE_RECORD[1]) if isinstance(group, h5py.Group) else None
         if text is not None:
             record = json.loads(text.decode() if isinstance(text, bytes) else str(text))
-            return whole(record.get("calculation", 1)) if isinstance(record, dict) else 1
+            return _whole(record.get("calculation", 1)) if isinstance(record, dict) else 1
         log = fh.get(_LOGS + "calculation/value")
         if isinstance(log, h5py.Dataset):
-            return whole(np.asarray(log[()]).reshape(-1)[0])
+            return _whole(np.asarray(log[()]).reshape(-1)[0])
         return 1 if stage == "pdf" else None
 
 
@@ -918,6 +928,53 @@ def _record_declared(d: Difference, out: Comparison, changed_before: bool) -> bo
             return _names_its_input_s_operations(out.b / d.file)
         return True  # the ΔPDF's number
     return True  # the check's number
+
+
+def _reason(name: str, number: int) -> str:
+    """Why the calculation number of *name* was raised to *number*."""
+    from nebula3d import stages
+
+    return stages.CALCULATION_HISTORY.get((name, number), "NO REASON in CALCULATION_HISTORY")
+
+
+def _preflight_of(name: str) -> str | None:
+    """The preflight record the file *name* (relative) holds, or None."""
+    rel = Path(name)
+    return rel.stem if rel.suffix == ".json" and rel.stem in PREFLIGHT_RECORDS else None
+
+
+def _preflight_numbers(found: list[Difference], out: Comparison) -> list[Difference]:
+    """Apply the preflight records' calculation numbers to the differences
+    *found* in files no stage writes, and return those that count.
+
+    A record may move only when its own number was raised; a number that went
+    down fails.  Nothing else declares it: not a stage that moved, although
+    the shell floors read a run's output.
+    """
+    kept: list[Difference] = []
+    by_file: dict[str, list[Difference]] = {}
+    for d in found:
+        # a whole file only on one side has no two numbers to weigh
+        if _preflight_of(d.file) is None or not ((out.a / d.file).is_file()
+                                                 and (out.b / d.file).is_file()):
+            kept.append(d)
+        else:
+            by_file.setdefault(d.file, []).append(d)
+    for file, diffs in by_file.items():
+        record = str(_preflight_of(file))
+        n_a, n_b = (_json_number(root / file) for root in (out.a, out.b))
+        if n_a != n_b:
+            out.numbers[record] = (n_a, n_b)
+        if n_b > n_a:
+            out.declared += diffs
+            continue
+        if n_b < n_a:
+            kept.append(Difference(file, "", f"the {record}'s calculation number went down",
+                                   detail=f"{n_a} in A, {n_b} in B"))
+        kept += diffs
+        if n_b == n_a:
+            out.forgotten.append((file, n_a))
+    return kept
 
 
 def _stage_numbers(out: Comparison) -> None:
@@ -996,7 +1053,7 @@ def _stage_numbers(out: Comparison) -> None:
                     out.forgotten.append((f"{where}{stage} ({name})", n_a))
                 moved_before = True
             changed_before = changed_before or bool(diffs) or n_a != n_b
-    out.differences = rest + kept
+    out.differences = _preflight_numbers(rest, out) + kept
 
 
 # ---------------------------------------------------------------------------
@@ -1044,12 +1101,21 @@ def write_preflight_records(
     too few peaks for the UB fit, a volume symmetrized already for the Laue
     comparison) is recorded as ``{"refused": <its message>}``.
 
+    Each file also holds the record's calculation number, under
+    ``calculation``: the imported package's own
+    (:data:`nebula3d.stages.PREFLIGHT_CALCULATION`), 1 from a package without
+    numbers, so the gate, which runs the head's copy of this function on both
+    sides, records each side's.
+
     The server's caches are emptied first, so every record is computed here.
     A float is written with ``repr``'s digits, which give its 64 bits back.
     """
+    from nebula3d import stages
     from nebula3d.pipeline import PipelineParams
     from nebula3d.server import bragg, laue, volumes
 
+    numbers: Mapping[str, int] = getattr(stages, "PREFLIGHT_CALCULATION", {})
+    key = _JSON_NUMBER[1:]
     raw, out_dir = Path(raw), Path(out_dir)
     p = params if params is not None else PipelineParams()
     unknown = [r for r in records if r not in PREFLIGHT_RECORDS]
@@ -1085,6 +1151,9 @@ def write_preflight_records(
                 result = {"refused": str(refusal)}
             if result is None:
                 continue
+            if key in result:
+                raise RuntimeError(f"the {record} result has a field named {key!r} of its own")
+            result = {**result, key: numbers.get(record, 1)}
             path = out_dir / f"{record}.json"
             path.write_text(json.dumps(result, sort_keys=True, indent=1, default=_plain) + "\n")
             written[record] = path

@@ -60,6 +60,7 @@ __all__ = [
     "STAGE_TABLE",
     "CALCULATION_HISTORY",
     "CLEANUP_STAGES",
+    "PREFLIGHT_CALCULATION",
     "TUNE_STAGES",
     "TRIAL_STAGES",
     "Stage",
@@ -197,8 +198,21 @@ STAGE_TABLE: tuple[Stage, ...] = (
           switch="pdf_check_enabled", tune="pdf"),
 )
 
-#: Why each stage's number was raised: (stage, number) → what changed, the
-#: pull request and the outputs it moved.  Every number above 1 is here.
+#: The number of each calculation the server makes before a run (its record in
+#: ``nebula3d.validation.same_bits.PREFLIGHT_RECORDS``), raised by one, by hand,
+#: with any change that moves its result, like a stage's.  The server keeps
+#: these results in memory only, so nothing saved goes by the number: it tells
+#: the same-bits gate that the move is wanted.
+PREFLIGHT_CALCULATION: dict[str, int] = {
+    "ub_check": 1,
+    "laue_compare": 1,
+    "ring_survey": 1,
+    "bragg_sense": 1,
+    "shell_floors": 1,
+}
+
+#: Why each number was raised, a stage's or a preflight calculation's:
+#: (its name, number) → what changed, the pull request and the outputs it moved.  Every number above 1 is here.
 CALCULATION_HISTORY: dict[tuple[str, int], str] = {
     ("punch", 2): "the own-width footprint in the reciprocal metric on oblique cells "
                   "(THY-113 P0-A, pull request 241): punches on cells whose reciprocal axes "
