@@ -18,8 +18,9 @@ from nebula3d.run_policy import current_policy
 #: How the folders are named in which files are written; no dataset listing
 #: looks into one.
 WRITING = ".nebula3d-writing-"
-#: One this old (s) was left by a run that was killed: a file takes minutes.
-LEFT_BEHIND = 3600.0
+#: One this old (s) was left by a run that was killed: a file takes minutes, and
+#: the computer may have slept meanwhile.
+LEFT_BEHIND = 24 * 3600.0
 
 
 @contextlib.contextmanager
@@ -48,12 +49,29 @@ def whole_file(path: Path, *, new: bool = False) -> Iterator[Path]:
     try:
         yield part
         if new:
-            target.open("x").close()  # the name is ours, or FileExistsError
-        else:
-            target.unlink(missing_ok=True)
+            _link(part, target)
+            return
+        # Names are freed before the moves: the browser's file system keeps a
+        # file that is replaced, and gives it back when the new one goes.
+        target.unlink(missing_ok=True)
         for side in folder.iterdir():
-            if side != part:
+            if side != part and not side.name.startswith("._"):  # macOS's own, on exFAT
+                (path.parent / side.name).unlink(missing_ok=True)
                 os.replace(side, path.parent / side.name)
         os.replace(part, target)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def _link(part: Path, target: Path) -> None:
+    """Give the whole file *part* the name *target*, never one that is taken:
+    FileExistsError.  A hard link does both at once; where there are none (the
+    browser, FAT and exFAT drives) the name is looked at right before the move."""
+    try:
+        os.link(part, target)
+    except FileExistsError:
+        raise
+    except (AttributeError, OSError):
+        if os.path.lexists(target):
+            raise FileExistsError(target) from None
+        os.replace(part, target)

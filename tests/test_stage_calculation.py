@@ -38,7 +38,13 @@ from nebula3d.analysis import footprint
 from nebula3d.core import HKLVolume
 from nebula3d.io import mantid_nxs
 from nebula3d.io.whole_file import WRITING, whole_file
-from nebula3d.pipeline import PipelineParams, RingParams, resume_plan, run_pipeline
+from nebula3d.pipeline import (
+    PipelineParams,
+    RingParams,
+    SymmetryAverageParams,
+    resume_plan,
+    run_pipeline,
+)
 from nebula3d.run_policy import RunPolicy, use_policy
 from nebula3d.utils import ub_from_lattice
 
@@ -466,6 +472,7 @@ def test_a_punch_is_made_again_only_where_its_turn_axis_pointed_the_wrong_way(
 
 
 @pytest.mark.parametrize("output, where, cut", [
+    ("symmetrized", pipeline, "_write_symmetry_average"),
     ("ringremoved", pipeline, "_write_stage_record"),
     ("ringremoved", pipeline, "write_global_ring_diagnostics"),
     ("braggpunched", pipeline, "_write_punched"),
@@ -480,7 +487,9 @@ def test_a_run_stopped_while_an_output_is_written_leaves_the_old_one_or_none(
     24.7 % off), a ΔPDF without its cell."""
     raw = _raw(tmp_path, ORTHORHOMBIC, n=33)
     proc = tmp_path / "processed"
-    params = _params(rings=RingParams(ring_model="pooled"))
+    params = _params(rings=RingParams(ring_model="pooled"),
+                     symmetry_average_enabled=output == "symmetrized",
+                     symmetry_average=SymmetryAverageParams(laue="mmm"))
     paths = run_pipeline(raw, params, proc_dir=proc)
     out = getattr(paths, output)
     real = getattr(where, cut)
@@ -520,6 +529,7 @@ def test_a_file_and_those_that_belong_to_it_take_their_names_together(tmp_path, 
         assert part.name == out.name and part != other and out.read_text() == "old"
         part.write_text("new")
         part.with_name("x.json").write_text("new side")
+        part.with_name("._x.json").write_text("macOS's, on exFAT: it moves with its file")
         other.write_text("other")
         assert side.read_text() == "old side"
     assert (out.read_text(), side.read_text()) == ("new", "new side")
@@ -558,7 +568,12 @@ def test_a_killed_process_leaves_the_old_file_and_its_leavings_go_later(tmp_path
     assert list(tmp_path.iterdir()) == [out]
 
 
-def test_a_new_file_never_replaces_one_and_a_link_is_written_through(tmp_path):
+@pytest.mark.parametrize("links", [True, False], ids=["hard links", "none, as on exFAT"])
+def test_a_new_file_never_replaces_one_and_a_link_is_written_through(tmp_path, monkeypatch, links):
+    if not links:
+        def refuse(*_args):
+            raise PermissionError("no hard links here")
+        monkeypatch.setattr(os, "link", refuse, raising=False)
     out = tmp_path / "x.h5"
     with pytest.raises(FileExistsError), whole_file(out, new=True) as part:
         part.write_text("mine")
@@ -574,6 +589,11 @@ def test_a_new_file_never_replaces_one_and_a_link_is_written_through(tmp_path):
     link.symlink_to(tmp_path / "gone.h5")
     with pytest.raises(FileExistsError), whole_file(link, new=True) as part:
         part.write_text("nor behind a link that points nowhere")
+    link.unlink()
+    with whole_file(link, new=True) as part:
+        part.write_text("free")
+        assert not os.path.lexists(link)  # nothing half there under the name
+    assert link.read_text() == "free"
 
 
 def test_in_lean_memory_the_old_file_goes_first(tmp_path):
