@@ -321,10 +321,8 @@ export interface UbCheck {
   // The peaks' median offset along Q from their nodes relative to |Q|, per |Q| band and direction.
   radial: { q_lo: number; q_hi: number | null; direction: string; n: number; before: number; after: number }[];
   voxel_q?: number | null; // the grid's finest step in Q (Å⁻¹)
-  // The peak centres' mean offset (centre − node) in r.l.u., with the volume's
-  // UB and the refined one, and the first's standard error: a shifted HKL
-  // origin is this vector, which no UB removes.
-  mean_offset_rlu?: { before: (number | null)[]; after: (number | null)[]; standard_error: (number | null)[]; n: number } | null;
+  origin_shift_rlu?: number[] | null; // a shifted HKL origin, fitted beside the UB
+  origin_doubt?: string | null; // why the peaks do not tell it from a turn or another cell
 }
 
 /** The UB check of a volume that records no unit cell: nothing was fitted, and no number is given. */
@@ -454,7 +452,7 @@ export interface LaueProgress {
 export interface RegridResult {
   id: string; // the dataset asked for
   written: boolean;
-  // Why nothing was written: target_exists | symmetrised_without_source | turn_below_noise | cannot_symmetrise | regridded_without_source | no_cell.
+  // Why nothing was written: target_exists | symmetrised_without_source | turn_below_noise | origin_in_doubt | cannot_symmetrise | regridded_without_source | no_cell.
   refusal: { code: string; reason: string } | null;
   dataset_id: string | null; // the new dataset, or the existing one a target_exists refusal names
   file: string | null; // ... its file, beside the raw one

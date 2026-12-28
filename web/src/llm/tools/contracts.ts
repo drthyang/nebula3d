@@ -626,8 +626,8 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
       passes: arr(obj({ q_max: num, found: num, used: num, rms: str })),
       radial: arr(obj({ q: str, direction: str, n: num, before: num, after: num })),
       unexplained: bool,
-      mean_offset_rlu: nullable(obj({ before: arr(maybeNum), after: arr(maybeNum), standard_error: arr(maybeNum) })),
       origin_shift_rlu: nullable(v3),
+      origin_doubt: optional(str),
       reading: str,
     }),
     obj({ verdict: str, no_cell: lit(true) }),
@@ -847,7 +847,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
     }),
     obj({
       written: lit(false),
-      refusal: obj({ code: oneOf("target_exists", "symmetrised_without_source", "turn_below_noise", "cannot_symmetrise", "regridded_without_source", "no_cell"), reason: str }),
+      refusal: obj({ code: oneOf("target_exists", "symmetrised_without_source", "turn_below_noise", "origin_in_doubt", "cannot_symmetrise", "regridded_without_source", "no_cell"), reason: str }),
       dataset_id: maybeStr,
       file: maybeStr,
       source_file: str,

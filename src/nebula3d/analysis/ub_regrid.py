@@ -60,6 +60,7 @@ SUFFIX = "_regridded"
 TARGET_EXISTS = "target_exists"
 SYMMETRISED_WITHOUT_SOURCE = "symmetrised_without_source"
 TURN_BELOW_NOISE = "turn_below_noise"
+ORIGIN_IN_DOUBT = "origin_in_doubt"
 CANNOT_SYMMETRISE = "cannot_symmetrise"
 REGRIDDED_WITHOUT_SOURCE = "regridded_without_source"
 NO_CELL = "no_cell"
@@ -217,6 +218,8 @@ def regrid_dataset(
     - ``turn_below_noise``: the fit turns the UB by less than
       :data:`~nebula3d.analysis.ub_refine.UB_TURN` (0.05°), the UB check's
       rule: within the fit's own noise, a regrid would only resample;
+    - ``origin_in_doubt``: a shifted HKL origin explains the peaks as well and
+      gives another UB (:attr:`~nebula3d.analysis.ub_refine.Refinement.origin_doubt`);
     - ``cannot_symmetrise``: *symmetrise* without operations, or with
       operations that do not map the grid onto itself;
     - ``regridded_without_source``: the volume refined on (*source*, or the
@@ -330,6 +333,10 @@ def regrid_dataset(
                       f"UB check's {UB_TURN:g}° rule (UB_TURN): a turn that small is within "
                       "the fit's own noise, and regridding onto it would only resample the "
                       "data. Nothing was written.",
+                      fit=check.fit, refined_on=refined_on, check=check)
+    if (doubt := check.refinement.origin_doubt) is not None:
+        return refuse(ORIGIN_IN_DOUBT,
+                      f"{doubt} Check the origin in the data reduction. Nothing was written.",
                       fit=check.fit, refined_on=refined_on, check=check)
 
     if data_from is not None:

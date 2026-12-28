@@ -82,7 +82,7 @@ WINDOW_VOXELS = 1.5
 UB_TURN = 0.05
 
 #: The two fits of a refinement, without and with a shifted HKL origin, may differ by
-#: this angle (°, :attr:`Refinement.doubt_deg`); beyond it no turn is regridded.
+#: this angle (°, :attr:`Refinement.origin_doubt`); beyond it no turn is regridded.
 ORIGIN_DOUBT = 0.1
 
 #: Distances from the nodes below this (Å⁻¹) are never rejected as outliers.
@@ -195,15 +195,20 @@ class Refinement:
     shifted: UBFit | None = None
 
     @property
-    def doubt_deg(self) -> float:
-        """How far apart the two fits put a peak, at most, as an angle seen from
-        the origin: the difference of the turns, or a cell error like it.  From
-        :data:`ORIGIN_DOUBT` on the peaks do not tell a shifted origin from a
-        turn or another cell.  0 without the second fit."""
-        if self.shifted is None:
-            return 0.0
-        apart = self.shifted.ub @ np.linalg.inv(self.fit.ub) - np.eye(3)
-        return float(np.degrees(np.linalg.norm(apart, 2)))
+    def origin_doubt(self) -> str | None:
+        """In words, that the peaks do not tell a shifted origin from a turn or
+        another cell: the two fits put a peak more than :data:`ORIGIN_DOUBT`
+        apart, as an angle seen from the origin.  None when they agree."""
+        if (b := self.shifted) is None or b.origin_shift is None:
+            return None
+        apart = b.ub @ np.linalg.inv(self.fit.ub) - np.eye(3)
+        doubt = float(np.degrees(np.linalg.norm(apart, 2)))
+        if doubt <= ORIGIN_DOUBT:
+            return None
+        h, k, l_ = b.origin_shift
+        return (f"The UB is turned by {self.fit.angle_deg:.3f}°, or by {b.angle_deg:.3f}° with the "
+                f"HKL origin shifted by ({h:.4f}, {k:.4f}, {l_:.4f}) r.l.u.: the peaks do not tell "
+                f"which, and the two put them up to {doubt:.2f}° apart.")
 
 
 @dataclass(frozen=True)

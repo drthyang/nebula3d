@@ -767,6 +767,8 @@ const ub: CheckRule<Readonly<Record<string, unknown>>> = {
   judge: (u) => {
     // Nothing was fitted: no evidence on the UB or the origin, for or against (answerChecks.ts, settles).
     if (u.no_cell === true) return { kind: "info", reasons: ["no unit cell"], words: UB_NO_CELL, dataProblems: [] };
+    // The peaks do not tell a turn from a shifted origin: neither is claimed (D-NEBULA3D-0038).
+    if (typeof u.origin_doubt === "string") return { kind: "attention", reasons: ["origin in doubt"], words: u.origin_doubt, dataProblems: [u.origin_doubt] };
     const dataProblems: string[] = [];
     const turned = UB_TURNED(u);
     if (turned) dataProblems.push(`the UB is turned by ${ubTurn(u)}°`);
