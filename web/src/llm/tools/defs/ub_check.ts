@@ -104,7 +104,7 @@ export const ub_check: ChatTool = {
             ? [
                 built`The fit removed little of the peaks' offset (RMS ${u.rms_start.toFixed(4)} → ${u.rms.toFixed(4)} Å⁻¹, against a voxel of ${u.voxel_q!.toFixed(4)} Å⁻¹): no UB change explains it.${
                   shift
-                    ? built` Every peak sits a mean ${rlu(shift)} r.l.u. off its node, after the fit as before it: one vector moves them all${UB_ORIGIN_SHIFTED}.${UB_REPORT_ORIGIN}`
+                    ? built` Every peak sits about ${rlu(shift)} r.l.u. off its node: one vector moves them all${UB_ORIGIN_SHIFTED}.${UB_REPORT_ORIGIN}`
                     : UB_LOOK_ELSEWHERE
                 }`,
               ]

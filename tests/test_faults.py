@@ -61,6 +61,8 @@ def _one_side(vol):
     (0.5, None, True, False),
     (0.0, (0.03, 0.02, 0.0), False, False),  # to both sides a UB does not take a shift up
     (0.0, (0.0, 0.0, 0.04), True, True),  # read as a turn of 0.8° before
+    (0.0, (0.0, 0.0, 0.0045), True, False),  # below and above the owner's 0.1°
+    (0.0, (0.0, 0.0, 0.0053), True, True),
     (0.5, (0.01, 0.01, 0.01), True, True),
     (0.5, (0.0, 0.04, 0.0), True, True),  # the turn is right, the cell is not
 ])

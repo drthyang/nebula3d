@@ -81,8 +81,8 @@ WINDOW_VOXELS = 1.5
 #: Regridding onto a turn below it would only resample the data.
 UB_TURN = 0.05
 
-#: The two fits of a refinement, without and with a shifted HKL origin, may differ by
-#: this angle (°, :attr:`Refinement.origin_doubt`); beyond it no turn is regridded.
+#: The two fits of a refinement, without and with a shifted HKL origin, may put a peak
+#: as far apart as a turn by this angle (°) does; beyond it no turn is regridded.
 ORIGIN_DOUBT = 0.1
 
 #: Distances from the nodes below this (Å⁻¹) are never rejected as outliers.
@@ -145,7 +145,7 @@ class UBFit:
     residual: NDArray[np.float64]  # |Q_centre − UB·node| per centre, refined UB (Å⁻¹)
     rms_start: float  # RMS of that distance over the centres kept, with ub_start
     rms: float  # ... with the refined UB
-    origin_shift: NDArray[np.float64] | None = None  # r.l.u. of the refined UB, where fitted
+    origin_shift: NDArray[np.float64]  # r.l.u. of the refined UB; 0 where it was not fitted
 
     @property
     def n_used(self) -> int:
@@ -190,29 +190,25 @@ class Refinement:
     centres: Centres
     passes: tuple[RefinePass, ...]
     symmetry_break: float | None  # None without operations
-    #: The same fit of the same centres with a shifted HKL origin beside it; None for the
-    #: symmetric fit.
-    shifted: UBFit | None = None
+    shifted: UBFit  # the same fit of the same centres with a shifted HKL origin beside it
 
     @property
     def origin_doubt(self) -> str | None:
         """In words, that the peaks do not tell a shifted origin from a turn or
-        another cell: the two fits put a peak more than :data:`ORIGIN_DOUBT`
-        apart, as an angle seen from the origin.  None when they agree."""
-        if (b := self.shifted) is None or b.origin_shift is None:
+        another cell: the two fits put a peak apart by more, of its |Q|, than a
+        turn by :data:`ORIGIN_DOUBT` does.  None when they agree."""
+        apart = float(np.linalg.norm(
+            self.shifted.ub @ np.linalg.inv(self.fit.ub) - np.eye(3), 2))
+        if apart <= np.radians(ORIGIN_DOUBT):
             return None
-        apart = b.ub @ np.linalg.inv(self.fit.ub) - np.eye(3)
-        doubt = float(np.degrees(np.linalg.norm(apart, 2)))
-        if doubt <= ORIGIN_DOUBT:
-            return None
-        h, k, l_ = b.origin_shift
+        h, k, l_ = np.round(self.shifted.origin_shift, 4) + 0.0  # no "-0.0000"
 
         def said(f: UBFit) -> str:
             return ("turned by {:.3f}° (cell {:.4f}, {:.4f}, {:.4f} Å; {:.2f}°, {:.2f}°, {:.2f}°)"
                     .format(f.angle_deg, *f.cell))
-        return (f"The UB is {said(self.fit)}, or {said(b)} with the HKL origin shifted by "
-                f"({h:.4f}, {k:.4f}, {l_:.4f}) r.l.u.: the peaks do not tell which, and the "
-                f"two put them up to {doubt:.2f}° apart.")
+        return (f"The UB is {said(self.fit)}, or {said(self.shifted)} with the HKL origin shifted "
+                f"by ({h:.4f}, {k:.4f}, {l_:.4f}) r.l.u.: the peaks do not tell which, and the "
+                f"two put a peak up to {apart:.2%} of its |Q| apart.")
 
 
 @dataclass(frozen=True)
@@ -640,8 +636,9 @@ def fit_ub(
         used=used, residual=residual,
         rms_start=float(np.sqrt(np.mean(start_residual[used] ** 2))),
         rms=float(np.sqrt(np.mean(residual[used] ** 2))),
-        origin_shift=(np.linalg.solve(ub_fit, np.average((q - h @ ub_fit.T)[used], axis=0,
-                                                         weights=w[used])) if origin else None),
+        origin_shift=np.asarray(
+            np.linalg.solve(ub_fit, np.average((q - h @ ub_fit.T)[used], axis=0, weights=w[used]))
+            if origin else np.zeros(3), dtype=np.float64),
     )
 
 
@@ -779,9 +776,8 @@ def refine_ub(
                                       n_used=result.n_used, rms_start=result.rms_start,
                                       rms=result.rms, angle_deg=result.angle_deg))
     assert result is not None and centres is not None
-    shifted = None if fit == "symmetric" else fit_ub(
-        centres.hkl, centres.nodes, vol.ub_matrix, fit=fit, ops=ops, reject=reject,
-        keep_within=half_voxel, origin=True)
+    shifted = fit_ub(centres.hkl, centres.nodes, vol.ub_matrix, fit=fit, ops=ops,
+                     reject=reject, keep_within=half_voxel, origin=True)
     return Refinement(fit=result, centres=centres, passes=tuple(history),
                       symmetry_break=broken, shifted=shifted)
 

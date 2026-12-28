@@ -774,7 +774,7 @@ def _ub_check_in_turn(path: Path, cell: tuple[int, int, int], q_max: float | Non
         # The grid's finest step in Q: what an offset is small or large against.
         "voxel_q": voxel_q(vol),
         # A shifted HKL origin fitted beside the UB, and why the two fits leave a doubt.
-        "origin_shift_rlu": None if r.shifted is None else rounded(r.shifted.origin_shift),
+        "origin_shift_rlu": rounded(r.shifted.origin_shift),
         "origin_doubt": r.origin_doubt,
     }
     return out

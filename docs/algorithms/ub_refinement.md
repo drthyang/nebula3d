@@ -159,11 +159,14 @@ from −0.5 to 4.5, a shift of 0.04 along l read as a turn of 0.78°. Other faul
 second grain, an error in |Q|, a gap through the peaks) can look like a shift in
 their turn, so neither answer is trusted alone. The same centres are fitted a
 second time with one vector for all peaks beside the UB, and the two UBs are
-compared (`Refinement.origin_doubt`): the most they put a peak apart, as an angle
-seen from the origin, which for a pure turn is the turn between them. Above 0.1°
-the check says both answers, each with its cell, and the regrid refuses
-(`origin_in_doubt`), also where the first fit finds hardly a turn. The first
-fit stays the check's answer. With very weak peaks to one side the two can differ
-by scatter alone. Where all nodes lie in one layer and no symmetry is declared, the
-peaks do not fix the cell, the two fits end apart, and the regrid is refused too.
-A symmetrised volume gets no second fit.
+compared (`Refinement.origin_doubt`): the most they put a peak apart, relative to
+its |Q|. Where that is more than a turn by 0.1° does (0.17 %) the check says both
+answers, each with its cell, and the regrid refuses (`origin_in_doubt`), also where
+the first fit finds hardly a turn; `examples/refine_ub.py` stops before it writes. The
+first fit stays the check's answer. A false turn between the regrid's 0.05° and this
+0.1° is still written. With weak or few peaks to one side the two can differ by
+scatter alone.
+
+Where all nodes lie in one layer the peaks do not fix the whole cell, and either fit
+can end far off, as before. The two then mostly differ and the regrid is refused,
+though in words about the origin; where they agree a wrong cell is still written.

@@ -24,10 +24,10 @@ WRITING = ".nebula3d-writing-"
 LEFT_BEHIND = 24 * 3600.0
 
 
-def _written(path: Path) -> bool:
-    """Whether the file is there; a disk that does not answer raises."""
+def _is_there(path: Path) -> bool:
+    """Whether the name is taken; a disk that does not answer raises."""
     try:
-        path.stat()
+        path.lstat()
     except OSError as exc:
         if exc.errno in (errno.ENOENT, errno.ENAMETOOLONG):
             return False
@@ -67,15 +67,14 @@ def whole_file(path: Path, *sides: Path, new: bool = False) -> Iterator[Path]:
         # Names are freed before the moves: the browser's file system keeps a
         # file that is replaced, and gives it back when the new one goes.
         part.stat()  # it is there, before anything goes
-        written = [side for side in sides if _written(folder / side.name)]
+        written = [side for side in sides if _is_there(folder / side.name)]
         target.unlink(missing_ok=True)
         for side in sides:
             if side in written:
                 side.unlink(missing_ok=True)
                 shutil.move(folder / side.name, side)  # a copy where *path* leads to another disk
-            else:
-                with contextlib.suppress(OSError):  # its name may be too long to be there
-                    side.unlink()
+            elif _is_there(side):
+                side.unlink()
         os.replace(part, target)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
@@ -90,6 +89,6 @@ def _link(part: Path, target: Path) -> None:
     except FileExistsError:
         raise
     except (AttributeError, OSError):
-        if os.path.lexists(target):
+        if _is_there(target):
             raise FileExistsError(target) from None
         os.replace(part, target)

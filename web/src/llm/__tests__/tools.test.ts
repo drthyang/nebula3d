@@ -1648,12 +1648,12 @@ describe("ub_check", () => {
     const r = await run("ub_check", {});
     const out = JSON.parse(r.text);
     expect([out.origin_shift_rlu, out.mean_offset_rlu]).toEqual([[0.0305, 0.0195, 0], [0.0305, 0.0195, 0]]);
-    expect(out.reading).toMatch(/Every peak sits a mean \(0\.0305, 0\.0195, 0\.0000\) r\.l\.u\. off its node.*the HKL origin shifted/);
+    expect(out.reading).toMatch(/Every peak sits about \(0\.0305, 0\.0195, 0\.0000\) r\.l\.u\. off its node.*the HKL origin shifted/);
     expect(r.summary).toMatch(/origin shifted \(0\.0305, 0\.0195, 0\.0000\) r\.l\.u\.$/);
   });
 
   it("claims neither a turn nor a shift where the peaks do not tell which (D-NEBULA3D-0038)", async () => {
-    const doubt = "The UB is turned by 0.780°, or by 0.002° with the HKL origin shifted by (0.0000, 0.0000, 0.0400) r.l.u.: the peaks do not tell which, and the two put them up to 0.79° apart.";
+    const doubt = "The UB is turned by 0.780° (cell 4.0000, 4.0000, 4.0500 Å; 90.00°, 90.00°, 90.00°), or turned by 0.002° (cell 4.0000, 4.0000, 4.0000 Å; 90.00°, 90.00°, 90.00°) with the HKL origin shifted by (0.0000, 0.0000, 0.0400) r.l.u.: the peaks do not tell which, and the two put a peak up to 1.38% of its |Q| apart.";
     api.fetchUbCheck.mockResolvedValue({ ...shifted, rms_start: 0.0474, rms: 0.0227, angle_deg: 0.78, origin_shift_rlu: [0, 0, 0.04], origin_doubt: doubt });
     const r = await run("ub_check", {});
     const out = JSON.parse(r.text);
@@ -1695,7 +1695,7 @@ describe("ub_check", () => {
     api.fetchUbCheck.mockResolvedValue(shifted);
     const b = await reading(run("ub_check", {}));
     const tail = ", the HKL origin shifted by about that much, which no UB can make. Report the origin, not the UB.";
-    expect(b.endsWith(`Every peak sits a mean (0.0305, 0.0195, 0.0000) r.l.u. off its node, after the fit as before it: one vector moves them all${tail}`)).toBe(true);
+    expect(b.endsWith(`Every peak sits about (0.0305, 0.0195, 0.0000) r.l.u. off its node: one vector moves them all${tail}`)).toBe(true);
     expect(await reading(off())).toBe(`${b.slice(0, -tail.length)}.`);
     // No common vector: B says where to look; C does not.
     api.fetchUbCheck.mockResolvedValue({ ...shifted, origin_shift_rlu: [0.002, 0, 0] });

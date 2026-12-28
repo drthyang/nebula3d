@@ -220,16 +220,14 @@ const grainAsUb: Cell = (o) => (grainFindsUbOff(o) ? "attention" : undefined);
 
 /**
  * Whether a ub_check judged the UB. One that cannot (a symmetrised volume, its
- * symmetric fit: UB_NOT_JUDGED, the reason "symmetrised"; a turn that may be a
- * shifted origin, the reason "origin in doubt"; a volume without a
+ * symmetric fit: UB_NOT_JUDGED, the reason "symmetrised"; a volume without a
  * unit cell, the reason "no unit cell") decides nothing of
  * the UB, so it is not read for the UB topic's newest evidence and hides no
  * earlier evidence, in either reader (D7, plan 2.4.7b). Alone, the answer
  * checks still read it as needing attention, so a claim that the UB is right
  * is sent back (D4): the ub row's orElse.
  */
-const UNJUDGED = ["symmetrised", "origin in doubt", "no unit cell"] as const;
-const ubJudged = (o: Outcome): boolean => !UNJUDGED.some((r) => o.reasons.includes(r));
+const ubJudged = (o: Outcome): boolean => !o.reasons.includes("symmetrised") && !o.reasons.includes("no unit cell");
 
 /** ub_check's outcome as UB evidence to the answer checks: its kind, where it judged the UB (D7). */
 const ubAsEvidence: Cell = (o) => (ubJudged(o) ? o.kind : undefined);

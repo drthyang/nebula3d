@@ -622,20 +622,23 @@ def test_a_new_file_never_replaces_one_and_a_link_is_written_through(tmp_path, m
     assert link.read_text() == "free"
 
 
-def test_a_side_file_the_disk_does_not_answer_for_stops_the_output(tmp_path, monkeypatch):
-    """Codex on #277: read as "not written", it was left out without a message."""
-    out, side, real = tmp_path / "x.h5", tmp_path / "x.json", Path.stat
+@pytest.mark.parametrize("new", [False, True])
+def test_a_name_the_disk_does_not_answer_for_stops_the_output(tmp_path, monkeypatch, new):
+    """Codex on #277 and #279: a side file was read as "not written" and left out without a
+    message; with *new*, on a drive without hard links, a file already there was replaced."""
+    out, side, real = tmp_path / "x.h5", tmp_path / "x.json", Path.lstat
 
-    def stat(self, **kwargs):
-        if self.name == side.name and self.parent != tmp_path:
+    def lstat(self):
+        if self == out if new else self.name == side.name and self.parent != tmp_path:
             raise OSError(errno.EIO, "Input/output error")
-        return real(self, **kwargs)
+        return real(self)
     out.write_text("earlier volume")
     with monkeypatch.context() as m, pytest.raises(OSError, match="Input/output"), whole_file(
-            out, side) as part:
+            out, *(() if new else (side,)), new=new) as part:
         part.write_text("volume")
         part.with_name(side.name).write_text("record")
-        m.setattr(Path, "stat", stat)
+        m.setattr(Path, "lstat", lstat)
+        m.delattr(os, "link")
     assert out.read_text() == "earlier volume"
 
 
