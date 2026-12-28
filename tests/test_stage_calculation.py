@@ -459,6 +459,22 @@ def test_a_punch_is_made_again_only_where_its_turn_axis_pointed_the_wrong_way(
         assert set(plan) == {"punch", *LATER} and "calculation 2, now 3" in plan["punch"]
 
 
+@pytest.mark.parametrize("cut", ["_write_punched", "write_bragg_profile_json"])
+def test_a_punch_cut_off_before_its_records_are_written_is_made_again(tmp_path, monkeypatch, cut):
+    """The stage record says the punch is whole, so it goes in last: a run cut
+    off while the punched voxels or the profile are written left a punch that the
+    next run took for whole, with the holes it still lacked never filled."""
+    raw = _raw(tmp_path, ORTHORHOMBIC, n=33)
+    proc = tmp_path / "processed"
+    with monkeypatch.context() as broken:
+        def stop(*_args, **_kwargs):
+            raise KeyboardInterrupt
+        broken.setattr(pipeline, cut, stop)
+        with pytest.raises(KeyboardInterrupt):
+            run_pipeline(raw, _params(), proc_dir=proc)
+    assert "punch" in resume_plan(raw, _params(), proc_dir=proc)
+
+
 def test_what_a_punch_s_record_says_of_its_axis(tmp_path):
     punched = tmp_path / "x_braggpunched.h5"
     record = tmp_path / "x_braggpunched_profile.json"
@@ -469,6 +485,8 @@ def test_what_a_punch_s_record_says_of_its_axis(tmp_path):
                        ('{"misorientation": {"axis": [0, 0, -1], "axis_uvw": [0, 0, -1]}}', True),
                        ('{"misorientation": {"axis": [0, 0, -1], "axis_uvw": [0, 0, 1]}}', False),
                        ('{"misorientation": {"axis_uvw": [0, 0, 1]}}', False),
+                       ('{"misorientation": {"axis": [0, 0, 1], "axis_uvw": [1%s, 0, 1]}}'
+                        % ("0" * 309), False),
                        ('not json', False), ('[]', False)):
         record.write_text(text)
         assert pipeline._turn_axis_kept(punched) is kept, text

@@ -1351,20 +1351,23 @@ def _right_angled_punch_since_215(path: Path) -> bool:
 def _turn_axis_kept(path: Path) -> bool:
     """A punch made by number 2 whose record (``<stem>_profile.json``) names no
     axis of a UB turn, or one along the turn: pull request 274 left it as it was.
-    The Cartesian ``axis`` was always right, and with the UB tells the sense of
-    [u v w].  A record that does not read is made again."""
+    Read once per version of the record; one that does not read is made again."""
     record = path.with_name(f"{path.stem}_profile.json")
-    if not record.exists():
-        return True  # nothing wrong is shown
     try:
-        turn = json.loads(record.read_text(encoding="utf-8")).get("misorientation")
-        if turn is None or turn.get("axis_uvw") is None:
-            return True
-        # (u, v, w) ∝ UBᵀ·n; without a UB the product raises, and the punch is made again
-        along = np.asarray(turn["axis"], dtype=np.float64) @ np.asarray(_output_ub(path))
-        return bool(np.asarray(turn["axis_uvw"], dtype=np.float64) @ along > 0)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return not record.exists() or _axis_along_turn(path, record, _file_version(record))
+    except Exception:
         return False
+
+
+@functools.lru_cache(maxsize=256)
+def _axis_along_turn(path: Path, record: Path, _version: tuple[int, ...]) -> bool:
+    """Whether [u v w] in the punch *path*'s *record*, if any, points as the turn
+    does: the Cartesian ``axis`` n was always right, and (u, v, w) ∝ UBᵀ·n."""
+    turn = json.loads(record.read_text(encoding="utf-8")).get("misorientation")
+    if turn is None or turn.get("axis_uvw") is None:
+        return True
+    along = np.asarray(turn["axis"], dtype=np.float64) @ np.asarray(_output_ub(path))
+    return bool(np.asarray(turn["axis_uvw"], dtype=np.float64) @ along > 0)
 
 
 def _box_of(path: Path) -> tuple[tuple[NDArray[np.float64], ...], NDArray[np.float64]] | None:
@@ -1602,10 +1605,10 @@ def _nan_marked_measured(path: Path, _version: tuple[int, ...]) -> bool:
 #: were, bit for bit: (stage, the number raised to) → whether the output at a
 #: path, made from the input at the second path when the caller knows it, is
 #: one of them.  An output made by an earlier number stays valid when every
-#: raise since passes its test (read from the files' metadata or the record beside
-#: them, cheaply, but for the backfill's, which reads the values once); else it is made again.  Each
-#: entry's claim is checked by the hashes of the pull request that raised the
-#: number (:data:`nebula3d.stages.CALCULATION_HISTORY`).
+#: raise since passes its test (read from the files' metadata or the record
+#: beside them, cheaply, but for the backfill's, which reads the values once);
+#: else it is made again.  Each entry's claim is checked by the hashes of the
+#: pull request that raised the number (:data:`nebula3d.stages.CALCULATION_HISTORY`).
 _RAISES_THAT_KEPT: dict[tuple[str, int], Callable[[Path, Path | None], bool]] = {
     # Pull request 241 changed the own-width footprint on oblique cells only.
     # (Nor a punch made with another footprint than "own"; but no hashes were
@@ -4522,11 +4525,11 @@ def _punch_step(run: _Run) -> None:
     out = punch_bragg_output(vol, p.punch, progress=progress, **facts)
     nebula3d.save(out.volume, paths.braggpunched, compression=working_compression())
     _declare_symmetry(paths.braggpunched, symmetry)
-    _write_stage_record(paths.braggpunched, made_from)
     if out.punched is not None:
         _write_punched(paths.braggpunched, out.punched, out.round2)
     if out.profile is not None:
         write_bragg_profile_json(out.profile, paths.bragg_profile_json)
+    _write_stage_record(paths.braggpunched, made_from)  # last: it says the punch is whole
     # The backfill fills each punch hole from its own surroundings: the
     # record goes with the volume.
     run.hand_on(out.volume, paths.braggpunched, punched=out.punched)
