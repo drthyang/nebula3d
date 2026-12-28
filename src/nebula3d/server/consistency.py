@@ -52,6 +52,7 @@ import numpy as np
 
 from nebula3d.core import HKLVolume
 from nebula3d.io.delta_pdf_file import load_delta_pdf
+from nebula3d.io.whole_file import whole_file
 from nebula3d.pipeline import (
     IGNORED_OPERATIONS,
     WINDOW_RECORDED_SINCE,
@@ -618,9 +619,10 @@ def save_reconstruction(
     out_dir = Path(out_dir)
     out_path = out_dir / f"{path.stem}_delta_pdf_{_band_tag(q_band, r_band)}.h5"
     p = dataclasses.replace(view.params, q_band=q_band)
-    write_delta_pdf_h5(
-        dpdf, res["data"], p, source_name=path.name, out_path=out_path,  # the input's UB
-        r_band=r_band, edge_trim=view.edge_trim)
+    with whole_file(out_path) as part:
+        write_delta_pdf_h5(
+            dpdf, res["data"], p, source_name=path.name, out_path=part,  # the input's UB
+            r_band=r_band, edge_trim=view.edge_trim)
     return out_path
 
 

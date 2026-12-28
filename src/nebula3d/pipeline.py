@@ -1735,7 +1735,8 @@ def finish_ring_stage(out: HKLVolume, input_mask: np.ndarray, p: PipelineParams,
         _declare_symmetry(part, symmetry)
         _write_stage_record(part, made_from)
         if ring_diagnostics is not None:
-            write_global_ring_diagnostics(ring_diagnostics, paths.ring_diagnostics_json)
+            write_global_ring_diagnostics(ring_diagnostics,
+                                          part.with_name(paths.ring_diagnostics_json.name))
 
 
 def load_input(path: str | Path, p: PipelineParams, *,
@@ -4537,7 +4538,7 @@ def _punch_step(run: _Run) -> None:
             _write_punched(part, out.punched, out.round2)
         _write_stage_record(part, made_from)
         if out.profile is not None:
-            write_bragg_profile_json(out.profile, paths.bragg_profile_json)
+            write_bragg_profile_json(out.profile, part.with_name(paths.bragg_profile_json.name))
     # The backfill fills each punch hole from its own surroundings: the
     # record goes with the volume.
     run.hand_on(out.volume, paths.braggpunched, punched=out.punched)

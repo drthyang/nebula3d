@@ -26,6 +26,7 @@ import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import h5py
 import numpy as np
@@ -36,7 +37,7 @@ from nebula3d import pipeline, stages
 from nebula3d.analysis import footprint
 from nebula3d.core import HKLVolume
 from nebula3d.io import mantid_nxs
-from nebula3d.io.whole_file import whole_file
+from nebula3d.io.whole_file import WRITING, whole_file
 from nebula3d.pipeline import PipelineParams, RingParams, resume_plan, run_pipeline
 from nebula3d.run_policy import RunPolicy, use_policy
 from nebula3d.utils import ub_from_lattice
@@ -491,7 +492,7 @@ def test_a_run_stopped_while_an_output_is_written_leaves_the_old_one_or_none(
         if cut == "_write_oriented_lattice" and "delta_pdf" not in args[0].file.filename:
             return real(*args, **kwargs)
         raise KeyboardInterrupt
-    before = out.read_bytes()
+    before = {p: p.read_bytes() for p in proc.iterdir()}  # the side files too
     for there in (True, False):
         if not there:
             out.unlink()
@@ -499,32 +500,62 @@ def test_a_run_stopped_while_an_output_is_written_leaves_the_old_one_or_none(
             broken.setattr(where, cut, stop)
             with pytest.raises(KeyboardInterrupt):
                 run_pipeline(raw, params, proc_dir=proc, force=there)
-        assert (out.read_bytes() == before) if there else not out.exists()
-        assert not list(proc.glob(".writing*"))
+        after = {p: p.read_bytes() for p in proc.iterdir()}
+        if there:  # those before it in the run were made again
+            kept = [p for p in before if p.name.startswith(out.stem)]
+            assert kept and all(after.get(p) == before[p] for p in kept)
+        else:
+            assert out not in after
+        assert not list(proc.glob(f"{WRITING}*"))
     assert resume_plan(raw, params, proc_dir=proc)
     run_pipeline(raw, params, proc_dir=proc)
     assert resume_plan(raw, params, proc_dir=proc) == {}
 
 
-def test_a_file_is_moved_to_its_name_when_whole_and_not_when_killed(tmp_path):
-    out = tmp_path / "x.h5"
+def test_a_file_and_those_that_belong_to_it_take_their_names_together(tmp_path, monkeypatch):
+    out, side = tmp_path / "x.h5", tmp_path / "x.json"
     out.write_text("old")
+    side.write_text("old side")
     with whole_file(out) as part, whole_file(out) as other:  # two writers do not meet
         assert part.name == out.name and part != other and out.read_text() == "old"
         part.write_text("new")
+        part.with_name("x.json").write_text("new side")
         other.write_text("other")
-    assert out.read_text() == "new" and list(tmp_path.iterdir()) == [out]
+        assert side.read_text() == "old side"
+    assert (out.read_text(), side.read_text()) == ("new", "new side")
+    assert sorted(tmp_path.iterdir()) == [out, side]
+    # Stopped between the moves: no file with another one's side file, and none half there.
+    real = os.replace
+    for stop_at in ("x.json", "x.h5"):
+        def replace(a, b, stop_at=stop_at):
+            if Path(b).name == stop_at:
+                raise KeyboardInterrupt
+            real(a, b)
+        out.write_text("old")
+        with monkeypatch.context() as m, pytest.raises(KeyboardInterrupt), whole_file(out) as part:
+            m.setattr(os, "replace", replace)
+            part.write_text("newer")
+            part.with_name("x.json").write_text("newer side")
+        assert not out.exists()
+
+
+@pytest.mark.skipif(sys.platform == "emscripten", reason="Pyodide has no processes")
+def test_a_killed_process_leaves_the_old_file_and_its_leavings_go_later(tmp_path):
+    out = tmp_path / "x.h5"
+    out.write_text("old")
     subprocess.run([sys.executable, "-c", "import os, pathlib, sys\n"
                     "from nebula3d.io.whole_file import whole_file\n"
                     "with whole_file(pathlib.Path(sys.argv[1])) as part:\n"
                     "    part.write_text('half')\n"
                     "    os._exit(9)\n", str(out)], check=False)
-    (left,) = tmp_path.glob(".writing-*")
-    assert out.read_text() == "new"
-    os.utime(left, (1, 1))  # what a killed run left goes, once it is old
+    (left,) = tmp_path.glob(f"{WRITING}*")
     with whole_file(out) as part:
-        part.write_text("whole")
-    assert out.read_text() == "whole" and list(tmp_path.iterdir()) == [out]
+        part.write_text("new")
+    assert out.read_text() == "new" and left.exists()  # it may be another writer's
+    os.utime(left, (1, 1))
+    with whole_file(out) as part:
+        part.write_text("newer")
+    assert list(tmp_path.iterdir()) == [out]
 
 
 def test_a_new_file_never_replaces_one_and_a_link_is_written_through(tmp_path):
@@ -536,8 +567,13 @@ def test_a_new_file_never_replaces_one_and_a_link_is_written_through(tmp_path):
     link = tmp_path / "link.h5"
     link.symlink_to(out)
     with whole_file(link) as part:
+        assert part.name == "link.h5"
         part.write_text("through")
     assert link.is_symlink() and out.read_text() == "through"
+    link.unlink()
+    link.symlink_to(tmp_path / "gone.h5")
+    with pytest.raises(FileExistsError), whole_file(link, new=True) as part:
+        part.write_text("nor behind a link that points nowhere")
 
 
 def test_in_lean_memory_the_old_file_goes_first(tmp_path):
