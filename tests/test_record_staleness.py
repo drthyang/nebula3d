@@ -59,7 +59,7 @@ def stubbed(monkeypatch):
     monkeypatch.setattr(pipeline, "punch_bragg_output",
                         lambda *a, **k: pipeline.PunchOutput(punch(*a, **k), None, None, None))
 
-    def pdf_stub(v, params=None, *, progress=None):
+    def pdf_stub(v, params=None, *, progress=None, symmetry_ops=None):
         calls.append("pdf")
         return _FakeDpdf(dtype=v.data.dtype)
 

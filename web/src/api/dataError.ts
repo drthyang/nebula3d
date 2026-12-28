@@ -36,6 +36,17 @@ export interface DataError {
   detail: string; // the whole error as it came (a traceback in the browser)
 }
 
+/**
+ * What a panel shows of an error: a known data error's own words, else the
+ * last line of a Python traceback (the browser engine's errors come as one),
+ * else the text as it is (the local version's answer).
+ */
+export function errorWords(text: string): string {
+  if (!/^.*Traceback \(most recent call last\):/m.test(text)) return text;
+  const lines = text.trimEnd().split("\n");
+  return parseDataError(text)?.message ?? lines[lines.length - 1].trim();
+}
+
 const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // An exception line, unindented: the class name, bare (the local version's

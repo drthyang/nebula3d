@@ -60,6 +60,7 @@ from nebula3d.core import HKLVolume
 from nebula3d.pipeline import (
     STAGES,
     PipelineParams,
+    ProgressFn,
     delta_pdf_transform_config,
     finish_ring_stage,
     pdf_consistency_check,
@@ -1149,6 +1150,7 @@ async def _run_pdf_stages_gpu(
         _stage_input,
         refuse_out_of_date_inputs,
         resume_plan,
+        window_operations,
         write_check_stage,
         write_pdf_stage,
     )
@@ -1181,7 +1183,7 @@ async def _run_pdf_stages_gpu(
     # make again refuses, as run_pipeline does (THY-121).
     refuse_out_of_date_inputs(plan)
 
-    async def forward_dpdf(vol: HKLVolume) -> DeltaPDF | None:
+    async def forward_dpdf(vol: HKLVolume, say: ProgressFn | None = None) -> DeltaPDF | None:
         plan = _prepare_forward(
             vol, apodization=p.apodization, gaussian_sigma=p.gaussian_sigma,
             zero_pad=p.zero_pad, subtract_mean=p.subtract_mean,
@@ -1189,7 +1191,9 @@ async def _run_pdf_stages_gpu(
             subtract_smooth_bg=p.subtract_smooth_bg,
             window_shape=p.window_shape,
             support=vol.mask if p.window_support else None,
-            fast_len=_five_smooth)
+            fast_len=_five_smooth,
+            symmetry_ops=window_operations(run_params, vol, pdf_input, paths.input,
+                                           progress=say))
         padded_real = await _gpu_forward(gpu, plan)
         if padded_real is None:
             return None
@@ -1217,7 +1221,7 @@ async def _run_pdf_stages_gpu(
             _cb_emit(cb, "pdf", "start", None,
                      f"3D-ΔPDF FFT (apodize={p.apodization}) [WebGPU]")
             pdf_vol = nebula3d.load(pdf_input, dtype=run_params.np_dtype())
-            dpdf = await forward_dpdf(pdf_vol)
+            dpdf = await forward_dpdf(pdf_vol, lambda *said: _cb_emit(cb, *said))
             if dpdf is None:
                 return False
             if dpdf.window_note:  # why "auto" did not reach as far as the box

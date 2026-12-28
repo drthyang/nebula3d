@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -26,7 +27,9 @@ import pytest
 import nebula3d
 from nebula3d import pipeline, stages
 from nebula3d.core import HKLVolume
+from nebula3d.io import load_delta_pdf
 from nebula3d.pipeline import PipelineParams, run_pipeline
+from nebula3d.symmetry import laue_group
 from nebula3d.utils import ub_from_lattice
 from nebula3d.validation import same_bits
 
@@ -177,6 +180,133 @@ def test_a_record_that_differs_beyond_its_number_counts(raw, head, tmp_path):
     assert found.verdict == "different"
     assert any(d.where.endswith("@stage_record") and "_braggpunched.h5" in d.file
                for d in found.differences)
+
+
+def _window_log(folder: Path, value: str | None) -> None:
+    """Write *value* as the ΔPDF's log of its window's operations, or drop it."""
+    path = next((folder / "run").glob("*_delta_pdf.h5"))
+    with h5py.File(path, "r+") as fh:
+        logs = fh["MDHistoWorkspace/experiment0/logs"]
+        if "window_symmetry" in logs:
+            del logs["window_symmetry"]
+        if value is not None:
+            logs.create_group("window_symmetry")["value"] = [value]
+
+
+FOURFOLD = laue_group("4/mmm").ops_text
+
+
+@pytest.fixture(scope="module")
+def without_cell(tmp_path_factory) -> Path:
+    """A run on a volume without a cell that declares 4/mmm, on a box of equal
+    axes: a base that did not record the operations made the same ΔPDF."""
+    tmp = tmp_path_factory.mktemp("without_cell")
+    data = 10.0 + np.random.default_rng(4).normal(size=(17, 17, 17))
+    path = tmp / "raw" / "synthetic.nxs"
+    path.parent.mkdir()
+    nebula3d.save(HKLVolume.from_arrays(data, (-2, 2), (-2, 2), (-2, 2),
+                                        ub_matrix=np.eye(3)), path)
+    pipeline._write_nebula3d_attrs(path, symmetry="4/mmm", symmetry_ops=FOURFOLD)
+    run_pipeline(path, PipelineParams(rings_enabled=False, punch_enabled=False,
+                                      backfill_enabled=False, pdf_check_figure=False),
+                 proc_dir=tmp / "run")
+    logs = load_delta_pdf(next((tmp / "run").glob("*_delta_pdf.h5"))).logs
+    assert set(logs["window_symmetry"].split("; ")) == set(FOURFOLD.split("; "))
+    return tmp
+
+
+def _side(run: Path, folder: Path, log: str | None = "as the run") -> Path:
+    shutil.copytree(run / "run", folder / "run")
+    if log != "as the run":
+        _window_log(folder, log)
+    return folder
+
+
+def test_a_new_record_of_the_window_s_operations_is_declared(without_cell, tmp_path):
+    """The ΔPDF that newly records the operations its input declares did not
+    move.  One that names others, or no longer names them, did."""
+    base = _side(without_cell, tmp_path / "base", None)
+    new = _side(without_cell, tmp_path / "new")
+    other = _side(without_cell, tmp_path / "other", laue_group("m-3m").ops_text)
+    found = same_bits.compare(base, new)
+    assert found.verdict == "declared" and not found.forgotten, found.report()
+    for a, b in ((new, other), (new, base)):
+        found = same_bits.compare(a, b)
+        assert found.verdict == "different" and found.forgotten, found.report()
+
+
+@pytest.mark.parametrize("log", [
+    laue_group("m-3m").ops_text, laue_group("4/m").ops_text, "h,k,l", "", "h,k", "h,k,l; h+k,k,l"],
+    ids=["more", "fewer", "none that move", "empty", "damaged", "no point group"])
+def test_a_new_record_of_other_operations_counts(without_cell, tmp_path, log):
+    base = _side(without_cell, tmp_path / "base", None)
+    found = same_bits.compare(base, _side(without_cell, tmp_path / "new", log))
+    assert found.verdict == "different", found.report()
+    assert any("window_symmetry" in d.where for d in found.differences), found.report()
+
+
+@pytest.mark.parametrize("recorded", [None, "as the run"], ids=["new", "there before"])
+def test_the_record_of_the_operations_is_one_plain_value(without_cell, tmp_path, recorded):
+    """Anything beside the value counts."""
+    base = _side(without_cell, tmp_path / "base", recorded)
+    new = _side(without_cell, tmp_path / "new")
+    with h5py.File(next((new / "run").glob("*_delta_pdf.h5")), "r+") as fh:
+        fh["MDHistoWorkspace/experiment0/logs/window_symmetry"]["extra"] = [FOURFOLD]
+    found = same_bits.compare(base, new)
+    assert found.verdict == "different", found.report()
+
+
+@pytest.mark.parametrize("on", ["", "/value"], ids=["log", "value"])
+def test_an_attribute_more_on_a_new_record_counts(without_cell, tmp_path, on):
+    base, new = _side(without_cell, tmp_path / "base", None), _side(without_cell, tmp_path / "new")
+    with h5py.File(next((new / "run").glob("*_delta_pdf.h5")), "r+") as fh:
+        fh[f"MDHistoWorkspace/experiment0/logs/window_symmetry{on}"].attrs["extra"] = 1
+    found = same_bits.compare(base, new)
+    assert found.verdict == "different", found.report()
+
+
+def _attribute_on_both(base, new):
+    for logs in (base, new):
+        for on in ("", "/value"):
+            logs[f"source_file{on}"].attrs["extra"] = 1
+    for on in ("", "/value"):
+        new[f"window_symmetry{on}"].attrs["extra"] = 1
+
+
+@pytest.mark.parametrize("damage", [
+    lambda _, new: new["window_symmetry"].pop("value"),
+    lambda base, new: (base.pop("source_file"), new.pop("source_file")),
+    _attribute_on_both], ids=["no value", "no source_file", "attributes on both sides"])
+def test_a_new_record_in_a_damaged_file_counts(without_cell, tmp_path, damage):
+    base, new = _side(without_cell, tmp_path / "base", None), _side(without_cell, tmp_path / "new")
+    files = [h5py.File(next((side / "run").glob("*_delta_pdf.h5")), "r+") for side in (base, new)]
+    damage(*(f["MDHistoWorkspace/experiment0/logs"] for f in files))
+    for f in files:
+        f.close()
+    found = same_bits.compare(base, new)
+    assert found.verdict == "different", found.report()
+
+
+def test_a_new_record_without_its_input_beside_it_counts(without_cell, tmp_path):
+    """Nothing to hold it to."""
+    sides = [_side(without_cell, tmp_path / name, log)
+             for name, log in (("base", None), ("new", "as the run"))]
+    for side in sides:
+        next((side / "run").glob("*_flattened.h5")).unlink()
+    found = same_bits.compare(*sides)
+    assert found.verdict == "different", found.report()
+    assert [d.where for d in found.differences if "window_symmetry" not in d.where] == []
+
+
+def test_a_new_record_on_a_volume_with_a_cell_counts(raw, head, tmp_path):
+    """Its window takes the lattice's operations, and records none."""
+    new = _side(head, tmp_path / "new")
+    target = next((new / "run").glob("*_flattened.h5"))
+    pipeline._write_nebula3d_attrs(target, symmetry_ops=FOURFOLD)
+    base = _side(new, tmp_path / "base")
+    _window_log(new, FOURFOLD)
+    found = same_bits.compare(base, new)
+    assert found.verdict == "different", found.report()
 
 
 def test_each_file_of_a_run_is_its_stages():

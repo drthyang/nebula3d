@@ -19,6 +19,7 @@ from scipy.spatial.transform import Rotation
 
 import nebula3d
 from nebula3d import webbridge
+from nebula3d.analysis import ub_regrid
 from nebula3d.analysis.ub_refine import check_ub
 from nebula3d.analysis.ub_regrid import NO_CELL, TARGET_EXISTS, regrid_dataset
 from nebula3d.core import HKLVolume
@@ -111,6 +112,15 @@ def test_a_file_an_earlier_version_regridded_from_one_without_a_cell_is_refused(
     assert not r.written and r.refusal.code == NO_CELL
     assert "crystal.nxs, records no unit cell" in r.refusal.reason
     assert _files(tmp_path) == ["crystal.nxs", "crystal_regridded.nxs"]
+
+
+def test_that_reason_comes_before_any_turn_is_judged(tmp_path, monkeypatch):
+    """Its own UB is right, so the fit would find a turn below the noise."""
+    raw = _saved(tmp_path, _volume(np.eye(3)))
+    old = _saved(tmp_path, _volume(UB), "crystal_regridded", source_file=raw.name,
+                 regrid_ub_start=np.eye(3), regrid_ub=UB)
+    monkeypatch.setattr(ub_regrid, "check_ub", lambda *a, **k: pytest.fail("judged the turn"))
+    assert regrid_dataset(old, data_root=tmp_path).refusal.code == NO_CELL
 
 
 def test_the_ub_check_says_it_was_not_done_and_gives_no_number(tmp_path):

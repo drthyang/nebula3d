@@ -20,7 +20,13 @@ from nebula3d.analysis.footprint import Footprint, Footprints, Place
 from nebula3d.core import HKLVolume
 from nebula3d.pipeline import PipelineParams, PunchParams, load_input, punch_bragg
 from nebula3d.preprocessing.sampling import trim_coverage_edge
-from nebula3d.symmetry import GridSymmetry, parse_symmetry_ops, read_symmetry_ops
+from nebula3d.symmetry import (
+    GridSymmetry,
+    laue_group,
+    parse_symmetry_ops,
+    point_group,
+    read_symmetry_ops,
+)
 from nebula3d.utils import ub_from_lattice
 
 # The 6/m operations as the NeXus Viewer writes them.
@@ -512,3 +518,42 @@ def test_orbit_mean_in_place_rows_match_the_deferred_ones():
     gs._orbit_mean_rows(a, where)                 # noqa: SLF001
     gs._orbit_mean_rows(b, where, in_place=True)  # noqa: SLF001
     np.testing.assert_allclose(a, b, atol=1e-12)
+
+
+@pytest.mark.parametrize("closed", [
+    lambda text: point_group(parse_symmetry_ops(text)), lambda text: laue_group(text).ops],
+    ids=["declared", "averaged over"])
+@pytest.mark.parametrize(("text", "why"), [
+    ("h+4611686018427387904k,k,l", "more than 48"),  # its fourth power is 1 in 64 bits
+    ("h+1000k,k,l", "more than 48"),
+    ("h+" + "9" * 400 + "k,k,l", "too large"),
+    ("h+" + "9" * 5000 + "k,k,l", "too large"),
+    # 2⁶⁴, which 64 bits read as 0: a twofold axis
+    ("h+9223372036854775807k+9223372036854775807k+2k,k,-l", "too large"),
+    # both read, their product does not fit
+    ("-h+9223372036854775807k,k,-l; -h-9223372036854775807k,k,-l", "more than 48"),
+    # a group of four, whose product has a coefficient beyond −2⁶³
+    ("-h+4294967298k-4611686022722355201l,k,l; h-4611686022722355201l,k-4294967298l,-l",
+     "too large"),
+], ids=["shear", "small shear", "400 digits", "5000 digits", "wraps to 0", "infinite", "group"])
+def test_operations_that_would_overflow_are_refused_for_what_they_are(closed, text, why):
+    with pytest.raises(ValueError, match=why) as said:
+        closed(text)
+    assert len(str(said.value)) < 200
+
+
+@pytest.mark.parametrize(("text", "order"), [
+    ("-h+1000k,k,-l", 2), ("-h+1000k-999k,k,-l", 2), ("h,k,l; -h+4611686018427387904k,k,-l", 2),
+    ("-h+60k-900l,k,l; h-900l,k-60l,-l", 4)])  # their product reaches 1800
+def test_a_group_in_an_odd_setting_is_still_a_group(text, order):
+    assert len(point_group(parse_symmetry_ops(text))) == order
+    assert len(laue_group(text).ops) == order
+
+
+def test_an_operation_the_grid_s_integers_cannot_hold_is_refused():
+    """It is a group, but its images of the grid's points would wrap round."""
+    vol = HKLVolume.from_arrays(np.zeros((9, 9, 9)), (-3.0, 5.0), (-3.0, 5.0), (-3.0, 5.0),
+                                sigma=np.ones((9, 9, 9)), ub_matrix=np.eye(3))
+    assert GridSymmetry.for_volume(vol, parse_symmetry_ops("-h+1000k,k,l")).order == 2
+    with pytest.raises(ValueError, match="too large to apply"):
+        GridSymmetry.for_volume(vol, parse_symmetry_ops("-h+9007199254740993k,k,l"))

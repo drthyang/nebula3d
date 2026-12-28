@@ -48,6 +48,7 @@ from nebula3d.analysis.ub_refine import (
     regrid,
 )
 from nebula3d.core import HKLVolume
+from nebula3d.io.hkl_reader import load_ub_matrix
 from nebula3d.symmetry import GridSymmetry, _triplet, symmetry_average
 from nebula3d.utils.reciprocal_space import no_cell
 
@@ -304,6 +305,12 @@ def regrid_dataset(
                       "the noise its neighbouring voxels share. Put the volume it was "
                       "regridded from beside it, or regrid that one. Nothing was written.",
                       fit=fit, refined_on=refined_on)
+    if data_from is not None:
+        import h5py
+
+        # before the turn is judged: the cell *source* holds was fitted to none
+        if h5py.is_hdf5(data_from) and no_cell(load_ub_matrix(data_from)):
+            return refuse(NO_CELL, _no_cell_in(data_from), fit=None)
     sym = None
     if sym_ops is not None:
         try:
@@ -332,7 +339,7 @@ def regrid_dataset(
 
         del vol
         vol = nebula3d.load(data_from, dtype=dtype)
-        if no_cell(vol.ub_matrix):  # the cell *source* holds was fitted to none
+        if no_cell(vol.ub_matrix):  # a text file, whose UB is read with its data
             return refuse(NO_CELL, _no_cell_in(data_from), fit=None)
         trim_coverage_edge(vol, edge_trim)
     measured_before = int(np.count_nonzero(vol.mask))
