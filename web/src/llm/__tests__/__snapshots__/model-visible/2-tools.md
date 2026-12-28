@@ -1,6 +1,6 @@
 # Tool definitions
 
-`toolSpecs(CHAT_TOOLS)`: each tool's name, description and parameters' JSON schema, as sent with every request (30 tools, 22548 characters as JSON).
+`toolSpecs(CHAT_TOOLS)`: each tool's name, description and parameters' JSON schema, as sent with every request (30 tools, 22565 characters as JSON).
 
 Update from web/: `npx vitest run src/llm/__tests__/modelVisible.test.ts -u`, then read the diff.
 
@@ -304,7 +304,7 @@ Parameters:
 ## 15. ub_check
 
 ```text
-Is the volume's UB right? Fits a UB to the raw volume's Bragg-peak centres (the punch cell's nodes, low |Q| first); it changes no data. Returns verdict, rms_start → rms, cell_start → cell, orientation_change_deg, radial (offset along Q per |Q| band and direction), origin_shift_rlu. On a symmetrised volume only the changes that commute with its operations are fitted (fit 'symmetric'): the orientation needs the unsymmetrised file. An offset that changes with |Q| is no UB error.
+Is the volume's UB right? Fits a UB to the raw volume's Bragg-peak centres (the punch cell's nodes, low |Q| first); it changes no data. Returns verdict, rms_start → rms, cell_start → cell, orientation_change_deg, radial (offset along Q per |Q| band and direction), origin_shift_rlu, origin_doubt. On a symmetrised volume only the changes that commute with its operations are fitted (fit 'symmetric'): the orientation needs the unsymmetrised file. An offset that changes with |Q| is no UB error.
 ```
 
 Parameters:
@@ -656,7 +656,7 @@ Parameters:
 ## 28. regrid_refined_ub
 
 ```text
-Regrid the raw volume onto its refined UB (ub_check's fit) as a new dataset, <stem>_regridded.nxs beside the raw file, never over one; no pipeline is run. Only when the user's latest message asks for a regrid. Refused, with code and reason, when the turn is under turn_threshold_deg, a symmetrised or regridded volume lacks its source, or the file or dataset id exists. Returns the new dataset, the turn, the peaks' RMS before → after, and the measured voxels lost outside the old grid.
+Regrid the raw volume onto its refined UB (ub_check's fit) as a new dataset, <stem>_regridded.nxs beside the raw file, never over one; no pipeline is run. Only when the user's latest message asks for a regrid. Refused, with code and reason, when the turn is under turn_threshold_deg or in doubt, a symmetrised or regridded volume lacks its source, or the file or dataset id exists. Returns the new dataset, the turn, the peaks' RMS before → after, and the voxels lost outside the old grid.
 ```
 
 Parameters:

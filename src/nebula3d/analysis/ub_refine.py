@@ -190,8 +190,8 @@ class Refinement:
     centres: Centres
     passes: tuple[RefinePass, ...]
     symmetry_break: float | None  # None without operations
-    #: The same fit of the same centres with a shifted HKL origin beside it; None where
-    #: they cannot tell it (the symmetric fit, too few peaks, nodes in one plane).
+    #: The same fit of the same centres with a shifted HKL origin beside it; None for the
+    #: symmetric fit.
     shifted: UBFit | None = None
 
     @property
@@ -206,9 +206,13 @@ class Refinement:
         if doubt <= ORIGIN_DOUBT:
             return None
         h, k, l_ = b.origin_shift
-        return (f"The UB is turned by {self.fit.angle_deg:.3f}°, or by {b.angle_deg:.3f}° with the "
-                f"HKL origin shifted by ({h:.4f}, {k:.4f}, {l_:.4f}) r.l.u.: the peaks do not tell "
-                f"which, and the two put them up to {doubt:.2f}° apart.")
+
+        def said(f: UBFit) -> str:
+            return ("turned by {:.3f}° (cell {:.4f}, {:.4f}, {:.4f} Å; {:.2f}°, {:.2f}°, {:.2f}°)"
+                    .format(f.angle_deg, *f.cell))
+        return (f"The UB is {said(self.fit)}, or {said(b)} with the HKL origin shifted by "
+                f"({h:.4f}, {k:.4f}, {l_:.4f}) r.l.u.: the peaks do not tell which, and the "
+                f"two put them up to {doubt:.2f}° apart.")
 
 
 @dataclass(frozen=True)
@@ -775,11 +779,9 @@ def refine_ub(
                                       n_used=result.n_used, rms_start=result.rms_start,
                                       rms=result.rms, angle_deg=result.angle_deg))
     assert result is not None and centres is not None
-    shifted = None
-    nodes = centres.nodes[result.used]
-    if fit != "symmetric" and np.linalg.matrix_rank(nodes - nodes.mean(axis=0)) == 3:
-        shifted = fit_ub(centres.hkl, centres.nodes, vol.ub_matrix, fit=fit, ops=ops,
-                         reject=reject, keep_within=half_voxel, origin=True)
+    shifted = None if fit == "symmetric" else fit_ub(
+        centres.hkl, centres.nodes, vol.ub_matrix, fit=fit, ops=ops, reject=reject,
+        keep_within=half_voxel, origin=True)
     return Refinement(fit=result, centres=centres, passes=tuple(history),
                       symmetry_break=broken, shifted=shifted)
 

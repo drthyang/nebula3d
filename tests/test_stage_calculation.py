@@ -630,12 +630,13 @@ def test_a_side_file_the_disk_does_not_answer_for_stops_the_output(tmp_path, mon
         if self.name == side.name and self.parent != tmp_path:
             raise OSError(errno.EIO, "Input/output error")
         return real(self, **kwargs)
+    out.write_text("earlier volume")
     with monkeypatch.context() as m, pytest.raises(OSError, match="Input/output"), whole_file(
             out, side) as part:
         part.write_text("volume")
         part.with_name(side.name).write_text("record")
         m.setattr(Path, "stat", stat)
-    assert not out.exists()
+    assert out.read_text() == "earlier volume"
 
 
 def test_a_side_file_with_an_accented_name_is_found_however_the_drive_lists_it(tmp_path,

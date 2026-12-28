@@ -1647,7 +1647,7 @@ describe("ub_check", () => {
     api.fetchUbCheck.mockResolvedValue(shifted);
     const r = await run("ub_check", {});
     const out = JSON.parse(r.text);
-    expect(out.origin_shift_rlu).toEqual([0.0305, 0.0195, 0]);
+    expect([out.origin_shift_rlu, out.mean_offset_rlu]).toEqual([[0.0305, 0.0195, 0], [0.0305, 0.0195, 0]]);
     expect(out.reading).toMatch(/Every peak sits a mean \(0\.0305, 0\.0195, 0\.0000\) r\.l\.u\. off its node.*the HKL origin shifted/);
     expect(r.summary).toMatch(/origin shifted \(0\.0305, 0\.0195, 0\.0000\) r\.l\.u\.$/);
   });
@@ -1660,7 +1660,13 @@ describe("ub_check", () => {
     expect(out.verdict).toBe(doubt);
     expect(out.origin_doubt).toBe(doubt);
     expect(r.summary).toMatch(/turned 0\.780°; or the origin is shifted: in doubt$/);
-    expect(r.outcomes![0]).toMatchObject({ kind: "attention", reasons: ["origin in doubt"], dataProblems: [doubt] });
+    expect(r.outcomes![0]).toMatchObject({ kind: "attention", reasons: ["origin in doubt"], dataProblems: [`the HKL origin is in doubt: ${doubt}`] });
+    expect([out.origin_shift_rlu, out.mean_offset_rlu]).toEqual([null, [0, 0, 0.04]]);
+    // Also where the UB alone leaves most of the offset: the reading does not say "report the origin" beside it.
+    api.fetchUbCheck.mockResolvedValue({ ...shifted, rms_start: 0.061, rms: 0.057, origin_doubt: doubt });
+    const unexplained = JSON.parse((await run("ub_check", {})).text);
+    expect([unexplained.unexplained, unexplained.origin_shift_rlu]).toEqual([true, null]);
+    expect(unexplained.reading).not.toMatch(/origin/);
   });
 
   it("names no origin shift for a turned UB, a clean volume, or offsets with no common vector", async () => {

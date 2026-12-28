@@ -215,11 +215,11 @@ def regrid_dataset(
       ``source_file``), that one is refined and regridded instead, and
       symmetrised under *ops*: a symmetrised dataset keeps its operations.
       Refused when there is no such volume, or it is symmetrised too;
+    - ``origin_in_doubt``: a shifted HKL origin explains the peaks as well and
+      gives another UB (:attr:`~nebula3d.analysis.ub_refine.Refinement.origin_doubt`);
     - ``turn_below_noise``: the fit turns the UB by less than
       :data:`~nebula3d.analysis.ub_refine.UB_TURN` (0.05°), the UB check's
       rule: within the fit's own noise, a regrid would only resample;
-    - ``origin_in_doubt``: a shifted HKL origin explains the peaks as well and
-      gives another UB (:attr:`~nebula3d.analysis.ub_refine.Refinement.origin_doubt`);
     - ``cannot_symmetrise``: *symmetrise* without operations, or with
       operations that do not map the grid onto itself;
     - ``regridded_without_source``: the volume refined on (*source*, or the
@@ -327,16 +327,16 @@ def regrid_dataset(
 
     check = check_ub(vol, ops, cell=cell, q_max=q_max, edge_trim=edge_trim)
     f = check.refinement.fit
+    if (doubt := check.refinement.origin_doubt) is not None:
+        return refuse(ORIGIN_IN_DOUBT,
+                      f"{doubt} Check the origin in the data reduction. Nothing was written.",
+                      fit=check.fit, refined_on=refined_on, check=check)
     if f.angle_deg < UB_TURN:
         return refuse(TURN_BELOW_NOISE,
                       f"The {check.fit} fit turns the UB by {f.angle_deg:.3f}°, under the "
                       f"UB check's {UB_TURN:g}° rule (UB_TURN): a turn that small is within "
                       "the fit's own noise, and regridding onto it would only resample the "
                       "data. Nothing was written.",
-                      fit=check.fit, refined_on=refined_on, check=check)
-    if (doubt := check.refinement.origin_doubt) is not None:
-        return refuse(ORIGIN_IN_DOUBT,
-                      f"{doubt} Check the origin in the data reduction. Nothing was written.",
                       fit=check.fit, refined_on=refined_on, check=check)
 
     if data_from is not None:

@@ -256,7 +256,7 @@ Does the 3D-ΔPDF keep the symmetry its data were declared symmetrised with? Eac
 The text as arm B reads it, each span arm C leaves out marked ⟦class: …⟧:
 
 ```text
-Is the volume's UB right? Fits a UB to the raw volume's Bragg-peak centres (the punch cell's nodes, low |Q| first); it changes no data. Returns verdict, rms_start → rms, cell_start → cell, orientation_change_deg, radial (offset along Q per |Q| band and direction), origin_shift_rlu. On a symmetrised volume only the changes that commute with its operations are fitted (fit 'symmetric'): the orientation needs the unsymmetrised file⟦evidence: . An offset that changes with |Q| is no UB error⟧.
+Is the volume's UB right? Fits a UB to the raw volume's Bragg-peak centres (the punch cell's nodes, low |Q| first); it changes no data. Returns verdict, rms_start → rms, cell_start → cell, orientation_change_deg, radial (offset along Q per |Q| band and direction), origin_shift_rlu, origin_doubt. On a symmetrised volume only the changes that commute with its operations are fitted (fit 'symmetric'): the orientation needs the unsymmetrised file⟦evidence: . An offset that changes with |Q| is no UB error⟧.
 ```
 
 ## tools/index.ts: ub_check's reading

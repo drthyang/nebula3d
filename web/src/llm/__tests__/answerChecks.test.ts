@@ -514,6 +514,12 @@ describe("the newest current result, as {{achieved}} reads it (D7, 2.4.7)", () =
     // Alone, the symmetrised check still sends a right UB back, and names no problem.
     expect(contradictions("The UB is right.", [symmetrised]).map((t) => t.id)).toEqual(["ub"]);
     expect(verdicts({ reply: [symmetrised] }).achieved?.dataProblems).toEqual([]);
+    // Nor does one whose turn may be a shifted origin; its own problem is told in either order.
+    const doubt = step("ub_check", {}, { fit: "both", symmetrised: false, orientation_change_deg: 0.78, origin_shift_rlu: null, origin_doubt: "Turned, or shifted." });
+    const both = ["the UB is off by 0.9° (one rotation puts the off-lattice peaks back on the Bragg lattice)", "the HKL origin is in doubt: Turned, or shifted."];
+    expect(verdicts({ reply: [off, doubt] }).achieved?.dataProblems).toEqual(both);
+    expect(verdicts({ reply: [doubt, off] }).achieved?.dataProblems).toEqual(both);
+    expect(contradictions("The UB is right.", [doubt]).map((t) => t.id)).toEqual(["ub"]);
   });
 
   it("takes the newest UB evidence across ub_check and grain_check's UB off, for both readers", () => {

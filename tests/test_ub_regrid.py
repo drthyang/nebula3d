@@ -329,17 +329,19 @@ def test_a_turn_under_the_rule_is_refused(tmp_path):
     assert not regrid_target(raw).exists()
 
 
-def test_a_turn_that_may_be_a_shifted_origin_is_refused(tmp_path):
-    """D-NEBULA3D-0038: a straight crystal, k measured to one side, its origin off by 0.04 in l:
-    the UB alone reads a turn, which was written.  Both answers are said, nothing is written."""
+@pytest.mark.parametrize("turn, layers", [
+    ((0, 0, 0), 3.5), ((0, 0, 0), 0.85), ((-0.6, 0.1, 0), 3.5)])
+def test_a_turn_that_may_be_a_shifted_origin_is_refused(tmp_path, turn, layers):
+    """D-NEBULA3D-0038: k measured to one side, the origin off by 0.04 in l.  The UB alone reads
+    a straight crystal as turned, which was written, also where only l = 0 holds nodes; and a
+    turned one as straight (0.6°), which is no noise.  Both answers are said."""
     root = _root(tmp_path)
-    vol = _crystal(UB, half=2.5)
-    keep = vol.k_axis > -0.6
-    raw = _raw(root, dataclasses.replace(
-        vol, data=vol.data[:, keep], sigma=vol.sigma[:, keep], mask=vol.mask[:, keep],
-        k_axis=vol.k_axis[keep], l_axis=vol.l_axis + 0.04))
-    r = regrid_dataset(raw, data_root=root)
-    assert r.check.refinement.fit.angle_deg > 10 * UB_TURN
+    vol = _crystal(Rotation.from_rotvec(np.radians(turn)).as_matrix() @ UB, half=3.5)
+    k, l_ = vol.k_axis > -0.6, np.abs(vol.l_axis) < layers + 0.01
+    vol.data, vol.sigma, vol.mask = (a[:, k][..., l_] for a in (vol.data, vol.sigma, vol.mask))
+    raw = _raw(root, dataclasses.replace(vol, k_axis=vol.k_axis[k], l_axis=vol.l_axis[l_] + 0.04))
+    r = regrid_dataset(raw, data_root=root, ops=SIX_MMM)
+    assert (r.check.refinement.fit.angle_deg < UB_TURN) == any(turn)
     assert not r.written and r.refusal.code == ORIGIN_IN_DOUBT
     assert r.check.refinement.origin_doubt in r.refusal.reason
     assert not regrid_target(raw).exists()

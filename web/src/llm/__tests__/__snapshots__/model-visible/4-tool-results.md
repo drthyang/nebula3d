@@ -1227,7 +1227,7 @@ natively and runs only when the support has unsupported voxels.
 
 ## ub_check {}
 
-913 characters sent.
+955 characters sent.
 
 ```json
 {
@@ -1274,6 +1274,7 @@ natively and runs only when the support has unsupported voxels.
     }
   ],
   "unexplained": false,
+  "mean_offset_rlu": [0.0009, -0.0006, 0.0002],
   "origin_shift_rlu": null,
   "reading": "The rotation and the cell were fitted together, the cell constrained by the operations synthetic_a.nxs declares."
 }

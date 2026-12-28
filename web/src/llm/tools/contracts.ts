@@ -626,6 +626,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
       passes: arr(obj({ q_max: num, found: num, used: num, rms: str })),
       radial: arr(obj({ q: str, direction: str, n: num, before: num, after: num })),
       unexplained: bool,
+      mean_offset_rlu: nullable(v3),
       origin_shift_rlu: nullable(v3),
       origin_doubt: optional(str),
       reading: str,

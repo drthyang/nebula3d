@@ -161,6 +161,9 @@ their turn, so neither answer is trusted alone. The same centres are fitted a
 second time with one vector for all peaks beside the UB, and the two UBs are
 compared (`Refinement.origin_doubt`): the most they put a peak apart, as an angle
 seen from the origin, which for a pure turn is the turn between them. Above 0.1°
-the check says both answers and the regrid refuses (`origin_in_doubt`). The first
+the check says both answers, each with its cell, and the regrid refuses
+(`origin_in_doubt`), also where the first fit finds hardly a turn. The first
 fit stays the check's answer. With very weak peaks to one side the two can differ
-by scatter alone. A symmetrised volume, and nodes in one plane, get no second fit.
+by scatter alone. Where all nodes lie in one layer and no symmetry is declared, the
+peaks do not fix the cell, the two fits end apart, and the regrid is refused too.
+A symmetrised volume gets no second fit.

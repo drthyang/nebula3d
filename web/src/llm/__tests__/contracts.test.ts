@@ -304,7 +304,7 @@ describe("the paths the samples do not reach, on the synthetic crystal", () => {
     const real = api.fetchUbCheck.getMockImplementation()!;
     api.fetchUbCheck.mockImplementation(async (...args: unknown[]) => ({ ...(await real(...args)), origin_shift_rlu: null }));
     const result = await run("ub_check");
-    expect(result.origin_shift_rlu).toBeNull();
+    expect([result.mean_offset_rlu, result.origin_shift_rlu]).toEqual([null, null]);
   });
 
   it("compare_datasets: the ΔPDF's rows, and a dataset the cut could not be measured on", async () => {

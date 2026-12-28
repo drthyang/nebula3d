@@ -20,10 +20,11 @@ const unexplainedOffset = (u: { rms_start: number; rms: number; voxel_q?: number
   u.voxel_q != null && u.voxel_q > 0 && u.rms_start > 0.25 * u.voxel_q && u.rms > 0.8 * u.rms_start;
 
 // The shifted HKL origin (r.l.u.) the fit beside the UB found, where no UB explains the
-// offsets and that one vector, |UB·v|, makes 0.8 or more of what the UB leaves; else null.
+// offsets, that one vector, |UB·v|, makes 0.8 or more of what the UB leaves, and the two
+// fits agree on the UB; else null.
 const originShift = (u: UbCheck): number[] | null => {
   const v = u.origin_shift_rlu;
-  if (!v || !unexplainedOffset(u)) return null;
+  if (!v || u.origin_doubt || !unexplainedOffset(u)) return null;
   return Math.hypot(...u.ub.map((row) => row[0] * v[0] + row[1] * v[1] + row[2] * v[2])) >= 0.8 * u.rms ? v : null;
 };
 
@@ -43,7 +44,7 @@ export const ub_check: ChatTool = {
   // Reportable, as the other checks on the result are: the report runs it, and names what it finds (Q11).
   facts: { label: "Checked the UB", acts: null, offeredFor: ["punch", "lattice", "general"], settles: ["ub", "origin"], reportable: true },
   ...described(
-    description("ub_check")`Is the volume's UB right? Fits a UB to the raw volume's Bragg-peak centres (the punch cell's nodes, low |Q| first); it changes no data. Returns verdict, rms_start → rms, cell_start → cell, orientation_change_deg, radial (offset along Q per |Q| band and direction), origin_shift_rlu. On a symmetrised volume only the changes that commute with its operations are fitted (fit 'symmetric'): the orientation needs the unsymmetrised file${evidence(". An offset that changes with |Q| is no UB error")}.`,
+    description("ub_check")`Is the volume's UB right? Fits a UB to the raw volume's Bragg-peak centres (the punch cell's nodes, low |Q| first); it changes no data. Returns verdict, rms_start → rms, cell_start → cell, orientation_change_deg, radial (offset along Q per |Q| band and direction), origin_shift_rlu, origin_doubt. On a symmetrised volume only the changes that commute with its operations are fitted (fit 'symmetric'): the orientation needs the unsymmetrised file${evidence(". An offset that changes with |Q| is no UB error")}.`,
   ),
   parameters: {
     type: "object",
@@ -85,6 +86,8 @@ export const ub_check: ChatTool = {
       // Offsets well above the centring's own scatter that the fit cannot
       // remove are not a UB error: a shifted HKL origin, or |Q| assigned wrong.
       unexplained: unexplainedOffset(u),
+      // The vector fitted beside the UB, claimed or not; origin_shift_rlu is the claim.
+      mean_offset_rlu: u.origin_shift_rlu?.map((x) => Number(x.toFixed(4))) ?? null,
       origin_shift_rlu: shift ? shift.map((x) => Number(x.toFixed(4))) : null,
       // A shifted origin explains the peaks as well and gives another UB: in the backend's words.
       ...(u.origin_doubt ? { origin_doubt: u.origin_doubt } : {}),
@@ -97,7 +100,7 @@ export const ub_check: ChatTool = {
               ? `The rotation and the cell were fitted together, the cell constrained by the operations ${u.operations_from} declares.` +
                 (u.symmetry_break == null ? " They do not map this volume's grid, so whether it is symmetrised was not judged." : "")
               : "The rotation and the cell were fitted together; no symmetry was declared, so the cell was left free (triclinic).",
-          ...(unexplainedOffset(u)
+          ...(unexplainedOffset(u) && !u.origin_doubt
             ? [
                 built`The fit removed little of the peaks' offset (RMS ${u.rms_start.toFixed(4)} → ${u.rms.toFixed(4)} Å⁻¹, against a voxel of ${u.voxel_q!.toFixed(4)} Å⁻¹): no UB change explains it.${
                   shift

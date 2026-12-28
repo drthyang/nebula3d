@@ -78,6 +78,7 @@ def test_a_shifted_origin_is_told_and_never_taken_for_a_turn_in_silence(vol, deg
     if doubt:
         assert f"{r.fit.angle_deg:.3f}°" in r.origin_doubt
         assert f"{r.shifted.angle_deg:.3f}°" in r.origin_doubt
+        assert all(f"{f.cell[1]:.4f}" in r.origin_doubt for f in (r.fit, r.shifted))
 
 
 def test_voxel_q_is_the_finest_step_in_q(vol):
