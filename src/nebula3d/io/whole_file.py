@@ -56,12 +56,13 @@ def whole_file(path: Path, *sides: Path, new: bool = False) -> Iterator[Path]:
         # file that is replaced, and gives it back when the new one goes.
         part.stat()  # it is there, before anything goes
         target.unlink(missing_ok=True)
-        written = {p.name for p in folder.iterdir()}
         for side in sides:
-            with contextlib.suppress(OSError):  # a name too long to be there
-                side.unlink()
-            if side.name in written:  # copied where *path* leads to another disk
-                shutil.move(folder / side.name, side)
+            if os.path.exists(folder / side.name):
+                side.unlink(missing_ok=True)
+                shutil.move(folder / side.name, side)  # a copy where *path* leads to another disk
+            else:
+                with contextlib.suppress(OSError):  # a name too long to be there
+                    side.unlink()
         os.replace(part, target)
     finally:
         shutil.rmtree(folder, ignore_errors=True)

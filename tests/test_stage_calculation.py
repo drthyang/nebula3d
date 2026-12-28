@@ -27,6 +27,7 @@ import os
 import shutil
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 
 import h5py
@@ -548,6 +549,13 @@ def test_a_file_and_those_that_belong_to_it_take_their_names_together(tmp_path, 
         part.write_text("last")
     assert out.read_text() == "last" and others.read_text() == "kept" and not side.is_symlink()
     others.unlink()
+    folder = tmp_path / "folder.json"
+    folder.mkdir()
+    with pytest.raises(OSError), whole_file(out, folder) as part:  # refused, not written inside it
+        part.write_text("x")
+        part.with_name(folder.name).write_text("y")
+    assert not list(folder.iterdir())
+    folder.rmdir()
     # Stopped between the moves: no file with another one's side file, and none half there.
     real = os.replace
     for stop_at in ("x.json", "x.h5"):
@@ -612,6 +620,19 @@ def test_a_new_file_never_replaces_one_and_a_link_is_written_through(tmp_path, m
         part.write_text("free")
         assert not os.path.lexists(link)  # nothing half there under the name
     assert link.read_text() == "free"
+
+
+def test_a_side_file_with_an_accented_name_is_found_however_the_drive_lists_it(tmp_path,
+                                                                              monkeypatch):
+    """macOS lists names on exFAT and HFS+ drives with letter and accent apart."""
+    real = Path.iterdir
+    monkeypatch.setattr(Path, "iterdir", lambda self: (
+        p.with_name(unicodedata.normalize("NFD", p.name)) for p in real(self)))
+    out, side = tmp_path / "Mößbauer.h5", tmp_path / "Mößbauer.json"
+    with whole_file(out, side) as part:
+        part.write_text("volume")
+        part.with_name(side.name).write_text("record")
+    assert side.read_text() == "record"
 
 
 def test_an_output_linked_to_another_disk_takes_its_side_file(tmp_path, monkeypatch):
