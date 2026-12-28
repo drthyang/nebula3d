@@ -4065,24 +4065,31 @@ def _run_paths(input_path: str | Path, p: PipelineParams, *,
                           flatten_enabled=p.flatten_enabled)
 
 
+def _stage_before(stage: str, p: PipelineParams) -> str | None:
+    """The last cleanup stage before *stage* (a cleanup stage, ``"pdf"`` or
+    ``"pdf_check"``) that *p* switches on; None when there is none."""
+    upto = (_CLEANUP_STAGES.index(stage)
+            if stage in _CLEANUP_STAGES else len(_CLEANUP_STAGES))
+    return next((s for s in reversed(_CLEANUP_STAGES[:upto]) if p.stage_enabled(s)), None)
+
+
 def _stage_input(stage: str, p: PipelineParams, paths: PipelinePaths,
                  selected: Collection[str],
                  inputs: Mapping[str, Path] | None = None) -> Path:
-    """The volume *stage* (a cleanup stage, ``"pdf"`` or ``"pdf_check"``)
-    reads in a run of the *selected* stages with the settings *p*.
-
-    The output of the last stage before it that *p* switches on: the file this
-    run writes when that stage is selected, else the one on disk, from *inputs*
-    where it names it (a tuning trial reads its run's); where it is not there
-    the run is refused (:data:`INPUT_MISSING`).  Else the raw input.
+    """The volume *stage* reads in a run of the *selected* stages with the
+    settings *p*: the output of the stage before it (:func:`_stage_before`),
+    else the raw input.  It is the file this run writes when that stage is
+    selected, else the one on disk, or the one *inputs* names (a tuning trial
+    reads its run's).  Where it is not there the run is refused
+    (:data:`INPUT_MISSING`).
     """
-    upto = (_CLEANUP_STAGES.index(stage)
-            if stage in _CLEANUP_STAGES else len(_CLEANUP_STAGES))
-    for prev in reversed(_CLEANUP_STAGES[:upto]):
-        if p.stage_enabled(prev):
-            out = _output_of(prev, paths)
-            return out if inputs is None or prev in selected else inputs.get(prev, out)
-    return paths.input
+    prev = _stage_before(stage, p)
+    if prev is None:
+        return paths.input
+    out = _output_of(prev, paths)
+    if inputs is None or prev in selected:
+        return out
+    return inputs.get(prev, paths.input / out.name)  # left out: under a file, so never there
 
 
 #: :func:`resume_plan`'s reasons for a stage computed whatever its output holds.
@@ -4350,10 +4357,10 @@ def _out_of_date_reads(p: PipelineParams, paths: PipelinePaths, plan: Mapping[st
         if stage not in selected or not _switched_on(stage, p):
             continue
         source = _stage_input(stage, p, paths, selected, inputs)
-        if (stage in plan or stage != "pdf_check") and not (  # a check kept reads the ΔPDF only
-                source in made_again or source == paths.input or source.exists()):
-            name = next(STAGE[s].log_name for s in _CLEANUP_STAGES
-                        if source in (_output_of(s, paths), (inputs or {}).get(s)))
+        prev = _stage_before(stage, p)
+        if (prev is not None and prev not in selected and not source.is_file()
+                and (stage in plan or stage != "pdf_check")):  # a check kept reads the ΔPDF only
+            name = STAGE[prev].log_name
             return (stage, (f"{INPUT_MISSING}: the {name} is switched on but has no output "
                             f"({source.name}), and this run does not make it: run from the "
                             f"{name}, or switch it off")), unchecked
@@ -4763,8 +4770,8 @@ def run_pipeline(
     inputs:
         Where to read an upstream cleanup stage's output (``"rings"``,
         ``"punch"``, ``"backfill"``, ``"flatten"`` → path) when that stage is
-        not run in this call, instead of from ``proc_dir``, where one the
-        mapping leaves out is read.  Lets a run write its outputs to one
+        not run in this call, instead of from ``proc_dir``.  A stage left out
+        of the mapping counts as absent.  Lets a run write its outputs to one
         directory while reading its inputs from others — a tuning trial
         writes into its own folder and never touches the processed outputs it
         builds on.

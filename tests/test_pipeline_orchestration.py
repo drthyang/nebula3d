@@ -357,14 +357,24 @@ def test_a_stage_switched_on_with_no_output_stops_the_stages_after_it(tmp_path, 
 
 
 def test_a_missing_input_is_named_by_its_stage_and_a_kept_check_needs_none(tmp_path, stubbed):
-    """A path given by hand has no stage in its name; a check kept reads the ΔPDF alone."""
+    """A path given by hand has no stage in its name, and one left out of `inputs` is absent
+    whatever lies in the folder; a check kept reads the ΔPDF alone."""
     inp = _seed_input(tmp_path)
-    with pytest.raises(pipeline.StaleInputError, match=r"the ring removal is .*\(mine\.h5\)"):
-        pipeline.run_pipeline(inp, proc_dir=tmp_path, stages=("punch",),
-                              inputs={"rings": tmp_path / "mine.h5"})
-    pipeline.run_pipeline(inp, proc_dir=tmp_path)
-    pipeline.pipeline_paths(inp, proc_dir=tmp_path).flattened.unlink()
-    assert pipeline.resume_plan(inp, proc_dir=tmp_path, stages=("pdf_check",)) == {}
+    paths = pipeline.run_pipeline(inp, proc_dir=tmp_path)
+    mine = tmp_path / "mine.h5"
+    for inputs, name in (({"rings": mine}, "ring removal is .*mine"), ({}, "ring removal"),
+                         ({"rings": mine, "punch": mine}, "Bragg punch"),
+                         ({"rings": paths.ringremoved}, "Bragg punch")):
+        stage = "punch" if "ring" in name else "backfill"
+        with pytest.raises(pipeline.StaleInputError, match=f"the {name}"):
+            pipeline.run_pipeline(inp, proc_dir=tmp_path, stages=(stage,), inputs=inputs)
+    paths.flattened.unlink()
+
+    def refused(stage, force):
+        reason = pipeline.resume_plan(inp, proc_dir=tmp_path, stages=(stage,), force=force)
+        return reason.get(stage, "").startswith(pipeline.INPUT_MISSING)
+    assert [refused("pdf_check", False), refused("pdf_check", True)] == [False, True]
+    assert [refused("pdf", False), refused("pdf", True)] == [True, True]
 
 
 def test_flatten_disabled_routes_backfilled_into_pdf(tmp_path, stubbed):
