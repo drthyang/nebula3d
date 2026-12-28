@@ -321,7 +321,7 @@ export interface UbCheck {
   // The peaks' median offset along Q from their nodes relative to |Q|, per |Q| band and direction.
   radial: { q_lo: number; q_hi: number | null; direction: string; n: number; before: number; after: number }[];
   voxel_q?: number | null; // the grid's finest step in Q (Å⁻¹)
-  origin_shift_rlu?: number[] | null; // a shifted HKL origin, fitted beside the UB
+  mean_offset_rlu?: number[] | null; // of the peaks from their nodes, after the fit
   origin_doubt?: string | null; // why the peaks do not tell it from a turn or another cell
 }
 

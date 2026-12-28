@@ -369,7 +369,7 @@ const UB_CHECK: UbCheck = {
     { q_lo: 2, q_hi: null, direction: "oblique", n: 72, before: 0.0003, after: -0.0001 },
   ],
   voxel_q: 0.0982,
-  origin_shift_rlu: [0.0009, -0.0006, 0.0002],
+  mean_offset_rlu: [0.0009, -0.0006, 0.0002],
   origin_doubt: null,
 };
 

@@ -586,7 +586,7 @@ def test_volume_ub_check(tmp_path):
     assert all(o["before"] == pytest.approx(a / a_true - 1, abs=1e-3) for o in in_plane)
     assert all(abs(o["after"]) < 1e-3 for o in u["radial"])
     # Symmetrised under operations with an inversion a shifted origin averages out.
-    assert u["origin_shift_rlu"] == pytest.approx([0, 0, 0], abs=1e-3)
+    assert u["mean_offset_rlu"] == pytest.approx([0, 0, 0], abs=1e-3)
     assert u["origin_doubt"] is None
     assert client.get(f"/api/volumes/{SLUG}.raw/ub", params={"cell": "2,0,2"}).status_code == 400
 

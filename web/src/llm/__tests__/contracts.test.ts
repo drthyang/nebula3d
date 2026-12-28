@@ -300,9 +300,9 @@ describe("the paths the samples do not reach, on the synthetic crystal", () => {
     expect(await run("consistency_details")).toEqual({ has_check: false });
   });
 
-  it("ub_check: a check that fitted no shifted origin", async () => {
+  it("ub_check: a check that measured no mean offset", async () => {
     const real = api.fetchUbCheck.getMockImplementation()!;
-    api.fetchUbCheck.mockImplementation(async (...args: unknown[]) => ({ ...(await real(...args)), origin_shift_rlu: null }));
+    api.fetchUbCheck.mockImplementation(async (...args: unknown[]) => ({ ...(await real(...args)), mean_offset_rlu: null }));
     const result = await run("ub_check");
     expect([result.mean_offset_rlu, result.origin_shift_rlu]).toEqual([null, null]);
   });

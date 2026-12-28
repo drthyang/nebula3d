@@ -14,6 +14,7 @@ import dataclasses
 import hashlib
 import json
 import os
+import re
 
 import h5py
 import numpy as np
@@ -344,7 +345,8 @@ def test_a_turn_that_may_be_a_shifted_origin_is_refused(tmp_path, turn, layers):
     assert (r.check.refinement.fit.angle_deg < UB_TURN) == any(turn)
     assert not r.written and r.refusal.code == ORIGIN_IN_DOUBT
     assert r.check.refinement.origin_doubt in r.refusal.reason
-    assert "the peaks do not tell which" in vol_mod._ub_check(raw, (1, 1, 1), None)["origin_doubt"]
+    said = vol_mod._ub_check(raw, (1, 1, 1), None)["origin_doubt"]
+    assert re.search(r"turned by \d.*, or turned by \d.* the peaks do not tell which", said)
     assert not regrid_target(raw).exists()
 
 

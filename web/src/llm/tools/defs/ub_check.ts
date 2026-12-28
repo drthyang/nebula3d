@@ -19,11 +19,11 @@ const sig2 = (x: number): number => Number(x.toPrecision(2));
 const unexplainedOffset = (u: { rms_start: number; rms: number; voxel_q?: number | null }): boolean =>
   u.voxel_q != null && u.voxel_q > 0 && u.rms_start > 0.25 * u.voxel_q && u.rms > 0.8 * u.rms_start;
 
-// The shifted HKL origin (r.l.u.) the fit beside the UB found, where no UB explains the
-// offsets, that one vector, |UB·v|, makes 0.8 or more of what the UB leaves, and the two
-// fits agree on the UB; else null.
+// The HKL origin's shift (r.l.u.): the peaks' mean offset after the fit, where no UB explains
+// the offsets, that one vector, |UB·v|, makes 0.8 or more of what the UB leaves, and a fit
+// with a shifted origin beside the UB agrees on the UB; else null.
 const originShift = (u: UbCheck): number[] | null => {
-  const v = u.origin_shift_rlu;
+  const v = u.mean_offset_rlu;
   if (!v || u.origin_doubt || !unexplainedOffset(u)) return null;
   return Math.hypot(...u.ub.map((row) => row[0] * v[0] + row[1] * v[1] + row[2] * v[2])) >= 0.8 * u.rms ? v : null;
 };
@@ -86,8 +86,8 @@ export const ub_check: ChatTool = {
       // Offsets well above the centring's own scatter that the fit cannot
       // remove are not a UB error: a shifted HKL origin, or |Q| assigned wrong.
       unexplained: unexplainedOffset(u),
-      // The vector fitted beside the UB, claimed or not; origin_shift_rlu is the claim.
-      mean_offset_rlu: u.origin_shift_rlu?.map((x) => Number(x.toFixed(4))) ?? null,
+      // The peaks' mean offset after the fit, r.l.u.; origin_shift_rlu where it is an origin's shift.
+      mean_offset_rlu: u.mean_offset_rlu?.map((x) => Number(x.toFixed(4))) ?? null,
       origin_shift_rlu: shift ? shift.map((x) => Number(x.toFixed(4))) : null,
       // A shifted origin explains the peaks as well and gives another UB: in the backend's words.
       ...(u.origin_doubt ? { origin_doubt: u.origin_doubt } : {}),
@@ -104,7 +104,7 @@ export const ub_check: ChatTool = {
             ? [
                 built`The fit removed little of the peaks' offset (RMS ${u.rms_start.toFixed(4)} → ${u.rms.toFixed(4)} Å⁻¹, against a voxel of ${u.voxel_q!.toFixed(4)} Å⁻¹): no UB change explains it.${
                   shift
-                    ? built` Every peak sits about ${rlu(shift)} r.l.u. off its node: one vector moves them all${UB_ORIGIN_SHIFTED}.${UB_REPORT_ORIGIN}`
+                    ? built` Every peak sits a mean ${rlu(shift)} r.l.u. off its node, after the fit as before it: one vector moves them all${UB_ORIGIN_SHIFTED}.${UB_REPORT_ORIGIN}`
                     : UB_LOOK_ELSEWHERE
                 }`,
               ]

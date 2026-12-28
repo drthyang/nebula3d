@@ -391,7 +391,7 @@ class UbCheckOut(BaseModel):
     ub: list[list[float]]
     radial: list[UbRadialOut]
     voxel_q: float | None = None  # the grid's finest step in Q (Å⁻¹)
-    origin_shift_rlu: list[float] | None = None  # a shifted HKL origin, fitted beside the UB
+    mean_offset_rlu: list[float] | None = None  # of the peaks from their nodes, after the fit
     origin_doubt: str | None = None  # why the peaks do not tell it from a turn or another cell
 
 

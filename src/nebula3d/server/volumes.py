@@ -773,8 +773,9 @@ def _ub_check_in_turn(path: Path, cell: tuple[int, int, int], q_max: float | Non
                    for o in radial_offsets(f, r.centres)],
         # The grid's finest step in Q: what an offset is small or large against.
         "voxel_q": voxel_q(vol),
-        # A shifted HKL origin fitted beside the UB, and why the two fits leave a doubt.
-        "origin_shift_rlu": rounded(r.shifted.origin_shift),
+        # A shifted HKL origin, which no UB removes, is the mean offset the fit leaves;
+        # origin_doubt where a fit with such a shift beside the UB gives another UB.
+        "mean_offset_rlu": rounded(f.mean_offset),
         "origin_doubt": r.origin_doubt,
     }
     return out

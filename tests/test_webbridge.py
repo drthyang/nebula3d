@@ -556,7 +556,7 @@ def test_volume_ub_check_json(tmp_path):
     assert out["cell"][:3] == pytest.approx([4.2, 4.2, 4.2], rel=2e-3)
     assert out["angle_deg"] < 0.05
     # A shifted origin fitted beside the UB, r.l.u.: none on a right UB and origin.
-    assert max(abs(x) for x in out["origin_shift_rlu"]) < 1e-3 and out["origin_doubt"] is None
+    assert max(abs(x) for x in out["mean_offset_rlu"]) < 1e-3 and out["origin_doubt"] is None
     with pytest.raises(ValueError, match="cell must be"):
         webbridge.volume_ub_check_json(f"{ds}.raw", "0,1,1")
 

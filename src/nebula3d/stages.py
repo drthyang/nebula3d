@@ -224,7 +224,8 @@ CALCULATION_HISTORY: dict[tuple[str, int], str] = {
     ("ub_check", 2): "the axis of the turn keeps its sign (pull request 274): it could point the "
                      "opposite way; the UB, the cell and the angle did not move",
     ("ub_check", 3): "a shifted HKL origin is fitted beside the UB and compared with it "
-                     "(D-NEBULA3D-0038); the UB, the cell and the turn did not move",
+                     "(D-NEBULA3D-0038); the UB, the cell and the turn did not move, but "
+                     "where a symmetric fit left a direction open: it stays as it was",
     ("pdf", 2): "the automatic window reaches zero at the shortest reach of axes the "
                 "lattice maps onto each other, on a box whose extents along them differ, a "
                 "tetragonal or cubic box cropped unequally (THY-113 P2-A, pull request "

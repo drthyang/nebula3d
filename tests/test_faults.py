@@ -76,7 +76,7 @@ def test_a_shifted_origin_is_told_and_never_taken_for_a_turn_in_silence(vol, deg
         bad = faults.shift_origin(bad, shift)
     r = ub_refine.refine_ub(_one_side(bad) if side else bad, fit="both")
     assert r.shifted.angle_deg == pytest.approx(deg, abs=0.03)
-    assert r.shifted.origin_shift == pytest.approx(shift or (0, 0, 0), abs=3e-3)
+    assert r.shifted.mean_offset == pytest.approx(shift or (0, 0, 0), abs=3e-3)
     assert (r.origin_doubt is not None) == doubt
     if doubt:
         assert f"{r.fit.angle_deg:.3f}°" in r.origin_doubt
@@ -91,10 +91,10 @@ def test_the_symmetric_fit_finds_a_shift_along_a_polar_axis(ls):
     ops = parse_symmetry_ops("-k,h,l")
     ub = np.diag([1.5, 1.5, 1.0])
     h = np.array([(a, b, c) for a in range(-3, 4) for b in range(-3, 4) for c in ls])
-    for origin in (False, True):
-        f = ub_refine.fit_ub(h + [0, 0, 0.04], h, ub, fit="symmetric", ops=ops, origin=origin)
-    assert f.cell == pytest.approx(ub_refine.cell_parameters(ub))
-    assert f.origin_shift == pytest.approx([0, 0, 0.04], abs=1e-9)
+    f = ub_refine.fit_ub(h * [1.01, 1.01, 1] + [0, 0, 0.04], h, ub, fit="symmetric", ops=ops,
+                         origin=True)
+    assert f.cell == pytest.approx(ub_refine.cell_parameters(ub * [1.01, 1.01, 1]))
+    assert f.mean_offset == pytest.approx([0, 0, 0.04], abs=1e-9)
 
 
 def test_voxel_q_is_the_finest_step_in_q(vol):

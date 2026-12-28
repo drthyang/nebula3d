@@ -145,7 +145,7 @@ class UBFit:
     residual: NDArray[np.float64]  # |Q_centre − UB·node| per centre, refined UB (Å⁻¹)
     rms_start: float  # RMS of that distance over the centres kept, with ub_start
     rms: float  # ... with the refined UB
-    origin_shift: NDArray[np.float64]  # r.l.u. of the refined UB; 0 where it was not fitted
+    mean_offset: NDArray[np.float64]  # of the centres from their nodes, r.l.u. of the refined UB
 
     @property
     def n_used(self) -> int:
@@ -201,7 +201,7 @@ class Refinement:
             self.shifted.ub @ np.linalg.inv(self.fit.ub) - np.eye(3), 2))
         if apart <= np.radians(ORIGIN_DOUBT):
             return None
-        h, k, l_ = np.round(self.shifted.origin_shift, 4) + 0.0  # no "-0.0000"
+        h, k, l_ = np.round(self.shifted.mean_offset, 4) + 0.0  # no "-0.0000"
 
         def said(f: UBFit) -> str:
             return ("turned by {:.3f}° (cell {:.4f}, {:.4f}, {:.4f} Å; {:.2f}°, {:.2f}°, {:.2f}°)"
@@ -583,7 +583,7 @@ def fit_ub(
     wrong node, or ring residue.  (*keep_within* keeps a model that misses
     some directions by a little from dropping them as outliers.)  With *origin*
     the fit also moves every peak by one vector, a shifted HKL origin
-    (``UBFit.origin_shift``), and the residuals are what it leaves.
+    (``UBFit.mean_offset``), and the residuals are what it leaves.
     """
     if fit not in FITS:
         raise ValueError(f"fit must be one of {FITS}, not {fit!r}")
@@ -636,9 +636,9 @@ def fit_ub(
         used=used, residual=residual,
         rms_start=float(np.sqrt(np.mean(start_residual[used] ** 2))),
         rms=float(np.sqrt(np.mean(residual[used] ** 2))),
-        origin_shift=np.asarray(
-            np.linalg.solve(ub_fit, np.average((q - h @ ub_fit.T)[used], axis=0, weights=w[used]))
-            if origin else np.zeros(3), dtype=np.float64),
+        mean_offset=np.asarray(np.linalg.solve(
+            ub_fit, np.average((q - h @ ub_fit.T)[used], axis=0, weights=w[used])),
+            dtype=np.float64),
     )
 
 
