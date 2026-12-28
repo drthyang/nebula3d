@@ -947,7 +947,7 @@ async def run_async(
     proc_dir, inputs, force = _run_target(
         stages, bool(force), tuning_run, tuning_trial, params,
         (delta_pdf_transform_config(params.delta_pdf) + _GPU_FFT_TOKEN,) if split_pdf else None)
-    # The whole run is judged before any part of it computes.
+    # The whole run is judged, by the files there now, before any part of it computes.
     plan = resume_plan(_S.input, params, proc_dir=proc_dir, stages=stages,
                        force=bool(force), force_from=force_from, inputs=inputs)
     refuse_out_of_date_inputs(plan)

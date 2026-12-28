@@ -560,7 +560,7 @@ const stageIndex = (stage: string): number => (STAGES as readonly string[]).inde
  * What the stages before `from` read can have changed since their outputs
  * were made (a ring setting, the raw input's edge trim, the Laue class), or
  * an output can be missing: a run of the stages from `from` alone would hand
- * the first of them that output as it is on disk, or skip past it. So the
+ * the first of them that output as it is on disk, or be refused. So the
  * run takes every enabled stage and recomputes those from `from` on
  * (forceFrom); the stages before it the backend's resume rule decides by
  * their records (nebula3d.pipeline.resume_plan), as the Configure page's
