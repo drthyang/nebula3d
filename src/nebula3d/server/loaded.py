@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import os
 import re
-import secrets
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
@@ -323,6 +322,7 @@ def load_demo(cfg: ServerConfig) -> Loaded:
     Raises :class:`LoadRefused`."""
     from nebula3d.demo import demo_volume
     from nebula3d.io.mantid_nxs import save_mantid_nxs
+    from nebula3d.io.whole_file import whole_file
 
     dest = cfg.raw_dir / DEMO_FILE
     with _LOCK:  # no volume is loaded under its name meanwhile
@@ -330,24 +330,20 @@ def load_demo(cfg: ServerConfig) -> Loaded:
             return _found_demo(cfg, dest)
         _check_demo_name(cfg, dest)
         _make_folder(cfg.raw_dir)
-        # Under another name until it is whole: a page may list raw/ meanwhile.
-        part = dest.with_suffix(f".{secrets.token_hex(4)}.part")
         try:
-            save_mantid_nxs(demo_volume(DEMO_N), part)
-            _mark_demo(part)
-            # Again, for outputs written meanwhile (writing the demo takes
-            # about a second); what appears in the moment between this check
-            # and the name is not seen.
-            if os.path.lexists(dest):
-                raise FileExistsError(dest)
-            _check_demo_name(cfg, dest)
-            _publish(part, dest)
+            with whole_file(dest, new=True) as part:  # a page may list raw/ meanwhile
+                save_mantid_nxs(demo_volume(DEMO_N), part)
+                _mark_demo(part)
+                # Again, for outputs written meanwhile (writing the demo takes
+                # about a second); what appears in the moment between this check
+                # and the name is not seen.
+                if os.path.lexists(dest):
+                    raise FileExistsError(dest)
+                _check_demo_name(cfg, dest)
         except FileExistsError:  # put there meanwhile, by another program
             return _found_demo(cfg, dest)
         except (OSError, RuntimeError) as exc:  # RuntimeError: HDF5's, on a full disk
             raise LoadRefused(f"Could not write the demo volume to {dest}: {exc}.") from exc
-        finally:
-            part.unlink(missing_ok=True)
     return Loaded(_ds.dataset_id_for(cfg, dest.stem), dest)
 
 
@@ -386,40 +382,6 @@ def _found_demo(cfg: ServerConfig, dest: Path) -> Loaded:
             f"{what}. To use the demo, rename or remove it, or choose another "
             "data folder.")
     return Loaded(_ds.dataset_id_for(cfg, dest.stem), dest)
-
-
-def _publish(part: Path, dest: Path) -> None:
-    """Give the whole file *part* the name *dest*, never replacing a file put
-    there since *dest* was found free (writing the demo takes about a second):
-    FileExistsError then.  A hard link of *part* at *dest*, or a copy to a
-    file made only if the name is free, fails when the name is taken; the
-    caller removes *part* after it."""
-    try:
-        os.link(part, dest)
-    except FileExistsError:
-        raise
-    except OSError:
-        # No hard links on this file system (FAT, exFAT, some network shares).
-        # Not a rename: on macOS and Linux that replaces a file put there.
-        _copy_to_new(part, dest)
-
-
-def _copy_to_new(part: Path, dest: Path) -> None:
-    """Copy *part* to *dest*, a file made here (FileExistsError when the name
-    is taken, as a hard link would fail).  *dest* is listed half-written for
-    as long as the copy takes (a fraction of a second for the demo), and
-    removed when the copy breaks off."""
-    import shutil
-
-    # O_BINARY: no newline translation on Windows.
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
-    fd = os.open(dest, flags, 0o666)
-    try:
-        with os.fdopen(fd, "wb") as out, open(part, "rb") as src:
-            shutil.copyfileobj(src, out)
-    except BaseException:
-        dest.unlink(missing_ok=True)  # made by this copy: O_EXCL
-        raise
 
 
 def _mark_demo(path: Path) -> None:

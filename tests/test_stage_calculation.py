@@ -21,9 +21,14 @@ data only.
 from __future__ import annotations
 
 import dataclasses
+import errno
 import json
 import os
 import shutil
+import subprocess
+import sys
+import unicodedata
+from pathlib import Path
 
 import h5py
 import numpy as np
@@ -33,7 +38,16 @@ import nebula3d
 from nebula3d import pipeline, stages
 from nebula3d.analysis import footprint
 from nebula3d.core import HKLVolume
-from nebula3d.pipeline import PipelineParams, resume_plan, run_pipeline
+from nebula3d.io import mantid_nxs
+from nebula3d.io.whole_file import WRITING, whole_file
+from nebula3d.pipeline import (
+    PipelineParams,
+    RingParams,
+    SymmetryAverageParams,
+    resume_plan,
+    run_pipeline,
+)
+from nebula3d.run_policy import RunPolicy, use_policy
 from nebula3d.utils import ub_from_lattice
 
 HEXAGONAL = (4.5, 4.5, 6.0, 90.0, 90.0, 120.0)
@@ -459,27 +473,221 @@ def test_a_punch_is_made_again_only_where_its_turn_axis_pointed_the_wrong_way(
         assert set(plan) == {"punch", *LATER} and "calculation 2, now 3" in plan["punch"]
 
 
-@pytest.mark.parametrize("cut", ["_write_punched", "write_bragg_profile_json"])
-def test_a_punch_cut_off_before_its_records_are_written_is_made_again(tmp_path, monkeypatch, cut):
-    """The stage record says the punch is whole, so it goes in last: a run cut
-    off while the punched voxels or the profile are written left a punch that the
-    next run took for whole, with the holes it still lacked never filled."""
+@pytest.mark.parametrize("output, where, cut", [
+    ("symmetrized", pipeline, "_write_symmetry_average"),
+    ("ringremoved", pipeline, "_write_stage_record"),
+    ("ringremoved", pipeline, "write_global_ring_diagnostics"),
+    ("braggpunched", pipeline, "_write_punched"),
+    ("braggpunched", pipeline, "write_bragg_profile_json"),
+    ("backfilled", pipeline, "_write_stage_record"),
+    ("flattened", pipeline, "_write_flatten_settings"),
+    ("delta_pdf", mantid_nxs, "_write_oriented_lattice"),
+])
+def test_a_run_stopped_while_an_output_is_written_leaves_the_old_one_or_none(
+        tmp_path, monkeypatch, output, where, cut):
+    """Half of one was taken for whole: a punch without some of its holes (a ΔPDF
+    24.7 % off), a ΔPDF without its cell."""
     raw = _raw(tmp_path, ORTHORHOMBIC, n=33)
     proc = tmp_path / "processed"
-    with monkeypatch.context() as broken:
-        def stop(*_args, **_kwargs):
-            raise KeyboardInterrupt
-        broken.setattr(pipeline, cut, stop)
-        with pytest.raises(KeyboardInterrupt):
-            run_pipeline(raw, _params(), proc_dir=proc)
-    assert "punch" in resume_plan(raw, _params(), proc_dir=proc)
+    params = _params(rings=RingParams(ring_model="pooled"),
+                     symmetry_average_enabled=output == "symmetrized",
+                     symmetry_average=SymmetryAverageParams(laue="mmm"))
+    paths = run_pipeline(raw, params, proc_dir=proc)
+    out = getattr(paths, output)
+    real = getattr(where, cut)
+
+    def stop(*args, **kwargs):
+        # where every stage calls it: only at this output
+        if cut == "_write_stage_record" and args[0].name != out.name:
+            return real(*args, **kwargs)
+        if cut == "_write_oriented_lattice" and "delta_pdf" not in args[0].file.filename:
+            return real(*args, **kwargs)
+        raise KeyboardInterrupt
+    before = {p: p.read_bytes() for p in proc.iterdir()}  # the side files too
+    for there in (True, False):
+        if not there:
+            out.unlink()
+        with monkeypatch.context() as broken:
+            broken.setattr(where, cut, stop)
+            with pytest.raises(KeyboardInterrupt):
+                run_pipeline(raw, params, proc_dir=proc, force=there)
+        after = {p: p.read_bytes() for p in proc.iterdir()}
+        if there:  # those before it in the run were made again
+            kept = [p for p in before if p.name.startswith(out.stem)]
+            assert kept and all(after.get(p) == before[p] for p in kept)
+        else:
+            assert out not in after
+        assert not list(proc.glob(f"{WRITING}*"))
+    assert resume_plan(raw, params, proc_dir=proc)
+    run_pipeline(raw, params, proc_dir=proc)
+    assert resume_plan(raw, params, proc_dir=proc) == {}
+
+
+def test_a_file_and_those_that_belong_to_it_take_their_names_together(tmp_path, monkeypatch):
+    out, side = tmp_path / "x.h5", tmp_path / "x.json"
+    out.write_text("old")
+    side.write_text("old side")
+    with whole_file(out, side) as part, whole_file(tmp_path / "y.h5") as other:
+        assert part.name == out.name and part.parent != other.parent
+        part.write_text("new")
+        part.with_name("x.json").write_text("new side")
+        part.with_name("._x.json").write_text("macOS's, on exFAT: it moves with its file")
+        other.write_text("other")
+        assert (out.read_text(), side.read_text()) == ("old", "old side")
+    assert (out.read_text(), side.read_text()) == ("new", "new side")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["x.h5", "x.json", "y.h5"]
+    with pytest.raises(FileNotFoundError), whole_file(out, side):
+        pass  # nothing written: nothing lost
+    assert (out.read_text(), side.read_text()) == ("new", "new side")
+    with whole_file(out, side) as part:  # one of another kind has no side file
+        part.write_text("newest")
+    assert out.read_text() == "newest" and not side.exists()
+    others = tmp_path / "another run's.json"
+    others.write_text("kept")
+    side.symlink_to(others)
+    with whole_file(out, side, tmp_path / ("n" * 300)) as part:  # nor a name nothing can have
+        part.write_text("last")
+    assert out.read_text() == "last" and others.read_text() == "kept" and not side.is_symlink()
+    others.unlink()
+    folder = tmp_path / "folder.json"
+    folder.mkdir()
+    with pytest.raises(OSError), whole_file(out, folder) as part:  # refused, not written inside it
+        part.write_text("x")
+        part.with_name(folder.name).write_text("y")
+    assert not list(folder.iterdir())
+    folder.rmdir()
+    # Stopped between the moves: no file with another one's side file, and none half there.
+    real = os.replace
+    for stop_at in ("x.json", "x.h5"):
+        def replace(a, b, stop_at=stop_at):
+            if Path(b).name == stop_at:
+                raise KeyboardInterrupt
+            real(a, b)
+        out.write_text("old")
+        with monkeypatch.context() as m, pytest.raises(KeyboardInterrupt), whole_file(
+                out, side) as part:
+            m.setattr(os, "replace", replace)
+            m.setattr(os, "rename", replace)
+            part.write_text("newer")
+            part.with_name("x.json").write_text("newer side")
+        assert not out.exists()
+
+
+@pytest.mark.skipif(sys.platform == "emscripten", reason="Pyodide has no processes")
+def test_a_killed_process_leaves_the_old_file_and_its_leavings_go_later(tmp_path):
+    out = tmp_path / "x.h5"
+    out.write_text("old")
+    subprocess.run([sys.executable, "-c", "import os, pathlib, sys\n"
+                    "from nebula3d.io.whole_file import whole_file\n"
+                    "with whole_file(pathlib.Path(sys.argv[1])) as part:\n"
+                    "    part.write_text('half')\n"
+                    "    os._exit(9)\n", str(out)], check=False)
+    (left,) = tmp_path.glob(f"{WRITING}*")
+    with whole_file(out) as part:
+        part.write_text("new")
+        same = part.stat().st_ino
+    assert out.stat().st_ino == same  # moved, not copied: whole at every moment
+    assert out.read_text() == "new" and left.exists()  # it may be another writer's
+    os.utime(left, (1, 1))
+    with whole_file(out) as part:
+        part.write_text("newer")
+    assert list(tmp_path.iterdir()) == [out]
+
+
+@pytest.mark.parametrize("links", [True, False], ids=["hard links", "none, as on exFAT"])
+def test_a_new_file_never_replaces_one_and_a_link_is_written_through(tmp_path, monkeypatch, links):
+    if not links:
+        def refuse(*_args):
+            raise PermissionError("no hard links here")
+        monkeypatch.setattr(os, "link", refuse, raising=False)
+    out = tmp_path / "x.h5"
+    with pytest.raises(FileExistsError), whole_file(out, new=True) as part:
+        part.write_text("mine")
+        out.write_text("another program's")
+    assert out.read_text() == "another program's"
+    link = tmp_path / "link.h5"
+    link.symlink_to(out)
+    with whole_file(link) as part:
+        assert part.name == "link.h5"
+        part.write_text("through")
+    assert link.is_symlink() and out.read_text() == "through"
+    link.unlink()
+    link.symlink_to(tmp_path / "gone.h5")
+    with pytest.raises(FileExistsError), whole_file(link, new=True) as part:
+        part.write_text("nor behind a link that points nowhere")
+    link.unlink()
+    with whole_file(link, new=True) as part:
+        part.write_text("free")
+        assert not os.path.lexists(link)  # nothing half there under the name
+    assert link.read_text() == "free"
+
+
+def test_a_side_file_with_an_accented_name_is_found_however_the_drive_lists_it(tmp_path,
+                                                                              monkeypatch):
+    """macOS lists names on exFAT and HFS+ drives with letter and accent apart."""
+    real = Path.iterdir
+    monkeypatch.setattr(Path, "iterdir", lambda self: (
+        p.with_name(unicodedata.normalize("NFD", p.name)) for p in real(self)))
+    out, side = tmp_path / "Mößbauer.h5", tmp_path / "Mößbauer.json"
+    with whole_file(out, side) as part:
+        part.write_text("volume")
+        part.with_name(side.name).write_text("record")
+    assert side.read_text() == "record"
+
+
+def test_an_output_linked_to_another_disk_takes_its_side_file(tmp_path, monkeypatch):
+    here, there = tmp_path / "here", tmp_path / "there"
+    here.mkdir(), there.mkdir()
+    (here / "x.h5").symlink_to(there / "big.h5")
+    real = os.rename
+
+    def rename(a, b, **kwargs):
+        if Path(a).is_relative_to(there) != Path(b).is_relative_to(there):
+            raise OSError(errno.EXDEV, "Cross-device link")
+        real(a, b, **kwargs)
+    monkeypatch.setattr(os, "rename", rename)
+    monkeypatch.setattr(os, "replace", rename)
+    for text in ("first", "second"):
+        with whole_file(here / "x.h5", here / "x.json") as part:
+            part.write_text(text)
+            part.with_name("x.json").write_text(f"of the {text}")
+        assert (there / "big.h5").read_text() == text and (here / "x.h5").is_symlink()
+        assert (here / "x.json").read_text() == f"of the {text}"
+
+
+def test_in_lean_memory_the_old_file_goes_first(tmp_path):
+    out = tmp_path / "x.h5"
+    out.write_text("old")
+    with use_policy(RunPolicy(lean_memory=True)), whole_file(out) as part:
+        assert not out.exists()
+        part.write_text("new")
+    assert out.read_text() == "new"
+
+
+@pytest.mark.parametrize("left", ["no record", "an older punch's record"])
+def test_a_half_written_punch_of_an_earlier_version_is_made_again(tmp_path, monkeypatch, left):
+    """Number 2 wrote the profile last: a run stopped in the punch left none, or the one from
+    the punch before."""
+    raw = _raw(tmp_path, ORTHORHOMBIC, n=33)
+    proc = tmp_path / "processed"
+    with monkeypatch.context() as old:
+        old.setitem(pipeline.STAGE, "punch",
+                    dataclasses.replace(stages.STAGE["punch"], calculation=2))
+        paths = run_pipeline(raw, _params(), proc_dir=proc)
+    record = paths.bragg_profile_json
+    if left == "no record":
+        record.unlink()
+    else:
+        before = paths.braggpunched.stat().st_mtime - 10
+        os.utime(record, (before, before))
+    assert "calculation 2, now 3" in resume_plan(raw, _params(), proc_dir=proc)["punch"]
 
 
 def test_what_a_punch_s_record_says_of_its_axis(tmp_path):
     punched = tmp_path / "x_braggpunched.h5"
     record = tmp_path / "x_braggpunched_profile.json"
     nebula3d.save(nebula3d.load(_raw(tmp_path, ORTHORHOMBIC, n=9)), punched)
-    assert pipeline._turn_axis_kept(punched)  # no record: nothing wrong is shown
+    assert not pipeline._turn_axis_kept(punched)  # no record: half written
     for text, kept in (('{}', True), ('{"misorientation": null}', True),
                        ('{"misorientation": {"axis_uvw": null}}', True),
                        ('{"misorientation": {"axis": [0, 0, -1], "axis_uvw": [0, 0, -1]}}', True),

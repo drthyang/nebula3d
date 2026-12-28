@@ -27,7 +27,6 @@ and :class:`RegridRefusal` says why, as data.
 
 from __future__ import annotations
 
-import errno
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -49,6 +48,7 @@ from nebula3d.analysis.ub_refine import (
 )
 from nebula3d.core import HKLVolume
 from nebula3d.io.hkl_reader import load_ub_matrix
+from nebula3d.io.whole_file import whole_file
 from nebula3d.symmetry import GridSymmetry, _triplet, symmetry_average
 from nebula3d.utils.reciprocal_space import no_cell
 
@@ -521,26 +521,17 @@ def _provenance(source: Path, refined_on: Path, check: UBCheck, *,
 
 def _write_new(target: Path, vol: HKLVolume, attrs: dict[str, object], *,
                sigma_estimated: bool | None = None) -> bool:
-    """Write *vol* to *target* in the NeXus Viewer's layout, creating the file
-    exclusively (``O_CREAT | O_EXCL``: never an existing file, nor one behind a
-    link): ``False``, writing nothing, when *target* exists by then.  σ is
-    left out when it was estimated (*sigma_estimated*; *vol*'s own flag when
-    None), so the loader estimates it again (√|I|) and says so.  The partial
-    file is removed when writing fails."""
+    """Write *vol* to *target* in the NeXus Viewer's layout, never over an
+    existing file, nor one behind a link: ``False`` when *target* exists by the
+    time the file is whole.  σ is left out when it was estimated
+    (*sigma_estimated*; *vol*'s own flag when None), so the loader estimates it
+    again (√|I|) and says so."""
     import h5py
 
     if sigma_estimated is None:
         sigma_estimated = bool(vol.sigma_estimated)
     try:
-        f = h5py.File(target, "x")
-    except FileExistsError:
-        return False
-    except OSError as exc:
-        if exc.errno == errno.EEXIST:
-            return False
-        raise
-    try:
-        with f:
+        with whole_file(target, new=True) as part, h5py.File(part, "w") as f:
             entry = f.create_group("entry")
             entry.create_dataset("data", data=vol.data)
             if not sigma_estimated:
@@ -551,7 +542,6 @@ def _write_new(target: Path, vol: HKLVolume, attrs: dict[str, object], *,
                 entry.create_dataset(name, data=values)
             for key, value in attrs.items():
                 entry.attrs[key] = value
-    except BaseException:
-        target.unlink(missing_ok=True)  # ours: created exclusively above
-        raise
+    except FileExistsError:
+        return False
     return True

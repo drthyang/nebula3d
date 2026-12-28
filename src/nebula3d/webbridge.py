@@ -57,6 +57,7 @@ import nebula3d
 from nebula3d._ringplane import RingWorkerContext, _PlaneResult
 from nebula3d.analysis.delta_pdf import FFTOriginError
 from nebula3d.core import HKLVolume
+from nebula3d.io.whole_file import whole_file
 from nebula3d.pipeline import (
     STAGES,
     PipelineParams,
@@ -619,7 +620,8 @@ def make_demo_input(n: int = 161, names_json: str | None = None) -> str:
     _remember_inputs(names_json)
     cfg = _require_cfg()
     dest = cfg.raw_dir / "synthetic_rocksalt.nxs"
-    nebula3d.save(demo_volume(n, dtype=np.float32), dest)
+    with whole_file(dest) as part:
+        nebula3d.save(demo_volume(n, dtype=np.float32), part)
     _S.input = dest
     _S.dataset_id = _ds.dataset_id_for(cfg, dest.stem)
     _clear_caches()

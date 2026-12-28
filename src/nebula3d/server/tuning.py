@@ -364,7 +364,7 @@ def promote(cfg: ServerConfig, run_id: str, trial: str) -> list[str]:
     stage, _ = parse_trial(trial)
     src = run.trial_dir(trial)
     files = sorted(p for p in src.iterdir() if p.is_file()) if src.is_dir() else []
-    if not files:
+    if not any(f.suffix == ".h5" for f in files):  # a side file alone: the run was stopped
         raise ValueError(f"trial {trial} of run {run_id} has no output to promote")
     chain_paths = pipeline_paths(run.raw_path, proc_dir=run.chain)
     for attr, s in ARTIFACT_STAGE.items():
