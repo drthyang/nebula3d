@@ -54,6 +54,7 @@ export const regrid_refined_ub: ChatTool = {
     const r = await regridDataset(ctx.dataset.id, cell, qMax);
     // The console's dataset list shows the new one.
     if (r.written) void queryClient.invalidateQueries({ queryKey: ["datasets"] });
+    const shift = r.origin_fit_rlu?.map((x) => Number(x.toFixed(4)));
     const result = {
       written: r.written,
       refusal: r.refusal ? { code: r.refusal.code, reason: r.refusal.reason } : null,
@@ -67,6 +68,8 @@ export const regrid_refined_ub: ChatTool = {
       turn_deg: fixed(r.turn_deg, 4),
       turn_threshold_deg: r.turn_threshold_deg,
       axis_uvw: r.axis_uvw ? r.axis_uvw.map((x) => Number(x.toFixed(3))) : null,
+      // A shifted origin the fit found: no regrid takes it away.
+      ...(shift ? { origin_shift_rlu: shift } : {}),
       rms_start: fixed(r.rms_start, 4),
       rms: fixed(r.rms, 4),
       cell_start: cellText(r.cell_start),
@@ -82,7 +85,7 @@ export const regrid_refined_ub: ChatTool = {
     return {
       result,
       summary: r.written
-        ? `wrote ${r.file} (dataset ${r.dataset_id})${turn}, RMS ${r.rms_start!.toFixed(4)} → ${r.rms!.toFixed(4)} Å⁻¹`
+        ? `wrote ${r.file} (dataset ${r.dataset_id})${turn}, RMS ${r.rms_start!.toFixed(4)} → ${r.rms!.toFixed(4)} Å⁻¹${shift ? `; the origin's shift of (${shift.join(", ")}) r.l.u. stays in the data` : ""}`
         : `nothing written: ${r.refusal?.code ?? "refused"}${turn}`,
     };
   },

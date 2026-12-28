@@ -110,6 +110,8 @@ def regrid_out(dataset_id: str, r: Regridded, *, cfg: ServerConfig, ops: Ops | N
         "turn_deg": None if f is None else float(f.angle_deg),
         "turn_threshold_deg": UB_TURN,
         "axis_uvw": None if f is None else rounded(f.axis_uvw),
+        "origin_fit_rlu": (None if f is None or f.origin_shift is None
+                           else rounded(f.origin_shift)),
         "ub_start": None if f is None else rounded(f.ub_start),
         "ub": None if f is None else rounded(f.ub),
         "cell_start": None if f is None else [float(x) for x in f.cell_start],

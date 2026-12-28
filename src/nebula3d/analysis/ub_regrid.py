@@ -495,13 +495,17 @@ def _provenance(source: Path, refined_on: Path, check: UBCheck, *,
             f"{f.rms_start:.4f} -> {f.rms:.4f} 1/A over {f.n_used} peaks, turned "
             f"{f.angle_deg:.4f} deg; regridded"
             + (f" from {data_from.name}" if data_from is not None else "")
-            + (" and symmetrised" if ops_text else "")),
+            + (" and symmetrised" if ops_text else "")
+            + ("" if f.origin_shift is None else "; the HKL origin's shift of ({:.4f}, {:.4f}, "
+               "{:.4f}) r.l.u. stays in the data".format(*f.origin_shift))),
         "nebula3d_version": __version__,
         # What the file's σ is: each voxel's propagated σ, or none, estimated
         # again by the loader (a file without the attribute holds the
         # interpolated σ of earlier versions).
         SIGMA_ATTR: ESTIMATED if sigma_estimated else PROPAGATED,
     }
+    if f.origin_shift is not None:
+        attrs["regrid_origin_shift_rlu"] = f.origin_shift
     if data_from is not None:  # refined on one file, data from another
         attrs["regrid_refined_on"] = refined_on.name
     if q_max is not None:

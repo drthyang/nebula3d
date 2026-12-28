@@ -10,6 +10,7 @@ UB: a symmetrised volume without its unsymmetrised source, or a turn under
 the UB check's 0.05° rule.
 """
 
+import dataclasses
 import hashlib
 import json
 import os
@@ -26,6 +27,7 @@ from nebula3d.analysis import ub_regrid
 from nebula3d.analysis.ub_refine import (
     SYMMETRISED,
     UB_TURN,
+    check_ub,
     measure_centres,
     outside_grid,
     symmetry_break,
@@ -209,6 +211,21 @@ def test_the_file_records_the_sense_of_the_turn(tmp_path):
         n = np.linalg.inv(a["regrid_ub_start"]).T @ a["regrid_turn_axis_uvw"]
         turn = Rotation.from_rotvec(np.radians(a["regrid_turn_deg"]) * n / np.linalg.norm(n))
     assert np.degrees((turn * Rotation.from_matrix(TURN)).magnitude()) < 0.01
+
+
+def test_a_shifted_origin_is_told_and_stays_in_the_data(tmp_path):
+    """D-NEBULA3D-0035: the turn is regridded away, the shift is not, and the file says so."""
+    root = _root(tmp_path)
+    vol = _crystal(TURN @ UB, half=2.5)
+    raw = _raw(root, dataclasses.replace(vol, l_axis=vol.l_axis + 0.04))
+    r = regrid_dataset(raw, data_root=root)
+    assert r.written and r.check.refinement.fit.angle_deg == pytest.approx(TURN_DEG, abs=0.02)
+    with h5py.File(r.target, "r") as h:
+        a = h["entry"].attrs
+        assert a["regrid_origin_shift_rlu"] == pytest.approx([0, 0, 0.04], abs=2e-3)
+        assert "stays in the data" in a["ub_refinement"]
+    again = check_ub(nebula3d.load(r.target, dtype=None), None).refinement.fit
+    assert again.origin_shift == pytest.approx([0, 0, 0.04], abs=3e-3)
 
 
 def test_an_estimated_sigma_stays_estimated(tmp_path):

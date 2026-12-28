@@ -156,9 +156,13 @@ Where the measured region reaches equally far to both sides of the origin, a UB
 fit hardly sees it. Where it lies mostly to one side, the fit took the shift for
 a turn or another cell: on a synthetic crystal with nothing turned, k measured
 from −0.5 to 4.5, a shift of 0.04 along l read as a turn of 0.78°, and the regrid
-wrote it. So the last fit also moves all peaks by one vector, fitted together
-with the UB. It is kept only when the peaks clearly show it: ten or more peaks,
-and an F test that gives scatter less than one chance in a thousand. The same
-crystal then reads 0.002° and the whole shift. Without a shift the fit is the
-one without it, to the bit. The regrid corrects the turn; the shift stays in the
-data. With fewer than ten peaks a shift can still be taken for a turn.
+wrote it. So after the passes the fit
+is made once more with one vector that moves all peaks. It is kept only when the
+peaks clearly show it (`_shows_origin`): ten or more peaks; against a UB with all
+nine numbers free, an F test that gives scatter less than one chance in a
+thousand; and at least half of what that UB leaves explained, as an error that
+grows with |Q| is partly taken up by a shift. The same crystal then reads 0.002°
+and the whole shift. Else the fit without it stands, to the bit. The regrid
+corrects the turn; the shift stays in the data, and the new file says so
+(`regrid_origin_shift_rlu`). With fewer than ten peaks, or a shift lost in the
+scatter, part of it can still be taken for a turn.

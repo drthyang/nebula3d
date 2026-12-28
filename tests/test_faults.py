@@ -77,7 +77,8 @@ def test_on_one_sided_coverage_a_shifted_origin_is_no_turn(vol, deg, shift):
     bad = dataclasses.replace(bad, data=bad.data[:, keep], sigma=bad.sigma[:, keep],
                               mask=bad.mask[:, keep], k_axis=bad.k_axis[keep])
     r = ub_refine.refine_ub(bad, fit="both")
-    assert r.fit.origin_fitted
+    assert r.fit.origin_shift == pytest.approx(shift, abs=2e-3)
+    assert r.passes[-1].angle_deg == r.fit.angle_deg
     assert r.fit.angle_deg == pytest.approx(deg, abs=0.03)
     assert r.fit.cell == pytest.approx(r.fit.cell_start, rel=2e-3)
     assert ub_refine.mean_offset(r.fit, r.centres).after == pytest.approx(shift, abs=2e-3)

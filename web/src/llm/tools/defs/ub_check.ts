@@ -7,7 +7,7 @@ import { settingsOf } from "../../../state/pipelineStore";
 import { hklVolumeId, stageVolumeId } from "../../context/loadContext";
 import { built, evidence, inference, joined } from "../../inference";
 import { skillsOn } from "../../skills";
-import { judge } from "../../verdicts/rules";
+import { judge, UB_TURNED } from "../../verdicts/rules";
 import { num } from "../shared/args";
 import { described, description } from "../shared/describe";
 import { ToolArgError, type ChatTool } from "../types";
@@ -23,17 +23,17 @@ const unexplainedOffset = (u: { rms_start: number; rms: number; voxel_q?: number
  * The HKL origin's shift (r.l.u.), or null: the centres' mean offset from their
  * nodes after the fit, when it makes 0.8 or more of the RMS the fit leaves. A UB
  * error offsets node h by (T − I)·h, which the fit removes; a shifted origin
- * moves every peak by the same vector. Where the fit found that vector beside
- * the UB (origin_fitted), it counts from a quarter voxel, as an offset does
- * above; else (too few peaks) when no UB explains the offsets.
+ * moves every peak by the same vector. One fitted beside the UB (origin_fit_rlu)
+ * counts from a quarter voxel, as an offset does above; else (too few peaks)
+ * when no UB explains the offsets.
  */
-function originShift(u: Pick<UbCheck, "rms_start" | "rms" | "voxel_q" | "ub" | "mean_offset_rlu" | "origin_fitted">): number[] | null {
+function originShift(u: Pick<UbCheck, "rms_start" | "rms" | "voxel_q" | "ub" | "mean_offset_rlu" | "origin_fit_rlu">): number[] | null {
   const after = u.mean_offset_rlu?.after;
-  if (!(u.origin_fitted || unexplainedOffset(u)) || !after || after.some((x) => x == null || !Number.isFinite(x))) return null;
+  if (!(u.origin_fit_rlu || unexplainedOffset(u)) || !after || after.some((x) => x == null || !Number.isFinite(x))) return null;
   const v = after as number[];
   // q = |UB·v|: the mean offset v (r.l.u.) as a length in reciprocal space, in the units of rms
   const q = Math.hypot(...[0, 1, 2].map((i) => u.ub[i][0] * v[0] + u.ub[i][1] * v[1] + u.ub[i][2] * v[2]));
-  return q >= 0.8 * u.rms && (!u.origin_fitted || q > 0.25 * (u.voxel_q ?? 0)) ? v : null;
+  return q >= 0.8 * u.rms && (!u.origin_fit_rlu || q > 0.25 * (u.voxel_q ?? 0)) ? v : null;
 }
 
 const rlu = (v: (number | null)[]): string => `(${v.map((x) => (x == null ? "–" : x.toFixed(4))).join(", ")})`;
@@ -76,6 +76,9 @@ export const ub_check: ChatTool = {
     }
     const cellText = (c: number[]) => `${c.slice(0, 3).map((x) => x.toFixed(4)).join(", ")} Å; ${c.slice(3).map((x) => x.toFixed(3)).join("°, ")}°`;
     const shift = originShift(u);
+    // Beside a turn the RMS stays large by the shift alone: the UB did explain its part.
+    const unexplained = unexplainedOffset(u) && !(u.origin_fit_rlu && UB_TURNED({ fit: u.fit, symmetrised: u.symmetrised, orientation_change_deg: u.angle_deg }));
+    const fitted = u.origin_fit_rlu ? "The rotation, the cell and a common shift of all peaks" : "The rotation and the cell";
     const measured = {
       fit: u.fit,
       bragg_nodes_every: u.cell_nodes,
@@ -94,7 +97,7 @@ export const ub_check: ChatTool = {
       radial: u.radial.map((o) => ({ q: o.q_hi == null ? `≥ ${o.q_lo}` : `${o.q_lo}–${o.q_hi}`, direction: o.direction, n: o.n, before: sig2(o.before), after: sig2(o.after) })),
       // Offsets well above the centring's own scatter that the fit cannot
       // remove are not a UB error: a shifted HKL origin, or |Q| assigned wrong.
-      unexplained: unexplainedOffset(u),
+      unexplained,
       // The centres' mean offset from their nodes, r.l.u.: what an origin shift is.
       mean_offset_rlu: u.mean_offset_rlu
         ? {
@@ -110,10 +113,10 @@ export const ub_check: ChatTool = {
           u.fit === "symmetric"
             ? "The volume is symmetrised: only the UB changes that commute with its operations were fitted; a misorientation needs the unsymmetrised data."
             : u.operations_from
-              ? `The rotation and the cell were fitted together, the cell constrained by the operations ${u.operations_from} declares.` +
+              ? `${fitted} were fitted together, the cell constrained by the operations ${u.operations_from} declares.` +
                 (u.symmetry_break == null ? " They do not map this volume's grid, so whether it is symmetrised was not judged." : "")
-              : "The rotation and the cell were fitted together; no symmetry was declared, so the cell was left free (triclinic).",
-          ...(unexplainedOffset(u)
+              : `${fitted} were fitted together; no symmetry was declared, so the cell was left free (triclinic).`,
+          ...(unexplained
             ? [
                 built`The fit removed little of the peaks' offset (RMS ${u.rms_start.toFixed(4)} → ${u.rms.toFixed(4)} Å⁻¹, against a voxel of ${u.voxel_q!.toFixed(4)} Å⁻¹): no UB change explains it.${
                   shift

@@ -106,6 +106,7 @@ class RegridOut(BaseModel):
     turn_deg: float | None = None
     turn_threshold_deg: float  # the UB check's rule: a smaller turn is within the fit's noise
     axis_uvw: list[float] | None = None
+    origin_fit_rlu: list[float] | None = None  # a shifted origin: it stays in the data
     ub_start: list[list[float]] | None = None
     ub: list[list[float]] | None = None
     cell_start: list[float] | None = None
@@ -403,7 +404,7 @@ class UbCheckOut(BaseModel):
     voxel_q: float | None = None  # the grid's finest step in Q (Å⁻¹)
     # The peak centres' mean offset from their nodes, r.l.u., before and after the fit.
     mean_offset_rlu: UbMeanOffsetOut | None = None
-    origin_fitted: bool = False  # that shift was fitted beside the UB
+    origin_fit_rlu: list[float] | None = None  # a shifted origin fitted beside the UB
 
 
 class UbNotCheckedOut(BaseModel):

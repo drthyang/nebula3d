@@ -777,8 +777,7 @@ def _ub_check_in_turn(path: Path, cell: tuple[int, int, int], q_max: float | Non
         # The centres' mean offset from their nodes (r.l.u.): what a shifted HKL
         # origin is.
         "mean_offset_rlu": _mean_offset_out(mean_offset(f, r.centres)),
-        # Whether that shift was fitted beside the UB: the whole of it is "after".
-        "origin_fitted": f.origin_fitted,
+        "origin_fit_rlu": None if f.origin_shift is None else rounded(f.origin_shift),
     }
     return out
 

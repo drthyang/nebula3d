@@ -14,6 +14,7 @@ from nebula3d.analysis.ub_refine import (
     SYMMETRISED,
     _commutant,
     _metric_basis,
+    _shows_origin,
     _windowed_centre,
     cell_parameters,
     fit_ub,
@@ -177,6 +178,36 @@ def test_outliers_are_left_out():
     assert not f.used[:3].any()
     assert f.n_rejected >= 3
     assert f.angle_deg == pytest.approx(0.7, abs=0.01)
+
+
+def _one_side(q_max=8.0):
+    g = _nodes(q_max)
+    return g[g[:, 1] >= 0]
+
+
+@pytest.mark.parametrize("what", ["|Q| assigned wrong", "a cell not allowed", "scatter"])
+def test_what_is_no_shifted_origin_is_not_taken_for_one(what):
+    """D-NEBULA3D-0035: on nodes to one side a common vector takes up part of these too."""
+    g = _one_side()
+    if what == "|Q| assigned wrong":
+        q = g @ UB.T
+        q = q * (1 + 1e-4 * (q ** 2).sum(axis=1, keepdims=True))
+    else:
+        q = g @ (UB @ np.diag([1, 1.004 if "cell" in what else 1, 1])).T
+    q = q + np.random.default_rng(1).normal(0, 5e-4, q.shape)
+    assert not _shows_origin(g.astype(float), q)
+    assert _shows_origin(g.astype(float), q + UB @ [0, 0, 0.04])
+
+
+def test_bad_peaks_beside_a_shifted_origin_are_left_out():
+    """Weighed against the residuals less the shift: under it they looked no worse than the rest."""
+    g = _one_side()
+    bad = g[:, 1] >= g[:, 1].max()
+    c = _centres(UB, g, noise=5e-4) + [0, 0, 0.04] + bad[:, None] * np.array([0, 0, 0.08])
+    f = fit_ub(c, g, UB, fit="both", keep_within=0.04, origin=True)
+    assert np.array_equal(~f.used, bad) and f.angle_deg < 0.005
+    assert f.origin_shift == pytest.approx([0, 0, 0.04], abs=1e-3)
+    assert fit_ub(c, g, UB, fit="both", keep_within=0.04).angle_deg > 0.05
 
 
 def test_too_few_centres_is_an_error():
