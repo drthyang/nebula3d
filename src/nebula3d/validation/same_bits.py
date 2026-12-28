@@ -45,7 +45,8 @@ places it could not compare (``errors``), what was compared, a readable
   fields;
 - ``declared``: nothing differs but what the stages' calculation numbers
   declare (:func:`_stage_numbers`): a stage whose number was raised, the
-  stages after one that moved, and their records. No bit of the rest moved.
+  stages after one that moved, and their records; or a preflight record whose
+  own number was raised, with its reason. No bit of the rest moved.
   Exit code 0 too, but never reported as identical;
 - ``different``: something differs (exit code 1 on the command line);
 - ``could not compare``: a file or an object could not be read or compared,
@@ -184,16 +185,19 @@ class Comparison:
     #: Places that could not be compared (a file that cannot be read, a kind of
     #: data this module does not compare): never a pass.
     errors: list[Difference] = field(default_factory=list)
-    #: Differences in a stage's files that its calculation number declares
-    #: (:func:`_stage_numbers`): the stage's number was raised, or a stage
-    #: before it moved; and its records' numbers and digests of their inputs.
+    #: Differences that a calculation number declares.  In a preflight record
+    #: (:func:`_preflight_numbers`, listed first): its own number was raised.
+    #: In a stage's files (:func:`_stage_numbers`): the stage's number was
+    #: raised, or a stage before it moved; and its records' numbers and digests
+    #: of their inputs.
     #: Shown, not counted as differences.
     declared: list[Difference] = field(default_factory=list)
-    #: Each stage's calculation number on the two sides where they differ:
-    #: stage -> (A's, B's).
+    #: Each calculation number that differs between the two sides: the stage,
+    #: or the preflight record's place ("demo/preflight/ub_check") -> (A's, B's).
     numbers: dict[str, tuple[int, int]] = field(default_factory=dict)
     #: The stages whose output moved with their number the same on both sides
-    #: and no stage before them moved ("folder: stage", the number): its
+    #: and no stage before them moved ("folder: stage", the number), and the
+    #: preflight records that moved with theirs the same (place, number): its
     #: differences are counted, and the report says to raise the number.
     forgotten: list[tuple[str, int]] = field(default_factory=list)
 
@@ -254,6 +258,7 @@ class Comparison:
                          "version attribute compared against its own side's)")
         for stage, (n_a, n_b) in sorted(self.numbers.items()):
             lines.append(f"calculation number of the {stage}: A {n_a}, B {n_b}")
+            lines += _raises(stage, n_a, n_b)
         if self.declared:
             lines.append(f"declared by the calculation numbers: {len(self.declared)} places "
                          "(a raised number, a stage before that moved, or a record)")
@@ -283,7 +288,7 @@ class Comparison:
         elif self.verdict == "declared":
             stages = sorted({s for s in self.numbers}
                             | {p.split(" (")[0].split("/")[-1] for p in self.unchecked})
-            lines.append("DECLARED: no bit moved but where the stages' calculation numbers "
+            lines.append("DECLARED: no bit moved but where the calculation numbers "
                          f"declare it ({', '.join(stages) or 'records only'}); not identical")
         elif self.verdict == "identical":
             lines.append("IDENTICAL")
@@ -772,11 +777,15 @@ def _compare_json_file(name: str, pa: Path, pb: Path, out: Comparison) -> None:
         return
     gaps = [leaf.gap for leaf in found if leaf.gap is not None]
     first = found[0]
-    more = f"; then {', '.join(leaf.path or '/' for leaf in found[1:5])}" if len(found) > 1 else ""
+    # A preflight record's moved fields are what a raise of its number is read against.
+    shown = 5 if _preflight_of(name) is None else len(found)  # every one
+    more = (f"; then {', '.join(leaf.path or '/' for leaf in found[1:shown])}"
+            if len(found) > 1 else "")
+    last = f" ... and {len(found) - shown} more" if len(found) > shown else ""
     out.differences.append(Difference(
         name, first.path or "/", "the JSON values differ", differing=len(found),
         max_abs_diff=max(gaps) if gaps else None,
-        detail=f"first: {first.what}{more}{' ...' if len(found) > 5 else ''}"))
+        detail=f"first: {first.what}{more}{last}"))
 
 
 # ---------------------------------------------------------------------------
@@ -791,7 +800,7 @@ _RECORD_LOGS = ("calculation", "source_record")
 #: record where only B holds it and it names what B's own input declares
 #: (:func:`_names_its_input_s_operations`), else compared like any value.
 _NEW_RECORD_LOG = "window_symmetry"
-#: The key of a stage's JSON that holds its number (the check's).
+#: The key of a JSON file that holds its number (the check's, a preflight record's).
 _JSON_NUMBER = "/calculation"
 
 
@@ -920,6 +929,90 @@ def _record_declared(d: Difference, out: Comparison, changed_before: bool) -> bo
     return True  # the check's number
 
 
+def _reason(name: str, number: int) -> str:
+    """Why the calculation number of *name* (a stage, or the place of a
+    preflight record) was raised to *number*; empty when no words say so."""
+    from nebula3d import stages
+
+    why = stages.CALCULATION_HISTORY.get((Path(name).name, number), "").strip()
+    return why if any(c.isalnum() for c in why) else ""
+
+
+def _raises(name: str, n_a: int, n_b: int) -> list[str]:
+    """The report's lines on a number raised from *n_a* to *n_b*: the reason of
+    each step, up to the first that has none (a damaged number has no end of
+    them)."""
+    lines: list[str] = []
+    n = n_a + 1
+    while n <= n_b and (why := _reason(name, n)):
+        lines.append(f"  {n}: {why}")
+        n += 1
+    return lines + ([f"  {n}: NO REASON in CALCULATION_HISTORY"] if n <= n_b else [])
+
+
+def _preflight_of(name: str) -> str | None:
+    """The preflight record the file *name* (relative) holds, or None: a file
+    ``<record>.json`` in a folder :data:`PREFLIGHT_FOLDER`, nothing else."""
+    rel = Path(name)
+    known = rel.parent.name == PREFLIGHT_FOLDER and rel.stem in PREFLIGHT_RECORDS
+    return rel.stem if known and rel.suffix == ".json" else None
+
+
+def _preflight_number(path: Path) -> int | None:
+    """The number the preflight record *path* holds: 1 when it holds none (from
+    before the numbers), None when what it holds is no whole number from 1."""
+    saved = json.loads(path.read_text())
+    number = saved.get(_JSON_NUMBER[1:], 1) if isinstance(saved, dict) else None
+    return number if type(number) is int and number >= 1 else None
+
+
+def _preflight_numbers(found: list[Difference], out: Comparison) -> list[Difference]:
+    """Apply the preflight records' calculation numbers to the differences
+    *found* in files no stage writes, and return those that count.
+
+    A record may move only when its own number, in its own file, was raised and
+    :data:`nebula3d.stages.CALCULATION_HISTORY` gives a reason for every step.
+    A number that went down, or is no whole number from 1, fails.  Nothing
+    else declares it: not a stage that moved, although the shell floors read a
+    run's output.  A file on one side only stays a difference.
+    """
+    kept: list[Difference] = []
+    by_file: dict[str, list[Difference]] = {}
+    for d in found:
+        if _preflight_of(d.file) is None:
+            kept.append(d)
+        else:
+            by_file.setdefault(d.file, []).append(d)
+    for file, diffs in by_file.items():
+        if any(d.where == "" for d in diffs):  # the whole file, on one side only
+            kept += diffs
+            continue
+        name = Path(file).with_suffix("").as_posix()
+        n_a, n_b = (_preflight_number(root / file) for root in (out.a, out.b))
+        if n_a is None or n_b is None:
+            kept += [*diffs, Difference(file, _JSON_NUMBER, "a calculation number that is no "
+                                        "whole number from 1")]
+            continue
+        if n_a != n_b:
+            out.numbers[name] = (n_a, n_b)
+        content = [d for d in diffs if d.where != _JSON_NUMBER]
+        if n_b < n_a:
+            kept += [*content, Difference(file, "", f"the {name}'s calculation number went down",
+                                          detail=f"{n_a} in A, {n_b} in B")]
+        elif n_b == n_a:
+            # the number's own field: 1 written on one side, none on the other
+            out.declared += [d for d in diffs if d.where == _JSON_NUMBER]
+            kept += content
+            if content:
+                out.forgotten.append((name, n_a))
+        elif all(_reason(name, n) for n in range(n_a + 1, n_b + 1)):
+            out.declared += diffs
+        else:
+            kept += [*diffs, Difference(file, _JSON_NUMBER, "a raised calculation number "
+                                        "without a reason in CALCULATION_HISTORY")]
+    return kept
+
+
 def _stage_numbers(out: Comparison) -> None:
     """Apply the stages' calculation numbers to what *out* found.
 
@@ -949,6 +1042,7 @@ def _stage_numbers(out: Comparison) -> None:
             rest.append(d)  # a whole file only on one side stays a difference
         else:
             by_stage.setdefault(place, []).append(d)
+    rest = _preflight_numbers(rest, out)  # first: listed before the stages' many records
     # the numbers each side's files record, by folder and stage
     numbers: dict[tuple[str, str], tuple[int, int]] = {}
     for root, side in ((out.a, 0), (out.b, 1)):
@@ -1002,6 +1096,8 @@ def _stage_numbers(out: Comparison) -> None:
 # ---------------------------------------------------------------------------
 # The preflight records
 # ---------------------------------------------------------------------------
+#: The folder of a gate run that holds them (``scripts/same_bits_run.py``).
+PREFLIGHT_FOLDER = "preflight"
 #: The preflight records, in the order they are computed, and the file of each.
 PREFLIGHT_RECORDS: tuple[str, ...] = (
     "ub_check", "laue_compare", "ring_survey", "bragg_sense", "shell_floors")
@@ -1044,12 +1140,21 @@ def write_preflight_records(
     too few peaks for the UB fit, a volume symmetrized already for the Laue
     comparison) is recorded as ``{"refused": <its message>}``.
 
+    Each file also holds the record's calculation number, under
+    ``calculation``: the imported package's own
+    (:data:`nebula3d.stages.PREFLIGHT_CALCULATION`), 1 from a package without
+    numbers, so the gate, which runs the head's copy of this function on both
+    sides, records each side's.
+
     The server's caches are emptied first, so every record is computed here.
     A float is written with ``repr``'s digits, which give its 64 bits back.
     """
+    from nebula3d import stages
     from nebula3d.pipeline import PipelineParams
     from nebula3d.server import bragg, laue, volumes
 
+    numbers: Mapping[str, int] = getattr(stages, "PREFLIGHT_CALCULATION", {})
+    key = _JSON_NUMBER[1:]
     raw, out_dir = Path(raw), Path(out_dir)
     p = params if params is not None else PipelineParams()
     unknown = [r for r in records if r not in PREFLIGHT_RECORDS]
@@ -1085,6 +1190,9 @@ def write_preflight_records(
                 result = {"refused": str(refusal)}
             if result is None:
                 continue
+            if key in result:
+                raise RuntimeError(f"the {record} result has a field named {key!r} of its own")
+            result = {**result, key: numbers.get(record, 1)}
             path = out_dir / f"{record}.json"
             path.write_text(json.dumps(result, sort_keys=True, indent=1, default=_plain) + "\n")
             written[record] = path

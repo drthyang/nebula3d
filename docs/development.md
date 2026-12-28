@@ -701,7 +701,7 @@ code:
 | verdict | exit code | when |
 |---|---|---|
 | identical | 0 | at least one file and one HDF5 dataset were compared, and nothing differs: no bit moved but in the clock fields |
-| declared | 0 | nothing differs but what the stages' calculation numbers declare (below): a stage whose number was raised, the stages after one that moved, and their records. Not identical: the report names the stages, and the gate script says "passed with declared changes" |
+| declared | 0 | nothing differs but what the calculation numbers declare (below): a stage whose number was raised, the stages after one that moved, and their records, or a preflight record whose own number was raised. Not identical: the report names the stages, and the gate script says "passed with declared changes" |
 | different | 1 | something differs |
 | could not compare | 2 | a file or an object could not be read or compared: an unreadable file, variable-length numbers, references, a compound with variable-length fields. Never a pass, never "different" |
 | nothing compared | 2 | no file, or no HDF5 dataset, was compared: a gate that compared nothing has not passed |
@@ -926,9 +926,21 @@ results only on data none of them holds. Not covered: monoclinic and
 triclinic cells (the oblique run is hexagonal), the oblique cell in
 low-memory mode or in float32, the second settings on an oblique cell, the
 preflight records on one, a turned UB (the punch's tail sweep), a declared
-modulation, real measured data and its sizes. The preflight records have no
-numbers: the server keeps them in memory only, so a new version computes them
-anew.
+modulation, real measured data and its sizes.
+
+**The preflight records have numbers of their own**
+(`nebula3d.stages.PREFLIGHT_CALCULATION`: the UB check, the Laue comparison,
+the ring survey, the Bragg sensing, the shell floors). The server keeps these
+results in memory only, so a new version computes them anew and nothing saved
+goes by the number. It is there for the gate: a change meant to move such a
+result raises its number by one and says why in `CALCULATION_HISTORY`. The gate
+then lists the move as declared, by name and with that reason; a record that
+moved without a raise, whose number went down or is no whole number, or whose
+raise has no reason, fails it. A raise covers the whole record, so read the
+listed differences (every moved field of a record is named): every
+one must be the change that was meant. A stage that moved does not declare a preflight record: the shell
+floors, which read a run's flattened output, need a raise of their own when it
+moves.
 
 ### The replay tests: the dev cases through the Pages path
 
