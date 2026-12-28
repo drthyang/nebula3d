@@ -93,6 +93,7 @@ from nebula3d.io.mantid_nxs import (
     read_volume_header,
     working_compression,
 )
+from nebula3d.io.whole_file import whole_file
 from nebula3d.modulation import (
     MIN_HITS,
     SHARP_RATIO,
@@ -1351,10 +1352,13 @@ def _right_angled_punch_since_215(path: Path) -> bool:
 def _turn_axis_kept(path: Path) -> bool:
     """A punch made by number 2 whose record (``<stem>_profile.json``) names no
     axis of a UB turn, or one along the turn: pull request 274 left it as it was.
-    Read once per version of the record; one that does not read is made again."""
+    Read once per version of the record; one that does not read is made again.
+    So is a punch with no record, or one older than the punch: the record was
+    written last, so the run was stopped while the punch was half written."""
     record = path.with_name(f"{path.stem}_profile.json")
     try:
-        return not record.exists() or _axis_along_turn(path, record, _file_version(record))
+        return not _older_than(record, path) and _axis_along_turn(path, record,
+                                                                  _file_version(record))
     except Exception:
         return False
 
@@ -1724,12 +1728,14 @@ def finish_ring_stage(out: HKLVolume, input_mask: np.ndarray, p: PipelineParams,
                               stage="rings")
     if symmetry is not None:
         share_ring_removal(out, input_mask, symmetry, progress=progress)
-    nebula3d.save(out, paths.ringremoved, compression=working_compression())
-    _declare_symmetry(paths.ringremoved, symmetry)
-    _write_stage_record(paths.ringremoved, stage_record("rings", p, src, paths))
+    made_from = stage_record("rings", p, src, paths)
     ring_diagnostics = getattr(out, "_ring_diagnostics", None)
-    if ring_diagnostics is not None:
-        write_global_ring_diagnostics(ring_diagnostics, paths.ring_diagnostics_json)
+    with whole_file(paths.ringremoved) as part:
+        nebula3d.save(out, part, compression=working_compression())
+        _declare_symmetry(part, symmetry)
+        _write_stage_record(part, made_from)
+        if ring_diagnostics is not None:
+            write_global_ring_diagnostics(ring_diagnostics, paths.ring_diagnostics_json)
 
 
 def load_input(path: str | Path, p: PipelineParams, *,
@@ -4487,9 +4493,10 @@ def _symmetry_average_step(run: _Run) -> None:
     averaged = dict(getattr(out, "_symmetry_average", {}),
                     source_file=paths.input.name, edge_trim=int(p.edge_trim))
     made_from = stage_record("symmetry_average", p, paths.input, paths)
-    nebula3d.save(out, paths.symmetrized, compression=working_compression())
-    _write_symmetry_average(paths.symmetrized, group, averaged)
-    _write_stage_record(paths.symmetrized, made_from)
+    with whole_file(paths.symmetrized) as part:
+        nebula3d.save(out, part, compression=working_compression())
+        _write_symmetry_average(part, group, averaged)
+        _write_stage_record(part, made_from)
     run.hand_on(out, paths.symmetrized)
 
 
@@ -4523,13 +4530,14 @@ def _punch_step(run: _Run) -> None:
     if noise is not None:
         facts["regrid_noise"] = noise
     out = punch_bragg_output(vol, p.punch, progress=progress, **facts)
-    nebula3d.save(out.volume, paths.braggpunched, compression=working_compression())
-    _declare_symmetry(paths.braggpunched, symmetry)
-    if out.punched is not None:
-        _write_punched(paths.braggpunched, out.punched, out.round2)
-    if out.profile is not None:
-        write_bragg_profile_json(out.profile, paths.bragg_profile_json)
-    _write_stage_record(paths.braggpunched, made_from)  # last: it says the punch is whole
+    with whole_file(paths.braggpunched) as part:
+        nebula3d.save(out.volume, part, compression=working_compression())
+        _declare_symmetry(part, symmetry)
+        if out.punched is not None:
+            _write_punched(part, out.punched, out.round2)
+        _write_stage_record(part, made_from)
+        if out.profile is not None:
+            write_bragg_profile_json(out.profile, paths.bragg_profile_json)
     # The backfill fills each punch hole from its own surroundings: the
     # record goes with the volume.
     run.hand_on(out.volume, paths.braggpunched, punched=out.punched)
@@ -4558,9 +4566,10 @@ def _backfill_step(run: _Run) -> None:
            else backfill(vol, p.backfill, progress=progress, punched=record,
                          symmetry=symmetry))
     del record
-    nebula3d.save(out, paths.backfilled, compression=working_compression())
-    _declare_symmetry(paths.backfilled, symmetry)
-    _write_stage_record(paths.backfilled, made_from)
+    with whole_file(paths.backfilled) as part:
+        nebula3d.save(out, part, compression=working_compression())
+        _declare_symmetry(part, symmetry)
+        _write_stage_record(part, made_from)
     run.hand_on(out, paths.backfilled)
 
 
@@ -4581,10 +4590,11 @@ def _flatten_step(run: _Run) -> None:
         _emit(progress, "flatten", "progress", None,
               f"flatten averaged over {symmetry.order} symmetry operations "
               f"({n:,} voxels)")
-    nebula3d.save(out, paths.flattened, compression=working_compression())
-    _write_flatten_settings(paths.flattened, p.flatten)
-    _declare_symmetry(paths.flattened, symmetry)
-    _write_stage_record(paths.flattened, made_from)
+    with whole_file(paths.flattened) as part:
+        nebula3d.save(out, part, compression=working_compression())
+        _write_flatten_settings(part, p.flatten)
+        _declare_symmetry(part, symmetry)
+        _write_stage_record(part, made_from)
     run.hand_on(out, paths.flattened)
 
 
@@ -4597,11 +4607,12 @@ def write_pdf_stage(dpdf: DeltaPDF, vol: HKLVolume, p: PipelineParams, src: Path
     and the transform's stamp (*transform_config*, default the run's own).
     Shared by :func:`run_pipeline` and the browser's WebGPU path
     (``nebula3d.webbridge``)."""
-    write_delta_pdf_h5(dpdf, vol, p.delta_pdf, src.name, paths.delta_pdf,
-                       transform_config=transform_config,
-                       source_record=source_record,
-                       edge_trim=int(p.edge_trim) if src == paths.input else None,
-                       compression=working_compression())
+    with whole_file(paths.delta_pdf) as part:
+        write_delta_pdf_h5(dpdf, vol, p.delta_pdf, src.name, part,
+                           transform_config=transform_config,
+                           source_record=source_record,
+                           edge_trim=int(p.edge_trim) if src == paths.input else None,
+                           compression=working_compression())
 
 
 #: The key of the check's JSON that holds the number of its calculation
