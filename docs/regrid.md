@@ -38,8 +38,9 @@ refine: the UB check says that it was not done, and the regrid is refused
   to the raw file raises `ValueError` before anything is read.
 - **An existing target is refused.** That holds for a file, and for a link,
   even one pointing nowhere. The file gets its name only when it is whole and only if the name is free, so
-  one that appears while the regrid runs is refused too, never overwritten. A
-  write that fails removes its own partial file.
+  one that appears while the regrid runs is refused too (in the browser and on
+  FAT or exFAT drives by a look right before the move). A write that fails
+  removes its own partial file.
 - **The server refuses a dataset id already in use.** Another file whose name
   differs only in punctuation would share the id. Pipeline outputs left from a
   regridded dataset whose file was removed would be inherited by the new one.

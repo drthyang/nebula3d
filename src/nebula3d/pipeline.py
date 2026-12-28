@@ -1730,7 +1730,7 @@ def finish_ring_stage(out: HKLVolume, input_mask: np.ndarray, p: PipelineParams,
         share_ring_removal(out, input_mask, symmetry, progress=progress)
     made_from = stage_record("rings", p, src, paths)
     ring_diagnostics = getattr(out, "_ring_diagnostics", None)
-    with whole_file(paths.ringremoved) as part:
+    with whole_file(paths.ringremoved, paths.ring_diagnostics_json) as part:
         nebula3d.save(out, part, compression=working_compression())
         _declare_symmetry(part, symmetry)
         _write_stage_record(part, made_from)
@@ -4531,7 +4531,7 @@ def _punch_step(run: _Run) -> None:
     if noise is not None:
         facts["regrid_noise"] = noise
     out = punch_bragg_output(vol, p.punch, progress=progress, **facts)
-    with whole_file(paths.braggpunched) as part:
+    with whole_file(paths.braggpunched, paths.bragg_profile_json) as part:
         nebula3d.save(out.volume, part, compression=working_compression())
         _declare_symmetry(part, symmetry)
         if out.punched is not None:

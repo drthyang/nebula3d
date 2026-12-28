@@ -21,6 +21,7 @@ data only.
 from __future__ import annotations
 
 import dataclasses
+import errno
 import json
 import os
 import shutil
@@ -525,15 +526,21 @@ def test_a_file_and_those_that_belong_to_it_take_their_names_together(tmp_path, 
     out, side = tmp_path / "x.h5", tmp_path / "x.json"
     out.write_text("old")
     side.write_text("old side")
-    with whole_file(out) as part, whole_file(out) as other:  # two writers do not meet
-        assert part.name == out.name and part != other and out.read_text() == "old"
+    with whole_file(out, side) as part, whole_file(tmp_path / "y.h5") as other:
+        assert part.name == out.name and part.parent != other.parent
         part.write_text("new")
         part.with_name("x.json").write_text("new side")
         part.with_name("._x.json").write_text("macOS's, on exFAT: it moves with its file")
         other.write_text("other")
-        assert side.read_text() == "old side"
+        assert (out.read_text(), side.read_text()) == ("old", "old side")
     assert (out.read_text(), side.read_text()) == ("new", "new side")
-    assert sorted(tmp_path.iterdir()) == [out, side]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["x.h5", "x.json", "y.h5"]
+    with pytest.raises(FileNotFoundError), whole_file(out, side):
+        pass  # nothing written: nothing lost
+    assert (out.read_text(), side.read_text()) == ("new", "new side")
+    with whole_file(out, side) as part:  # one of another kind has no side file
+        part.write_text("newest")
+    assert out.read_text() == "newest" and not side.exists()
     # Stopped between the moves: no file with another one's side file, and none half there.
     real = os.replace
     for stop_at in ("x.json", "x.h5"):
@@ -542,8 +549,10 @@ def test_a_file_and_those_that_belong_to_it_take_their_names_together(tmp_path, 
                 raise KeyboardInterrupt
             real(a, b)
         out.write_text("old")
-        with monkeypatch.context() as m, pytest.raises(KeyboardInterrupt), whole_file(out) as part:
+        with monkeypatch.context() as m, pytest.raises(KeyboardInterrupt), whole_file(
+                out, side) as part:
             m.setattr(os, "replace", replace)
+            m.setattr(os, "rename", replace)
             part.write_text("newer")
             part.with_name("x.json").write_text("newer side")
         assert not out.exists()
@@ -561,6 +570,8 @@ def test_a_killed_process_leaves_the_old_file_and_its_leavings_go_later(tmp_path
     (left,) = tmp_path.glob(f"{WRITING}*")
     with whole_file(out) as part:
         part.write_text("new")
+        same = part.stat().st_ino
+    assert out.stat().st_ino == same  # moved, not copied: whole at every moment
     assert out.read_text() == "new" and left.exists()  # it may be another writer's
     os.utime(left, (1, 1))
     with whole_file(out) as part:
@@ -594,6 +605,26 @@ def test_a_new_file_never_replaces_one_and_a_link_is_written_through(tmp_path, m
         part.write_text("free")
         assert not os.path.lexists(link)  # nothing half there under the name
     assert link.read_text() == "free"
+
+
+def test_an_output_linked_to_another_disk_takes_its_side_file(tmp_path, monkeypatch):
+    here, there = tmp_path / "here", tmp_path / "there"
+    here.mkdir(), there.mkdir()
+    (here / "x.h5").symlink_to(there / "big.h5")
+    real = os.rename
+
+    def rename(a, b, **kwargs):
+        if Path(a).is_relative_to(there) != Path(b).is_relative_to(there):
+            raise OSError(errno.EXDEV, "Cross-device link")
+        real(a, b, **kwargs)
+    monkeypatch.setattr(os, "rename", rename)
+    monkeypatch.setattr(os, "replace", rename)
+    for text in ("first", "second"):
+        with whole_file(here / "x.h5", here / "x.json") as part:
+            part.write_text(text)
+            part.with_name("x.json").write_text(f"of the {text}")
+        assert (there / "big.h5").read_text() == text and (here / "x.h5").is_symlink()
+        assert (here / "x.json").read_text() == f"of the {text}"
 
 
 def test_in_lean_memory_the_old_file_goes_first(tmp_path):

@@ -24,14 +24,15 @@ LEFT_BEHIND = 24 * 3600.0
 
 
 @contextlib.contextmanager
-def whole_file(path: Path, *, new: bool = False) -> Iterator[Path]:
+def whole_file(path: Path, *sides: Path, new: bool = False) -> Iterator[Path]:
     """Write *path* at the place yielded, a file of the same name in a folder of
     its own beside it; it is moved to *path* when the block ends.
 
     A run stopped anywhere in the block, killed too, leaves the *path* there was,
     or none, so nothing later takes a half-written file for a finished one.
-    Files that belong to *path* are written beside the place yielded and move
-    with it: the old *path* goes, they come, the new one last.  In lean memory
+    The files *sides* that belong to *path* are written beside the place yielded
+    and move with it: the old *path* goes, then each of theirs, the new ones
+    come, *path* last; one not written this time is gone.  In lean memory
     (the browser, whose files are in memory) the old one goes before the block,
     so there is never room taken for two.  With *new*, a file at *path* by then
     is never replaced: FileExistsError.
@@ -53,11 +54,13 @@ def whole_file(path: Path, *, new: bool = False) -> Iterator[Path]:
             return
         # Names are freed before the moves: the browser's file system keeps a
         # file that is replaced, and gives it back when the new one goes.
+        part.stat()  # it is there, before anything goes
         target.unlink(missing_ok=True)
-        for side in folder.iterdir():
-            if side != part and not side.name.startswith("._"):  # macOS's own, on exFAT
-                (path.parent / side.name).unlink(missing_ok=True)
-                os.replace(side, path.parent / side.name)
+        for side in sides:
+            place = side.resolve()
+            place.unlink(missing_ok=True)
+            if (written := folder / side.name).exists():
+                shutil.move(written, place)  # copied where a link leads to another disk
         os.replace(part, target)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
