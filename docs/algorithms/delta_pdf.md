@@ -243,8 +243,11 @@ to rounding on all of them, and reports the odd share of the data's variance
 (docs/pilot-review.md, finding 3).
 
 An axis with an **even** number of points has one plane more below `Q = 0`
-(index `n // 2`) than above. The separable window gives that plane no weight and
-reaches zero at the last point both sides have, as the ellipsoid does. Until
+(index `n // 2`) than above. The separable window (Gaussian or Hann) gives that
+plane no weight and reaches zero at the last point both sides have, as the
+ellipsoid does; with no taper the plane counts. The smooth background, when
+subtracted, is blurred over it too, which leaves mirror-symmetric data's ΔPDF
+0.2 % off its mirror image on an 80³ grid. Until
 ΔPDF calculation 4 it ran from face to face, centred half a step below `Q = 0`,
 and the ΔPDF of mirror-symmetric data was not quite mirror-symmetric.
 

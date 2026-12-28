@@ -1400,7 +1400,7 @@ def _transformed_box(path: Path, source: Path | None, tapered: Collection[str]) 
     header only (*source* when the caller has it, else the file its
     ``source_file`` names beside it).  True where its settings gave it no taper
     or a window shape not among *tapered*: the axes do not matter then.  False
-    when its record or its input cannot be read so."""
+    when they cannot be told so."""
     try:
         logs = load_delta_pdf(path, read_data=False).logs
         settings = delta_pdf_settings_from_config(str(logs.get("transform_config", "")))
@@ -1419,7 +1419,10 @@ def _transformed_box(path: Path, source: Path | None, tapered: Collection[str]) 
     crop = settings.get("crop_hkl")
     if crop is not None:  # as the transform crops: |h| ≤ h_max on each axis
         kept = [np.where(np.abs(a) <= m)[0] for a, m in zip(axes, crop)]
-        if any(k.size == 0 for k in kept):
+        # The stamp holds 12 digits of h_max: a plane that close to it was in or out.
+        unsure = any(((np.abs(a) != m) & np.isclose(np.abs(a), m, rtol=1e-11, atol=0)).any()
+                     for a, m in zip(axes, crop))
+        if unsure or any(k.size == 0 for k in kept):
             return False
         axes = tuple(a[k[0]:k[-1] + 1] for a, k in zip(axes, kept))
     return axes, ub

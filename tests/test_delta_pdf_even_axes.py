@@ -73,15 +73,20 @@ def test_the_check_reads_no_odd_part_on_even_axes():
 @pytest.mark.parametrize("n, more, kept", [
     (32, {}, False),
     (33, {}, True),
+    *(((33, 33, 33)[:i] + (32,) + (33, 33, 33)[i + 1:], {}, False) for i in range(3)),
+    # 12 · 0.1 is 1.2000000000000002, recorded as 1.2: it kept 24 planes, the record says 23.
+    ((24, 25, 25), {"crop_hkl": (12 * 0.1, 2.0, 2.0)}, False),
     (32, {"crop_hkl": (1.5, 1.5, 1.5)}, True),  # cut to an odd number of points
     (32, {"crop_hkl": (9.0, 9.0, 9.0)}, False),
+    (32, {"window_shape": "separable"}, False),
     (32, {"apodization": "none"}, True),
     (32, {"window_shape": "ellipsoid"}, True),
 ])
 def test_only_a_delta_pdf_the_window_moved_is_made_again(tmp_path, monkeypatch, n, more, kept):
     raw = tmp_path / "raw" / "synthetic.nxs"
     raw.parent.mkdir()
-    nebula3d.save(_volume((n, n, n), 0.125), raw)
+    shape = n if isinstance(n, tuple) else (n, n, n)
+    nebula3d.save(_volume(shape, 0.1 if shape[0] == 24 else 0.125), raw)
     params = PipelineParams(pdf_check_figure=False, rings_enabled=False, punch_enabled=False,
                             backfill_enabled=False,
                             delta_pdf=DeltaPdfParams(**more))
