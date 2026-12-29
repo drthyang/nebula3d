@@ -768,7 +768,8 @@ const UB_NO_CELL = "not checked: the volume records no unit cell, so neither its
 const ub: CheckRule<Readonly<Record<string, unknown>>> = {
   // What the fit found, judged by UB_TURN and D4, with the data's problems it shows.
   judge: (u) => {
-    const dataProblems = typeof u.grid_warning === "string" ? [u.grid_warning] : [];
+    // Without its full stop: the reports end the list with one.
+    const dataProblems = typeof u.grid_warning === "string" ? [u.grid_warning.replace(/\.$/, "")] : [];
     // Nothing was fitted: no evidence on the UB or the origin, for or against (answerChecks.ts, settles).
     if (u.no_cell === true) return { kind: "info", reasons: ["no unit cell"], words: UB_NO_CELL, dataProblems };
     // The peaks do not tell a turn from a shifted origin: neither is claimed (D-NEBULA3D-0038).

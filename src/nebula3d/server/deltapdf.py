@@ -670,6 +670,8 @@ def dpdf_correlation_lengths(path: Path, request: dict | None = None, *,
         rest = rest[pick] if room else rest[:0]
     shown = np.sort(np.concatenate([keep, rest]))
     gain = np.abs(f.pattern) * f.damping
+    fwhm = None if f.resolution_sigma is None else [
+        clean(s * 2.0 * float(np.sqrt(2.0 * np.log(2.0))), 6) for s in f.resolution_sigma]
     # The cell the operations were held against: the file's, or the one given for it.
     grouped_by = (f.grouped_by if d.in_angstrom else
                   f.grouped_by.replace("the cell the ΔPDF records", "the cell you typed"))
@@ -688,7 +690,7 @@ def dpdf_correlation_lengths(path: Path, request: dict | None = None, *,
         "ceiling": clean(f.ceiling), "ceiling_from": f.ceiling_from, "n_boot": f.n_boot,
         "modulation": None if f.modulation is None else triple(f.modulation, 6),
         "pattern_agreement": None if f.pattern_agreement is None else clean(f.pattern_agreement),
-        "resolution_fwhm": None if widths is None else triple(widths, 6),
+        "resolution_fwhm": fwhm,
         "n_points": int(len(size)),
         "points": {
             "r": [clean(x, 3) for x in f.r[shown]],

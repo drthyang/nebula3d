@@ -141,7 +141,7 @@ describe("contradicting the tools' computed verdicts", () => {
     const ub = { symmetrised: false, orientation_change_deg: 0.01, grid_warning };
     const coarse = step("ub_check", {}, ub);
     expect(contradictions("The UB is right.", [right, coarse]).map((t) => t.id)).toEqual(["ub"]);
-    expect(verdicts({ report: { ub } }).achieved?.dataProblems).toEqual([grid_warning]);
+    expect(verdicts({ report: { ub } }).achieved?.dataProblems).toEqual([grid_warning.slice(0, -1)]);
   });
 
   it("holds a claim that the UB is right to grain_check's peaks beside the nodes, and names them among the data's problems (D3a, 2.4.3a)", () => {

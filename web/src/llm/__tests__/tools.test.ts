@@ -1686,7 +1686,7 @@ describe("ub_check", () => {
     const reasons = before.kind === "pass" ? ["grid too coarse"] : before.reasons;
     expect(warned.outcomes![0]).toMatchObject({ kind: "attention", reasons, words: verdict });
     const report = { ub: JSON.parse(warned.text) };
-    expect(verdicts({ report }).achieved?.dataProblems).toEqual([grid_warning, ...before.dataProblems]);
+    expect(verdicts({ report }).achieved?.dataProblems).toEqual([grid_warning.slice(0, -1), ...before.dataProblems]);
     expect(JSON.parse(warned.text)).toEqual({ ...JSON.parse(plain.text), verdict, grid_warning });
     expect(warned.summary).toBe(`${plain.summary}; ${grid_warning}`);
   });
