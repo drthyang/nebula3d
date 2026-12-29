@@ -19,8 +19,9 @@
   - How to recognise it: the file `…_backfilled.h5` holds NaN or infinity at
     voxels its mask calls measured. A resumed run now sees this and makes the
     backfill and the stages after it again. A saved backfill without such values
-    is kept. If
-    the backfill's file was deleted, the later files are not checked.
+    is kept. If the backfill's file was deleted, the later files are not checked.
+  - Inside a punched hole such a voxel is filled as one without data, not with
+    the smooth solution the rest of the hole gets.
   - With the punch switched off, the `laplace` fill replaces the band of
     measured voxels around such a pocket too, as it always did around a pocket
     of zeros. The band is `laplace_gap` voxels wide, one by default.
