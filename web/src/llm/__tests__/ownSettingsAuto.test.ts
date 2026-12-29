@@ -398,7 +398,7 @@ describe("another sample opened while auto mode works", () => {
     await applyFact({ isTrusted: true });
     await (autoLoop() ?? Promise.resolve());
     expect(pipeline.runs).toEqual([]);
-    expect(useAutoStore.getState().run).toMatchObject({ ...loadedRun, state: "paused" });
+    expect(useAutoStore.getState().run).toMatchObject({ ...loadedRun, state: "stopped" });
   });
 
   // A session file, written and read as the page does, loaded while an earlier run waits for an answer: its cards have the same numbers.

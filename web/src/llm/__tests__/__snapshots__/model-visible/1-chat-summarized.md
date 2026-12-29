@@ -18,5 +18,5 @@ Earlier in this conversation: 8 turns the app summarized in their place (Summari
 - asked "Assess the whole run, and check the Bragg punch at L = 0.5 too."; checks run: assess_stage punch, measure_reciprocal_cut; the app's verdict then: not met, needs attention: the Bragg punch
 - asked "Raise the punch threshold and run from the punch."; no checks run; no answer
 - asked "Is it met now?"; checks run: assess_stage punch; the app's verdict then: met
-- on the Apply cards, you applied punchMinSig 5 → 6; kept modulation default, declined k = (0, 1/3, 0), order 1, points, ± 0.08 r.l.u.; ran the pipeline from punch
+- on the Apply cards, demo: you applied punchMinSig 5 → 6; kept modulation default, declined k = (0, 1/3, 0), order 1, points, ± 0.08 r.l.u.; ran the pipeline from punch
 ```

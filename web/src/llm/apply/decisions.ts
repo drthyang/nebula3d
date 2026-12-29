@@ -80,43 +80,6 @@ const newest = (ds: readonly Decision[]): number => ds.reduce((m, d) => Math.max
 // A saved record's mark; one saved without it (before the line) has told every decision it holds.
 const toldOf = (saved: Saved): number => saved.told ?? newest(saved.decisions);
 
-const restore = (): Pick<DecisionState, "proposals" | "decisions" | "told"> => {
-  try {
-    const saved = readDecisions(JSON.parse(sessionStorage.getItem(KEY) ?? "null"));
-    return { proposals: saved.proposals, decisions: saved.decisions, told: toldOf(saved) };
-  } catch {
-    return { proposals: [], decisions: [], told: 0 }; // no storage (private mode, tests)
-  }
-};
-
-const FRESH = { working: null, checking: null, notes: {}, ringChecks: {} };
-
-export const useDecisionStore = create<DecisionState>(() => ({ ...restore(), ...FRESH }));
-
-// A hand edit owns its fields permanently, even after typing the same value again.
-watchSettings((write) => {
-  if (write.auto) return;
-  useDecisionStore.setState((s) => ({ decisions: s.decisions.map((d) => {
-    if (d.action !== "apply" && d.action !== "edit-apply") return d;
-    const dataset = s.proposals.find((p) => p.id === d.proposal)?.dataset;
-    if (dataset !== undefined && write.dataset !== undefined && dataset !== write.dataset) return d;
-    const fields = write.fields.filter((k) => k in d.after);
-    return fields.length ? { ...d, superseded: [...new Set([...(d.superseded ?? []), ...fields])] } : d;
-  }) }));
-});
-
-useDecisionStore.subscribe((s, prev) => {
-  if (s.proposals === prev.proposals && s.decisions === prev.decisions && s.told === prev.told) return;
-  try {
-    sessionStorage.setItem(KEY, JSON.stringify({ proposals: s.proposals, decisions: s.decisions, told: s.told }));
-  } catch {
-    // Full or blocked: the record just does not survive a reload.
-  }
-});
-
-// Closing the volume starts the conversation afresh, and its record with it.
-resetsWithVolume(useDecisionStore, { fresh: () => ({ proposals: [], decisions: [], told: 0, ...FRESH }) });
-
 /** The number the next proposal takes ("P<n>"). */
 export const nextProposalNumber = (): number => useDecisionStore.getState().proposals.reduce((m, p) => Math.max(m, numberOf(p.id)), 0) + 1;
 
@@ -301,3 +264,42 @@ export function readDecisions(v: unknown): Saved {
     ...(isNum(v.told) && v.told >= 0 ? { told: Math.floor(v.told) } : {}),
   };
 }
+
+const restore = (): Pick<DecisionState, "proposals" | "decisions" | "told"> => {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(sessionStorage.getItem(KEY) ?? "null");
+  } catch {
+    return { proposals: [], decisions: [], told: 0 }; // no storage (private mode, tests)
+  }
+  const saved = readDecisions(raw);
+  return { ...saved, told: toldOf(saved) };
+};
+
+const FRESH = { working: null, checking: null, notes: {}, ringChecks: {} };
+
+export const useDecisionStore = create<DecisionState>(() => ({ ...restore(), ...FRESH }));
+
+// A hand edit owns its fields permanently, even after typing the same value again.
+watchSettings((write) => {
+  if (write.auto) return;
+  useDecisionStore.setState((s) => ({ decisions: s.decisions.map((d) => {
+    if (d.action !== "apply" && d.action !== "edit-apply") return d;
+    const dataset = s.proposals.find((p) => p.id === d.proposal)?.dataset;
+    if (dataset !== undefined && write.dataset !== undefined && dataset !== write.dataset) return d;
+    const fields = write.fields.filter((k) => k in d.after);
+    return fields.length ? { ...d, superseded: [...new Set([...(d.superseded ?? []), ...fields])] } : d;
+  }) }));
+});
+
+useDecisionStore.subscribe((s, prev) => {
+  if (s.proposals === prev.proposals && s.decisions === prev.decisions && s.told === prev.told) return;
+  try {
+    sessionStorage.setItem(KEY, JSON.stringify({ proposals: s.proposals, decisions: s.decisions, told: s.told }));
+  } catch {
+    // Full or blocked: the record just does not survive a reload.
+  }
+});
+
+// Closing the volume starts the conversation afresh, and its record with it.
+resetsWithVolume(useDecisionStore, { fresh: () => ({ proposals: [], decisions: [], told: 0, ...FRESH }) });

@@ -257,6 +257,16 @@ describe("a stop leaves a consistent record", () => {
     expect(status()).toMatchObject({ preflight: "stopped", run: "pending" });
     expect(run().decisions).toEqual([]);
     expect(run().steps.map((s) => s.name)).toEqual(["qmax_coverage", "ring_survey", "bragg_sense"]);
+
+    vi.resetModules();
+    const { restoreAutoRun, useAutoStore: reloaded } = await import("../auto/store");
+    const controller = await import("../auto/controller");
+    restoreAutoRun(run());
+    api.fetchUbCheck.mockImplementationOnce(async () => controller.stopAuto());
+    await controller.resumeAuto({ ctx: CTX, settings: SCRIPTED, now: clock.now });
+    const steps = reloaded.getState().run!.steps;
+    const last = Number(run().steps[2].id.split(":").pop());
+    expect(steps[3].id).toBe(`auto:${run().id}:${last + 1}`);
   });
 
   it("comes back from a reload stopped, its clock paused, Resume restarting its row; from a file, its steps never evidence", async () => {

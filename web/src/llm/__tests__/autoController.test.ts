@@ -11,11 +11,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { usePipelineStore } from "../../state/pipelineStore";
+import { dismissCard } from "../apply/actions";
 import { useDecisionStore } from "../apply/decisions";
 import { sinceLine } from "../apply/since";
 import { applyFact, autoLoop, changesTheRun, endAuto, refusalNote, resumeAuto, skipFact, standingAutoChanges, startAuto, startBlocked, stopAuto, undoAutoRun } from "../auto/controller";
 import { REPORT_PROMPT } from "../auto/prompts";
-import { useAutoStore, type AutoRun } from "../auto/store";
+import { restoreAutoRun, useAutoStore, type AutoRun } from "../auto/store";
 import { autoTranscript, isAppStep, isSeeded } from "../auto/transcript";
 import { activityNow, type Activity } from "../auto/activity";
 import { useTuneStore } from "../tune/tuner";
@@ -123,7 +124,7 @@ describe("a clean run", () => {
     expect(api.compareLaueClasses).toHaveBeenCalledTimes(comparisons);
     expect(decisions().map((d) => [d.kind, d.by, d.action])).toEqual([["run", "auto", "apply"]]);
     // The next reply's "since the last reply" line says who ran it.
-    expect(sinceLine(decisions(), useDecisionStore.getState().proposals)).toBe("- since the last reply, auto mode ran the pipeline from the start");
+    expect(sinceLine(decisions(), useDecisionStore.getState().proposals)).toBe("- since last reply, synthetic_a: auto mode ran the pipeline from the start");
     expect(run().clock.endedAt).not.toBeNull();
     // The problems the final checks found: the app's list, computed from their verdicts, each with its tool.
     expect(run().problems).toEqual(["the counts end at 4.4 Å⁻¹, inside the box (qmax_coverage)"]);
@@ -568,11 +569,28 @@ describe("a run that pauses for a sample fact", () => {
     expect(run().pause).toMatchObject({ kind: "fact", before: "run" });
   });
 
-  it("goes on after Skip, the fact declined and listed in the report's digest", async () => {
+  it.each(["Skip", "dismiss before Resume", "Skip after Resume"])("goes on after %s and lists the declined fact in the report's digest", async (answer) => {
     await start();
-    skipFact();
-    await (autoLoop() ?? Promise.resolve());
+    if (answer !== "Skip") {
+      const saved = run();
+      await endAuto(); // discard the live session and its card watcher
+      restoreAutoRun(saved);
+      expect(run()).toMatchObject({ state: "stopped", pause: null, clock: saved.clock, now: "Stopped." });
+      expect(status().run).toBe("stopped");
+      if (answer === "dismiss before Resume") {
+        const card = useDecisionStore.getState().proposals.find((p) => p.id === saved.facts[0].proposal)!;
+        dismissCard(card);
+      }
+      await resumeAuto({ ctx: CTX, settings: SCRIPTED, now: clock.now });
+    }
+    if (answer !== "dismiss before Resume") {
+      expect(run().pause).toMatchObject({ kind: "fact", before: "run" });
+      expect(pipeline.runs).toHaveLength(0);
+      skipFact();
+      await autoLoop();
+    }
     expect(run().state).toBe("done");
+    expect(startBlocked()).toBeNull();
     expect(usePipelineStore.getState().symmetryLaue).toBe("");
     expect(run().facts[0].status).toBe("declined");
     const report = last(model.sent).messages[1].content as string;

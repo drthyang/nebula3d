@@ -18,13 +18,11 @@ import type { Dataset } from "../../api/types";
 
 import { resetsWithVolume } from "../../state/volumeReset";
 import type { PipelineConfig } from "../../state/pipelineStore";
-import type { AgentStep } from "../agent";
+import type { AgentStep, SeedForm } from "../agent";
 import type { RunClock } from "../clock";
 import { NO_USAGE, type Usage } from "../usage";
-import type { SeedForm } from "../agent";
-import { RUN_STAGES, type RunStage } from "../tune/catalog";
+import { RUN_STAGES, TUNE_STAGES, type RunStage, type TuneStage } from "../tune/catalog";
 import { AUTO_LIMITS, freshPlan, ROW_IDS, type AutoLimits, type LimitHit, type PlanRow, type RowId, type RowStatus } from "./plan";
-import type { TuneStage } from "../tune/catalog";
 
 export type AutoState = "running" | "paused" | "stopped" | "done";
 
@@ -110,30 +108,6 @@ export const keptStep = (s: AgentStep): AgentStep => {
 
 const forStorage = (r: AutoRun): AutoRun => ({ ...r, steps: r.steps.map(keptStep) });
 
-const restore = (): AutoRun | null => {
-  try {
-    const run = readAutoRun(JSON.parse(sessionStorage.getItem(KEY) ?? "null"), { fromFile: false });
-    return run && interrupted(run);
-  } catch {
-    return null; // no storage (private mode, tests)
-  }
-};
-
-export const useAutoStore = create<AutoStore>(() => ({ run: restore(), live: null, work: null }));
-
-useAutoStore.subscribe((s, prev) => {
-  if (s.run === prev.run) return;
-  try {
-    if (s.run) sessionStorage.setItem(KEY, JSON.stringify(forStorage(s.run)));
-    else sessionStorage.removeItem(KEY);
-  } catch {
-    // Full or blocked: the record just does not survive a reload.
-  }
-});
-
-// Closing the volume ends the conversation, and the run with it.
-resetsWithVolume(useAutoStore, { fresh: () => ({ run: null, live: null, work: null }) });
-
 /** Change the run (none: nothing). */
 export function patchRun(patch: Partial<AutoRun> | ((r: AutoRun) => Partial<AutoRun>)): void {
   useAutoStore.setState((s) => (s.run ? { run: { ...s.run, ...(typeof patch === "function" ? patch(s.run) : patch) } } : {}));
@@ -156,13 +130,14 @@ export const autoOpen = (): boolean => {
 };
 
 /** A run under way when the page went away: stopped there, its row marked stopped, its clock paused (at `now`, when it is read back). */
-export function interrupted(r: AutoRun, now = Date.now()): AutoRun {
-  if (r.state !== "running") return r;
+export function interrupted(r: AutoRun, now = Date.now(), message = "Stopped: the page reloaded."): AutoRun {
+  if (r.state !== "running" && !(r.state === "paused" && r.pause?.kind === "fact")) return r;
   return {
     ...r,
     state: "stopped",
-    now: "Stopped: the page reloaded.",
-    plan: r.plan.map((row) => (row.id === r.at && (row.status === "running" || row.status === "fixing") ? { ...row, status: "stopped" as const } : row)),
+    pause: null,
+    now: message,
+    plan: r.plan.map((row) => (row.id === r.at && ["running", "fixing", "needs you"].includes(row.status) ? { ...row, status: "stopped" as const } : row)),
     clock: r.clock.pausedAt === null && r.clock.endedAt === null ? { ...r.clock, pausedAt: Math.max(r.clock.startedAt, now) } : r.clock,
   };
 }
@@ -206,7 +181,7 @@ export const onReplaced = (stop: () => void): void => { letGo = stop; };
 /** Replace the record with a saved one (a session file's, read by readAutoRun). */
 export function restoreAutoRun(run: AutoRun | null): void {
   letGo();
-  useAutoStore.setState({ run: run && interrupted(run), live: null, work: null });
+  useAutoStore.setState({ run: run && interrupted(run, Date.now(), "Stopped."), live: null, work: null });
 }
 
 // --------------------------------------------------------------- reading back
@@ -327,7 +302,36 @@ export function readAutoRun(v: unknown, { fromFile }: { fromFile: boolean }): Au
     ...(Array.isArray(v.problems) ? { problems: strings(v.problems) } : v.problems === null ? { problems: null } : {}),
     pendingRun: oneOf(v.pendingRun, RUN_STAGES) ? v.pendingRun : null,
     seedForm: oneOf(v.seedForm, ["round", "message"] as const) ? v.seedForm : null,
+    tuneSpentMs: isObj(v.tuneSpentMs)
+      ? Object.fromEntries(Object.entries(v.tuneSpentMs).filter(([stage, ms]) => oneOf(stage, TUNE_STAGES) && isNum(ms) && ms >= 0))
+      : undefined,
     ...(Array.isArray(v.fixEdits) ? { fixEdits: v.fixEdits.flatMap((f) => isObj(f) && isNum(f.turn) && Array.isArray(f.changes) ? [{ turn: f.turn, judged: f.judged === true, changes: f.changes.flatMap((c) => isObj(c) && isStr(c.title) && isStr(c.from) && isStr(c.to) ? [{ title: c.title, from: c.from, to: c.to }] : []) }] : []) } : {}),
     ...(isSensed(v.sensed) ? { sensed: { decisions: [...v.sensed.decisions], judged: v.sensed.judged, ...(v.sensed.worse === true ? { worse: true } : {}), ...(v.sensed.tail === true ? { tail: true } : {}) } } : {}),
   };
 }
+
+const restore = (): AutoRun | null => {
+  let saved: unknown;
+  try {
+    saved = JSON.parse(sessionStorage.getItem(KEY) ?? "null");
+  } catch {
+    return null; // no storage (private mode, tests)
+  }
+  const run = readAutoRun(saved, { fromFile: false });
+  return run && interrupted(run);
+};
+
+export const useAutoStore = create<AutoStore>(() => ({ run: restore(), live: null, work: null }));
+
+useAutoStore.subscribe((s, prev) => {
+  if (s.run === prev.run) return;
+  try {
+    if (s.run) sessionStorage.setItem(KEY, JSON.stringify(forStorage(s.run)));
+    else sessionStorage.removeItem(KEY);
+  } catch {
+    // Full or blocked: the record just does not survive a reload.
+  }
+});
+
+// Closing the volume ends the conversation, and the run with it.
+resetsWithVolume(useAutoStore, { fresh: () => ({ run: null, live: null, work: null }) });
