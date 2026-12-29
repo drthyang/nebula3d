@@ -4,6 +4,7 @@ The reduction from Python and the command line: the input it takes, the
 complete pipeline in one command, each stage on its own, the viewers for
 visual QA, and the Python API. The browser console runs the same pipeline
 ([web.md](web.md)); for short command recipes see [commands.md](commands.md).
+See [known limits](limits.md) before choosing individual steps or interpreting a fit.
 
 ## The stages
 
