@@ -1590,20 +1590,19 @@ def _in_angstrom(path: Path, _source: Path | None = None) -> bool:
 
 
 def _backfill_without_nan(path: Path, _source: Path | None = None) -> bool:
-    """A backfill made by number 1 that the fill of masked NaN left as it was:
-    every voxel its mask calls measured holds a number.
+    """A backfill made by number 1 or 2 that masking and filling NaN left as it
+    was: every voxel its mask calls measured holds a number.
 
     Number 1 skipped a masked voxel stored as NaN or infinity and marked it as
     measured, so the fault shows in its output: nothing after the fill (the
     symmetry sharing writes finite voxels only) replaces such a value, and the
     file stores it as it is, whatever the run's precision.  The direct-beam
     fill does replace it, with what number 2 writes there.  A file with none
-    was therefore made as number 2 makes it.  The converse does not hold: NaN
-    the raw input itself calls measured (an HDF5 file without a mask) stays,
-    outside the punched holes, with either number, and looks the same here.
-    Such a backfill is made again once, with the same result.  The values and
-    the mask are read, a chunk's worth of planes at a time, once per version of
-    the file; a file where either does not read is made again."""
+    was therefore made as number 2 makes it.  NaN the raw input itself calls
+    measured (an HDF5 file without a mask) stayed with either number, outside
+    the punched holes; number 3 has it masked and filled.  The values and the
+    mask are read, a chunk's worth of planes at a time, once per version of the
+    file; a file where either does not read is made again."""
     try:
         return not _nan_marked_measured(path, _file_version(path))
     except Exception:
@@ -1652,6 +1651,8 @@ _RAISES_THAT_KEPT: dict[tuple[str, int], Callable[[Path, Path | None], bool]] = 
     ("pdf", 5): _odd_box_kept,
     # Masked voxels stored as NaN are filled: nothing else moved.
     ("backfill", 2): _backfill_without_nan,
+    # NaN the raw file calls measured is masked and filled: nothing else moved.
+    ("backfill", 3): _backfill_without_nan,
 }
 
 

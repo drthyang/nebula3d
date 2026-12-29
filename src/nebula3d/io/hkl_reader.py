@@ -169,8 +169,9 @@ def _load_hdf5(
         estimated = "sigma" not in grp
         # No σ in the file: σ = √|I|, the standard error of a count (an estimate, flagged below).
         sigma = np.sqrt(np.abs(data)) if estimated else np.array(grp["sigma"], dtype=dtype)
-        mask = (np.array(grp["mask"], dtype=bool) if "mask" in grp
-                else np.ones(data.shape, dtype=bool))
+        mask = np.isfinite(data)
+        if "mask" in grp:
+            mask &= np.array(grp["mask"], dtype=bool)
         h_axis = np.array(grp["h_axis"], dtype=np.float64)
         k_axis = np.array(grp["k_axis"], dtype=np.float64)
         l_axis = np.array(grp["l_axis"], dtype=np.float64)
