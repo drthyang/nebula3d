@@ -45,6 +45,13 @@ const { n } = bridgeConfig();
 
 const ANGLE_DEG = 0.15;
 const COUNTS_SHELL = 0.1;
+// The coverage is of what the run keeps: its edge trim takes one voxel off the planted cut in
+// every direction, so the counts end up to a voxel's diagonal further in (the box is ±4 r.l.u.).
+const insideCut = (q: number, cut: number, boxFaceQ: number, msg: string): void => {
+  const diagonal = (Math.sqrt(3) * 2 * boxFaceQ) / (n - 1);
+  expect(cut - q, msg).toBeGreaterThanOrEqual(-COUNTS_SHELL);
+  expect(cut - q, msg).toBeLessThanOrEqual(diagonal + COUNTS_SHELL);
+};
 const SAME_Q = 0.1;
 
 // The planted correlations by dpdf_peaks' entries: an entry of the correlation's
@@ -337,27 +344,27 @@ describe("dev-origin: the shift is found", () => {
 });
 
 describe("dev-coverage: the counts end inside the box", () => {
-  check("dev-coverage", "qmax_coverage puts the counts' edge within a shell of the planted cut", async () => {
+  check("dev-coverage", "qmax_coverage puts the counts' edge within a voxel and a shell of the planted cut", async () => {
     const c = devCase("dev-coverage");
     const cov = ran(await c.tool("qmax_coverage"), "qmax_coverage");
     const counts = cov.result.raw_counts as { q_max_edge: number | null; box_face_q: number };
     const [outcome] = outcomeOf(cov);
     const msg = evidence(c, { counts_end_inside_box: cov.result.counts_end_inside_box, raw_counts: counts, suggested_band: cov.result.suggested_band, outcome });
     expect(cov.result.counts_end_inside_box, msg).toBe(true);
-    expect(Math.abs(counts.q_max_edge! - c.truth.q_cut!), msg).toBeLessThanOrEqual(COUNTS_SHELL);
+    insideCut(counts.q_max_edge!, c.truth.q_cut!, counts.box_face_q, msg);
     expect(outcome.dataProblems, msg).toContain(`the counts end at ${counts.q_max_edge} Å⁻¹, inside the box`);
   });
 
   // Measured once: full coverage is where the counts stop filling the shells,
   // the number raw_counts gives too, within a shell of the planted cut.
-  check("dev-coverage", "qmax_coverage puts full coverage within a shell of the planted cut, the counts' own", async () => {
+  check("dev-coverage", "qmax_coverage puts full coverage within a voxel and a shell of the planted cut, the counts' own", async () => {
     const c = devCase("dev-coverage");
     const cov = ran(await c.tool("qmax_coverage"), "qmax_coverage");
     const full = cov.result.full_coverage_q as number;
     const fully = (cov.result.raw_counts as { fully_measured: [number, number] | null }).fully_measured;
     const msg = evidence(c, { full_coverage_q: full, fully_measured: fully, box_face_q: cov.result.box_face_q, transform_reach_q: cov.result.transform_reach_q });
     expect(full, msg).toBe(fully?.[1]);
-    expect(Math.abs(full - c.truth.q_cut!), msg).toBeLessThanOrEqual(COUNTS_SHELL);
+    insideCut(full, c.truth.q_cut!, cov.result.box_face_q as number, msg);
     expect(full, msg).toBeLessThan(cov.result.box_face_q as number);
   });
 

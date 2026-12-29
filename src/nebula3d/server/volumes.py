@@ -604,7 +604,6 @@ def volume_coverage(path: Path, edge_trim: int | None = None) -> dict:
     from nebula3d.pipeline import PipelineParams, input_symmetry
     from nebula3d.preprocessing.sampling import coverage_edge
 
-
     def compute() -> dict:
         vol = load_volume(path)
         if edge_trim is not None:
