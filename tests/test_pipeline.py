@@ -9,6 +9,7 @@ import dataclasses
 import warnings
 
 import numpy as np
+import pytest
 
 from nebula3d.analysis import backfill_bragg, bragg_mask, compute_delta_pdf
 from nebula3d.core import HKLVolume
@@ -130,6 +131,33 @@ def test_direct_beam_fill_uses_background_outside_not_adjacent_halo():
     lap = backfill_bragg(vol, method="laplace", direct_beam_q_gap=0.2,
                          direct_beam_q_width=0.15)
     assert abs(float(lap.data[i0, i0, i0]) - 0.3) < 0.05
+
+
+@pytest.mark.parametrize("step", [0.039, 0.052, 0.063, 0.079])
+def test_one_grid_step_is_not_a_gap_in_the_beam(step):
+    vol = HKLVolume.from_arrays(np.full((33,) * 3, 5.0), *[(-16, 16)] * 3,
+                                ub_matrix=np.diag([step, step, 1.1 * step]))
+    q = vol.q_magnitude()
+    beam = q <= 0.18
+    vol.mask[beam] = False
+    vol.data[q <= 0.23] = -3.0
+
+    filled = backfill_bragg(vol)
+    np.testing.assert_array_equal(filled.data[beam], 5.0)
+
+
+def test_a_diagonal_bridge_across_a_larger_gap_leaves_the_node_its_own_fill():
+    vol = HKLVolume.from_arrays(np.full((33,) * 3, 5.0), *[(-16, 16)] * 3,
+                                ub_matrix=np.diag([0.063, 0.063, 0.0693]))
+    beam = vol.q_magnitude() <= 0.18
+    vol.mask[beam] = False
+    # (3, 2, 2) touches (2, 1, 1) at a corner, over one voxel edge away in |Q|.
+    vol.mask[19, 18, 18] = False
+    vol.data[18:21, 17:20, 17:20] = 9.0
+
+    filled = backfill_bragg(vol, method="local", local_radius=1)
+    np.testing.assert_array_equal(filled.data[beam], 5.0)
+    assert filled.data[19, 18, 18] == 9.0
 
 
 def _ramp_vol(n=15):

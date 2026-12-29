@@ -315,6 +315,8 @@ def test_raw_mantid_file_masked_voxels_are_zeroed(tmp_path):
     # Without the nebula3d group the file is a raw Mantid one, as before.
     path = tmp_path / "raw_scan.nxs"
     vol = _vol()
+    vol.data[0, 0, :3] = np.nan, np.inf, -np.inf
+    vol.mask[0, 0, :3] = True
     nebula3d.save(vol, path)
     with h5py.File(path, "a") as f:
         del f[f"{ROOT}/nebula3d"]
@@ -347,6 +349,27 @@ def _write_legacy_volume(path, vol, punched=None):
         grp.attrs["instrument"] = vol.instrument
         if punched is not None:
             grp.create_dataset("punched", data=punched)
+
+
+@pytest.mark.parametrize("layout", ["legacy", "legacy without mask", "nebula3d"])
+def test_nonfinite_intensities_are_masked_and_preserved(tmp_path, layout):
+    path = tmp_path / "scan.h5"
+    vol = _vol()
+    vol.data[0, 0, :3] = np.nan, np.inf, -np.inf
+    vol.mask[0, 0, :3] = True
+    if layout == "nebula3d":
+        nebula3d.save(vol, path)
+    else:
+        _write_legacy_volume(path, vol)
+        if layout == "legacy without mask":
+            with h5py.File(path, "a") as f:
+                del f["entry/mask"]
+            vol.mask[:] = True
+
+    back = nebula3d.load(path)
+    np.testing.assert_array_equal(back.mask, vol.mask & np.isfinite(vol.data))
+    np.testing.assert_array_equal(back.data, vol.data)
+    np.testing.assert_array_equal(back.sigma, vol.sigma)
 
 
 def test_legacy_entry_volume_still_loads(tmp_path):

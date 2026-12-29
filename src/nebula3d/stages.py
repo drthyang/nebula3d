@@ -179,7 +179,7 @@ STAGE_TABLE: tuple[Stage, ...] = (
     Stage("backfill", "backfill",
           output=StageFile("backfilled", "braggpunched", "_backfilled.h5"),
           switch="backfill_enabled", cleanup=True, left_undone="no punched voxels filled",
-          record="stage", tune="backfill", listing="hkl", calculation=2),
+          record="stage", tune="backfill", listing="hkl", calculation=3),
     Stage("flatten", "flatten",
           output=StageFile("flattened", "backfilled", "_flattened.h5"),
           switch="flatten_enabled", cleanup=True, left_undone="no background removed",
@@ -242,6 +242,8 @@ CALCULATION_HISTORY: dict[tuple[str, int], str] = {
     ("backfill", 2): "masked voxels stored as NaN or infinity are filled like the others "
                      "(pull request 267); they were skipped and marked as measured: a "
                      "volume with none under its mask kept every bit",
+    ("backfill", 3): "a single voxel step in |Q| could cut the direct beam short on a coarse "
+                     "grid and put its sampling shell in the negative halo",
 }
 
 #: Each stage by name.

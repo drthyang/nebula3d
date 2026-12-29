@@ -738,15 +738,11 @@ def _assemble(
     else:
         sigma = np.sqrt(np.abs(sig))
     valid = _read_canonical(data_grp["mask"], perm, np.bool_, _unmasked)
-    if keep_masked:
-        return sig, sigma, valid
-
     valid &= np.isfinite(sig)
-    # zero out invalid voxels so downstream code never sees NaN (in place)
-    invalid = ~valid
-    sig[invalid] = 0.0
-    sigma[invalid] = 0.0
-
+    if not keep_masked:
+        invalid = ~valid
+        sig[invalid] = 0.0
+        sigma[invalid] = 0.0
     return sig, sigma, valid
 
 

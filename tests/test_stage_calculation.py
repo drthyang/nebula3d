@@ -350,15 +350,17 @@ def _backfill_of_number_1(monkeypatch):
 def test_a_backfill_that_left_nan_marked_measured_is_made_again(
         tmp_path, monkeypatch, precision, symmetry):
     raw = _raw(tmp_path, ORTHORHOMBIC, n=33)
-    _nan_pocket(raw, (slice(11, 13), slice(19, 21), slice(12, 14)))
+    pocket = (slice(11, 13), slice(19, 21), slice(12, 14))
+    _nan_pocket(raw, pocket)
     proc = tmp_path / "processed"
     params = _params(precision=precision, symmetry=symmetry)
     with monkeypatch.context() as old:
         _backfill_of_number_1(old)
         paths = run_pipeline(raw, params, proc_dir=proc)
         assert resume_plan(raw, params, proc_dir=proc) == {}
-    before = nebula3d.load(paths.backfilled)
-    assert int((~np.isfinite(before.data) & before.mask).sum()) == 8
+    with h5py.File(paths.backfilled) as f:
+        data = f["MDHistoWorkspace/data"]
+        assert (~np.isfinite(data["signal"][:]) & (data["mask"][:] == 0)).sum() == 8
 
     # a run of the later stages alone would read it: refused
     with pytest.raises(pipeline.StaleInputError, match="run from the backfill"):
@@ -366,68 +368,60 @@ def test_a_backfill_that_left_nan_marked_measured_is_made_again(
     # the whole run makes it, and what follows, again, and once
     plan = resume_plan(raw, params, proc_dir=proc)
     assert set(plan) == set(LATER)
-    assert "calculation 1, now 2" in plan["backfill"]
+    assert "calculation 1, now 3" in plan["backfill"]
     run_pipeline(raw, params, proc_dir=proc)
     after = nebula3d.load(paths.backfilled)
-    assert np.isfinite(after.data[after.mask]).all()
+    assert after.mask[pocket].all() and np.isfinite(after.data[pocket]).all()
     assert resume_plan(raw, params, proc_dir=proc) == {}
 
 
-@pytest.mark.parametrize("under", ["the punched peaks", "NaN past the coverage"])
-def test_a_backfill_that_left_no_nan_marked_measured_is_kept(tmp_path, monkeypatch, under):
-    """Nothing it holds would move: kept, and read by the later stages.  NaN in
-    a region left masked is no fault."""
+@pytest.mark.parametrize("number", [1, 2])
+def test_every_earlier_backfill_is_made_again_once(tmp_path, monkeypatch, number):
     raw = _raw(tmp_path, ORTHORHOMBIC, n=33)
-    open_edge = (slice(None), slice(None), slice(31, None))
-    if under == "NaN past the coverage":
-        _nan_pocket(raw, open_edge)
     proc = tmp_path / "processed"
     with monkeypatch.context() as old:
-        # the fill itself is today's: there is no enclosed NaN to skip
         old.setitem(stages.STAGE, "backfill",
-                    dataclasses.replace(stages.STAGE["backfill"], calculation=1))
-        paths = run_pipeline(raw, _params(), proc_dir=proc)
-    if under == "NaN past the coverage":
-        kept = nebula3d.load(paths.backfilled)
-        assert np.isnan(kept.data[open_edge]).any() and not kept.mask[open_edge].any()
-    assert resume_plan(raw, _params(), proc_dir=proc) == {}
-    assert resume_plan(raw, _params(), proc_dir=proc,
-                       stages=("flatten", "pdf", "pdf_check")) == {}
-
-
-def test_a_backfill_of_nan_the_raw_file_calls_measured_is_made_again_once(tmp_path, monkeypatch):
-    """An HDF5 file without a mask calls its NaN measured, and either number
-    leaves it so.  The backfill's file cannot tell that from the fault: it is
-    made again, comes out the same, and is then kept."""
-    vol = nebula3d.load(_raw(tmp_path, ORTHORHOMBIC, n=33))
-    pocket = (slice(11, 13), slice(19, 21), slice(12, 14))
-    vol.data[pocket] = np.nan
-    raw = tmp_path / "no_mask.h5"
-    with h5py.File(raw, "w") as f:
-        for name in ("data", "sigma", "h_axis", "k_axis", "l_axis", "ub_matrix"):
-            f[f"entry/{name}"] = getattr(vol, name)
-    proc = tmp_path / "processed"
-    with monkeypatch.context() as old:
-        _backfill_of_number_1(old)
-        paths = run_pipeline(raw, _params(), proc_dir=proc)
-    before = nebula3d.load(paths.backfilled)
-    assert np.isnan(before.data[pocket]).all() and before.mask[pocket].all()
-
-    with pytest.raises(pipeline.StaleInputError, match="run from the backfill"):
-        run_pipeline(raw, _params(), proc_dir=proc, stages=("flatten", "pdf", "pdf_check"))
+                    dataclasses.replace(stages.STAGE["backfill"], calculation=number))
+        run_pipeline(raw, _params(), proc_dir=proc)
     assert set(resume_plan(raw, _params(), proc_dir=proc)) == set(LATER)
     run_pipeline(raw, _params(), proc_dir=proc)
-    after = nebula3d.load(paths.backfilled)
-    np.testing.assert_array_equal(after.data, before.data)
-    np.testing.assert_array_equal(after.sigma, before.sigma)
-    np.testing.assert_array_equal(after.mask, before.mask)
     assert resume_plan(raw, _params(), proc_dir=proc) == {}
 
 
-def test_a_backfill_whose_values_do_not_read_is_made_again(tmp_path):
-    assert pipeline._backfill_without_nan(tmp_path / "gone.h5") is False
-    (tmp_path / "broken.h5").write_bytes(b"not HDF5")
-    assert pipeline._backfill_without_nan(tmp_path / "broken.h5") is False
+@pytest.mark.parametrize("layout", ["legacy", "legacy without mask", "nebula3d"])
+def test_a_punch_that_took_nan_as_measured_is_read_with_it_masked(
+        tmp_path, monkeypatch, layout):
+    raw = _raw(tmp_path, ORTHORHOMBIC, n=33)
+    vol = nebula3d.load(raw)
+    pocket = (slice(11, 13), slice(19, 21), slice(12, 14))
+    vol.data[pocket] = np.nan
+    if layout == "nebula3d":
+        nebula3d.save(vol, raw, compression=None)
+    else:
+        with h5py.File(raw, "w") as f:
+            for name in ("data", "sigma", "h_axis", "k_axis", "l_axis", "ub_matrix"):
+                f[f"entry/{name}"] = getattr(vol, name)
+            if layout == "legacy":
+                f["entry/mask"] = vol.mask
+    proc = tmp_path / "processed"
+    with monkeypatch.context() as old:
+        old.setattr(pipeline, "load_input", lambda *a, **kw: vol)
+        old.setitem(stages.STAGE, "backfill",
+                    dataclasses.replace(stages.STAGE["backfill"], calculation=2))
+        paths = run_pipeline(raw, _params(), proc_dir=proc)
+    with h5py.File(paths.braggpunched) as f:  # as the earlier version left it
+        assert (f["MDHistoWorkspace/data/mask"][pocket] == 0).all()
+        assert np.isnan(f["MDHistoWorkspace/data/signal"][pocket]).all()
+    assert set(resume_plan(raw, _params(), proc_dir=proc)) == set(LATER)
+    run_pipeline(raw, _params(), proc_dir=proc)
+    fresh = run_pipeline(raw, _params(), proc_dir=tmp_path / "fresh")
+    again, new = nebula3d.load(paths.backfilled), nebula3d.load(fresh.backfilled)
+    assert again.mask[pocket].all() and np.isfinite(again.data[pocket]).all()
+    np.testing.assert_array_equal(again.mask, new.mask)
+    # a fresh run also trims the edge of the coverage round the pocket, one voxel
+    near = np.zeros(new.mask.shape, bool)
+    near[tuple(slice(p.start - 1, p.stop + 1) for p in pocket)] = True
+    np.testing.assert_allclose(again.data[~near], new.data[~near], rtol=1e-6)
 
 
 def test_a_right_angled_punch_from_before_050_is_made_again(tmp_path, monkeypatch):
@@ -973,16 +967,11 @@ def test_a_normal_run_is_not_refused_whatever_part_is_asked_for(tmp_path, off):
         _nothing_again(raw, proc)
 
 
-@pytest.mark.parametrize("number", ["this version's", "an earlier backfill's"])
-def test_a_copied_folder_is_not_refused(tmp_path, monkeypatch, number):
+def test_a_copied_folder_is_not_refused(tmp_path):
     """Copied, every file has another date and place (and inode)."""
     raw = _raw(tmp_path, ORTHORHOMBIC, n=33)
     proc = tmp_path / "processed"
-    with monkeypatch.context() as old:
-        if number != "this version's":  # nothing in it moved: kept
-            old.setitem(stages.STAGE, "backfill",
-                        dataclasses.replace(stages.STAGE["backfill"], calculation=1))
-        run_pipeline(raw, _params(), proc_dir=proc)
+    run_pipeline(raw, _params(), proc_dir=proc)
     copy = tmp_path / "elsewhere" / "processed"
     copy.mkdir(parents=True)
     for f in sorted(proc.iterdir()):
@@ -1028,86 +1017,3 @@ def test_a_normal_tuning_run_is_not_refused(tmp_path):
     _trial(cfg, run, "flatten-1")
     tuning.promote(cfg, run.id, "flatten-1")
     _trial(cfg, run, "pdf-1")
-
-
-# ---------------------------------------------------------------------------
-# The same review: the backfill's values, read once per version of its file
-# ---------------------------------------------------------------------------
-def _whole_second(path, second=1_700_000_000):
-    """Give *path* a date that every file system can put back: Pyodide's
-    os.utime cuts a date to the second."""
-    os.utime(path, (second, second))
-    return path.stat()
-
-
-def _small_backfill(path, value):
-    """An output's signal and mask, one measured voxel holding *value*."""
-    data = np.ones((4, 5, 6))
-    data[1, 2, 3] = value
-    with h5py.File(path, "w") as f:
-        g = f.create_group("MDHistoWorkspace/data")
-        g.create_dataset("signal", data=data, chunks=(2, 5, 6))
-        g.create_dataset("mask", data=np.zeros(data.shape, np.int8), chunks=(2, 5, 6))
-    return path
-
-
-@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
-def test_infinity_marked_measured_is_the_same_fault(tmp_path, value):
-    assert pipeline._backfill_without_nan(_small_backfill(tmp_path / "b.h5", value)) is False
-    assert pipeline._backfill_without_nan(_small_backfill(tmp_path / "ok.h5", 2.0)) is True
-
-
-@pytest.mark.parametrize("replaced", [True, False], ids=["another file", "written in place"])
-def test_a_file_changed_at_the_same_path_is_read_again(tmp_path, replaced):
-    """Same size, and the date put back: still not the file that was read."""
-    path = _small_backfill(tmp_path / "b.h5", 2.0)
-    st = _whole_second(path)
-    assert pipeline._backfill_without_nan(path) is True
-    other = _small_backfill(tmp_path / "other.h5", np.nan)
-    assert other.stat().st_size == st.st_size
-    if replaced:
-        os.replace(other, path)
-    else:
-        path.write_bytes(other.read_bytes())
-    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
-    assert path.stat().st_mtime_ns == st.st_mtime_ns
-    assert pipeline._backfill_without_nan(path) is False
-
-
-@pytest.mark.parametrize("name", ["signal", "mask"])
-def test_a_backfill_with_a_damaged_part_is_made_again(tmp_path, monkeypatch, name):
-    """One compressed chunk that does not read, of the values or of the mask."""
-    raw = _raw(tmp_path, ORTHORHOMBIC, n=33)
-    _whole_second(raw)
-    proc = tmp_path / "processed"
-    with monkeypatch.context() as old:
-        old.setitem(stages.STAGE, "backfill",
-                    dataclasses.replace(stages.STAGE["backfill"], calculation=1))
-        paths = run_pipeline(raw, _params(), proc_dir=proc)
-    for output in proc.iterdir():  # one date: none is older than its input
-        _whole_second(output)
-    dates = paths.backfilled.stat()
-    keep_date = dict(ns=(dates.st_atime_ns, dates.st_mtime_ns))
-    at = f"MDHistoWorkspace/data/{name}"
-    with h5py.File(paths.backfilled, "a") as fh:  # compressed, as a run may write it
-        values, attrs = fh[at][()], dict(fh[at].attrs)
-        del fh[at]
-        fh.create_dataset(at, data=values, chunks=(4, 33, 33), compression="gzip")
-        fh[at].attrs.update(attrs)
-    os.utime(paths.backfilled, **keep_date)
-    assert resume_plan(raw, _params(), proc_dir=proc) == {}
-    with h5py.File(paths.backfilled, "r") as fh:
-        chunk = fh[at].id.get_chunk_info(3)
-    damaged = bytearray(paths.backfilled.read_bytes())
-    n = min(64, chunk.size)
-    damaged[chunk.byte_offset:chunk.byte_offset + n] = b"\xff" * n
-    # Put in its place, not written into it: with the date put back, Pyodide
-    # cannot tell a file from itself rewritten.
-    (tmp_path / "damaged.h5").write_bytes(damaged)
-    os.replace(tmp_path / "damaged.h5", paths.backfilled)
-    os.utime(paths.backfilled, **keep_date)
-    with h5py.File(paths.backfilled, "r") as fh, pytest.raises(OSError):
-        fh[at][()]
-    assert set(resume_plan(raw, _params(), proc_dir=proc)) == set(LATER)
-    run_pipeline(raw, _params(), proc_dir=proc)
-    assert resume_plan(raw, _params(), proc_dir=proc) == {}
