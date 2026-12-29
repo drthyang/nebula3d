@@ -25,7 +25,7 @@ const stored = new Map<string, string>();
 // The forms each dataset's runs took, a tuning's trials aside: the report's (llm/report/settingsUsed.ts).
 // The last one done stays beside the last one started: a run cancelled or failed leaves files of either.
 const ranWith = new Map<string, { last?: Form; done?: Form }>();
-// The settings on trial on a dataset (a fix of auto mode, a chat tuning's stage), as they were before it.
+// The settings on trial during an auto fix, as they were before it.
 const onTrial = new Map<string, () => Form>();
 let tracking = false;
 let owner: string | undefined;

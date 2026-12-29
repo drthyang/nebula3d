@@ -9,6 +9,7 @@ import { useAgentEdits } from "../../state/agentEdits";
 import { formToParams, usePipelineStore, type RunOptions } from "../../state/pipelineStore";
 import { writeAutoSettings } from "../auto/settingsWrites";
 import { DEFAULT_SETTINGS } from "../settings";
+import { tune_pipeline } from "../tools/defs/tune_pipeline";
 import { allowedValues, currentStageSettings, describeStageParams, displayValue, proposalToPatch, ProposalError, sampleParam, toFormValue, TUNE_PARAMS } from "../tune/catalog";
 import { parseJsonReply, STAGE_GOALS, STAGE_GOALS_WITHOUT_SKILLS } from "../tune/prompts";
 import { stageTimeLeft, startTuning, stopTuning, useTuneStore } from "../tune/tuner";
@@ -118,7 +119,7 @@ describe("parseJsonReply", () => {
 describe("startTuning", () => {
   const dataset = { id: "demo", temperature: "T1", stem: "demo", raw_name: "demo.nxs", stages: [] } as Dataset;
   const RUN = { run_id: "20261009T120000-abcd", dataset_id: "demo~tune~20261009T120000-abcd" };
-  const runs: { stages: string[]; trial: string | undefined; minSig: string; method: string }[] = [];
+  const runs: { stages: string[]; trial: string | undefined; minSig: string; method: string; onForm: string }[] = [];
   const initial = usePipelineStore.getState();
 
   beforeEach(() => {
@@ -139,21 +140,25 @@ describe("startTuning", () => {
       backfillMethod: "",
       running: false,
       runStages: vi.fn(async (stages: string[], opts?: RunOptions) => {
-        const s = usePipelineStore.getState();
+        const params = opts?.params ?? formToParams(usePipelineStore.getState());
         expect(opts?.datasetId).toBe("demo");
-        runs.push({ stages, trial: opts?.tuning?.trial, minSig: s.punchMinSig, method: s.backfillMethod });
+        runs.push({
+          stages, trial: opts?.tuning?.trial,
+          minSig: String(params.punch_min_significance ?? ""), method: params.backfill_method ?? "",
+          onForm: usePipelineStore.getState().punchMinSig,
+        });
         return "done";
       }),
     });
     useTuneStore.setState({ active: false, run: null, stages: [], error: null, finishedNote: null });
     // Leftover peaks fall as the significance gate drops; the punched fraction rises.
     evaluate.evaluateStage.mockImplementation(async (stage: string) => {
-      const s = usePipelineStore.getState();
+      const run = runs[runs.length - 1];
       if (stage === "punch") {
-        const sig = s.punchMinSig ? Number(s.punchMinSig) : 5;
+        const sig = Number(run?.minSig || 5);
         return { total_leftover_peaks: Math.max(0, sig - 4), mean_punched_fraction: 0.1 / sig };
       }
-      return { mean_median_seam_sigma: s.backfillMethod === "local" ? 0.6 : 0.9 };
+      return { mean_median_seam_sigma: run?.method === "local" ? 0.6 : 0.9 };
     });
   });
 
@@ -172,8 +177,9 @@ describe("startTuning", () => {
   });
 
   const promoted = () => api.promoteTrial.mock.calls.map(([, trial]) => trial);
+  const tunePunch = (auto: boolean) => tune_pipeline.run({ stages: ["punch"], trials_per_stage: 2 }, { dataset, datasets: [dataset], auto }, {});
 
-  it.each([false, true])("keeps the winner when the user matches its threshold (another edit: %s)", async (more) => {
+  it.each([[true, false], [true, true], [false, false], [false, true]])("keeps the winner when the user matches its threshold (auto %s, another edit %s)", async (auto, more) => {
     const patch = vi.fn(initial.patch);
     usePipelineStore.setState({ patch });
     useAgentEdits.setState({ last: null });
@@ -182,11 +188,11 @@ describe("startTuning", () => {
       initial.patch({ punchMinSig: "4" });
       return '{"best":2,"why":"fewer peaks"}';
     }).mockResolvedValueOnce('{"candidates":[]}');
-    await startTuning({ dataset, stages: ["punch", "backfill"], trialsPerStage: 2, llm: DEFAULT_SETTINGS, auto: true });
+    await startTuning({ dataset, stages: ["punch", "backfill"], trialsPerStage: 2, llm: DEFAULT_SETTINGS, auto });
     const punch = useTuneStore.getState().stages[0];
     expect(promoted()).toEqual(["punch-2", "backfill-1"]);
     expect(punch).toMatchObject({ best: 2, why: "fewer peaks" });
-    expect(punch.adopted).toEqual(more ? { punchMargin: 0.1 } : {});
+    if (auto) expect(punch.adopted).toEqual(more ? { punchMargin: 0.1 } : {});
     expect(llm.completeChat.mock.calls[2][0].messages[1].content).toContain(JSON.stringify({ punch: punch.trials[1].settings }));
     expect(useAgentEdits.getState().last?.fields ?? []).toEqual(more ? ["punchMargin"] : []);
     expect(patch.mock.calls).toEqual(more ? [[{ punchMargin: "0.1" }]] : []);
@@ -283,28 +289,35 @@ describe("startTuning", () => {
     await startTuning({ dataset, stages: ["punch"], trialsPerStage: 2, llm: DEFAULT_SETTINGS, auto: true });
     expect(usePipelineStore.getState().punchMargin).toBe("0.3");
     expect(usePipelineStore.getState().punchMinSig).toBe("7");
-    expect(runs[1].minSig).toBe("7");
+    expect(runs[1].onForm).toBe("7");
     expect(trialOptions()[1].params).toEqual(expected);
     expect(trialOptions()[1].flattenEnabled).toBe(flatten);
   });
 
-  it.each(["running", "judging", "back at the starting value"])("rejects the entire winner after a conflicting edit while %s", async (when) => {
+  it.each([
+    ["running", false],
+    ["running", true],
+    ["judging", true],
+    ["back at the starting value", true],
+  ] as const)("explains why a conflicting edit rejects the whole winner while %s (auto %s)", async (when, auto) => {
     const edit = () => {
-      initial.patch({ punchMinSig: "7" });
+      initial.patch({ punchMinSig: "9" });
       if (when === "back at the starting value") initial.patch({ punchMinSig: "" });
     };
     usePipelineStore.setState({ runStages: vi.fn(async (_stages, opts?: RunOptions) => {
       if (when === "running" && opts?.tuning?.trial === "punch-2") edit();
       return "done";
     }) });
-    llm.completeChat.mockResolvedValueOnce('{"candidates":[{"changes":{"punchMinSig":4,"punchMargin":0.1}}]}').mockImplementationOnce(async () => {
+    llm.completeChat.mockResolvedValueOnce('{"candidates":[{"changes":{"punchMinSig":7,"punchMargin":0.1}}]}').mockImplementationOnce(async () => {
       if (when !== "running") edit();
       return '{"best":2,"why":"fewer peaks"}';
     });
-    await startTuning({ dataset, stages: ["punch"], trialsPerStage: 2, llm: DEFAULT_SETTINGS, auto: true });
+    const { result } = await tunePunch(auto);
     expect(promoted()).toEqual(["punch-1"]);
-    expect(useTuneStore.getState().stages[0]).toMatchObject({ best: 1, adopted: {}, why: "Your settings are kept." });
-    expect(usePipelineStore.getState()).toMatchObject({ punchMinSig: when === "back at the starting value" ? "" : "7", punchMargin: "" });
+    expect(usePipelineStore.getState()).toMatchObject({ punchMinSig: when === "back at the starting value" ? "" : "9", punchMargin: "" });
+    const why = "The model chose trial 2 for Bragg punch, but your edit during tuning blocked the change.";
+    expect(useTuneStore.getState().stages[0]).toMatchObject({ best: 1, ...(auto && { adopted: {} }), why });
+    expect(result).toMatchObject({ note: `${why} Your processed files are unchanged.` });
   });
 
   it.each(["before", "proposing"])("auto tuning never tries or adopts a different footprint after tail is picked %s", async (when) => {
@@ -333,6 +346,63 @@ describe("startTuning", () => {
     }) });
     await startTuning({ dataset, stages: ["punch"], trialsPerStage: 2, llm: DEFAULT_SETTINGS, auto: true });
     expect(usePipelineStore.getState()).toMatchObject({ punchMinSig: "", punchMargin: "0.3" });
+  });
+
+  it.each(["judging", "promotion"])("a chat tuning that fails during %s of the first stage leaves Configure as it was", async (when) => {
+    llm.completeChat.mockResolvedValueOnce('{"candidates":[{"changes":{"punchMinSig":4}}]}');
+    const failure = new Error("scripted failure");
+    if (when !== "judging") llm.completeChat.mockResolvedValueOnce('{"best":2}');
+    if (when === "promotion") api.promoteTrial.mockRejectedValueOnce(failure);
+    llm.completeChat.mockRejectedValueOnce(failure);
+    await startTuning({ dataset, stages: ["punch", "backfill"], trialsPerStage: 2, llm: DEFAULT_SETTINGS });
+    expect(useTuneStore.getState().error).toBe(failure.message);
+    expect(usePipelineStore.getState().punchMinSig).toBe("");
+    expect(useTuneStore.getState().stages[0].best).toBeUndefined();
+  });
+
+  it("reports only the winning fields written after a chat promotion", async () => {
+    llm.completeChat.mockResolvedValueOnce('{"candidates":[{"changes":{"punchMinSig":4,"punchMargin":0.1}}]}').mockResolvedValueOnce('{"best":2}');
+    api.promoteTrial.mockImplementationOnce(async () => initial.patch({ punchMargin: "0.3" }));
+    const { result } = await tunePunch(false);
+    expect(usePipelineStore.getState()).toMatchObject({ punchMinSig: "4", punchMargin: "0.3" });
+    expect(result).toHaveProperty("stages.0.changes", { punchMinSig: 4 });
+    expect(result).toHaveProperty("stages.0.trials.1.changes", { punchMinSig: 4, punchMargin: 0.1 });
+  });
+
+  it.each([false, true])("a stop during promotion reports only what reached Configure (auto %s)", async (auto) => {
+    llm.completeChat.mockResolvedValueOnce('{"candidates":[{"changes":{"punchMinSig":4}}]}').mockResolvedValueOnce('{"best":2}');
+    api.promoteTrial.mockImplementationOnce(async () => stopTuning());
+    const { summary } = await tunePunch(auto);
+    expect(usePipelineStore.getState().punchMinSig).toBe(auto ? "4" : "");
+    expect(summary).toContain(`settings changed on ${auto ? 1 : 0} of 1 stages`);
+    expect(useTuneStore.getState().stages[0].best).toBe(auto ? 2 : undefined);
+  });
+
+  it.each(["stops", "fails"])("keeps the punch winner and user edits when chat tuning %s during backfill promotion", async (end) => {
+    useAgentEdits.setState({ last: null });
+    llm.completeChat
+      .mockResolvedValueOnce('{"candidates":[{"changes":{"punchMinSig":4,"punchMargin":0.1}}]}')
+      .mockResolvedValueOnce('{"best":2}')
+      .mockResolvedValueOnce('{"candidates":[{"changes":{"backfillMethod":"local"}}]}')
+      .mockResolvedValueOnce('{"best":2}');
+    api.promoteTrial.mockImplementationOnce(async () => {
+      initial.patch({ punchMargin: "0.3" });
+    }).mockImplementationOnce(async () => {
+      initial.patch({ pdfQMax: "4.1" });
+      if (end === "fails") throw new Error("scripted failure");
+      stopTuning();
+    });
+    await startTuning({ dataset, stages: ["punch", "backfill"], trialsPerStage: 2, llm: DEFAULT_SETTINGS });
+    const { stages, finishedNote, error } = useTuneStore.getState();
+    if (end === "fails") expect(error).toBe("scripted failure");
+    else expect(finishedNote).toMatch(/^Stopped/);
+    expect(stages.filter((s) => s.tuned).map((s) => s.status)).toEqual(["done", "failed"]);
+    expect(stages.slice(0, 2).map((s) => s.best)).toEqual([2, undefined]);
+    expect(promoted()).toEqual(["punch-2", "backfill-2"]);
+    expect(runs[2]).toMatchObject({ minSig: "4", onForm: "4" });
+    expect(llm.completeChat.mock.calls[2][0].messages[1].content).toContain(JSON.stringify({ punch: stages[0].trials[1].settings }));
+    expect(usePipelineStore.getState()).toMatchObject({ punchMinSig: "4", punchMargin: "0.3", backfillMethod: "", pdfQMax: "4.1" });
+    expect(useAgentEdits.getState().last?.fields).toEqual(["punchMinSig"]);
   });
 
   it("tries each stage in its own trial folder and keeps the best", async () => {
@@ -365,25 +435,30 @@ describe("startTuning", () => {
     // Every run is a trial in its own folder (none writes processed/), and the
     // chosen trial is kept by copying it — never by running it again.
     expect(runs).toEqual([
-      { stages: ["punch"], trial: "punch-1", minSig: "", method: "" },
-      { stages: ["punch"], trial: "punch-2", minSig: "4", method: "" },
-      { stages: ["backfill"], trial: "backfill-1", minSig: "4", method: "" },
-      { stages: ["backfill"], trial: "backfill-2", minSig: "4", method: "local" },
+      { stages: ["punch"], trial: "punch-1", minSig: "", method: "", onForm: "" },
+      { stages: ["punch"], trial: "punch-2", minSig: "4", method: "", onForm: "" },
+      { stages: ["backfill"], trial: "backfill-1", minSig: "4", method: "", onForm: "4" },
+      { stages: ["backfill"], trial: "backfill-2", minSig: "4", method: "local", onForm: "4" },
     ]);
     expect(promoted()).toEqual(["punch-2", "backfill-1"]);
     // Each trial is measured through its own view.
     expect(api.fetchDataset).toHaveBeenCalledWith(`${RUN.dataset_id}~punch-2`);
   });
 
-  it("tells the Configure page the settings a stage kept, and nothing when it keeps the user's (state/agentEdits.ts)", async () => {
+  it.each([false, true])("tells Configure only about the punch when backfill keeps the user's settings (edited during punch %s)", async (edited) => {
     useAgentEdits.setState({ last: null, shown: 0 });
     llm.completeChat
       .mockResolvedValueOnce('{"candidates": [{"changes": {"punchMinSig": 4}}]}')
-      .mockResolvedValueOnce('{"best": 2, "why": "fewer leftover peaks"}')
+      .mockImplementationOnce(async () => {
+        if (edited) initial.patch({ backfillMethod: "q_shell" });
+        return '{"best": 2, "why": "fewer leftover peaks"}';
+      })
       .mockResolvedValueOnce('{"candidates": [{"changes": {"backfillMethod": "local"}}]}')
-      .mockResolvedValueOnce('{"best": 1, "why": "both seamless"}');
+      .mockResolvedValueOnce(edited ? '{"best":2}' : '{"best": 1, "why": "both seamless"}');
     await startTuning({ dataset, stages: ["punch", "backfill"], trialsPerStage: 2, llm: DEFAULT_SETTINGS });
     expect(useTuneStore.getState().error).toBeNull();
+    expect(usePipelineStore.getState().backfillMethod).toBe(edited ? "q_shell" : "");
+    expect(promoted()).toEqual(["punch-2", "backfill-1"]);
     // The punch kept trial 2 (min σ 4); the backfill kept the user's settings, so only the punch is told.
     expect(useAgentEdits.getState().last).toEqual({ fields: ["punchMinSig"], seq: 1 });
   });
@@ -401,7 +476,8 @@ describe("startTuning", () => {
   it("does not choose a ΔPDF window that reaches unmeasured space, whatever its SNR", async () => {
     usePipelineStore.setState({ punchEnabled: false, backfillEnabled: false, pdfEnabled: true, pdfWindowShape: "" });
     evaluate.evaluateStage.mockImplementation(async () => {
-      const separable = usePipelineStore.getState().pdfWindowShape === "separable";
+      const trials = trialOptions();
+      const separable = trials[trials.length - 1].params?.pdf_window_shape === "separable";
       return { mean_feature_snr: separable ? 980 : 950, window_weight_on_unmeasured: separable ? 0.043 : 4.1e-6 };
     });
     llm.completeChat
@@ -469,13 +545,24 @@ describe("startTuning", () => {
     expect(app).not.toHaveProperty("maxTokens");
   });
 
-  it("re-runs the later stages when a tuned stage changed its settings", async () => {
-    llm.completeChat
-      .mockResolvedValueOnce('{"candidates": [{"changes": {"punchMinSig": 4}}]}')
-      .mockResolvedValueOnce('{"best": 2, "why": "0 leftover peaks"}');
-    await startTuning({ dataset, stages: ["punch"], trialsPerStage: 2, llm: DEFAULT_SETTINGS });
-    expect(runs.map((r) => r.trial)).toEqual(["punch-1", "punch-2", "backfill-1"]);
-    expect(useTuneStore.getState().finishedNote).toMatch(/processed files are unchanged/);
+  describe.each([false, true])("when no edit blocks the winner (auto %s)", (auto) => {
+    it.each([
+      [1, { punchMinSig: "9" }],
+      [2, undefined],
+      [2, { punchMargin: "0.3" }],
+    ] as const)("keeps the usual note and re-runs later stages only for a change (trial %s, edit %j)", async (best, edit) => {
+      llm.completeChat.mockResolvedValueOnce('{"candidates":[{"changes":{"punchMinSig":4}}]}').mockImplementationOnce(async () => {
+        if (edit) initial.patch(edit);
+        return JSON.stringify({ best });
+      });
+      await startTuning({ dataset, stages: ["punch"], trialsPerStage: 2, llm: DEFAULT_SETTINGS, auto });
+      const { finishedNote } = useTuneStore.getState();
+      expect(finishedNote).not.toContain("blocked");
+      expect(finishedNote).toContain(best === 1 ? "Your settings won every tuned stage, so nothing changed" : "Done. Your processed files are unchanged.");
+      if (edit) expect(usePipelineStore.getState()).toMatchObject(edit);
+      if (best === 2) expect(usePipelineStore.getState().punchMinSig).toBe("4");
+      expect(runs.map((r) => r.trial)).toEqual(best === 1 ? ["punch-1", "punch-2"] : ["punch-1", "punch-2", "backfill-1"]);
+    });
   });
 
   it("asks with the flatten's goal and settings without the skill's step when the skills are off (the switch)", async () => {
@@ -533,6 +620,7 @@ describe("startTuning", () => {
     const { stages, active, finishedNote } = useTuneStore.getState();
     expect(active).toBe(false);
     expect(finishedNote).toMatch(/^Stopped/);
+    expect(usePipelineStore.getState().punchMinSig).toBe("");
     expect(stages[0].trials.map((t) => [t.n, t.status])).toEqual([[1, "done"], [2, "stopped"], [3, "skipped"]]);
   });
 

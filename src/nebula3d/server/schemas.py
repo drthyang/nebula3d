@@ -563,7 +563,8 @@ class CorrelationPointsOut(BaseModel):
     r: list[float]  # |r|, Å
     rho: list[float]  # the fitted ρ
     value: list[float]  # signed, in robust σ
-    gain: list[float]  # |c|·E: value / gain is what the envelope describes
+    gain: list[float]  # |c|·E on the decay
+    damping: list[float]  # E on the plateau
 
 
 class CorrelationFitOut(BaseModel):

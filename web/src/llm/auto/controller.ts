@@ -281,6 +281,11 @@ export async function resumeAuto(start?: AutoStart): Promise<void> {
     const dataset = start && runsDataset(start.ctx);
     if (!dataset) throw new Error("resume needs the dataset after a reload");
     openSession({ ...start, ctx: { ...start.ctx, dataset } }).run = r.id;
+    stepNumber = r.steps.reduce((max, { id }) => {
+      const [kind, owner, n] = id.split(":");
+      if (owner !== r.id || (kind !== "auto" && kind !== "put-back")) return max;
+      return Number.isSafeInteger(Number(n)) ? Math.max(max, Number(n)) : max;
+    }, 0);
   }
   // Resume restarts the row: what a fix under way had set aside (before a reload, too) is no longer its.
   void dropAside(r.dataset);

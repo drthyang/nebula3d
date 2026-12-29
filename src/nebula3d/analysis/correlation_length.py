@@ -196,8 +196,8 @@ class CorrelationLengths:
 
     def envelope(self, rho: ArrayLike) -> NDArray[np.float64]:
         """The fitted envelope A·exp(−ρ)·ρ^(−power) + plateau, in σ, at *rho*:
-        what a value is divided by ``pattern`` and ``damping`` to compare with
-        (``|values| / damping`` where ``|pattern|`` is 1)."""
+        compare with ``(|values| / damping - plateau) / |pattern| + plateau``.
+        Only the decaying part is modulated."""
         p = np.asarray(rho, dtype=np.float64)
         return self.amplitude * np.exp(-p) * p ** (-self.power) + self.plateau
 

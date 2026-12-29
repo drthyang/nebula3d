@@ -57,7 +57,7 @@ const FIT: CorrelationFit = {
   pattern_agreement: null,
   resolution_fwhm: null,
   n_points: 4,
-  points: { r: [4, 8, 12, 16], rho: [0.5, 1, 2, 4], value: [60, -37, 13.5, 0.4], gain: [1, 1, 1, 1] },
+  points: { r: [4, 8, 12, 16], rho: [0.5, 1, 2, 4], value: [60, -37, 13.5, 0.4], gain: [1, 1, 1, 1], damping: [1, 1, 1, 1] },
 };
 
 describe("the fields", () => {
@@ -196,7 +196,7 @@ describe("what the panel says about a fit", () => {
 
 describe("the decay plot", () => {
   it("draws each value's size over its gain, the features last", () => {
-    const fit = { ...FIT, points: { ...FIT.points, gain: [1, 0.5, 0.5, 1] } };
+    const fit = { ...FIT, points: { ...FIT.points, gain: [1, 0.5, 0.5, 1], damping: [1, 0.5, 0.5, 1] } };
     const pts = decayPoints(fit);
     expect(pts.map((p) => p.feature)).toEqual([false, true, true, true]);
     expect(pts[0]).toMatchObject({ rho: 4, size: 0.4, value: 0.4, r: 16 });
@@ -204,8 +204,21 @@ describe("the decay plot", () => {
     expect(pts.find((p) => p.rho === 2)).toMatchObject({ size: 27 });
   });
 
+  it.each([1, 0.8])("puts a half-modulated point on the envelope with damping %s", (damping) => {
+    const decay = 6;
+    const plateau = 4;
+    const value = -damping * (decay / 2 + plateau);
+    const fit = {
+      ...FIT, amplitude: decay * Math.E, plateau, modulation: [1 / 3, 0, 0],
+      points: { r: [4], rho: [1], value: [value], gain: [damping / 2], damping: [damping] },
+    };
+    const [point] = decayPoints(fit);
+    expect(point.value).toBe(value);
+    expect(point.size).toBeCloseTo(envelopeAt(fit, 1), 10);
+  });
+
   it("leaves out a value with no gain or at the origin", () => {
-    const fit = { ...FIT, points: { r: [0, 4], rho: [0, 1], value: [9, 9], gain: [1, 0] } };
+    const fit = { ...FIT, points: { r: [0, 4], rho: [0, 1], value: [9, 9], gain: [1, 0], damping: [1, 1] } };
     expect(decayPoints(fit)).toEqual([]);
   });
 
@@ -219,13 +232,13 @@ describe("the decay plot", () => {
     expect([rhoMax, top, floor]).toEqual([4, 100, 0.1]);
     expect(decadeTicks(floor, top)).toEqual([0.1, 1, 10, 100]);
     // A value far below the top sits on the floor, four decades down.
-    const deep = { ...FIT, amplitude: 1e5, points: { r: [4, 8], rho: [0.5, 9], value: [6e4, 0.2], gain: [1, 1] } };
+    const deep = { ...FIT, amplitude: 1e5, points: { r: [4, 8], rho: [0.5, 9], value: [6e4, 0.2], gain: [1, 1], damping: [1, 1] } };
     const s = decayScales(deep, decayPoints(deep));
     expect([s.top, s.floor]).toEqual([1e5, 10]);
   });
 
   it("holds its scales with no points", () => {
-    const empty = { ...FIT, points: { r: [], rho: [], value: [], gain: [] } };
+    const empty = { ...FIT, points: { r: [], rho: [], value: [], gain: [], damping: [] } };
     const s = decayScales(empty, []);
     expect(s.rhoMax).toBe(1);
     expect(s.top).toBeGreaterThan(s.floor);

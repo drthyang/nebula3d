@@ -63,22 +63,33 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("the line's words, decision by decision", () => {
+  it("names each dataset when decisions on two samples reach a reply and its summary", () => {
+    const [a] = propose("Try punchMinSig 6.");
+    const b = { ...a, id: "P2", dataset: "other", shown: { from: "7", to: "8" } };
+    addProposals([b]);
+    dismissCard(a);
+    dismissCard(b);
+    const items = "demo: you kept punchMinSig 5, declined 6; other: you kept punchMinSig 7, declined 8";
+    expect(line()).toBe(`- since last reply, ${items}`);
+    expect(sinceLine(state().decisions, state().proposals, "on the Apply cards")).toBe(`- on the Apply cards, ${items}`);
+  });
+
   it("Apply, Dismiss and Undo on setting cards: update_settings' names, before → after; a decline, the value kept first", async () => {
     const [a] = propose("Try punchMinSig 6.");
     const [b] = propose("Or punchSupercellH 2.");
     await applyCard(a, ctx);
     dismissCard(b);
-    expect(line()).toBe("- since the last reply, you applied punchMinSig 5 → 6; kept punchSupercellH 1, declined 2");
+    expect(line()).toBe("- since last reply, demo: you applied punchMinSig 5 → 6; kept punchSupercellH 1, declined 2");
     markTold(untoldDecisions().through);
     expect(line()).toBeNull();
     undoDecision(state().decisions[0]);
-    expect(line()).toBe("- since the last reply, you undid punchMinSig 6 → 5");
+    expect(line()).toBe("- since last reply, demo: you undid punchMinSig 6 → 5");
   });
 
   it("Edit and apply: the value applied, and the one the reply proposed", async () => {
     const [p] = propose("Try punchMinSig 6.");
     await applyCard(p, ctx, { punchMinSig: "7" });
-    expect(line()).toBe("- since the last reply, you applied punchMinSig 5 → 7 (edited from the proposed 6)");
+    expect(line()).toBe("- since last reply, demo: you applied punchMinSig 5 → 7 (edited from the proposed 6)");
   });
 
   it("a sample fact applied by the user's click reads as any change of theirs: nothing of the grant", async () => {
@@ -86,7 +97,7 @@ describe("the line's words, decision by decision", () => {
     await applyOnClick(p, ctx, TRUSTED);
     expect(state().decisions[0].byClick).toBe(true);
     const text = line()!;
-    expect(text).toBe("- since the last reply, you applied punchSupercellL 1 → 2");
+    expect(text).toBe("- since last reply, demo: you applied punchSupercellL 1 → 2");
     expect(text).not.toMatch(/grant|click|consent|P\d|D\d/i);
   });
 
@@ -117,8 +128,8 @@ describe("the line's words, decision by decision", () => {
       { ...base, id: "D5", proposal: "P1", kind: "trial", title: "Trial #3", shown: trial.shown, action: "dismiss", by: "auto" },
     ];
     expect(sinceLine(ds, [trial, band])).toBe(
-      "- since the last reply, you applied punch trial #3: punchMinSig 5 → 6, punchSupercellH 1 → 2; ran the pipeline from punch; kept |Q| band full, declined 1–20 Å⁻¹; " +
-        "auto mode declined the run from pdf; declined punch trial #3 (punchMinSig=6, punchSupercellH=2)",
+      "- since last reply, demo: you applied punch trial #3: punchMinSig 5 → 6, punchSupercellH 1 → 2; ran the pipeline from punch; demo: you kept |Q| band full, declined 1–20 Å⁻¹; " +
+        "auto mode declined the run from pdf; demo: auto mode declined punch trial #3 (punchMinSig=6, punchSupercellH=2)",
     );
   });
 
@@ -205,7 +216,7 @@ describe("one reply only: the mark of the decisions told", () => {
     const told = untoldDecisions().through;
     dismissCard(b); // during the reply
     markTold(told); // the reply came back
-    expect(line()).toBe("- since the last reply, you kept punchSupercellH 1, declined 2");
+    expect(line()).toBe("- since last reply, demo: you kept punchSupercellH 1, declined 2");
     markTold(0); // never back
     expect(state().told).toBe(1);
   });
@@ -220,7 +231,7 @@ describe("one reply only: the mark of the decisions told", () => {
     expect(file.told).toBe(1);
     clearDecisions();
     restoreDecisions(readDecisions(file));
-    expect(line()).toBe("- since the last reply, you kept punchSupercellH 1, declined 2");
+    expect(line()).toBe("- since last reply, demo: you kept punchSupercellH 1, declined 2");
     const { told, ...old } = file;
     void told;
     restoreDecisions(readDecisions(old));
@@ -236,5 +247,20 @@ describe("one reply only: the mark of the decisions told", () => {
     logDecision(base);
     markTold(1);
     expect(untoldDecisions()).toEqual({ decisions: [expect.objectContaining({ id: "D2" })], through: 2 });
+  });
+
+  it("reloads the cards, their decisions and the mark of those told", async () => {
+    const [p] = propose("Try punchMinSig 6.");
+    dismissCard(p);
+    markTold(1);
+    const saved = decisionsForFile();
+    vi.stubGlobal("sessionStorage", { getItem: (key: string) => key === "nebula3d.chat.decisions.v1" ? JSON.stringify(saved) : null });
+    try {
+      vi.resetModules();
+      const reloaded = await import("../apply/decisions");
+      expect(reloaded.decisionsForFile()).toEqual(saved);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

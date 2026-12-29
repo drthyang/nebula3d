@@ -242,11 +242,33 @@ describe("a tuning asked for in the chat", () => {
     ["during a trial", (edit) => void (onRun = () => { if (sent.length === 2) edit(); })],
     ["while the model judges", (edit) => void llm.completeChat.mockReset().mockResolvedValueOnce(PROPOSE).mockImplementation(async () => (edit(), '{"best":2,"why":"scripted"}'))],
   ];
+  it.each(edits)("the tuned setting edited %s stays", async (_, at) => {
+    llm.completeChat.mockResolvedValueOnce(PROPOSE).mockResolvedValue('{"best":2}');
+    at(() => patch({ punchMinSig: "9" }));
+    await tune();
+    expect(sent.slice(0, 3).map((r) => r.params.punch_min_significance)).toEqual([7, 5, 8]);
+    expect(form().punchMinSig).toBe("9");
+    expect(useTuneStore.getState().stages[0].best).toBe(1);
+  });
+  it("keeps an edit made while the next stage runs on the winner", async () => {
+    let shown: string | undefined;
+    onRun = () => {
+      if (sent.length !== 4) return;
+      shown = form().punchMinSig;
+      patch({ punchMinSig: "9" });
+    };
+    llm.completeChat.mockResolvedValueOnce(PROPOSE).mockResolvedValue('{"best":2}');
+    await tune();
+    expect(sent[3].params.punch_min_significance).toBe(5);
+    expect(shown).toBe("5");
+    expect(form().punchMinSig).toBe("9");
+  });
   it.each(edits)("another setting of the stage edited %s stays", async (_, at) => {
     llm.completeChat.mockResolvedValueOnce(PROPOSE).mockResolvedValue('{"best":2,"why":"scripted"}');
-    at(() => patch({ punchMargin: "0.09" }));
+    at(() => patch({ punchMargin: "0.09", pdfQMax: "4.1" }));
     await tune();
-    expect(form()).toMatchObject({ ...FORM_A, punchMinSig: "5", punchMargin: "0.09" });
+    expect(form()).toMatchObject({ ...FORM_A, punchMinSig: "5", punchMargin: "0.09", pdfQMax: "4.1" });
+    expect(sent.slice(0, 4).map((r) => r.params.pdf_q_max)).toEqual([9, 9, 9, 4.1]);
     // Each trial ran with the settings it is listed and judged with: those the tuning started from, and its own change.
     expect(sent.slice(0, 3).map((r) => [r.params.punch_min_significance, r.params.punch_margin])).toEqual([[7, 0.04], [5, 0.04], [8, 0.04]]);
     const { trials } = useTuneStore.getState().stages.find((s) => s.stage === "punch")!;

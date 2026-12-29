@@ -1,0 +1,4 @@
+- Reloading the page used to lose the auto run and your Apply card decisions. The decisions now survive a reload, and Resume restarts the interrupted step.
+- Chat tuning now updates Configure as each stage finishes. If tuning stops or fails, Configure keeps the finished stages’ settings and your edits. Trial values stay off the form.
+- NEBULA Pilot used to receive decisions from different samples without their names. Each group of decisions now names its dataset.
+- With a propagation vector, the correlation plot could show the plateau above the fitted curve. The points now use the curve’s scale. The fitted lengths are unchanged.

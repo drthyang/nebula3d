@@ -266,7 +266,7 @@ export function envelopeAt(fit: CorrelationFit, rho: number): number {
 
 export interface DecayPoint {
   rho: number; // distance in correlation lengths along the vector's own direction
-  size: number; // |value| / (|c|·E), σ: what the envelope describes
+  size: number; // σ on the fitted envelope's scale
   value: number; // as read, σ (signed)
   r: number; // Å
   feature: boolean; // |value| at or above the fit's threshold
@@ -274,11 +274,12 @@ export interface DecayPoint {
 
 /** The plot's points, features last (drawn over the rest). */
 export function decayPoints(fit: CorrelationFit): DecayPoint[] {
-  const { r, rho, value, gain } = fit.points;
+  const { r, rho, value, gain, damping } = fit.points;
   const out: DecayPoint[] = [];
   for (let i = 0; i < rho.length; i++) {
     if (!(gain[i] > 0) || !(rho[i] > 0)) continue;
-    out.push({ rho: rho[i], size: Math.abs(value[i]) / gain[i], value: value[i], r: r[i], feature: Math.abs(value[i]) >= fit.min_sigma });
+    const size = (Math.abs(value[i]) - damping[i] * fit.plateau) / gain[i] + fit.plateau;
+    out.push({ rho: rho[i], size, value: value[i], r: r[i], feature: Math.abs(value[i]) >= fit.min_sigma });
   }
   return out.sort((p, q) => Number(p.feature) - Number(q.feature));
 }
