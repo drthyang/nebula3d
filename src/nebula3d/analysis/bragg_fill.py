@@ -41,7 +41,6 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy import ndimage, sparse
 
-from nebula3d.analysis.bragg_qa import q_voxel_size
 from nebula3d.core import HKLVolume, q_magnitude_from_axes
 from nebula3d.run_policy import current_policy, units_in_order
 from nebula3d.utils.counting import bincount
@@ -948,11 +947,11 @@ def _fill_direct_beam(
     q_beam = float(qc[-1])
     if qc.size > 1:
         dqs = np.diff(qc)
-        tol = 1e-9
-        pos = dqs[dqs > tol]
+        pos = dqs[dqs > 1e-9]
         step = float(np.median(pos)) if pos.size else 0.0
-        # Face neighbours differ in |Q| by at most one voxel edge, even at the origin.
-        brk = np.where(dqs > max(q_gap, 5.0 * step, max(q_voxel_size(vol)) + tol))[0]
+        # a gap: a jump in the sorted |Q| larger than max(q_gap, 5 × the median
+        # non-zero spacing) (Å⁻¹); the step from the origin's own voxel is none
+        brk = np.where((dqs > max(q_gap, 5.0 * step)) & (qc[:-1] > 1e-9))[0]
         if brk.size:
             q_beam = float(qc[brk[0]])
     # Fill ONLY the actual beam footprint — the connected punched holes plus the

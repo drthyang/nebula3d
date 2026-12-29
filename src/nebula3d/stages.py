@@ -242,8 +242,9 @@ CALCULATION_HISTORY: dict[tuple[str, int], str] = {
     ("backfill", 2): "masked voxels stored as NaN or infinity are filled like the others "
                      "(pull request 267); they were skipped and marked as measured: a "
                      "volume with none under its mask kept every bit",
-    ("backfill", 3): "a single voxel step in |Q| could cut the direct beam short on a coarse "
-                     "grid and put its sampling shell in the negative halo",
+    ("backfill", 3): "the direct beam's edge no longer falls on Q = 0 where the first step in "
+                     "|Q| is just above 0.05 1/Å (pull request 282): only such fills moved; "
+                     "and what is not a number is masked when an HDF5 file is read",
 }
 
 #: Each stage by name.

@@ -128,7 +128,7 @@ by 2π and gives the units with the file, `units`). The arrays are float64 on di
 float32 run converts them slab by slab and records its precision, so
 `nebula3d.load(path, dtype=None)` and `nebula3d.io.load_delta_pdf` give it back,
 and a file NEBULA3D wrote loads back losslessly (values under the mask
-included). Files written before this layout (`/entry/{data, sigma, mask, h_axis,
+included; NaN and infinity come back masked). Files written before this layout (`/entry/{data, sigma, mask, h_axis,
 k_axis, l_axis, ub_matrix}` volumes, root `data`/`x_axis`/… ΔPDFs with `lat_*`
 attributes) still load.
 

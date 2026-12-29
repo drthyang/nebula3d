@@ -160,6 +160,19 @@ def test_a_diagonal_bridge_across_a_larger_gap_leaves_the_node_its_own_fill():
     assert filled.data[19, 18, 18] == 9.0
 
 
+def test_a_node_joined_along_a_coarse_axis_is_not_filled_as_the_beam():
+    """One voxel along L is 0.12 1/Å here: that jump is a gap all the same."""
+    vol = HKLVolume.from_arrays(np.full((33,) * 3, 5.0), *[(-16, 16)] * 3,
+                                ub_matrix=np.diag([0.03, 0.03, 0.12]))
+    vol.data[15:18, 15:18, 17:21] = 9.0
+    vol.mask[vol.q_magnitude() <= 0.09] = False
+    vol.mask[16, 16, 17:20] = False
+
+    filled = backfill_bragg(vol)
+    assert filled.data[16, 16, 16] == 5.0
+    assert filled.data[16, 16, 18] > 7.0
+
+
 def _ramp_vol(n=15):
     """A linear ramp: harmonic, so an exact Laplace fill must reproduce it."""
     i, j, k = np.meshgrid(*(np.arange(n),) * 3, indexing="ij")
