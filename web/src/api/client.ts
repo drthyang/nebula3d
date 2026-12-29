@@ -199,9 +199,9 @@ export function fetchMeta(volumeId: string): Promise<VolumeMeta> {
   return getJSON<VolumeMeta>(`/api/volumes/${encodeURIComponent(volumeId)}/meta`);
 }
 
-export function fetchVolumeCoverage(volumeId: string): Promise<VolumeCoverage> {
-  if (PYODIDE_MODE) return engine.volumeCoverage(volumeId);
-  return getJSON<VolumeCoverage>(`/api/volumes/${encodeURIComponent(volumeId)}/coverage`);
+export function fetchVolumeCoverage(volumeId: string, edgeTrim: number): Promise<VolumeCoverage> {
+  if (PYODIDE_MODE) return engine.volumeCoverage(volumeId, edgeTrim);
+  return getJSON<VolumeCoverage>(`/api/volumes/${encodeURIComponent(volumeId)}/coverage?edge_trim=${edgeTrim}`);
 }
 
 /**

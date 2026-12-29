@@ -1,16 +1,16 @@
 // qmax_coverage: whether the forward transform reaches past the measured
 // reciprocal space, and where the raw counts begin and end in |Q|.
 //
-// The coverage is measured once, in Python (nebula3d.analysis.coverage), on the
-// raw volume's |Q| shells in 3D, and read through either adapter (the server's
-// GET /api/volumes/{id}/coverage, the webbridge's volume_coverage_json), as the
-// other Python-served tools are. The principal planes only show where: the
-// figure opens on the first of them through the origin.
+// Python (nebula3d.analysis.coverage) measures 3D |Q| shells on the raw data
+// after the run's edge trim. Both adapters serve that measurement (the server's
+// GET /api/volumes/{id}/coverage and the webbridge's volume_coverage_json).
+// The figure shows the first principal plane through the origin.
 
 import { fetchDpdfMeta, fetchVolumeCoverage } from "../../../api/client";
 import type { VolumeCoverage } from "../../../api/types";
-import { settingsOf, type PipelineConfig } from "../../../state/pipelineStore";
-import { dpdfVolumeId, hklVolumeId, safe, stageVolumeId } from "../../context/loadContext";
+import { tunedDataset } from "../../../state/datasetSettings";
+import { edgeTrimLayers, settingsOf, type PipelineConfig } from "../../../state/pipelineStore";
+import { dpdfVolumeId, hklVolumeId, safe } from "../../context/loadContext";
 import { qRadius } from "../../context/pipelineContext";
 import { roundSig } from "../../metrics/sliceStats";
 import { skillsOn } from "../../skills";
@@ -73,8 +73,9 @@ export const qmax_coverage: ChatTool = {
   run: async (_args, ctx) => {
     const { dataset } = ctx;
     const meta = await recipMeta(dataset);
-    const rawId = stageVolumeId(dataset, "raw") ?? hklVolumeId(dataset)!;
-    const c = await fetchVolumeCoverage(rawId);
+    const s = settingsOf(dataset.id);
+    const trim = edgeTrimLayers(settingsOf(tunedDataset(dataset.id)));
+    const c = await fetchVolumeCoverage(hklVolumeId(dataset)!, trim);
     // The planes only show where: the first principal plane through the origin.
     const shown = RECIP_PLANES.find((p) => {
       const r = recipRange(meta, RECIP_FIXED[p]);
@@ -89,7 +90,6 @@ export const qmax_coverage: ChatTool = {
     const dmeta = dId ? await safe(fetchDpdfMeta(dId)) : null;
     // The ΔPDF records max |Q| over its grid: the box corner.
     const cornerQ = dmeta?.q_max ?? null;
-    const s = settingsOf(dataset.id);
     const settled = windowReach(s, { corner: cornerQ, box: boxQ, measured: c.measured_q_max, zeros });
     // An ellipsoid window (what a lattice whose symmetry mixes axes gets) is
     // inscribed in the box: its reach varies with direction, and only the

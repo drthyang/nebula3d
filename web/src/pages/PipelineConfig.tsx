@@ -438,13 +438,14 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
   });
   // Where the raw counts begin and end in |Q|: past either edge most voxels hold
   // no counts, so the ΔPDF's |Q| band belongs inside them.
-  const rawCoverageQ = useQuery({
-    queryKey: ["coverage", punchInputId],
-    queryFn: () => fetchVolumeCoverage(punchInputId as string),
-    enabled: Boolean(punchInputId) && punchPreviewStage?.name === "raw",
+  const rawVolumeId = punchPreviewStage?.name === "raw" ? punchPreviewStage.volume_id : null;
+  const edgeTrim = edgeTrimLayers(s);
+  const { data: rawEdges } = useQuery({
+    queryKey: ["coverage", rawVolumeId, edgeTrim],
+    queryFn: () => fetchVolumeCoverage(rawVolumeId!, edgeTrim),
+    enabled: Boolean(rawVolumeId),
     staleTime: Infinity,
   });
-  const rawEdges = rawCoverageQ.data;
   // The symmetry average (stage 0), read against the raw volume: the class the
   // run will take and its checks, what the file declares (symmetrized already:
   // the stage passes it through) and what is declared for it ("Use it").
@@ -453,7 +454,6 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
   // "Compare Laue classes" reads the raw volume with the run's settings (its
   // edge trim, punch cell and footprint), and the form's custom class beside
   // the presets.
-  const rawVolumeId = punchPreviewStage?.name === "raw" ? punchPreviewStage.volume_id : null;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `s` changes with every field the run reads
   const compareParams = useMemo(() => formToParams(usePipelineStore.getState()), [s]);
   const compareExtra = useMemo(() => (laue.group?.label === "custom" ? [s.symmetryLaue.trim()] : []), [laue.group, s.symmetryLaue]);
@@ -1067,7 +1067,7 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
                 <Field className={flash("edgeTrim")} label={SETTING_LABEL.edgeTrim}>
                   <select
                     aria-label="Edge trim"
-                    value={String(edgeTrimLayers(s))}
+                    value={String(edgeTrim)}
                     title="Voxel layers taken off the raw input's coverage edge (the NeXus Viewer's edge erosion)"
                     onChange={(e) => patch({ edgeTrim: Number(e.target.value) === DEFAULT_EDGE_TRIM ? "" : e.target.value })}
                   >
@@ -1981,7 +1981,7 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm"
-                        title="Set the band to where the raw data's counts begin and end"
+                        title="Set the band to where raw counts begin and end after the run's edge trim"
                         onClick={() =>
                           updatePdfQBand(
                             rawEdges.q_min_edge != null ? Math.ceil(rawEdges.q_min_edge * 20) / 20 : 0,

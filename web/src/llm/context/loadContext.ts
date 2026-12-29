@@ -16,13 +16,13 @@ import {
 } from "../../api/client";
 import { readDpdfSlices, readSlices } from "../../api/sliceBatch";
 import type { Dataset, DeltaPdfMeta, FlattenSettings, ProtectedLabels, Slice, VolumeMeta } from "../../api/types";
+import { tunedDataset } from "../../state/datasetSettings";
 import { settingsOf } from "../../state/pipelineStore";
 import { buildPipelineContext, type PipelineContext, type StageSlices } from "./pipelineContext";
 import { datasetName } from "../../api/datasetName";
 
-// The punch's indexing supercell as the Configure page has it (blank = 1).
 const punchSupercell = (dataset: string): [number, number, number] => {
-  const s = settingsOf(dataset);
+  const s = settingsOf(tunedDataset(dataset));
   return [s.punchSupercellH, s.punchSupercellK, s.punchSupercellL].map((v) => Number(v) || 1) as [number, number, number];
 };
 
@@ -198,6 +198,7 @@ export async function loadPipelineContext(
 
   const slices: StageSlices = { raw, ringremoved, braggpunched, backfilled, flattened, dpdf: dpdfSlice };
 
+  const supercell = protectedLabels?.header.cell ?? punchSupercell(dataset.id);
   const context = buildPipelineContext({
     datasetLabel: datasetLabel(dataset),
     plane: recip?.plane ?? DEFAULT_RECIP_CUT.plane,
@@ -207,7 +208,7 @@ export async function loadPipelineContext(
     braggProfile,
     consistency: consistencyCheck?.metrics ?? null,
     slices,
-    supercell: punchSupercell(dataset.id),
+    supercell,
     protectedLabels,
     ...(allLeftovers ? { leftoverTopK: Infinity } : {}),
     flattenSettings: flatten.settings,
@@ -218,6 +219,6 @@ export async function loadPipelineContext(
     context,
     slices,
     lattice: hklMeta?.lattice ?? dpdfMeta?.lattice ?? null,
-    scan: { protectedLabels: protectedLabels?.header.recorded !== false ? protectedLabels : null, supercell: punchSupercell(dataset.id) },
+    scan: { protectedLabels: protectedLabels?.header.recorded !== false ? protectedLabels : null, supercell },
   };
 }

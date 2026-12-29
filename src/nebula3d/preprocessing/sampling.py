@@ -60,21 +60,27 @@ def trim_coverage_edge(vol: HKLVolume, voxels: int = 1, *,
     trimmed voxels kept a measured partner), and an equivalent voxel can see
     the coverage edge where this one meets the volume's face.
     """
-    if voxels <= 0:
+    edge = coverage_edge(vol, voxels, symmetry)
+    if edge is None:
         return 0
-    measured = vol.mask & np.isfinite(vol.data)
-    if measured.all():
-        return 0
-    edge = ndimage.binary_dilation(~measured, structure=np.ones((3, 3, 3), dtype=bool),
-                                   iterations=int(voxels))
-    edge &= measured
-    if symmetry is not None:
-        edge = symmetry.orbit_any(edge) & measured
-    del measured
     vol.mask[edge] = False
     vol.data[edge] = 0.0
     vol.sigma[edge] = 0.0
     return int(edge.sum())
+
+
+def coverage_edge(vol: HKLVolume, voxels: int,
+                  symmetry: GridSymmetry | None) -> NDArray[np.bool_] | None:
+    """The measured voxels :func:`trim_coverage_edge` removes, or None for no trim."""
+    if voxels <= 0:
+        return None
+    measured = vol.mask & np.isfinite(vol.data)
+    if measured.all():
+        return None
+    # Box dilation without keeping a list of changed coordinates for later layers.
+    edge = ndimage.maximum_filter(~measured, size=2 * int(voxels) + 1, mode="nearest")
+    edge &= measured
+    return edge if symmetry is None else symmetry.orbit_any(edge) & measured
 
 
 def azimuthal_sampling_mask(

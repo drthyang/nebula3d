@@ -85,33 +85,17 @@ def box_extent_q(vol: HKLVolume) -> tuple[float, float]:
     return (float(min(faces)) if faces else 0.0), corner_q
 
 
-def _crossing(q: NDArray[np.float64], s: NDArray[np.float64], level: float,
-              rising: bool) -> float | None:
-    """The |Q| where ``s`` first rises (or last falls) through ``level``,
-    interpolated between shell centres; None when it never crosses."""
-    above = s >= level
-    if not above.any():
+def _crossing(q: NDArray[np.float64], s: NDArray[np.float64], level: float) -> float | None:
+    """First rise through level, or the last fall when read in reverse."""
+    above = np.flatnonzero(s >= level)
+    if not above.size or above[0] == 0:
         return None
-    if rising:
-        k = int(np.argmax(above))
-        if k == 0:
-            return None
-        j = k - 1
-    else:
-        k = int(len(s) - 1 - np.argmax(above[::-1]))
-        if k == len(s) - 1:
-            return None
-        j = k + 1
+    k = above[0]
+    j = k - 1
     # Linear interpolation between the shells j and k either side of the crossing:
     # |Q| = q_j + (level − s_j) / (s_k − s_j)·(q_k − q_j).
     t = (level - s[j]) / (s[k] - s[j])
     return float(q[j] + t * (q[k] - q[j]))
-
-
-def _last_full(q: NDArray[np.float64], s: NDArray[np.float64]) -> float | None:
-    """The centre of the last shell whose share is ``FULL`` or more; None if none is."""
-    full = s >= FULL
-    return float(q[len(s) - 1 - np.argmax(full[::-1])]) if full.any() else None
 
 
 def q_coverage(vol: HKLVolume, q_step: float = 0.1, min_voxels: int = 50) -> QCoverage:
@@ -151,12 +135,14 @@ def q_coverage(vol: HKLVolume, q_step: float = 0.1, min_voxels: int = 50) -> QCo
     q = ((np.arange(nbins)[keep] + 0.5) * q_step).astype(np.float64)
     share = (counted[keep] / total[keep]).astype(np.float64)
     seen_share = (measured[keep] / total[keep]).astype(np.float64)
+    full = q[share >= FULL]
+    fully_measured = q[seen_share >= FULL]
     return QCoverage(
         q=q, counted=share, measured=seen_share, n_voxels=total[keep],
-        q_min_edge=_crossing(q, share, HALF, rising=True),
-        q_max_edge=_crossing(q, share, HALF, rising=False),
-        full_q_min=(float(q[np.argmax(share >= FULL)]) if (share >= FULL).any() else None),
-        full_q_max=_last_full(q, share),
-        measured_q_max=_last_full(q, seen_share),
+        q_min_edge=_crossing(q, share, HALF),
+        q_max_edge=_crossing(q[::-1], share[::-1], HALF),
+        full_q_min=float(full[0]) if full.size else None,
+        full_q_max=float(full[-1]) if full.size else None,
+        measured_q_max=float(fully_measured[-1]) if fully_measured.size else None,
         box_q=_box_q, box_corner_q=corner_q, q_step=float(q_step),
     )

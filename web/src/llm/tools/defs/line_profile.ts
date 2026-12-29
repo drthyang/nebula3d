@@ -2,16 +2,14 @@
 // stage's volume.
 
 import { fetchDpdfSlice, fetchSlice } from "../../../api/client";
-import { axisUnit, pdfHasNoCell, type RealAxis } from "../../../components/lengthUnit";
-import type { Slice } from "../../../api/types";
+import { axisUnit, pdfHasNoCell } from "../../../components/lengthUnit";
+import { gridValue, snapIndex, type VolumeGrid } from "../../../components/regionMark";
 import { dpdfVolumeId, RECIP_STAGES, safe, stageVolumeId } from "../../context/loadContext";
 import { reading } from "../../inference";
 import { median, roundSig } from "../../metrics/sliceStats";
 import { keysOf } from "../facts";
-import type { ViewTarget } from "../openView";
 import { num, oneOf } from "../shared/args";
 import {
-  checkDpdfCut,
   checkInRange,
   cleanupView,
   DPDF_FIXED,
@@ -23,7 +21,6 @@ import {
   RECIP_FIXED,
   RECIP_PLANES,
   recipMeta,
-  recipRange,
   XYZ,
 } from "../shared/cuts";
 import { described, description } from "../shared/describe";
@@ -65,46 +62,42 @@ export const line_profile: ChatTool = {
     const along = oneOf(args, "along", axes);
     const a = axes.indexOf(along);
     const at = (args.at && typeof args.at === "object" ? args.at : {}) as Args;
-    const others = [0, 1, 2].filter((i) => i !== a);
+    const [across, fixed] = ([0, 1, 2] as const).filter((i) => i !== a);
     const coord = (i: number) => num(at, axes[i], 0);
-    const [o1, fixed] = others; // the plane is cut along `fixed`; the line sits at o1
     const nPoints = Math.round(Math.min(128, Math.max(16, num(args, "n_points", 64))));
 
-    let slice: Slice | null;
-    let plane: string;
-    let view: ViewTarget;
-    let units = "r.l.u.";
-    let noCell = false;
-    if (real) {
-      const meta = await dpdfMeta(dataset);
-      noCell = pdfHasNoCell(meta);
-      units = axisUnit(along as RealAxis, noCell);
-      plane = DPDF_PLANES.find((p) => DPDF_FIXED[p] === fixed)!;
-      checkDpdfCut(meta, fixed, coord(fixed));
-      slice = await safe(fetchDpdfSlice(dpdfVolumeId(dataset)!, plane, coord(fixed)));
-      view = dpdfView(meta, plane, coord(fixed));
-    } else {
-      const meta = await recipMeta(dataset);
-      const id = stageVolumeId(dataset, stage);
-      if (!id) throw new ToolArgError(`stage ${stage} has no output for this dataset`);
-      plane = RECIP_PLANES.find((p) => RECIP_FIXED[p] === fixed)!;
-      checkInRange(axes[fixed], coord(fixed), recipRange(meta, fixed));
-      slice = await safe(fetchSlice(id, plane, coord(fixed)));
-      view = cleanupView(plane, coord(fixed));
+    const meta = real ? await dpdfMeta(dataset) : await recipMeta(dataset);
+    const id = real ? dpdfVolumeId(dataset) : stageVolumeId(dataset, stage);
+    if (!id) throw new ToolArgError(`stage ${stage} has no output for this dataset`);
+    const dpdf = "x_range" in meta;
+    const noCell = dpdf && pdfHasNoCell(meta);
+    const ranges: VolumeGrid["ranges"] = dpdf
+      ? [meta.x_range, meta.y_range, meta.z_range]
+      : [meta.h_range, meta.k_range, meta.l_range];
+    for (const i of at[axes[across]] == null ? [fixed] : [fixed, across]) {
+      checkInRange(axes[i], coord(i), ranges[i], noCell ? axisUnit(XYZ[i], true) : "");
     }
+    const plane = real
+      ? DPDF_PLANES.find((p) => DPDF_FIXED[p] === fixed)!
+      : RECIP_PLANES.find((p) => RECIP_FIXED[p] === fixed)!;
+    const read = real ? fetchDpdfSlice : fetchSlice;
+    const slice = await safe(read(id, plane, coord(fixed)));
     if (!slice) throw new Error(`could not read the ${stage} slice`);
+    const grid = { ranges, shape: meta.shape };
+    const cut = gridValue(grid, fixed, snapIndex(grid, fixed, slice.header.cut_value ?? coord(fixed)));
+    const view = dpdf ? dpdfView(meta, plane, cut) : cleanupView(plane, cut);
 
     // In each plane the lower-indexed in-plane axis is x, the other y.
     const { nx, ny, x_axis, y_axis } = slice.header;
-    const alongIsX = a < o1;
+    const alongIsX = a < across;
     const lineAxis = alongIsX ? x_axis : y_axis;
     const crossAxis = alongIsX ? y_axis : x_axis;
     let cross = 0;
     for (let i = 1; i < crossAxis.length; i++) {
-      if (Math.abs(crossAxis[i] - coord(o1)) < Math.abs(crossAxis[cross] - coord(o1))) cross = i;
+      if (Math.abs(crossAxis[i] - coord(across)) < Math.abs(crossAxis[cross] - coord(across))) cross = i;
     }
     const n = alongIsX ? nx : ny;
-    const value = (i: number) => slice!.data[alongIsX ? cross * nx + i : i * nx + cross];
+    const value = (i: number) => slice.data[alongIsX ? cross * nx + i : i * nx + cross];
 
     const finite: number[] = [];
     let max = -Infinity, min = Infinity, argMax = 0, argMin = 0;
@@ -127,14 +120,12 @@ export const line_profile: ChatTool = {
       const m = Math.min(n, start + block) - start;
       points.push([roundSig(pos / m, 4), cnt ? roundSig(sum / cnt, 4) : null]);
     }
-    const through = Object.fromEntries(
-      [o1, fixed].map((i) => [axes[i], roundSig(i === o1 ? crossAxis[cross] : coord(fixed), 4)]),
-    );
+    const through = { [axes[across]]: roundSig(crossAxis[cross], 4), [axes[fixed]]: roundSig(cut, 4) };
     const result = {
       stage,
       along,
       through,
-      units,
+      units: real ? axisUnit(XYZ[a], noCell) : "r.l.u.",
       ...noCellFact(noCell),
       points, // [position, block mean]; null = masked
       max: finite.length ? { at: roundSig(lineAxis[argMax], 4), value: roundSig(max, 4) } : null,

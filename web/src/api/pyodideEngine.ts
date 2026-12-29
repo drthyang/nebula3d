@@ -691,8 +691,8 @@ export const engine = {
   volumeMeta(volumeId: string): Promise<VolumeMeta> {
     return jsonCall<VolumeMeta>("volume_meta_json", [volumeId]);
   },
-  volumeCoverage(volumeId: string): Promise<VolumeCoverage> {
-    return jsonCall<VolumeCoverage>("volume_coverage_json", [volumeId]);
+  volumeCoverage(volumeId: string, edgeTrim: number): Promise<VolumeCoverage> {
+    return jsonCall<VolumeCoverage>("volume_coverage_json", [volumeId, edgeTrim]);
   },
   ringSurvey(volumeId: string, sliceAxis: string, edgeTrim: number): Promise<RingSurvey> {
     return jsonCall<RingSurvey>("volume_ring_survey_json", [volumeId, sliceAxis, edgeTrim]);

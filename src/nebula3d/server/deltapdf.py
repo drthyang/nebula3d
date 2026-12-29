@@ -276,12 +276,6 @@ def _robust_far(data2d: np.ndarray, xs: np.ndarray, ys: np.ndarray,
     return float(np.percentile(vals, pct)) or 1.0
 
 
-def _cut_value(d: DeltaPdfData, plane: str, value: float) -> float:
-    """The grid value actually cut along the plane's fixed axis (its unit)."""
-    fixed = {"xy": d.z_axis, "xz": d.y_axis, "yz": d.x_axis}[plane]
-    return float(fixed[_nearest(fixed, value)])
-
-
 def dpdf_slice_envelope(path: Path, plane: str, value: float) -> bytes:
     """Extract one orthoslice and pack it into the binary slice envelope."""
     d = load_dpdf(path)
@@ -306,8 +300,7 @@ def dpdf_slice_envelope(path: Path, plane: str, value: float) -> bytes:
     xl, yl = (f"{names[c]} ({units[c]})" for c in plane)
     cut = f"{names[fixed]} = {at:.3g} {units[fixed]}"
 
-    angle, center, perp = section_geometry(
-        d.cell_angles, plane[0], plane[1], _cut_value(d, plane, value))
+    angle, center, perp = section_geometry(d.cell_angles, plane[0], plane[1], at)
     header = {
         "ny": int(data2d.shape[0]),
         "nx": int(data2d.shape[1]),
@@ -316,6 +309,7 @@ def dpdf_slice_envelope(path: Path, plane: str, value: float) -> bytes:
         "x_label": xl,
         "y_label": yl,
         "cut_label": cut,
+        "cut_value": at,
         "robust_max": _robust_far(
             data2d, xs, ys, axes_angle=angle,
             r_min=COLOUR_R_MIN if d.in_angstrom else COLOUR_R_MIN / (2.0 * np.pi)),

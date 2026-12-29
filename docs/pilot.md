@@ -647,8 +647,8 @@ miss is a note.
     its weight on unmeasured space by construction, so that weight, or the
     taper's reach, is its own target, not a check: the verdict says so, and
     judges where the counts end and a band that is set, which needs attention
-    past the counts' edges. The coverage is measured once, in Python, on the
-    raw volume's |Q| shells in 3D (`analysis/coverage.py`, served by both
+    past the counts' edges. Python measures coverage in 3D |Q| shells on the
+    raw data after the run's edge trim (`analysis/coverage.py`, served by both
     adapters: `GET /api/volumes/{id}/coverage` and the webbridge's
     `volume_coverage_json`); the principal planes only show where. It gives
     where the counts begin and end in |Q|, where a shell's voxels stop being

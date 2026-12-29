@@ -47,6 +47,10 @@ tests/test_webbridge.py::test_dpdf_features_json_is_the_servers_response[False]
 tests/test_webbridge.py::test_dpdf_features_json_is_the_servers_response[True]
 tests/test_webbridge.py::test_modulation_payloads_are_the_servers
 tests/test_webbridge.py::test_ring_diagnostics_json_is_the_servers_response
+tests/test_webbridge.py::test_volume_coverage_json_is_the_servers_response[coarse]
+tests/test_webbridge.py::test_volume_coverage_json_is_the_servers_response[cubic]
+tests/test_webbridge.py::test_volume_coverage_json_is_the_servers_response[demo]
+tests/test_webbridge.py::test_volume_coverage_json_is_the_servers_response[hexagonal]
 tests/test_webbridge.py::test_volume_coverage_json_is_the_servers_response[nan]
 tests/test_webbridge.py::test_volume_coverage_json_is_the_servers_response[zeros]
 tests/test_webbridge.py::test_volume_shell_floors_json_is_the_servers_response

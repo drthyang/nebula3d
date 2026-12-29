@@ -933,6 +933,7 @@ export interface ModulationRecord {
  * punched stage's grid, read from the run's punch record.
  */
 export interface ProtectedLabelsHeader extends SliceHeader {
+  cell?: [number, number, number] | null;
   recorded: boolean; // false: the record predates what the search left alone, and nothing is labelled
   declared: ModulationDeclaration | null;
   legend: ModulationPosition[];
@@ -952,6 +953,7 @@ export interface SliceHeader {
   x_label: string;
   y_label: string;
   cut_label: string;
+  cut_value?: number;
   robust_max: number;
   // Real-space (ΔPDF) sections only: the true angle between the x and y axes
   // (deg; γ for x_H–y_K, β for x_H–z_L, α for y_K–z_L), the display position of
