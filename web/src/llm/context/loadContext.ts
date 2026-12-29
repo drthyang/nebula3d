@@ -16,14 +16,17 @@ import {
 } from "../../api/client";
 import { readDpdfSlices, readSlices } from "../../api/sliceBatch";
 import type { Dataset, DeltaPdfMeta, FlattenSettings, ProtectedLabels, Slice, VolumeMeta } from "../../api/types";
+import { gridValue, snapIndex, type Axis, type Vec3, type VolumeGrid } from "../../components/regionMark";
 import { tunedDataset } from "../../state/datasetSettings";
 import { settingsOf } from "../../state/pipelineStore";
 import { buildPipelineContext, type PipelineContext, type StageSlices } from "./pipelineContext";
 import { datasetName } from "../../api/datasetName";
 
-const punchSupercell = (dataset: string): [number, number, number] => {
+/** Use the recorded cell for punch outputs and the source dataset's form for raw data. */
+export const punchCell = (dataset: string, recorded?: number[] | null): Vec3 => {
+  if (recorded) return [recorded[0], recorded[1], recorded[2]];
   const s = settingsOf(tunedDataset(dataset));
-  return [s.punchSupercellH, s.punchSupercellK, s.punchSupercellL].map((v) => Number(v) || 1) as [number, number, number];
+  return [s.punchSupercellH, s.punchSupercellK, s.punchSupercellL].map((v) => Number(v) || 1) as Vec3;
 };
 
 export interface Cut {
@@ -35,6 +38,17 @@ export interface Cut {
 // all most visible, and the z=0 real-space plane through the origin.
 export const DEFAULT_RECIP_CUT: Cut = { plane: "hk0", value: 0 };
 export const DEFAULT_DPDF_CUT: Cut = { plane: "xy", value: 0 };
+
+export const RECIP_FIXED: Record<string, Axis> = { hk0: 2, h0l: 1, "0kl": 0 };
+
+export const rangesOf = (meta: VolumeMeta | DeltaPdfMeta): VolumeGrid["ranges"] =>
+  "x_range" in meta ? [meta.x_range, meta.y_range, meta.z_range] : [meta.h_range, meta.k_range, meta.l_range];
+
+export function cutRead(meta: VolumeMeta | DeltaPdfMeta, fixed: Axis, requested: number, ...slices: (Slice | null | undefined)[]) {
+  const grid = { ranges: rangesOf(meta), shape: meta.shape };
+  const value = slices.find((s) => s?.header.cut_value != null)?.header.cut_value ?? requested;
+  return gridValue(grid, fixed, snapIndex(grid, fixed, value));
+}
 
 // The reciprocal-space stage volumes, in pipeline order.
 export const RECIP_STAGES = ["raw", "ringremoved", "braggpunched", "backfilled", "flattened"] as const;
@@ -198,11 +212,12 @@ export async function loadPipelineContext(
 
   const slices: StageSlices = { raw, ringremoved, braggpunched, backfilled, flattened, dpdf: dpdfSlice };
 
-  const supercell = protectedLabels?.header.cell ?? punchSupercell(dataset.id);
+  const supercell = punchCell(dataset.id, protectedLabels?.header.cell);
+  const { plane, value } = recip ?? DEFAULT_RECIP_CUT;
   const context = buildPipelineContext({
     datasetLabel: datasetLabel(dataset),
-    plane: recip?.plane ?? DEFAULT_RECIP_CUT.plane,
-    cutValue: recip?.value ?? DEFAULT_RECIP_CUT.value,
+    plane,
+    cutValue: recip && hklMeta?.h_range ? cutRead(hklMeta, RECIP_FIXED[plane], value, ...RECIP_STAGES.map((name) => slices[name])) : value,
     hklMeta,
     dpdfMeta,
     braggProfile,

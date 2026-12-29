@@ -96,13 +96,15 @@ describe("loadPipelineContext", () => {
       ...dataset,
       stages: [...dataset.stages, ...["backfilled", "flattened"].map((name) => ({ name, exists: true, kind: "hkl" as const, volume_id: `demo.${name}` }))],
     };
-    const cell = { lattice: { a: 4, b: 4, c: 4 }, shape: [41, 41, 41] };
+    const cell = { lattice: { a: 4, b: 4, c: 4 }, shape: [41, 41, 41], h_range: [-20, 20], k_range: [-20, 20], l_range: [-20, 20] };
     api.fetchMeta.mockImplementation(async (id: string) => (id === "demo.flattened" ? { ...cell, flatten_settings: { fit_q_range: [6, 20], floor_percentile: 10 } } : cell));
     const before = makeSlice(41, 41, (x, y) => 4 + 0.01 * (x * x + y * y) + Math.sin(2 * x) * Math.cos(3 * y));
     const after = makeSlice(41, 41, (x, y) => 0.01 * (x * x + y * y) + Math.sin(2 * x) * Math.cos(3 * y));
     api.fetchSlice.mockImplementation(async (id: string) => (id === "demo.backfilled" ? before : id === "demo.flattened" ? after : Promise.reject(new Error("404"))));
-    const { context } = await loadPipelineContext(flat);
+    after.header.cut_value = 0;
+    const { context } = await loadPipelineContext(flat, { recip: { plane: "hk0", value: 0.5 } });
     const radius = qRadius("hk0", 0, cell as unknown as VolumeMeta);
+    expect(context.cut_value).toBe(0);
     expect(context.flatten).toEqual(flattenMetrics(before, after, radius, [6, 20], 10));
     expect(api.fetchMeta).toHaveBeenCalledWith("demo.flattened");
     // No reciprocal cut, no flatten to judge: the record is not read.

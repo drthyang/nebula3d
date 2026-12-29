@@ -1443,12 +1443,14 @@ describe("the ΔPDF's sections in σ (4.10)", () => {
   const section = makeSlice(41, 41, (x, y) => (Math.abs(x - 8) < 1e-9 && Math.abs(y) < 1e-9 ? 50 : Math.sin(3 * x + 1) * Math.cos(3 * y + 1)), { half: 20 });
 
   it("measure_dpdf_cut names its σ: the section's own", async () => {
-    api.fetchDpdfSlice.mockResolvedValue(section);
-    const r = await run("measure_dpdf_cut", { plane: "xz", value: 0 });
+    api.fetchDpdfSlice.mockResolvedValue({ ...section, header: { ...section.header, cut_value: -2.4e-7 } });
+    const r = await run("measure_dpdf_cut", { plane: "xz", value: 0.5 });
     expect(r.ok, r.text).toBe(true);
     const out = JSON.parse(r.text);
     expect(out.sigma_of).toBe(SIGMA_OF.section);
     expect(out.delta_pdf.feature_snr).toBeCloseTo(50 / out.delta_pdf.background_sigma, -1);
+    expect(out.cut).toBe("ΔPDF x–z section at y = 0 Å");
+    expect(r.view).toMatchObject({ label: out.cut, value: 0, index: [20, 20, 10] });
   });
 
   it("compare_datasets names its σ for the ΔPDF: each dataset's own on the section", async () => {
@@ -2099,6 +2101,17 @@ describe("texture_check", () => {
 });
 
 describe("radial_profile", () => {
+  it.each([[0.09, undefined], [0.1, -2.4e-7]])("uses the plane read for L = %s in both |Q| and the label", async (value, cut) => {
+    const slice = makeSlice(21, 21, (h, k) => h || k ? NaN : 7, { half: 2 });
+    slice.header.cut_value = cut;
+    api.fetchSlice.mockResolvedValue(slice);
+    const r = await run("radial_profile", { stages: ["raw"], value });
+    expect(api.fetchSlice).toHaveBeenCalledWith("demo.raw", "hk0", value);
+    expect(JSON.parse(r.text)).toMatchObject({ cut: "H–K plane at L = 0", shells: { rows: [[0, 7]] } });
+    expect(r.summary).toContain("L = 0:");
+    expect(r.view).toMatchObject({ value: 0, label: "H–K plane at L = 0" });
+  });
+
   it("puts the stages' shell medians side by side", async () => {
     api.fetchSlice.mockImplementation(async (id: string) =>
       makeSlice(21, 21, (x, y) => (id === "demo.raw" ? 10 : 2) + Math.hypot(x, y), { half: 2 }),
@@ -2114,10 +2127,13 @@ describe("radial_profile", () => {
 });
 
 describe("the figure each step looked at", () => {
-  it("is the cut a measurement was taken on", async () => {
-    api.fetchSlice.mockResolvedValue(makeSlice(21, 21, () => 1, { half: 2 }));
+  it("is the cut a measurement was taken on, even at a tie", async () => {
+    const slice = makeSlice(21, 11, () => 1, { half: 2 });
+    slice.header.cut_value = 0.40000001;
+    api.fetchSlice.mockResolvedValue(slice);
     const r = await run("measure_reciprocal_cut", { plane: "h0l", value: 0.5 });
-    expect(r.view).toEqual({ view: "cleanup", plane: "h0l", value: 0.5, label: "H–L plane at K = 0.5", axis: "K" });
+    expect(JSON.parse(r.text).cut).toBe("H–L plane at K = 0.4");
+    expect(r.view).toEqual({ view: "cleanup", plane: "h0l", value: 0.4, label: "H–L plane at K = 0.4", axis: "K" });
   });
 
   it("is the plane a stage did worst on, or the back-FFT check for the ΔPDF", async () => {

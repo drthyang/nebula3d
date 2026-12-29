@@ -69,15 +69,33 @@ afterEach(() => {
 });
 
 describe("a tool asks the server with its own sample's settings", () => {
-  it("ub_check: the punch cell", async () => {
-    await run("ub_check");
-    expect(api.fetchUbCheck.mock.calls.map((c) => c[1])).toEqual([CELL_A]);
-  });
-
-  it("regrid_refined_ub: the punch cell", async () => {
-    const r = await run("regrid_refined_ub", {}, "The UB is turned: regrid the volume onto the refined UB.");
-    expect(api.regridDataset.mock.calls.map((c) => [c[0], c[1]])).toEqual([[A, CELL_A]]);
-    expect(r.bragg_nodes_every).toEqual(CELL_A);
+  it.each([
+    [A, [3, 1, 2]],
+    [`${A}~tune~r`, [3, 1, 2]],
+    [`${A}~tune~r`, null],
+  ] as const)("uses the edited source form for raw data and the punch record for peaks (%s, cell %j)", async (id, cell) => {
+    if (id !== A) {
+      useDatasetStore.getState().setDataset(id);
+      live().patch({ punchSupercellH: "8" });
+      useDatasetStore.getState().setDataset(B);
+    }
+    const dataset = { ...DATASET, id };
+    const context = { dataset, datasets: [dataset], userMessage: "Regrid the volume onto the refined UB." };
+    // The saved profile and labels predate the edit to CELL_A.
+    api.fetchProtectedLabels.mockResolvedValue({ header: { cell } });
+    const profile = await api.fetchBraggProfile(id);
+    api.fetchBraggProfile.mockResolvedValue({ ...profile, modulation: { ...profile.modulation, cell } });
+    const grain = await callTool(context, "grain_check", {});
+    expect(grain.ok, grain.text).toBe(true);
+    expect(JSON.parse(grain.text).punch_cell).toEqual(cell ?? CELL_A);
+    const ub = await callTool(context, "ub_check", {});
+    expect(ub.ok, ub.text).toBe(true);
+    expect(api.fetchUbCheck).toHaveBeenCalledExactlyOnceWith("synthetic_a.raw", CELL_A, null);
+    const regrid = await callTool(context, "regrid_refined_ub", {});
+    expect(regrid.ok, regrid.text).toBe(true);
+    expect(api.regridDataset).toHaveBeenCalledExactlyOnceWith(id, CELL_A, null);
+    expect(JSON.parse(regrid.text).bragg_nodes_every).toEqual(CELL_A);
+    expect(api.fetchProtectedLabels).not.toHaveBeenCalled();
   });
 
   it("ring_survey: the slice axis and the edge trim", async () => {
@@ -99,7 +117,8 @@ describe("a tool asks the server with its own sample's settings", () => {
 });
 
 describe("a tool lists its own sample's settings", () => {
-  it("grain_check: the punch cell", async () => {
+  it("grain_check: the punch cell when an older record omitted it", async () => {
+    api.fetchBraggProfile.mockResolvedValueOnce({ ...await api.fetchBraggProfile(A), modulation: null });
     expect((await run("grain_check")).punch_cell).toEqual(CELL_A);
   });
 

@@ -8,8 +8,8 @@ import { fetchDpdfMeta, fetchMeta } from "../../../api/client";
 import { parseDataError } from "../../../api/dataError";
 import type { Dataset, DeltaPdfMeta, VolumeMeta } from "../../../api/types";
 import { axisUnit, pdfHasNoCell } from "../../../components/lengthUnit";
-import type { FixedAxis } from "../../../state/viewerStore";
-import { dpdfVolumeId, hklVolumeId, loadPipelineContext, safe } from "../../context/loadContext";
+import { snapIndex, type Vec3 } from "../../../components/regionMark";
+import { cutRead, dpdfVolumeId, hklVolumeId, loadPipelineContext, rangesOf, RECIP_FIXED, safe } from "../../context/loadContext";
 import { roundSig } from "../../metrics/sliceStats";
 import type { AgentStep } from "../../agent";
 import type { ViewTarget } from "../openView";
@@ -18,7 +18,7 @@ import { ToolArgError } from "../types";
 export const RECIP_PLANES = ["hk0", "h0l", "0kl"] as const;
 export const DPDF_PLANES = ["xy", "xz", "yz"] as const;
 // The fixed (cut) axis of each plane, as an H/K/L or x/y/z index.
-export const RECIP_FIXED: Record<string, 0 | 1 | 2> = { hk0: 2, h0l: 1, "0kl": 0 };
+export { RECIP_FIXED };
 export const DPDF_FIXED: Record<string, 0 | 1 | 2> = { xy: 2, xz: 1, yz: 0 };
 export const HKL = ["H", "K", "L"] as const;
 export const XYZ = ["x", "y", "z"] as const;
@@ -44,10 +44,7 @@ export const planeLabel = (plane: string, value: number, noCell: boolean | null 
   return `ΔPDF ${inPlane} section at ${XYZ[fixed]} = ${v}${noCell === null ? "" : ` ${axisUnit(XYZ[fixed], noCell)}`}`;
 };
 
-export const recipRange = (meta: VolumeMeta, axis: number): [number, number] =>
-  [meta.h_range, meta.k_range, meta.l_range][axis];
-export const dpdfRange = (meta: DeltaPdfMeta, axis: number): [number, number] =>
-  [meta.x_range, meta.y_range, meta.z_range][axis];
+export const recipRange = (meta: VolumeMeta, axis: number) => rangesOf(meta)[axis];
 
 export const checkInRange = (name: string, value: number, range: [number, number], unit = "") => {
   const tol = 1e-6 * Math.max(1, Math.abs(range[1] - range[0]));
@@ -58,7 +55,7 @@ export const checkInRange = (name: string, value: number, range: [number, number
 
 /** A cut within the ΔPDF's range along x, y or z (0–2); the error names the unit where it is not Å. */
 export const checkDpdfCut = (meta: DeltaPdfMeta, axis: number, value: number) =>
-  checkInRange(XYZ[axis], value, dpdfRange(meta, axis), pdfHasNoCell(meta) ? axisUnit(XYZ[axis], true) : "");
+  checkInRange(XYZ[axis], value, rangesOf(meta)[axis], pdfHasNoCell(meta) ? axisUnit(XYZ[axis], true) : "");
 
 export async function recipMeta(dataset: Dataset): Promise<VolumeMeta> {
   const id = hklVolumeId(dataset);
@@ -87,16 +84,13 @@ export const cleanupView = (plane: string, value: number): ViewTarget => ({
   plane,
   value,
   label: planeLabel(plane, value),
-  axis: HKL[RECIP_FIXED[plane]] as FixedAxis,
+  axis: HKL[RECIP_FIXED[plane]],
 });
 
 export const dpdfView = (meta: DeltaPdfMeta, plane: string, value: number): ViewTarget => {
   const fixed = DPDF_FIXED[plane];
-  const index = meta.shape.map((n, i) => {
-    if (i !== fixed) return Math.floor(n / 2);
-    const [lo, hi] = dpdfRange(meta, i);
-    return n > 1 ? Math.round(((value - lo) / (hi - lo)) * (n - 1)) : 0;
-  }) as [number, number, number];
+  const index = meta.shape.map((n) => Math.floor(n / 2)) as Vec3;
+  index[fixed] = snapIndex({ ranges: rangesOf(meta), shape: meta.shape }, fixed, value);
   return { view: "dpdf", plane, value, label: planeLabel(plane, value, pdfHasNoCell(meta)), index };
 };
 
@@ -107,7 +101,7 @@ export async function measureRecip(dataset: Dataset, plane: string, value: numbe
   checkInRange(HKL[RECIP_FIXED[plane]], value, recipRange(meta, RECIP_FIXED[plane]));
   const { context } = await loadPipelineContext(dataset, { recip: { plane, value }, dpdf: null, records: false });
   return {
-    cut: planeLabel(plane, value),
+    view: cleanupView(plane, context.cut_value),
     ring_removal: context.ring_removal ?? null,
     bragg_punch_leftover: context.bragg_punch?.leftover ?? null,
     backfill: context.backfill ?? null,
@@ -119,13 +113,14 @@ export async function measureRecip(dataset: Dataset, plane: string, value: numbe
 export async function measureDpdf(dataset: Dataset, plane: string, value: number) {
   const meta = await dpdfMeta(dataset);
   checkDpdfCut(meta, DPDF_FIXED[plane], value);
-  const { context } = await loadPipelineContext(dataset, { recip: null, dpdf: { plane, value }, records: false, dpdfMeta: meta });
+  const { context, slices } = await loadPipelineContext(dataset, { recip: null, dpdf: { plane, value }, records: false, dpdfMeta: meta });
   if (!context.delta_pdf) throw new Error("could not read that ΔPDF section");
   // The back-FFT check is volume-wide (consistency_details), not per section.
   const dpdf = { ...context.delta_pdf };
   delete dpdf.consistency_pearson_r;
   delete dpdf.consistency_normalized_rms;
-  return { cut: planeLabel(plane, value, pdfHasNoCell(meta)), delta_pdf: dpdf, noCell: pdfHasNoCell(meta), meta };
+  const view = dpdfView(meta, plane, cutRead(meta, DPDF_FIXED[plane], value, slices.dpdf));
+  return { delta_pdf: dpdf, noCell: pdfHasNoCell(meta), view };
 }
 
 // ---------------------------------------------------------------- what the fields mean

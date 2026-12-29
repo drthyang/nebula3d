@@ -7,12 +7,12 @@
 import { reading } from "../../inference";
 import { RECIP } from "../facts";
 import { num, oneOf } from "../shared/args";
-import { cleanupView, fieldsSent, measureRecip, RECIP_PLANES } from "../shared/cuts";
+import { fieldsSent, measureRecip, RECIP_PLANES } from "../shared/cuts";
 import { described, description } from "../shared/describe";
 import { RECIP_FIELDS } from "../shared/fields";
 import type { ChatTool } from "../types";
 
-const recipSummary = (m: Awaited<ReturnType<typeof measureRecip>>): string =>
+const recipSummary = (m: Omit<Awaited<ReturnType<typeof measureRecip>>, "view">): string =>
   [
     m.ring_removal?.ring_energy_ratio != null && `ring ratio ${m.ring_removal.ring_energy_ratio}`,
     m.bragg_punch_leftover &&
@@ -42,9 +42,10 @@ export const measure_reciprocal_cut: ChatTool = {
   run: async (args, ctx) => {
     const plane = oneOf(args, "plane", RECIP_PLANES);
     const value = num(args, "value");
-    const measured = await measureRecip(ctx.dataset, plane, value);
+    const { view, ...measured } = await measureRecip(ctx.dataset, plane, value);
     // What the fields mean, once in a reply (arm C reads its definitions: call.ts).
-    const result = fieldsSent(ctx.replySteps, "measure_reciprocal_cut") ? measured : { ...measured, fields: RECIP_FIELDS.whole };
-    return { result, summary: `${measured.cut}: ${recipSummary(measured)}`, view: cleanupView(plane, value) };
+    const fields = fieldsSent(ctx.replySteps, "measure_reciprocal_cut") ? {} : { fields: RECIP_FIELDS.whole };
+    const result = { cut: view.label, ...measured, ...fields };
+    return { result, summary: `${result.cut}: ${recipSummary(measured)}`, view };
   },
 };

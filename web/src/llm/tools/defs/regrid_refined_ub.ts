@@ -15,7 +15,7 @@
 
 import { regridDataset } from "../../../api/client";
 import { queryClient } from "../../../api/queryClient";
-import { settingsOf } from "../../../state/pipelineStore";
+import { punchCell } from "../../context/loadContext";
 import { namesRegrid, regridRefusal } from "../../tune/catalog";
 import { num } from "../shared/args";
 import { checkIdle } from "../shared/pipeline";
@@ -49,8 +49,7 @@ export const regrid_refined_ub: ChatTool = {
     const qMax = args.q_max == null ? null : num(args, "q_max", 0);
     if (qMax != null && !(qMax > 0)) throw new ToolArgError("q_max must be positive");
     // The Bragg nodes as ub_check takes them: the punch cell.
-    const s = settingsOf(ctx.dataset.id);
-    const cell = [s.punchSupercellH, s.punchSupercellK, s.punchSupercellL].map((v) => Number(v) || 1) as [number, number, number];
+    const cell = punchCell(ctx.dataset.id);
     const r = await regridDataset(ctx.dataset.id, cell, qMax);
     // The console's dataset list shows the new one.
     if (r.written) void queryClient.invalidateQueries({ queryKey: ["datasets"] });

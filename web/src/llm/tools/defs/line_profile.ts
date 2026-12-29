@@ -3,8 +3,7 @@
 
 import { fetchDpdfSlice, fetchSlice } from "../../../api/client";
 import { axisUnit, pdfHasNoCell } from "../../../components/lengthUnit";
-import { gridValue, snapIndex, type VolumeGrid } from "../../../components/regionMark";
-import { dpdfVolumeId, RECIP_STAGES, safe, stageVolumeId } from "../../context/loadContext";
+import { cutRead, dpdfVolumeId, rangesOf, RECIP_FIXED, RECIP_STAGES, safe, stageVolumeId } from "../../context/loadContext";
 import { reading } from "../../inference";
 import { median, roundSig } from "../../metrics/sliceStats";
 import { keysOf } from "../facts";
@@ -13,13 +12,10 @@ import {
   checkInRange,
   cleanupView,
   DPDF_FIXED,
-  DPDF_PLANES,
   dpdfMeta,
   dpdfView,
   HKL,
   noCellFact,
-  RECIP_FIXED,
-  RECIP_PLANES,
   recipMeta,
   XYZ,
 } from "../shared/cuts";
@@ -71,20 +67,16 @@ export const line_profile: ChatTool = {
     if (!id) throw new ToolArgError(`stage ${stage} has no output for this dataset`);
     const dpdf = "x_range" in meta;
     const noCell = dpdf && pdfHasNoCell(meta);
-    const ranges: VolumeGrid["ranges"] = dpdf
-      ? [meta.x_range, meta.y_range, meta.z_range]
-      : [meta.h_range, meta.k_range, meta.l_range];
+    const ranges = rangesOf(meta);
     for (const i of at[axes[across]] == null ? [fixed] : [fixed, across]) {
       checkInRange(axes[i], coord(i), ranges[i], noCell ? axisUnit(XYZ[i], true) : "");
     }
-    const plane = real
-      ? DPDF_PLANES.find((p) => DPDF_FIXED[p] === fixed)!
-      : RECIP_PLANES.find((p) => RECIP_FIXED[p] === fixed)!;
+    const planes = real ? DPDF_FIXED : RECIP_FIXED;
+    const plane = Object.keys(planes).find((p) => planes[p] === fixed)!;
     const read = real ? fetchDpdfSlice : fetchSlice;
     const slice = await safe(read(id, plane, coord(fixed)));
     if (!slice) throw new Error(`could not read the ${stage} slice`);
-    const grid = { ranges, shape: meta.shape };
-    const cut = gridValue(grid, fixed, snapIndex(grid, fixed, slice.header.cut_value ?? coord(fixed)));
+    const cut = cutRead(meta, fixed, coord(fixed), slice);
     const view = dpdf ? dpdfView(meta, plane, cut) : cleanupView(plane, cut);
 
     // In each plane the lower-indexed in-plane axis is x, the other y.

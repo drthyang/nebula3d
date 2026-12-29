@@ -2,8 +2,7 @@
 // off-lattice peaks are.
 
 import { fetchBraggProfile } from "../../../api/client";
-import { settingsOf } from "../../../state/pipelineStore";
-import { declaringMeta, safe } from "../../context/loadContext";
+import { declaringMeta, punchCell, safe } from "../../context/loadContext";
 import { grainCheck, shownGrains, type GrainFacts } from "../../metrics/grains";
 import type { OverlayData } from "../../examine/data";
 import { inv3 } from "../../examine/linalg";
@@ -75,8 +74,7 @@ export const grain_check: ChatTool = {
       .map((p) => ({ hkl: p.center_hkl, intensity: (p.intensity as number) - (p.local_background ?? 0) }));
     const identity = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
     const ops = (meta.symmetry_ops?.length ? meta.symmetry_ops : [identity]) as Parameters<typeof grainCheck>[0]["ops"];
-    const s = settingsOf(dataset.id);
-    const cell = [s.punchSupercellH, s.punchSupercellK, s.punchSupercellL].map((v) => Number(v) || 1) as [number, number, number];
+    const cell = punchCell(dataset.id, profile.modulation?.cell);
     const facts = grainCheck({ peaks, ub: meta.ub_matrix as Parameters<typeof grainCheck>[0]["ub"], ops, cell, top });
     // The grain's rule (verdicts/) judges the unrounded facts and writes the verdict.
     const outcome = judge("grain", facts, { skills: skillsOn(ctx) });

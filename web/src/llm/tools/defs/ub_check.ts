@@ -3,8 +3,7 @@
 
 import { fetchUbCheck } from "../../../api/client";
 import type { UbCheck } from "../../../api/types";
-import { settingsOf } from "../../../state/pipelineStore";
-import { hklVolumeId, stageVolumeId } from "../../context/loadContext";
+import { hklVolumeId, punchCell, stageVolumeId } from "../../context/loadContext";
 import { built, evidence, inference, joined } from "../../inference";
 import { skillsOn } from "../../skills";
 import { judge } from "../../verdicts/rules";
@@ -55,8 +54,7 @@ export const ub_check: ChatTool = {
     if (qMax != null && !(qMax > 0)) throw new ToolArgError("q_max must be positive");
     const rawId = stageVolumeId(dataset, "raw") ?? hklVolumeId(dataset);
     if (!rawId) throw new Error("this dataset has no raw volume");
-    const s = settingsOf(dataset.id);
-    const cell = [s.punchSupercellH, s.punchSupercellK, s.punchSupercellL].map((v) => Number(v) || 1) as [number, number, number];
+    const cell = punchCell(dataset.id);
     const u = await fetchUbCheck(rawId, cell, qMax);
     // No unit cell in the file: nothing was fitted, so there is no number to
     // give, and the rule says it was not checked (verdicts/rules.ts).
