@@ -71,7 +71,7 @@ STAGE_DEFAULTS = {
     "rings": {"RING_PRESET": "cc_on"},
     "punch": {
         "PUNCH_PRESET": "cc_on", "MODE": "both",
-        "MIN_I": "0.8", "MIN_PROM": "0.8",
+        "MIN_I": "0.8",
         "INTEGER_FIT_POSITION": "1", "INTEGER_FIT_SHAPE": "1",
         "INTEGER_H_GUARD": "0.12",
         # catch small-but-sharp weak Bragg at integer nodes (local-MAD prominence)

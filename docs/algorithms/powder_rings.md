@@ -481,7 +481,8 @@ lever is texture **contrast** (lower `texture_ridge`, higher `n_fourier`).
 The older algorithm is still useful background and remains available for
 comparison. It assumes a shared azimuthal texture across all rings.
 
-The first step, empty-scan subtraction, has been removed.
+It starts from data with the empty scan already subtracted (in the data reduction); the
+package's own step 1 for that was taken out.
 
 ### Step 2 — Factored ring model  (`PatchedRingModel`)
 

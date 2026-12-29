@@ -830,7 +830,7 @@ PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl \\
     ...code(`PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl RING_PRESET=cc_on \\
   python3 examples/remove_rings_3d.py`, "Stage 1 · Ring removal"),
     ...code(`PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl \\
-  PUNCH_PRESET=cc_on MODE=both MIN_I=0.8 MIN_PROM=0.8 \\
+  PUNCH_PRESET=cc_on MODE=both MIN_I=0.8 \\
   INTEGER_FIT_POSITION=1 INTEGER_FIT_SHAPE=1 INTEGER_H_GUARD=0.12 \\
   SEARCH_EXCLUDE_H_FRACTIONS=0.3333,0.6667 SEARCH_EXCLUDE_H_WIDTH=0.08 \\
   PREVIEW=0 \\
@@ -954,7 +954,6 @@ function sec7() {
       ["PUNCH_FOOTPRINT", "str", "profile", "Footprint of the cc_on preset; the Python pipeline's default is own (Section 4.3.4)"],
       ["MIN_SIGNIFICANCE", "float", "5", "Standard errors a detection's integrated excess must clear"],
       ["MIN_I", "float", "0.8", "Integer-mode intensity threshold (floors test)"],
-      ["MIN_PROM", "float", "0.8", "Minimum local-median prominence (floors test)"],
       ["INTEGER_FIT_POSITION", "0/1", "1", "Optimize punch centre to the measured max"],
       ["INTEGER_FIT_SHAPE", "0/1", "1", "Fit anisotropic punch radii from data"],
       ["INTEGER_H_GUARD", "float", "0.12", "H-slab half-width for integer-node punches"],
@@ -1065,7 +1064,7 @@ plot_azimuthal_map(data, q_center=2.69)`, "python"),
     p("A 2×2 diagnostic figure: KL (H=0), HL (K=0), HK (L=0) slices and a radial profile. The first look at any new volume."),
 
     h2("8.5", "Interactive Viewers"),
-    p("These Matplotlib viewers run from the command line. The browser console (Section 9) shows the same stages in linked views."),
+    p("The browser console (Section 9) shows the stages in linked views. The Matplotlib viewers run from the command line."),
     h3("Cleanup QA viewer"),
     p("In the browser console's Reciprocal cleanup viewer, compare the available stages on the same H, K or L cut. Use it to confirm integer-H Bragg peaks are removed and fractional-H diffuse planes are preserved."),
     h3("3D-ΔPDF orthoslice viewer (recommended)"),

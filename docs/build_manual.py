@@ -1697,7 +1697,7 @@ def build_manual(output_path: str) -> None:
     story.append(H3("Stage 2: Bragg Punch"))
     story.append(code_block(
         "PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl \\\n"
-        "  PUNCH_PRESET=cc_on MODE=both MIN_I=0.8 MIN_PROM=0.8 \\\n"
+        "  PUNCH_PRESET=cc_on MODE=both MIN_I=0.8 \\\n"
         "  INTEGER_FIT_POSITION=1 INTEGER_FIT_SHAPE=1 \\\n"
         "  INTEGER_H_GUARD=0.12 \\\n"
         "  SEARCH_EXCLUDE_H_FRACTIONS=0.3333,0.6667 \\\n"
@@ -1907,7 +1907,6 @@ def build_manual(output_path: str) -> None:
         ["PUNCH_FOOTPRINT", "str", "profile", "Footprint of the cc_on preset; the Python pipeline's default is own (Section 4.3.4)"],
         ["MIN_SIGNIFICANCE", "float", "5", "Standard errors a detection's integrated excess must clear"],
         ["MIN_I", "float", "0.8", "Integer-mode intensity threshold (floors test)"],
-        ["MIN_PROM", "float", "0.8", "Minimum local-median prominence (floors test)"],
         ["INTEGER_FIT_POSITION", "0/1", "1", "Optimize punch centre to measured maximum"],
         ["INTEGER_FIT_SHAPE", "0/1", "1", "Fit anisotropic punch radii from data"],
         ["INTEGER_H_GUARD", "float", "0.12", "H-slab half-width for integer-node punches"],
@@ -2077,8 +2076,8 @@ def build_manual(output_path: str) -> None:
 
     story.append(H2("8.5  Interactive Viewers"))
     story.append(P(
-        "These Matplotlib viewers run from the command line. The browser console "
-        "(Section 9) shows the same stages in linked views."
+        "The browser console (Section 9) shows the stages in linked views. The "
+        "Matplotlib viewers run from the command line."
     ))
 
     story.append(H3("Cleanup QA Viewer"))

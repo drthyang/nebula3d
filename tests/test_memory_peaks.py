@@ -16,6 +16,7 @@ import dataclasses
 import tracemalloc
 
 import numpy as np
+import scipy.signal  # noqa: F401 - loaded at first use else, inside what is measured
 
 from nebula3d.analysis import bragg_fill
 from nebula3d.analysis.bragg import BraggRemover
