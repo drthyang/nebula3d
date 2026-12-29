@@ -19,25 +19,16 @@ const sig2 = (x: number): number => Number(x.toPrecision(2));
 const unexplainedOffset = (u: { rms_start: number; rms: number; voxel_q?: number | null }): boolean =>
   u.voxel_q != null && u.voxel_q > 0 && u.rms_start > 0.25 * u.voxel_q && u.rms > 0.8 * u.rms_start;
 
-/**
- * The HKL origin's shift (r.l.u.), or null: the centres' mean offset from their
- * nodes after the fit, when the offsets are unexplained by any UB and that one
- * vector makes 0.8 or more of the RMS the fit leaves. A UB error offsets node h
- * by (T − I)·h, which averages to zero over a centrosymmetric set of nodes and
- * which the fit removes; a shifted origin moves every peak by the same vector,
- * which no UB (a linear map) can remove, so it is the mean after the fit, and
- * |UB·mean| is then most of the RMS. The 0.8 is unexplainedOffset's.
- */
-function originShift(u: Pick<UbCheck, "rms_start" | "rms" | "voxel_q" | "ub" | "mean_offset_rlu">): number[] | null {
-  const after = u.mean_offset_rlu?.after;
-  if (!unexplainedOffset(u) || !after || after.some((x) => x == null || !Number.isFinite(x))) return null;
-  const v = after as number[];
-  // q = |UB·v|: the mean offset v (r.l.u.) as a length in reciprocal space, in the units of rms
-  const q = Math.hypot(...[0, 1, 2].map((i) => u.ub[i][0] * v[0] + u.ub[i][1] * v[1] + u.ub[i][2] * v[2]));
-  return q >= 0.8 * u.rms ? v : null;
-}
+// The HKL origin's shift (r.l.u.): the peaks' mean offset after the fit, where no UB explains
+// the offsets, that one vector, |UB·v|, makes 0.8 or more of what the UB leaves, and a fit
+// with a shifted origin beside the UB agrees on the UB; else null.
+const originShift = (u: UbCheck): number[] | null => {
+  const v = u.mean_offset_rlu;
+  if (!v || u.origin_doubt || !unexplainedOffset(u)) return null;
+  return Math.hypot(...u.ub.map((row) => row[0] * v[0] + row[1] * v[1] + row[2] * v[2])) >= 0.8 * u.rms ? v : null;
+};
 
-const rlu = (v: (number | null)[]): string => `(${v.map((x) => (x == null ? "–" : x.toFixed(4))).join(", ")})`;
+const rlu = (v: number[]): string => `(${v.map((x) => x.toFixed(4)).join(", ")})`;
 
 // What ub_check's reading infers from an offset no UB explains: the result
 // built for each call takes them from here (inference.ts).
@@ -46,15 +37,14 @@ const UB_REPORT_ORIGIN = inference("tools/index.ts: ub_check's reading", "remedy
 const UB_LOOK_ELSEWHERE = inference("tools/index.ts: ub_check's reading", "remedy", " Look at the origin of the HKL grid, or at how |Q| was assigned, not at the UB.");
 
 // How to read radial (a UB error gives the same relative offset at every |Q|
-// along a direction) is reduction-qc's step 2, word for word; it and what a
-// UB error and an origin shift do to mean_offset_rlu are inference.
+// along a direction) is reduction-qc's step 2, word for word; it is inference.
 export const ub_check: ChatTool = {
   name: "ub_check",
   // Offered for a generic question too: the system prompt's method checks the UB (the user's decision, Q10, 2026-10-19).
   // Reportable, as the other checks on the result are: the report runs it, and names what it finds (Q11).
   facts: { label: "Checked the UB", acts: null, offeredFor: ["punch", "lattice", "general"], settles: ["ub", "origin"], reportable: true },
   ...described(
-    description("ub_check")`Is the volume's UB right? Fits a UB to the raw volume's Bragg-peak centres (the punch cell's nodes, low |Q| first); it changes no data. Returns verdict, rms_start → rms, cell_start → cell, orientation_change_deg, radial (offset along Q per |Q| band and direction), mean_offset_rlu, origin_shift_rlu. On a symmetrised volume only the changes that commute with its operations are fitted (fit 'symmetric'): the orientation needs the unsymmetrised file${evidence(". An offset that changes with |Q| is no UB error")}.`,
+    description("ub_check")`Is the volume's UB right? Fits a UB to the raw volume's Bragg-peak centres (the punch cell's nodes, low |Q| first); it changes no data. Returns verdict, rms_start → rms, cell_start → cell, orientation_change_deg, radial (offset along Q per |Q| band and direction), origin_shift_rlu, origin_doubt. On a symmetrised volume only the changes that commute with its operations are fitted (fit 'symmetric'): the orientation needs the unsymmetrised file${evidence(". An offset that changes with |Q| is no UB error")}.`,
   ),
   parameters: {
     type: "object",
@@ -96,15 +86,11 @@ export const ub_check: ChatTool = {
       // Offsets well above the centring's own scatter that the fit cannot
       // remove are not a UB error: a shifted HKL origin, or |Q| assigned wrong.
       unexplained: unexplainedOffset(u),
-      // The centres' mean offset from their nodes, r.l.u.: what an origin shift is.
-      mean_offset_rlu: u.mean_offset_rlu
-        ? {
-            before: u.mean_offset_rlu.before.map((x) => (x == null ? null : Number(x.toFixed(4)))),
-            after: u.mean_offset_rlu.after.map((x) => (x == null ? null : Number(x.toFixed(4)))),
-            standard_error: u.mean_offset_rlu.standard_error.map((x) => (x == null ? null : sig2(x))),
-          }
-        : null,
+      // The peaks' mean offset after the fit, r.l.u.; origin_shift_rlu where it is an origin's shift.
+      mean_offset_rlu: u.mean_offset_rlu?.map((x) => Number(x.toFixed(4))) ?? null,
       origin_shift_rlu: shift ? shift.map((x) => Number(x.toFixed(4))) : null,
+      // A shifted origin explains the peaks as well and gives another UB: in the backend's words.
+      ...(u.origin_doubt ? { origin_doubt: u.origin_doubt } : {}),
       // What was fitted, and what the fit left, as the skills' switch has it (inference.ts).
       reading: joined(
         [
@@ -114,7 +100,7 @@ export const ub_check: ChatTool = {
               ? `The rotation and the cell were fitted together, the cell constrained by the operations ${u.operations_from} declares.` +
                 (u.symmetry_break == null ? " They do not map this volume's grid, so whether it is symmetrised was not judged." : "")
               : "The rotation and the cell were fitted together; no symmetry was declared, so the cell was left free (triclinic).",
-          ...(unexplainedOffset(u)
+          ...(unexplainedOffset(u) && !u.origin_doubt
             ? [
                 built`The fit removed little of the peaks' offset (RMS ${u.rms_start.toFixed(4)} → ${u.rms.toFixed(4)} Å⁻¹, against a voxel of ${u.voxel_q!.toFixed(4)} Å⁻¹): no UB change explains it.${
                   shift
@@ -135,7 +121,7 @@ export const ub_check: ChatTool = {
       result,
       summary:
         `${u.fit}: RMS ${u.rms_start.toFixed(4)} → ${u.rms.toFixed(4)} Å⁻¹ over ${u.n_used} peaks; a ${u.cell_start[0].toFixed(3)} → ${u.cell[0].toFixed(3)} Å, c ${u.cell_start[2].toFixed(3)} → ${u.cell[2].toFixed(3)} Å; turned ${u.angle_deg.toFixed(3)}°` +
-        (shift ? `; origin shifted ${rlu(shift)} r.l.u.` : ""),
+        (u.origin_doubt ? "; or the origin is shifted: in doubt" : shift ? `; origin shifted ${rlu(shift)} r.l.u.` : ""),
       outcomes: [outcome],
       // The two UBs, for the Highlights' arrows (examine/data.ts): beside the result.
       overlay: { ubTurn: { ub: u.ub_start, fitted: u.ub, cell } },

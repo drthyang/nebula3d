@@ -150,3 +150,23 @@ A UB maps HKL to Q linearly, so any UB error gives a relative radial offset that
 depends on direction but is the same at every |Q| along it. A relative offset
 that changes with |Q| along one direction cannot be a UB error. It comes from
 how |Q| itself was assigned, and refining the UB only averages it.
+
+**A shifted HKL origin** moves every peak by the same vector, which no UB makes.
+Where the measured region reaches equally far to both sides of the origin a UB
+fit hardly sees it. Where it lies mostly to one side the fit takes the shift for
+a turn or another cell: on a synthetic crystal with nothing turned, k measured
+from −0.5 to 4.5, a shift of 0.04 along l read as a turn of 0.78°. Other faults (a
+second grain, an error in |Q|, a gap through the peaks) can look like a shift in
+their turn, so neither answer is trusted alone. The same centres are fitted a
+second time with one vector for all peaks beside the UB, and the two UBs are
+compared (`Refinement.origin_doubt`): the most they put a peak apart, relative to
+its |Q|. Where that is more than a turn by 0.1° does (0.17 %) the check says both
+answers, each with its cell, and the regrid refuses (`origin_in_doubt`), also where
+the first fit finds hardly a turn; `examples/refine_ub.py` stops before it writes. The
+first fit stays the check's answer. A false turn between the regrid's 0.05° and this
+0.1° is still written. With weak or few peaks to one side the two can differ by
+scatter alone.
+
+Where all nodes lie in one layer the peaks do not fix the whole cell, and either fit
+can end far off, as before. The two then mostly differ and the regrid is refused,
+though in words about the origin; where they agree a wrong cell is still written.

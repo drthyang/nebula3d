@@ -246,10 +246,11 @@ An axis with an **even** number of points has one plane more below `Q = 0`
 (index `n // 2`) than above. The separable window (Gaussian or Hann) gives that
 plane no weight and reaches zero at the last point both sides have, as the
 ellipsoid does; `"separable"` with no taper keeps it. The smooth background,
-when subtracted, is blurred over it too, which leaves mirror-symmetric data's
-ΔPDF off its mirror image (0.2 % on an 80³ grid of step 0.1 with a blur of 1.5 r.l.u.). Until
-ΔPDF calculation 4 the separable window ran from face to face, centred half a step below `Q = 0`,
-and the ΔPDF of mirror-symmetric data was not quite mirror-symmetric.
+when subtracted, is blurred over it too, which can leave mirror-symmetric data's
+ΔPDF off its mirror image (0.2 % in one case with a blur of 1.5 r.l.u.). Up to
+ΔPDF calculation 4 the separable window ran from face to face, centred half a
+step below `Q = 0`, and the ΔPDF of mirror-symmetric data was not quite
+mirror-symmetric.
 
 ## The centring bug (fixed 2026-06-05)
 

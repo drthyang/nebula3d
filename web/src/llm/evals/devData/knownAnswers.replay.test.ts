@@ -329,7 +329,7 @@ describe("dev-origin: the shift is found", () => {
     const [outcome] = outcomeOf(ub);
     const planted = c.truth.offset_rlu!;
     const tol = Math.min(...planted.filter((x) => x !== 0).map(Math.abs)) / 2;
-    const msg = evidence(c, { origin_shift_rlu: shift, mean_offset_rlu: ub.result.mean_offset_rlu, rms_start: ub.result.rms_start, rms: ub.result.rms, tolerance: tol, outcome });
+    const msg = evidence(c, { origin_shift_rlu: shift, rms_start: ub.result.rms_start, rms: ub.result.rms, tolerance: tol, outcome });
     expect(shift, msg).not.toBeNull();
     shift!.forEach((x, i) => expect(Math.abs(x - planted[i]), msg).toBeLessThanOrEqual(tol));
     expect(outcome.dataProblems, msg).toContain(`the HKL origin is shifted by (${shift!.join(", ")}) r.l.u.`);

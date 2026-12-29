@@ -57,6 +57,7 @@ Nothing is written, and the reason comes back as data (`code`, `reason`):
 | `code` | When |
 | --- | --- |
 | `turn_below_noise` | The fit turns the UB by less than 0.05° (`UB_TURN`). That is the rule the UB check's reading applies (the app's `UB_TURN`): within the fit's own noise, a regrid would only resample. On synthetic crystals with the UB right, the fit reads 0.0002° to 0.0007°. |
+| `origin_in_doubt` | The same peaks fitted with a shifted HKL origin beside the UB give another UB, further away than a turn by 0.1° is: they do not tell a turn from a shifted origin. Both answers are in the reason (this comes before `turn_below_noise`); check the origin in the data reduction. |
 | `symmetrised_without_source` | The volume is symmetrised under its operations, so only the symmetric fit applies, and it cannot turn the UB (see "Symmetrised volumes"). The unsymmetrised volume it was made from is not beside it, or is symmetrised too. |
 | `cannot_symmetrise` | Symmetrising was asked for without operations, or with operations that do not map the grid onto itself. |
 | `regridded_without_source` | The volume is itself regridded, and the volume it was regridded from (its `source_file`) is not beside it (see "σ after a regrid"). |

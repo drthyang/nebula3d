@@ -41,6 +41,7 @@ export type CheckId = Stage | "coverage" | "symmetry" | "texture" | "grain" | "u
 
 /** Why an outcome is what it is. */
 export type Reason =
+  | "origin in doubt"
   | "nothing to judge"
   | "ring left"
   | "ring dent"
@@ -712,9 +713,11 @@ const ubTurn = (u: Readonly<Record<string, unknown>>): number | null => num(u.or
  * either: a claim that it is right is still sent back. The answer checks send
  * a claim back only against an outcome that needs attention (one not judged
  * decides no claim: contradictions, answerChecks.ts), so its outcome needs
- * attention, for the reason "symmetrised".
+ * attention, for the reason "symmetrised". Nor is a UB judged whose turn may
+ * as well be a shifted origin (origin_doubt).
  */
-export const UB_NOT_JUDGED = (u: Readonly<Record<string, unknown>>): boolean => u.symmetrised === true || u.fit === "symmetric";
+export const UB_NOT_JUDGED = (u: Readonly<Record<string, unknown>>): boolean =>
+  u.symmetrised === true || u.fit === "symmetric" || typeof u.origin_doubt === "string";
 
 /**
  * D4, unified (plan 2.4.4, the user's decision of 2026-10-19): one "UB
@@ -729,8 +732,8 @@ export const UB_TURNED = (u: Readonly<Record<string, unknown>>): boolean => {
   return angle != null && angle >= UB_TURN && !UB_NOT_JUDGED(u);
 };
 
-/** How ub_check's data problem of a shifted HKL origin opens: it is no UB evidence, so {{achieved}} keeps it whichever check's UB evidence is newest (D7). */
-const ORIGIN_PROBLEM = "the HKL origin is shifted by ";
+/** How ub_check's data problem of the HKL origin, shifted or in doubt, opens: it is no UB evidence, so {{achieved}} keeps it whichever check's UB evidence is newest (D7). */
+const ORIGIN_PROBLEM = "the HKL origin is ";
 export const isOriginProblem = (p: string): boolean => p.startsWith(ORIGIN_PROBLEM);
 
 /**
@@ -756,7 +759,7 @@ const ubWords = (u: Readonly<Record<string, unknown>>, kind: "right" | "turned" 
       : kind === "turned"
         ? `the UB is turned by ${angle}°: ${UB_TURN}° or more counts as turned`
         : `the UB is right: turned ${angle}°, under the ${UB_TURN}° that counts as turned`;
-  return shift ? `${head}; ${ORIGIN_PROBLEM}(${shift.join(", ")}) r.l.u., which no UB explains` : head;
+  return shift ? `${head}; ${ORIGIN_PROBLEM}shifted by (${shift.join(", ")}) r.l.u., which no UB explains` : head;
 };
 
 /** ub_check's verdict on a volume that records no unit cell. */
@@ -767,11 +770,13 @@ const ub: CheckRule<Readonly<Record<string, unknown>>> = {
   judge: (u) => {
     // Nothing was fitted: no evidence on the UB or the origin, for or against (answerChecks.ts, settles).
     if (u.no_cell === true) return { kind: "info", reasons: ["no unit cell"], words: UB_NO_CELL, dataProblems: [] };
+    // The peaks do not tell a turn from a shifted origin: neither is claimed (D-NEBULA3D-0038).
+    if (typeof u.origin_doubt === "string") return { kind: "attention", reasons: ["origin in doubt"], words: u.origin_doubt, dataProblems: [`${ORIGIN_PROBLEM}in doubt: ${u.origin_doubt}`] };
     const dataProblems: string[] = [];
     const turned = UB_TURNED(u);
     if (turned) dataProblems.push(`the UB is turned by ${ubTurn(u)}°`);
     const shift = Array.isArray(u.origin_shift_rlu) ? (u.origin_shift_rlu as unknown[]) : null;
-    if (shift) dataProblems.push(`${ORIGIN_PROBLEM}(${shift.join(", ")}) r.l.u.`);
+    if (shift) dataProblems.push(`${ORIGIN_PROBLEM}shifted by (${shift.join(", ")}) r.l.u.`);
     // Not judged, or turned: either holds a claim that the UB is right to account.
     if (UB_NOT_JUDGED(u)) return { kind: "attention", reasons: ["symmetrised"], words: ubWords(u, "symmetrised", shift), dataProblems };
     if (turned) return { kind: "attention", reasons: ["UB turned"], words: ubWords(u, "turned", shift), dataProblems };

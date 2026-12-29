@@ -516,6 +516,15 @@ describe("the newest current result, as {{achieved}} reads it (D7, 2.4.7)", () =
     expect(verdicts({ reply: [symmetrised] }).achieved?.dataProblems).toEqual([]);
   });
 
+  it("a UB that may as well be a shifted origin is evidence like any other: the newest wins, and quoting both answers is no contradiction", () => {
+    const said = "The UB is turned by 0.128°, or by 0.000° with the HKL origin shifted.";
+    const right = step("ub_check", {}, { fit: "both", symmetrised: false, orientation_change_deg: 0.049, origin_shift_rlu: null });
+    const doubt = step("ub_check", {}, { fit: "both", symmetrised: false, orientation_change_deg: 0.128, origin_shift_rlu: null, origin_doubt: said });
+    expect(contradictions("The UB is right.", [right, doubt]).map((t) => t.id)).toEqual(["ub"]);
+    expect(contradictions(said, [right, doubt])).toEqual([]);
+    expect(verdicts({ reply: [right, doubt] }).achieved?.dataProblems).toEqual([`the HKL origin is in doubt: ${said}`]);
+  });
+
   it("takes the newest UB evidence across ub_check and grain_check's UB off, for both readers", () => {
     // Synthetic grain facts: one rotation of 0.9° puts 38 of the 40 strongest orbits back on the lattice.
     const facts: GrainFacts = { off_lattice_orbits: 60, judged: 40, near_bragg_nodes: 6, near_offset_angle_deg: null, far: [], rotated_copy: { indexed: 38, misorientation_deg: 0.9 }, random_control: 2, symmetrised: false };

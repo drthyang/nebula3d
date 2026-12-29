@@ -1640,32 +1640,48 @@ describe("ub_check", () => {
   const cubic = [[1.611, 0, 0], [0, 1.611, 0], [0, 0, 1.611]];
   const shifted = {
     ...check, fit: "both", symmetrised: false, rms_start: 0.0583, rms: 0.0583, voxel_q: 0.0806, angle_deg: 0, ub: cubic, ub_start: cubic,
-    mean_offset_rlu: { before: [0.0305, 0.0195, 0], after: [0.0305, 0.0195, 0], standard_error: [0.0002, 0.0002, 0.0002], n: 90 },
+    mean_offset_rlu: [0.0305, 0.0195, 0], origin_doubt: null,
   };
 
   it("gives a shifted origin's size: the peaks' mean offset that the fit leaves", async () => {
     api.fetchUbCheck.mockResolvedValue(shifted);
     const r = await run("ub_check", {});
     const out = JSON.parse(r.text);
-    expect(out.mean_offset_rlu).toEqual({ before: [0.0305, 0.0195, 0], after: [0.0305, 0.0195, 0], standard_error: [0.0002, 0.0002, 0.0002] });
-    expect(out.origin_shift_rlu).toEqual([0.0305, 0.0195, 0]);
+    expect([out.origin_shift_rlu, out.mean_offset_rlu]).toEqual([[0.0305, 0.0195, 0], [0.0305, 0.0195, 0]]);
     expect(out.reading).toMatch(/Every peak sits a mean \(0\.0305, 0\.0195, 0\.0000\) r\.l\.u\. off its node.*the HKL origin shifted/);
     expect(r.summary).toMatch(/origin shifted \(0\.0305, 0\.0195, 0\.0000\) r\.l\.u\.$/);
+  });
+
+  it("claims neither a turn nor a shift where the peaks do not tell which (D-NEBULA3D-0038)", async () => {
+    const doubt = "The UB is turned by 0.780° (cell 4.0000, 4.0000, 4.0500 Å; 90.00°, 90.00°, 90.00°), or turned by 0.002° (cell 4.0000, 4.0000, 4.0000 Å; 90.00°, 90.00°, 90.00°) with the HKL origin shifted by (0.0000, 0.0000, 0.0400) r.l.u.: the peaks do not tell which, and the two put a peak up to 1.38% of its |Q| apart.";
+    api.fetchUbCheck.mockResolvedValue({ ...shifted, rms_start: 0.0474, rms: 0.0227, angle_deg: 0.78, mean_offset_rlu: [0, 0, 0.04], origin_doubt: doubt });
+    const r = await run("ub_check", {});
+    const out = JSON.parse(r.text);
+    expect(out.verdict).toBe(doubt);
+    expect(out.origin_doubt).toBe(doubt);
+    expect(r.summary).toMatch(/turned 0\.780°; or the origin is shifted: in doubt$/);
+    expect(r.outcomes![0]).toMatchObject({ kind: "attention", reasons: ["origin in doubt"], dataProblems: [`the HKL origin is in doubt: ${doubt}`] });
+    expect([out.origin_shift_rlu, out.mean_offset_rlu]).toEqual([null, [0, 0, 0.04]]);
+    // Also where the UB alone leaves most of the offset: the reading does not say "report the origin" beside it.
+    api.fetchUbCheck.mockResolvedValue({ ...shifted, rms_start: 0.061, rms: 0.057, origin_doubt: doubt });
+    const unexplained = JSON.parse((await run("ub_check", {})).text);
+    expect([unexplained.unexplained, unexplained.origin_shift_rlu]).toEqual([true, null]);
+    expect(unexplained.reading).not.toMatch(/origin/);
   });
 
   it("names no origin shift for a turned UB, a clean volume, or offsets with no common vector", async () => {
     // A turned UB (0.6°): the offsets average out over the nodes, and the fit removes them.
     api.fetchUbCheck.mockResolvedValue({
       ...shifted, rms_start: 0.0491, rms: 0.0016, angle_deg: 0.601,
-      mean_offset_rlu: { before: [0, 0, 0], after: [0, 0, 0], standard_error: [0.0016, 0.0016, 0.0023], n: 90 },
+      mean_offset_rlu: [0, 0, 0],
     });
     let out = JSON.parse((await run("ub_check", {})).text);
     expect([out.unexplained, out.origin_shift_rlu]).toEqual([false, null]);
     // The control: on their nodes.
-    api.fetchUbCheck.mockResolvedValue({ ...shifted, rms_start: 0.0004, rms: 0.0004, mean_offset_rlu: { ...shifted.mean_offset_rlu, before: [0, 0, 0], after: [0, 0, 0] } });
+    api.fetchUbCheck.mockResolvedValue({ ...shifted, rms_start: 0.0004, rms: 0.0004, mean_offset_rlu: [0, 0, 0] });
     expect(JSON.parse((await run("ub_check", {})).text).origin_shift_rlu).toBeNull();
     // Unexplained offsets (|Q| assigned wrong: they grow outward) whose mean is small: not the origin.
-    api.fetchUbCheck.mockResolvedValue({ ...shifted, mean_offset_rlu: { ...shifted.mean_offset_rlu, before: [0.002, 0, 0], after: [0.002, 0, 0] } });
+    api.fetchUbCheck.mockResolvedValue({ ...shifted, mean_offset_rlu: [0.002, 0, 0] });
     out = JSON.parse((await run("ub_check", {})).text);
     expect([out.unexplained, out.origin_shift_rlu]).toEqual([true, null]);
     expect(out.reading).toMatch(/Look at the origin of the HKL grid, or at how \|Q\| was assigned/);
@@ -1682,7 +1698,7 @@ describe("ub_check", () => {
     expect(b.endsWith(`Every peak sits a mean (0.0305, 0.0195, 0.0000) r.l.u. off its node, after the fit as before it: one vector moves them all${tail}`)).toBe(true);
     expect(await reading(off())).toBe(`${b.slice(0, -tail.length)}.`);
     // No common vector: B says where to look; C does not.
-    api.fetchUbCheck.mockResolvedValue({ ...shifted, mean_offset_rlu: { ...shifted.mean_offset_rlu, before: [0.002, 0, 0], after: [0.002, 0, 0] } });
+    api.fetchUbCheck.mockResolvedValue({ ...shifted, mean_offset_rlu: [0.002, 0, 0] });
     const b2 = await reading(run("ub_check", {}));
     const look = " Look at the origin of the HKL grid, or at how |Q| was assigned, not at the UB.";
     expect(b2.endsWith(`no UB change explains it.${look}`)).toBe(true);

@@ -369,7 +369,8 @@ const UB_CHECK: UbCheck = {
     { q_lo: 2, q_hi: null, direction: "oblique", n: 72, before: 0.0003, after: -0.0001 },
   ],
   voxel_q: 0.0982,
-  mean_offset_rlu: { before: [0.0011, -0.0007, 0.0002], after: [0.0009, -0.0006, 0.0002], standard_error: [0.0008, 0.0008, 0.0009], n: 112 },
+  mean_offset_rlu: [0.0009, -0.0006, 0.0002],
+  origin_doubt: null,
 };
 
 /**

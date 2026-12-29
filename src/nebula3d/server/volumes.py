@@ -45,7 +45,6 @@ from nebula3d.visualization.slices import _ALIASES, _PLANE, SliceData
 
 if TYPE_CHECKING:
     from nebula3d.analysis.bragg_fill_texture import HoleTexture
-    from nebula3d.analysis.ub_refine import MeanOffset
     from nebula3d.symmetry import GridSymmetry
 
 #: Plane keys accepted by the slice endpoint (principal pairs + Mantid aliases).
@@ -711,7 +710,7 @@ def _ub_check(path: Path, cell: tuple[int, int, int], q_max: float | None) -> di
 
 def _ub_check_in_turn(path: Path, cell: tuple[int, int, int], q_max: float | None,
                       turn: _Turn) -> dict:
-    from nebula3d.analysis.ub_refine import check_ub, mean_offset, radial_offsets
+    from nebula3d.analysis.ub_refine import check_ub, radial_offsets
     from nebula3d.preprocessing.sampling import trim_coverage_edge
 
     mtime = path.stat().st_mtime
@@ -774,19 +773,12 @@ def _ub_check_in_turn(path: Path, cell: tuple[int, int, int], q_max: float | Non
                    for o in radial_offsets(f, r.centres)],
         # The grid's finest step in Q: what an offset is small or large against.
         "voxel_q": voxel_q(vol),
-        # The centres' mean offset from their nodes (r.l.u.): a shifted HKL
-        # origin, which no UB removes, is this vector before and after the fit.
-        "mean_offset_rlu": _mean_offset_out(mean_offset(f, r.centres)),
+        # A shifted HKL origin, which no UB removes, is the mean offset the fit leaves;
+        # origin_doubt where a fit with such a shift beside the UB gives another UB.
+        "mean_offset_rlu": rounded(f.mean_offset),
+        "origin_doubt": r.origin_doubt,
     }
     return out
-
-
-def _mean_offset_out(m: MeanOffset) -> dict:
-    def vec(v: tuple[float, float, float]) -> list[float | None]:
-        return [round(x, 6) if np.isfinite(x) else None for x in v]
-
-    return {"before": vec(m.before), "after": vec(m.after),
-            "standard_error": vec(m.standard_error), "n": m.n}
 
 
 def parse_ring_shells(q: str, fwhm: str) -> list[tuple[float, float]]:

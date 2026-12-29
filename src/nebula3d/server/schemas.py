@@ -83,8 +83,8 @@ class RegridIn(BaseModel):
 
 class RegridRefusalOut(BaseModel):
     """Why nothing was written: a code to act on, a reason to show."""
-    # target_exists | symmetrised_without_source | turn_below_noise | cannot_symmetrise
-    # | regridded_without_source | no_cell
+    # target_exists | symmetrised_without_source | origin_in_doubt | turn_below_noise
+    # | cannot_symmetrise | regridded_without_source | no_cell
     code: str
     reason: str
 
@@ -366,16 +366,6 @@ class UbRadialOut(BaseModel):
     after: float
 
 
-class UbMeanOffsetOut(BaseModel):
-    """The peak centres' mean offset (centre − node) in r.l.u. over the peaks
-    the fit kept: with the volume's UB, with the refined one, and the standard
-    error of the first (see analysis.ub_refine.mean_offset)."""
-    before: list[float | None]
-    after: list[float | None]
-    standard_error: list[float | None]
-    n: int
-
-
 class UbCheckOut(BaseModel):
     """Whether a volume's UB puts its Bragg peaks on their nodes (see
     analysis.ub_refine)."""
@@ -401,8 +391,8 @@ class UbCheckOut(BaseModel):
     ub: list[list[float]]
     radial: list[UbRadialOut]
     voxel_q: float | None = None  # the grid's finest step in Q (Å⁻¹)
-    # The peak centres' mean offset from their nodes, r.l.u., before and after the fit.
-    mean_offset_rlu: UbMeanOffsetOut | None = None
+    mean_offset_rlu: list[float] | None = None  # of the peaks from their nodes, after the fit
+    origin_doubt: str | None = None  # why the peaks do not tell it from a turn or another cell
 
 
 class UbNotCheckedOut(BaseModel):

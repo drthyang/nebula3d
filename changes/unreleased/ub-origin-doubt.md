@@ -1,0 +1,3 @@
+With data mostly to one side of the origin, the UB check could take a shifted HKL origin for a turned crystal or another unit cell, and the regrid wrote it: a straight crystal shifted by 0.04 along l read as turned by 0.78°. The check now also fits the shift; where that gives another UB it says both answers, NEBULA Pilot claims neither, and the regrid refuses. A file regridded earlier from such data keeps the false turn: check the original file again.
+
+A side file (the punch's peak record, the ring diagnostics) is no longer left out without a message when the disk gives a read error as its output is put in place.

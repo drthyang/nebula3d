@@ -81,6 +81,10 @@ WINDOW_VOXELS = 1.5
 #: Regridding onto a turn below it would only resample the data.
 UB_TURN = 0.05
 
+#: The two fits of a refinement, without and with a shifted HKL origin, may put a peak
+#: as far apart as a turn by this angle (°) does; beyond it no turn is regridded.
+ORIGIN_DOUBT = 0.1
+
 #: Distances from the nodes below this (Å⁻¹) are never rejected as outliers.
 _RESIDUAL_FLOOR = 1e-4
 
@@ -141,6 +145,7 @@ class UBFit:
     residual: NDArray[np.float64]  # |Q_centre − UB·node| per centre, refined UB (Å⁻¹)
     rms_start: float  # RMS of that distance over the centres kept, with ub_start
     rms: float  # ... with the refined UB
+    mean_offset: NDArray[np.float64]  # of the centres from their nodes, r.l.u. of the refined UB
 
     @property
     def n_used(self) -> int:
@@ -185,6 +190,25 @@ class Refinement:
     centres: Centres
     passes: tuple[RefinePass, ...]
     symmetry_break: float | None  # None without operations
+    shifted: UBFit  # the same fit of the same centres with a shifted HKL origin beside it
+
+    @property
+    def origin_doubt(self) -> str | None:
+        """In words, that the peaks do not tell a shifted origin from a turn or
+        another cell: the two fits put a peak apart by more, of its |Q|, than a
+        turn by :data:`ORIGIN_DOUBT` does.  None when they agree."""
+        apart = float(np.linalg.norm(
+            self.shifted.ub @ np.linalg.inv(self.fit.ub) - np.eye(3), 2))
+        if apart <= np.radians(ORIGIN_DOUBT):
+            return None
+        h, k, l_ = np.round(self.shifted.mean_offset, 4) + 0.0  # no "-0.0000"
+
+        def said(f: UBFit) -> str:
+            return ("turned by {:.3f}° (cell {:.4f}, {:.4f}, {:.4f} Å; {:.2f}°, {:.2f}°, {:.2f}°)"
+                    .format(f.angle_deg, *f.cell))
+        return (f"The UB is {said(self.fit)}, or {said(self.shifted)} with the HKL origin shifted "
+                f"by ({h:.4f}, {k:.4f}, {l_:.4f}) r.l.u.: the peaks do not tell which, and the "
+                f"two put a peak up to {apart:.2%} of its |Q| apart.")
 
 
 @dataclass(frozen=True)
@@ -545,6 +569,7 @@ def fit_ub(
     weights: NDArray[np.floating] | None = None,
     reject: float = 3.0,
     keep_within: float = _RESIDUAL_FLOOR,
+    origin: bool = False,
 ) -> UBFit:
     """The UB that best puts the peak centres on their nodes.
 
@@ -556,7 +581,9 @@ def fit_ub(
     than *reject* times the median distance, and than *keep_within* (Å⁻¹), is
     left out and the fit repeated, up to five times: a peak taken for the
     wrong node, or ring residue.  (*keep_within* keeps a model that misses
-    some directions by a little from dropping them as outliers.)
+    some directions by a little from dropping them as outliers.)  With *origin*
+    the fit also moves every peak by one vector, a shifted HKL origin
+    (``UBFit.mean_offset``), and the residuals are what it leaves.
     """
     if fit not in FITS:
         raise ValueError(f"fit must be one of {FITS}, not {fit!r}")
@@ -574,9 +601,12 @@ def fit_ub(
         raise ValueError(f"{len(h)} peak centres: the {fit} fit needs at least {need}")
 
     def solve(sel: NDArray[np.bool_]) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-        new = _solve(fit, q[sel], h[sel], w[sel], ub0, group, basis)
-        # Residual per centre: |Q_i − UB′·h_i| (Å⁻¹), h_i the node.
-        return new, np.linalg.norm(q - h @ new.T, axis=1)
+        # The vector t that minimises Σ w·|Q − UB′·h − t|² for a given UB′ is the mean of
+        # Q − UB′·h, so with it UB′ is the fit of the centres and nodes less their means.
+        dq, dh = (x - np.average(x[sel], axis=0, weights=w[sel]) if origin else x for x in (q, h))
+        new = _solve(fit, dq[sel], dh[sel], w[sel], ub0, group, basis)
+        # Residual per centre: |Q_i − UB′·h_i (− t)| (Å⁻¹), h_i the node.
+        return new, np.linalg.norm(dq - dh @ new.T, axis=1)
 
     used = np.ones(len(h), dtype=bool)
     for _round in range(5):
@@ -606,6 +636,9 @@ def fit_ub(
         used=used, residual=residual,
         rms_start=float(np.sqrt(np.mean(start_residual[used] ** 2))),
         rms=float(np.sqrt(np.mean(residual[used] ** 2))),
+        mean_offset=np.asarray(np.linalg.solve(
+            ub_fit, np.average((q - h @ ub_fit.T)[used], axis=0, weights=w[used])),
+            dtype=np.float64),
     )
 
 
@@ -677,45 +710,6 @@ def radial_offsets(fit: UBFit, centres: Centres, *, min_peaks: int = 3) -> list[
     return out
 
 
-@dataclass(frozen=True)
-class MeanOffset:
-    """The peak centres' mean offset from their nodes, in r.l.u. (see
-    :func:`mean_offset`)."""
-
-    before: tuple[float, float, float]  # in the HKL of the start UB
-    after: tuple[float, float, float]  # in the HKL of the refined UB
-    standard_error: tuple[float, float, float]  # of ``before``, from the centres' scatter
-    n: int
-
-
-def mean_offset(fit: UBFit, centres: Centres) -> MeanOffset:
-    """The mean of (centre − node) in r.l.u. over the centres the fit kept,
-    with the start UB and with the refined one.
-
-    A UB error maps node h to T·h, a linear offset (T − I)·h that averages to
-    zero over a centrosymmetric set of nodes (h and −h both measured), and the
-    refined UB removes it whatever the set. A shifted HKL origin adds the same
-    vector to every centre, which no UB (a linear map) can take away: it is
-    the mean, before the fit and after it. So the mean is the size of an
-    origin shift, where :func:`fit_ub`'s RMS only says that something other
-    than the UB moved the peaks.
-    """
-    used = fit.used
-    before = centres.hkl[used] - centres.nodes[used]
-    # The same centres in the refined UB's HKL: Q = UB_start·c = UB·c'.
-    to_refined = np.linalg.inv(fit.ub) @ fit.ub_start
-    after = centres.hkl[used] @ to_refined.T - centres.nodes[used]
-    n = int(used.sum())
-    # Standard error of the mean: s / √n per component (s the sample standard deviation).
-    se = (before.std(axis=0, ddof=1) / np.sqrt(n)) if n > 1 else np.full(3, np.nan)
-
-    def vec(v: NDArray[np.float64]) -> tuple[float, float, float]:
-        return (float(v[0]), float(v[1]), float(v[2]))
-
-    return MeanOffset(before=vec(before.mean(axis=0)), after=vec(after.mean(axis=0)),
-                      standard_error=vec(se), n=n)
-
-
 def refine_ub(
     vol: HKLVolume,
     *,
@@ -782,8 +776,10 @@ def refine_ub(
                                       n_used=result.n_used, rms_start=result.rms_start,
                                       rms=result.rms, angle_deg=result.angle_deg))
     assert result is not None and centres is not None
+    shifted = fit_ub(centres.hkl, centres.nodes, vol.ub_matrix, fit=fit, ops=ops,
+                     reject=reject, keep_within=half_voxel, origin=True)
     return Refinement(fit=result, centres=centres, passes=tuple(history),
-                      symmetry_break=broken)
+                      symmetry_break=broken, shifted=shifted)
 
 
 def check_ub(vol: HKLVolume, ops: Ops | None, *, cell: tuple[int, int, int] = (1, 1, 1),
@@ -1100,7 +1096,11 @@ def _solve(fit: str, q: NDArray[np.float64], h: NDArray[np.float64], w: NDArray[
         # UB′ = UB₀·D.
         sw = np.repeat(np.sqrt(w), 3)
         design = np.stack([(h @ (ub0 @ e).T).ravel() for e in basis], axis=1)
-        coef, *_ = np.linalg.lstsq(design * sw[:, None], q.ravel() * sw, rcond=None)
+        coef, _, rank, _ = np.linalg.lstsq(design * sw[:, None], q.ravel() * sw, rcond=None)
+        if rank < len(basis):  # the peaks do not fix all of D: its least change from 1
+            coef, *_ = np.linalg.lstsq(design * sw[:, None], (q - h @ ub0.T).ravel() * sw,
+                                       rcond=None)
+            return np.asarray(ub0 + ub0 @ np.tensordot(coef, basis, axes=1), dtype=np.float64)
         return np.asarray(ub0 @ np.tensordot(coef, basis, axes=1), dtype=np.float64)
     from scipy.optimize import least_squares
     from scipy.spatial.transform import Rotation

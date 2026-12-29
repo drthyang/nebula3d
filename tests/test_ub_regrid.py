@@ -10,6 +10,7 @@ UB: a symmetrised volume without its unsymmetrised source, or a turn under
 the UB check's 0.05° rule.
 """
 
+import dataclasses
 import hashlib
 import json
 import os
@@ -26,12 +27,14 @@ from nebula3d.analysis import ub_regrid
 from nebula3d.analysis.ub_refine import (
     SYMMETRISED,
     UB_TURN,
+    check_ub,
     measure_centres,
     outside_grid,
     symmetry_break,
 )
 from nebula3d.analysis.ub_regrid import (
     CANNOT_SYMMETRISE,
+    ORIGIN_IN_DOUBT,
     SYMMETRISED_WITHOUT_SOURCE,
     TARGET_EXISTS,
     TURN_BELOW_NOISE,
@@ -324,6 +327,30 @@ def test_a_turn_under_the_rule_is_refused(tmp_path):
     assert not r.written and r.refusal.code == TURN_BELOW_NOISE
     assert r.check.refinement.fit.angle_deg < UB_TURN == 0.05
     assert "0.05°" in r.refusal.reason
+    assert not regrid_target(raw).exists()
+
+
+@pytest.mark.parametrize("turn, layers", [
+    ((0, 0, 0), 3.5), ((0, 0, 0), 0.85), ((-0.6, 0.1, 0), 3.5)])
+def test_a_turn_that_may_be_a_shifted_origin_is_refused(tmp_path, turn, layers):
+    """D-NEBULA3D-0038: k measured to one side, the origin off by 0.04 in l.  The UB alone reads
+    a straight crystal as turned, which was written, also where only l = 0 holds nodes; and a
+    turned one as straight (0.6°), which is no noise.  Both answers are said."""
+    root = _root(tmp_path)
+    vol = _crystal(Rotation.from_rotvec(np.radians(turn)).as_matrix() @ UB, half=3.5)
+    k, l_ = vol.k_axis > -0.6, np.abs(vol.l_axis) < layers + 0.01
+    vol.data, vol.sigma, vol.mask = (a[:, k][..., l_] for a in (vol.data, vol.sigma, vol.mask))
+    raw = _raw(root, dataclasses.replace(vol, k_axis=vol.k_axis[k], l_axis=vol.l_axis[l_] + 0.04))
+    r = regrid_dataset(raw, data_root=root, ops=SIX_MMM)
+    assert (r.check.refinement.fit.angle_deg < UB_TURN) == any(turn)
+    assert not r.written and r.refusal.code == ORIGIN_IN_DOUBT
+    assert r.check.refinement.origin_doubt in r.refusal.reason
+    # The server's check (no operations here) says both answers, and gives the mean offset the
+    # first fit leaves, which is not the shift the second one finds.
+    served, here = vol_mod._ub_check(raw, (1, 1, 1), None), check_ub(nebula3d.load(raw), None)
+    assert served["origin_doubt"] == here.refinement.origin_doubt is not None
+    assert served["mean_offset_rlu"] == pytest.approx(here.refinement.fit.mean_offset, abs=1e-6)
+    assert served["mean_offset_rlu"] != pytest.approx(here.refinement.shifted.mean_offset, abs=1e-3)
     assert not regrid_target(raw).exists()
 
 

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import shutil
 import tempfile
@@ -21,6 +22,17 @@ WRITING = ".nebula3d-writing-"
 #: One this old (s) was left by a run that was killed: a file takes minutes, and
 #: the computer may have slept meanwhile.
 LEFT_BEHIND = 24 * 3600.0
+
+
+def _is_there(path: Path) -> bool:
+    """Whether the name is taken; a disk that does not answer raises."""
+    try:
+        path.lstat()
+    except OSError as exc:
+        if exc.errno in (errno.ENOENT, errno.ENAMETOOLONG):
+            return False
+        raise
+    return True
 
 
 @contextlib.contextmanager
@@ -55,13 +67,14 @@ def whole_file(path: Path, *sides: Path, new: bool = False) -> Iterator[Path]:
         # Names are freed before the moves: the browser's file system keeps a
         # file that is replaced, and gives it back when the new one goes.
         part.stat()  # it is there, before anything goes
+        written = [side for side in sides if _is_there(folder / side.name)]
         target.unlink(missing_ok=True)
         for side in sides:
-            if os.path.exists(folder / side.name):
+            if side in written:
                 side.unlink(missing_ok=True)
                 shutil.move(folder / side.name, side)  # a copy where *path* leads to another disk
             else:
-                with contextlib.suppress(OSError):  # a name too long to be there
+                with contextlib.suppress(OSError):  # its name may be too long to be there
                     side.unlink()
         os.replace(part, target)
     finally:
@@ -77,6 +90,6 @@ def _link(part: Path, target: Path) -> None:
     except FileExistsError:
         raise
     except (AttributeError, OSError):
-        if os.path.lexists(target):
+        if _is_there(target):
             raise FileExistsError(target) from None
         os.replace(part, target)
