@@ -221,14 +221,16 @@ def test_without_a_record_the_view_takes_the_defaults_and_says_so(tmp_path):
     _write_record(paths.delta_pdf, q_max=11.9, source_file=filled)
     settings = client.get(f"/api/consistency/{SLUG}/meta").json()["settings"]
     assert settings["source"] == "defaults"
-    assert settings["note"] == f"{record} records no transform settings"
+    # No calculation number means the first transform, which changed on this unequal box.
+    earlier = cons.PDF_EARLIER.format(name=record)
+    assert settings["note"] == f"{record} records no transform settings; {earlier}"
     assert (settings["input"], settings["same_input"]) == (filled, True)
     assert {f: settings[f] for f in cons.WINDOW_FIELDS} == DEFAULT_WINDOW
     _write_record(paths.delta_pdf, transform_config="crop_hkl=2,3,4")
     settings = client.get(f"/api/consistency/{SLUG}/meta").json()["settings"]
     assert settings["source"] == "defaults" and settings["run_crop_hkl"] == [2.0, 3.0, 4.0]
     assert settings["note"] == (f"{record} records no transform settings; "
-                                f"{record} does not name its input; {fallback}")
+                                f"{record} does not name its input; {fallback}; {earlier}")
     paths.delta_pdf.write_bytes(b"")
     settings = client.get(f"/api/consistency/{SLUG}/meta").json()["settings"]
     assert settings["source"] == "defaults" and settings["made_from"] is None
@@ -243,7 +245,8 @@ def test_a_partial_record_names_the_settings_it_lacks(tmp_path):
     _write_record(paths.delta_pdf, source_file=paths.backfilled.name, transform_config=(
         "apodize=hann;gaussian_sigma=0.5;zero_pad=0;subtract_mean=1;crop_hkl=2,3,4;subtract_bg="))
     settings = _client(tmp_path).get(f"/api/consistency/{SLUG}/meta").json()["settings"]
-    assert settings["source"] == "run" and settings["note"] is None
+    assert settings["source"] == "run"
+    assert settings["note"] == cons.PDF_EARLIER.format(name=paths.delta_pdf.name)
     assert settings["defaulted"] == ["window_shape", "window_support"]
     assert (settings["apodization"], settings["gaussian_sigma"], settings["zero_pad"]) == (
         "hann", 0.5, False)
@@ -349,4 +352,5 @@ def test_a_record_whose_input_is_gone_falls_back_and_says_so(tmp_path):
     assert (settings["input"], settings["same_input"]) == (paths.backfilled.name, False)
     assert settings["note"] == (
         f"{paths.delta_pdf.name} was made from removed_flattened.h5, which is not on disk; "
-        f"the view falls back to {paths.backfilled.name}")
+        f"the view falls back to {paths.backfilled.name}; "
+        + cons.PDF_EARLIER.format(name=paths.delta_pdf.name))

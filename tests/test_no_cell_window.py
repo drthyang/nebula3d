@@ -366,7 +366,8 @@ def _note(root):
     return consistency.consistency_meta(_view(root), None, None)["settings"]["note"]
 
 
-EARLIER = "{name} was made by an earlier version's calculation: this page shows today's"
+EARLIER = ("This page uses a newer transform than the one that made {name}, "
+           "so run the 3D-ΔPDF again.")
 DIFFER = "the symmetry operations {name} records differ from those this page uses"
 HUGE = "h,k,l; h+" + "9" * 400 + "k,k,l"
 WRAPS = "h,k,l; h+4611686018427387904k,k,l"  # a shear, whose fourth power is 1 in 64 bits

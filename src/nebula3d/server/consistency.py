@@ -60,6 +60,7 @@ from nebula3d.pipeline import (
     Operations,
     PipelineParams,
     _file_version,
+    calculation_difference,
     check_metrics,
     check_staleness,
     consistency_reconstruction,
@@ -81,6 +82,7 @@ from nebula3d.server.datasets import Dataset, artifact_path, find_dataset
 from nebula3d.server.singleflight import SingleFlight
 from nebula3d.server.versions import drop_other_versions, is_current
 from nebula3d.server.volumes import PLANES, lattice_parameters, load_volume, pack_slice
+from nebula3d.stages import STAGE
 from nebula3d.utils import no_cell
 from nebula3d.visualization import extract_slice
 from nebula3d.visualization.slices import extract_slice_dpdf
@@ -128,20 +130,20 @@ TRIM_SYMMETRY_UNKNOWN = (
     "or the run used a symmetry this page cannot identify")
 INPUT_CHANGED = "{input} may have changed since {name} was made"
 
-#: The notes on the ΔPDF of a volume without a cell, whose window takes the
-#: symmetry of the declared operations (:func:`_window_operations`).
-PDF_EARLIER = "{name} was made by an earlier version's calculation: this page shows today's"
+PDF_EARLIER = ("This page uses a newer transform than the one that made {name}, "
+               "so run the 3D-ΔPDF again.")
 OPERATIONS_DIFFER = "the symmetry operations {name} records differ from those this page uses"
 
 
 @dataclass(frozen=True)
 class RunRecord:
-    """The ΔPDF *name* the view is of: whether the view transforms the *raw*
-    input, and the logs that tell its window's operations, as text."""
+    """The run's ΔPDF and the records of its window."""
 
-    name: str
+    path: Path
     raw: bool
-    logs: tuple[tuple[str, str], ...]
+    source_record: str
+    calculation: int
+    window_symmetry: str
 
 
 @dataclass(frozen=True)
@@ -171,8 +173,7 @@ class ViewInput:
     precision: _Precision = "float64"
     doubt: str | None = None
     doubt_complete: str | None = None
-    #: The dataset's ΔPDF, when it reads: for the window of a volume without a
-    #: cell (:func:`_window_operations`).
+    #: The dataset's ΔPDF, when it reads.
     run: RunRecord | None = None
 
 
@@ -213,20 +214,17 @@ def _finite(obj: object) -> object:
 
 @functools.lru_cache(maxsize=16)
 def _record(path: str, version: tuple[int, ...]
-            ) -> tuple[str, str, int | None, str, _Precision, tuple[tuple[str, str], ...]]:
+            ) -> tuple[str, str, int | None, str, _Precision, int, str]:
     """``(source_file, transform_config, edge_trim, source_record, precision,
-    window logs)`` of the ΔPDF at *path*: read once per *version* of the file
+    calculation, window symmetry)`` of the ΔPDF at *path*: read once per *version* of the file
     (:func:`~nebula3d.pipeline._file_version`), not on every slice.  Only a
     ΔPDF made from the raw input records an ``edge_trim``
-    (:func:`~nebula3d.pipeline.recorded_edge_trim`).  From the window logs the
-    window's operations are found (:func:`_window_operations`)."""
+    (:func:`~nebula3d.pipeline.recorded_edge_trim`)."""
     logs = load_delta_pdf(path, read_data=False).logs
     return (str(logs.get("source_file") or ""), str(logs.get("transform_config") or ""),
             recorded_edge_trim(logs), str(logs.get("source_record") or ""),
             "float32" if stored_precision(Path(path)) == "float32" else "float64",
-            (("calculation", str(logs.get("calculation", ""))),
-             ("window_symmetry", recorded_operations(Path(path))),
-             ("source_record", str(logs.get("source_record") or ""))))
+            _whole(logs.get("calculation")), recorded_operations(Path(path)))
 
 
 @functools.lru_cache(maxsize=16)
@@ -273,12 +271,17 @@ def _trim_of(ds: Dataset, record: Path, followed: Path, edge_trim: int | None,
 
 
 def _doubt(view: ViewInput, res: dict) -> str | None:
-    """The view's doubt about its raw input, now that it was read for the
-    reconstruction *res*: where the measured region has no edge, only whether
-    the file has changed.  Without a cell, also what is to be said of its
-    window (:func:`_window_operations`)."""
+    """Notes on the input, window and calculation, for the page and saved band.
+    With no coverage edge the trim cannot differ. Check older calculations
+    against the recorded input, never the fallback, and only here, not per slice."""
     said = view.doubt_complete if res.get("no_edge") else view.doubt
-    return "; ".join(filter(None, (said, res.get("window_doubt")))) or None
+    run = view.run
+    notes = [said, res.get("window_doubt")]
+    if run and run.calculation < STAGE["pdf"].calculation:
+        source = view.path if view.settings["same_input"] else None
+        if calculation_difference("pdf", run.calculation, run.path, source):
+            notes.append(PDF_EARLIER.format(name=run.path.name))
+    return "; ".join(filter(None, notes)) or None
 
 
 def _window_operations(view: ViewInput, vol: HKLVolume) -> tuple[Operations, str | None]:
@@ -291,12 +294,11 @@ def _window_operations(view: ViewInput, vol: HKLVolume) -> tuple[Operations, str
     ΔPDF records (``window_symmetry``, from calculation 4 on), else those the
     raw input declares."""
     path, run = view.path, view.run
-    logs = dict(run.logs) if run is not None else {}
     found = True
     said: list[str] = []
     if run is not None and run.raw:
         found, symmetry = _run_symmetry(
-            logs.get("source_record", ""), path, _file_version(path), view.edge_trim)
+            run.source_record, path, _file_version(path), view.edge_trim)
         p = PipelineParams(symmetry=symmetry)
 
         def say(*event: object) -> None:
@@ -306,20 +308,16 @@ def _window_operations(view: ViewInput, vol: HKLVolume) -> tuple[Operations, str
         ops, reason = usable_operations(path)
         if reason is not None:
             said.append(IGNORED_OPERATIONS.format(name=path.name, reason=reason))
-    if run is None:
-        return ops, "; ".join(said) or None
-    if _whole(logs.get("calculation")) < WINDOW_RECORDED_SINCE:
-        said.append(PDF_EARLIER.format(name=run.name))
-    else:
+    if run is not None and run.calculation >= WINDOW_RECORDED_SINCE:
         if not found:
-            recorded, reason = usable_operations(logs.get("window_symmetry", ""))
+            recorded, reason = usable_operations(run.window_symmetry)
             ops = recorded if reason is None else ops
-        if not records_operations(logs.get("window_symmetry", ""), ops):
-            said.append(OPERATIONS_DIFFER.format(name=run.name))
+        if not records_operations(run.window_symmetry, ops):
+            said.append(OPERATIONS_DIFFER.format(name=run.path.name))
     return ops, "; ".join(said) or None
 
 
-def _whole(text: str | None) -> int:
+def _whole(text: float | str | None) -> int:
     """A ΔPDF's calculation number as recorded; 1 for none, or none that reads."""
     try:
         return int(float(text or 1))
@@ -356,12 +354,11 @@ def run_settings(ds: Dataset) -> ViewInput | None:
     trim: int | None = None
     source_record = ""
     precision: _Precision = "float64"
-    window: tuple[tuple[str, str], ...] = ()
     if record is None:
         notes.append("no ΔPDF on disk for this dataset")
     else:
         try:
-            source, config, trim, source_record, precision, window = _record(
+            source, config, trim, source_record, precision, made, window = _record(
                 str(record), _file_version(record))
             made_from = source or None
             recorded = delta_pdf_settings_from_config(config)
@@ -389,7 +386,7 @@ def run_settings(ds: Dataset) -> ViewInput | None:
     if record is not None and followed is not None:
         load = _trim_of(ds, record, followed, trim, source_record)
     if record is not None and read:
-        load["run"] = RunRecord(record.name, raw=bool(load), logs=window)
+        load["run"] = RunRecord(record, bool(load), source_record, made, window)
     run = DeltaPdfParams(**recorded)
     params = dataclasses.replace(run, crop_hkl=None, q_band=None)
     settings: dict[str, Any] = {

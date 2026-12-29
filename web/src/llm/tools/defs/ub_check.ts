@@ -33,7 +33,6 @@ const rlu = (v: number[]): string => `(${v.map((x) => x.toFixed(4)).join(", ")})
 // What ub_check's reading infers from an offset no UB explains: the result
 // built for each call takes them from here (inference.ts).
 const UB_ORIGIN_SHIFTED = inference("tools/index.ts: ub_check's reading", "evidence", ", the HKL origin shifted by about that much, which no UB can make");
-const UB_REPORT_ORIGIN = inference("tools/index.ts: ub_check's reading", "remedy", " Report the origin, not the UB.");
 const UB_LOOK_ELSEWHERE = inference("tools/index.ts: ub_check's reading", "remedy", " Look at the origin of the HKL grid, or at how |Q| was assigned, not at the UB.");
 
 // How to read radial (a UB error gives the same relative offset at every |Q|
@@ -104,7 +103,7 @@ export const ub_check: ChatTool = {
             ? [
                 built`The fit removed little of the peaks' offset (RMS ${u.rms_start.toFixed(4)} → ${u.rms.toFixed(4)} Å⁻¹, against a voxel of ${u.voxel_q!.toFixed(4)} Å⁻¹): no UB change explains it.${
                   shift
-                    ? built` Every peak sits a mean ${rlu(shift)} r.l.u. off its node, after the fit as before it: one vector moves them all${UB_ORIGIN_SHIFTED}.${UB_REPORT_ORIGIN}`
+                    ? built` Every peak sits a mean ${rlu(shift)} r.l.u. off its node, after the fit as before it: one vector moves them all${UB_ORIGIN_SHIFTED}.`
                     : UB_LOOK_ELSEWHERE
                 }`,
               ]

@@ -240,6 +240,27 @@ def test_noisy_data_keep_the_rules_answer_and_numbers(label, cell, monkeypatch):
         assert on[key] == off[key], key
 
 
+@pytest.mark.parametrize("extent, pairs, suggestion", [
+    (0.25, 2, None), (0.5, 5, "mmm"),
+])
+def test_one_block_of_friedel_pairs_gives_no_error_estimate(extent, pairs, suggestion):
+    vol = known("mmm", "ortho", "noisy")
+    h, k, l_ax = np.ix_(vol.h_axis, vol.k_axis, vol.l_axis)
+    vol.mask[:] = (h >= 0) & (k >= 0) & (l_ax >= -extent)
+    cmp = compare_laue_classes(vol)
+    friedel = cmp.candidate("-1").all
+    assert friedel.pairs == pairs
+    assert cmp.suggestion == suggestion
+    if suggestion is None:
+        assert cmp.reason == "Too few pairs to judge."
+        assert friedel.ratio_se is None and friedel.ratio_se_orbits > 0
+        assert cmp.suggested_by == {"all": None, "diffuse": None}
+        assert not any(c.verdict_all.judged for c in cmp.candidates)
+        assert cmp.common["suggestion"] is None
+    else:
+        assert friedel.ratio_se > 0
+
+
 def test_floor_margin_noise_a_few_times_the_floor_is_not_exact():
     # Counting noise of 5e-6 about a constant: R_int a few 1e-6, above the
     # floor. Nothing holds exactly, the rule applies, and whole |Q| shells agree

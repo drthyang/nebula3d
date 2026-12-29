@@ -19,6 +19,8 @@ from nebula3d import pipeline, stages
 from nebula3d.analysis.delta_pdf import _window_axes, compute_delta_pdf
 from nebula3d.core import HKLVolume
 from nebula3d.pipeline import DeltaPdfParams, PipelineParams, resume_plan, run_pipeline
+from nebula3d.server.config import ServerConfig
+from nebula3d.server.consistency import consistency_meta, view_input
 from nebula3d.utils import ub_from_lattice
 
 ORTHORHOMBIC = ub_from_lattice(4.0, 4.6, 5.3, 90.0, 90.0, 90.0)
@@ -83,6 +85,7 @@ def test_the_check_reads_no_odd_part_on_even_axes():
     (32, {"window_shape": "ellipsoid"}, True),
 ])
 def test_only_a_delta_pdf_the_window_moved_is_made_again(tmp_path, monkeypatch, n, more, kept):
+    cfg = ServerConfig(data_root=tmp_path)
     raw = tmp_path / "raw" / "synthetic.nxs"
     raw.parent.mkdir()
     shape = n if isinstance(n, tuple) else (n, n, n)
@@ -92,9 +95,13 @@ def test_only_a_delta_pdf_the_window_moved_is_made_again(tmp_path, monkeypatch, 
                             delta_pdf=DeltaPdfParams(**more))
     with monkeypatch.context() as old:
         old.setitem(pipeline.STAGE, "pdf", dataclasses.replace(stages.STAGE["pdf"], calculation=4))
-        run_pipeline(raw, params, proc_dir=tmp_path / "p")
+        paths = run_pipeline(raw, params, proc_dir=cfg.processed_dir)
     if more.get("apodization") == "none" or more.get("window_shape") == "ellipsoid":
-        pdf = next((tmp_path / "p").glob("*_delta_pdf.h5"))  # known without the input
-        assert pipeline._odd_box_kept(pdf, tmp_path / "gone.h5")
-    plan = resume_plan(raw, params, proc_dir=tmp_path / "p")
+        assert pipeline._odd_box_kept(paths.delta_pdf, tmp_path / "gone.h5")
+    plan = resume_plan(raw, params, proc_dir=cfg.processed_dir)
     assert plan == {} if kept else "calculation 4, now 5" in plan["pdf"]
+    settings = consistency_meta(view_input(cfg, "synthetic"), None, None)["settings"]
+    assert settings["source"] == "run"
+    warning = (f"This page uses a newer transform than the one that made {paths.delta_pdf.name}, "
+               "so run the 3D-ΔPDF again.")
+    assert settings["note"] == (None if kept else warning)

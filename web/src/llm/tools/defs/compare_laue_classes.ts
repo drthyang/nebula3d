@@ -101,7 +101,7 @@ export const compare_laue_classes: ChatTool = {
       ? `suggests ${out.exact.class}; holds exactly (R_int ≤ ${out.exact.tau.toExponential(0)}, x_noise ≤ ${out.exact.tau_rho})`
       : out.suggestion
       ? `suggests ${out.suggestion}${out.disagreement ? `; flag: the diffuse supports only ${out.suggested_by.diffuse}` : ""}${out.common?.flag ? `; common-subset flag: ${out.common.suggestion}` : ""}`
-      : "no meaningful preference";
+      : out.reason.split(":")[0]; // the whole of it is in the result
     return { result, summary };
   },
 };
