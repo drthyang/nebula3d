@@ -104,6 +104,7 @@ class RegridOut(BaseModel):
     source_symmetrised: bool | None = None
     symmetrised: bool = False  # the new file is symmetrised, and declares its operations
     turn_deg: float | None = None
+    grid_warning: str | None = None
     turn_threshold_deg: float  # the UB check's rule: a smaller turn is within the fit's noise
     axis_uvw: list[float] | None = None
     ub_start: list[list[float]] | None = None

@@ -160,18 +160,20 @@ describe("what the panel says about a fit", () => {
     const client = new QueryClient();
     const state = useCorrelationStore.getInitialState();
     const lattice = { a: 4, b: 4, c: 5, alpha: 90, beta: 90, gamma: 120 };
-    const warning = "These three widths do not follow the declared symmetry: the lengths can be wrong by about a quarter.";
-    const show = (resolution: string, width_warning: string | null) => {
+    const warning = "These three widths do not follow the declared symmetry: the lengths can be wrong, the more so the more they differ.";
+    const show = (resolution: string, width_warning: string | null, refused: string | null = null) => {
       state.resolution = resolution;
       const { request } = correlationRequest({ ...BLANK_INPUTS, resolution }, null);
-      const fit = { ...FIT, width_warning };
-      client.setQueryData(correlationQuery("v", 1, request).queryKey, { id: "v", lat: [4, 4, 5], fit, refused: null });
+      const fit = refused ? null : { ...FIT, width_warning };
+      client.setQueryData(correlationQuery("v", 1, request).queryKey, { id: "v", lat: [4, 4, 5], fit, refused });
       return renderToStaticMarkup(createElement(QueryClientProvider, { client },
         createElement(CorrelationPanel, { volumeId: "v", written: 1, datasetId: undefined, lattice, noCell: false, structureCentering: null, onClose: () => {} })));
     };
     try {
       expect(show("0.16 0.08 0.11", warning).split("Resolution FWHM (Å⁻¹)")[1].split("Cell a, b, c")[0]).toContain(warning);
       expect(show("0.16", null)).not.toContain(warning);
+      const refusal = `No decay measured: the resolution damps every vector read below 1/e. ${warning}`;
+      expect(show("10 8 11", null, refusal)).toContain(refusal);
     } finally {
       state.resolution = "";
     }

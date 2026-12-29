@@ -36,8 +36,10 @@ The **Run** button and NEBULA Pilot’s pipeline command include every enabled s
   cell. Check peak coverage, grain overlap and the |Q| calibration before regridding.
 - With coverage mostly on one side, a shifted HKL origin can cause the regrid
   to write a false turn of 0.05° to 0.1°. Check the origin first.
-- If one axis has much coarser bins than the others, the fitted turn can be
-  too small. Rebin more finely along that axis and repeat the check.
+- Coarse bins along even one axis can give a wrong turn. Rebin more finely
+  along that axis and repeat the check.
+- Even without a grid warning, peaks narrower than a voxel can give a wrong
+  turn, so rebin more finely to resolve the peaks and repeat the check.
 
 ## Fill and background
 

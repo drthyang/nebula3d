@@ -1669,16 +1669,23 @@ describe("ub_check", () => {
     expect(out.unexplained).toBe(false); // no voxel size reported: nothing to judge against
   });
 
-  it.each([[0.01, "pass"], [0.6, "attention"]] as const)("reports coarse bins without changing the verdict for %s°", async (angle_deg, kind) => {
-    const grid_warning = "One axis is binned too coarsely for this check: the turn can read too small.";
-    const fit = { ...check, fit: "both", symmetrised: false, angle_deg };
+  it.each([
+    { angle_deg: 0.01 },
+    { angle_deg: 0.6 },
+    { angle_deg: 0.01, fit: "symmetric", symmetrised: true },
+    { angle_deg: 0.01, origin_doubt: "The origin is in doubt." },
+  ])("reports coarse bins and keeps other reasons for attention for %o", async (fields) => {
+    const grid_warning = "The grid is coarse for this check: the turn can be wrong.";
+    const fit = { ...check, fit: "both", symmetrised: false, ...fields };
     api.fetchUbCheck.mockResolvedValueOnce(fit).mockResolvedValueOnce({ ...fit, grid_warning });
     const plain = await run("ub_check", {});
     const warned = await run("ub_check", {});
-    expect(warned.outcomes![0].kind).toBe(kind);
-    expect(JSON.parse(warned.text)).toEqual({ ...JSON.parse(plain.text), grid_warning });
-    expect(plain.summary).not.toContain(grid_warning);
-    expect(warned.summary).toContain(grid_warning);
+    const before = plain.outcomes![0];
+    const verdict = before.kind === "pass" ? grid_warning : before.words;
+    const reasons = before.kind === "pass" ? ["grid too coarse"] : before.reasons;
+    expect(warned.outcomes![0]).toMatchObject({ kind: "attention", reasons, words: verdict });
+    expect(JSON.parse(warned.text)).toEqual({ ...JSON.parse(plain.text), verdict, grid_warning });
+    expect(warned.summary).toBe(`${plain.summary}; ${grid_warning}`);
   });
 
   it("says when the peaks sit off their nodes for a reason no UB explains", async () => {

@@ -425,6 +425,36 @@ const consistencyMetrics = obj({
   n_voxels_even: optional(num),
 });
 
+// Written as a new dataset, or refused with nothing written (docs/regrid.md).
+// Fields a refusal came before are null. An existing target names the dataset in the way.
+const regridResult = (written: boolean) => obj({
+  written: lit(written),
+  refusal: written ? nul : obj({
+    code: oneOf("target_exists", "symmetrised_without_source", "turn_below_noise", "origin_in_doubt", "cannot_symmetrise", "regridded_without_source", "no_cell"),
+    reason: str,
+  }),
+  dataset_id: written ? str : maybeStr,
+  file: written ? str : maybeStr,
+  source_file: str,
+  refined_on: written ? str : maybeStr,
+  fit: written ? str : maybeStr,
+  bragg_nodes_every: v3,
+  grid_warning: optional(str),
+  turn_deg: written ? num : maybeNum,
+  turn_threshold_deg: num,
+  axis_uvw: written ? v3 : nullable(v3),
+  rms_start: written ? num : maybeNum,
+  rms: written ? num : maybeNum,
+  cell_start: written ? str : maybeStr,
+  cell: written ? str : maybeStr,
+  peaks_used: written ? num : maybeNum,
+  symmetrised: bool,
+  measured_before: written ? num : nul,
+  measured_after: written ? num : nul,
+  voxels_outside: written ? num : nul,
+  voxels_outside_share: written ? maybeNum : nul,
+});
+
 /** The tools' result contracts, by tool name: every tool of the registry but those in TEXT_RESULTS. */
 export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
   describe_dataset: obj({
@@ -820,57 +850,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
     write_outputs_with: optional(obj({ tool: lit("run_pipeline"), from_stage: str })),
   }),
 
-  // Written as a new dataset, or refused with nothing written (docs/regrid.md):
-  // the fields a refusal came before are null (a target_exists refusal comes
-  // before the fit, and names the dataset in the way).
-  regrid_refined_ub: union(
-    obj({
-      written: lit(true),
-      refusal: nul,
-      dataset_id: str,
-      file: str,
-      source_file: str,
-      refined_on: str,
-      fit: str,
-      bragg_nodes_every: v3,
-      turn_deg: num,
-      turn_threshold_deg: num,
-      axis_uvw: v3,
-      rms_start: num,
-      rms: num,
-      cell_start: str,
-      cell: str,
-      peaks_used: num,
-      symmetrised: bool,
-      measured_before: num,
-      measured_after: num,
-      voxels_outside: num,
-      voxels_outside_share: maybeNum,
-    }),
-    obj({
-      written: lit(false),
-      refusal: obj({ code: oneOf("target_exists", "symmetrised_without_source", "turn_below_noise", "origin_in_doubt", "cannot_symmetrise", "regridded_without_source", "no_cell"), reason: str }),
-      dataset_id: maybeStr,
-      file: maybeStr,
-      source_file: str,
-      refined_on: maybeStr,
-      fit: maybeStr,
-      bragg_nodes_every: v3,
-      turn_deg: maybeNum,
-      turn_threshold_deg: num,
-      axis_uvw: nullable(v3),
-      rms_start: maybeNum,
-      rms: maybeNum,
-      cell_start: maybeStr,
-      cell: maybeStr,
-      peaks_used: maybeNum,
-      symmetrised: bool,
-      measured_before: nul,
-      measured_after: nul,
-      voxels_outside: nul,
-      voxels_outside_share: nul,
-    }),
-  ),
+  regrid_refined_ub: union(regridResult(true), regridResult(false)),
 
   show_in_viewer: obj({ opened: str, no_cell: optional(str) }),
 

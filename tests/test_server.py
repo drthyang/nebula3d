@@ -622,7 +622,7 @@ def test_volume_ub_check_with_operations_that_do_not_map_the_grid(tmp_path, nk, 
     assert u["cell"][:3] == pytest.approx([a_true] * 3, abs=2e-3)
     webbridge.setup(workdir=str(tmp_path))
     bridged = json.loads(webbridge.volume_ub_check_json(f"{SLUG}.raw"))
-    warning = "One axis is binned too coarsely for this check: the turn can read too small."
+    warning = "The grid is coarse for this check: the turn can be wrong."
     assert u["grid_warning"] == bridged["grid_warning"] == (warning if coarse else None)
 
 

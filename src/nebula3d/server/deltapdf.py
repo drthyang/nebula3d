@@ -642,7 +642,8 @@ def dpdf_correlation_lengths(path: Path, request: dict | None = None, *,
     try:
         f = correlation_lengths(d.data, *axes, d.cell_angles, lengths, floor=floor, **args)
     except NoDecayMeasured as exc:
-        out["refused"] = f"No decay measured: {exc}."
+        warning = f" {exc.width_warning}" if exc.width_warning else ""
+        out["refused"] = f"No decay measured: {exc}.{warning}"
         return out
     except TooManyVectors as exc:
         out["refused"] = (f"Too many vectors to read ({exc.n_values}): "

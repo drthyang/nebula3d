@@ -464,6 +464,7 @@ export interface RegridResult {
   operations_from: string | null;
   source_symmetrised: boolean | null;
   symmetrised: boolean; // the new file is symmetrised, and declares its operations
+  grid_warning?: string | null;
   turn_deg: number | null; // the fit's turn of the UB
   turn_threshold_deg: number; // the UB check's rule (UB_TURN): a smaller turn is within the fit's noise
   axis_uvw: number[] | null; // a real-space direction; its sign is the sense of the (positive) turn

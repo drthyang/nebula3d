@@ -356,17 +356,27 @@ def test_the_route_on_a_hexagonal_cell(tmp_path):
     want = np.exp(-0.5 * (0.15 / FWHM_PER_SIGMA * np.array(fit["points"]["r"])) ** 2)
     assert fit["points"]["gain"] == pytest.approx(want, abs=2e-4)
     warning = ("These three widths do not follow the declared symmetry: "
-               "the lengths can be wrong by about a quarter.")
+               "the lengths can be wrong, the more so the more they differ.")
     webbridge.setup(workdir=str(tmp_path))
-    for widths, symmetry, expected in [
-        (0.15, None, None),
-        ([0.16, 0.16, 0.11], None, None),
-        ([0.16, 0.08, 0.11], None, warning),
-        ([0.16, 0.1600000001, 0.11], None, warning),
-        ([0.16, 0.08, 0.11], "1", None),
-        ([0.16, 0.08, 0.11], "m-3m", None),  # incompatible cell: not applied
+    for widths, options, expected, reason in [
+        (0.15, {}, None, None),
+        ([0.16, 0.16, 0.11], {}, None, None),
+        ([0.16, 0.08, 0.11], {}, warning, None),
+        ([0.16, 0.1600000001, 0.11], {}, warning, None),
+        ([0.16, 0.08, 0.11], {"symmetry": "1"}, None, None),
+        ([0.16, 0.08, 0.11], {"symmetry": "m-3m"}, None, None),  # incompatible cell
+        ([10, 8, 11], {}, warning, "the resolution damps every vector"),
+        ([10, 10, 11], {}, None, "the resolution damps every vector"),
+        ([0.16, 0.08, 0.11], {"min_sigma": 1e9}, warning, "values read reach"),
     ]:
-        body = {"resolution_fwhm": widths, "symmetry": symmetry, "n_boot": 0}
+        body = {"resolution_fwhm": widths, "n_boot": 0, **options}
         served = client.post(URL, json=body).json()
         bridged = json.loads(webbridge.dpdf_correlation_lengths_json(VID, json.dumps(body)))
-        assert served["fit"]["width_warning"] == bridged["fit"]["width_warning"] == expected
+        if reason:
+            assert served["fit"] is bridged["fit"] is None
+            refusal = served["refused"]
+            assert refusal == bridged["refused"] and reason in refusal
+            assert refusal.startswith("No decay measured: ")
+            assert refusal.endswith(". " + warning) if expected else warning not in refusal
+        else:
+            assert served["fit"]["width_warning"] == bridged["fit"]["width_warning"] == expected

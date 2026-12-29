@@ -781,6 +781,7 @@ const ub: CheckRule<Readonly<Record<string, unknown>>> = {
     if (UB_NOT_JUDGED(u)) return { kind: "attention", reasons: ["symmetrised"], words: ubWords(u, "symmetrised", shift), dataProblems };
     if (turned) return { kind: "attention", reasons: ["UB turned"], words: ubWords(u, "turned", shift), dataProblems };
     if (!D16_UB_UNMEASURED_READS_RIGHT && ubTurn(u) == null) return { ...nothing(), words: null, dataProblems };
+    if (typeof u.grid_warning === "string") return { kind: "attention", reasons: ["grid too coarse"], words: u.grid_warning, dataProblems: [...dataProblems, u.grid_warning] };
     return { kind: "pass", reasons: [], words: ubWords(u, "right", shift), dataProblems };
   },
 };

@@ -226,8 +226,7 @@ CALCULATION_HISTORY: dict[tuple[str, int], str] = {
     ("ub_check", 3): "a shifted HKL origin is fitted beside the UB and compared with it "
                      "(D-NEBULA3D-0038); the UB, the cell and the turn did not move, but "
                      "where a symmetric fit left a direction open: it stays as it was",
-    ("ub_check", 4): "it says when an axis is binned too coarsely for it (D-NEBULA3D-0051): "
-                     "every number as before",
+    ("ub_check", 4): "it warns on a coarse grid (D-NEBULA3D-0051), every number as before",
     ("pdf", 2): "the automatic window reaches zero at the shortest reach of axes the "
                 "lattice maps onto each other, on a box whose extents along them differ, a "
                 "tetragonal or cubic box cropped unequally (THY-113 P2-A, pull request "

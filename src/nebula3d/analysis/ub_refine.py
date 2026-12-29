@@ -761,6 +761,7 @@ def refine_ub(
     voxel = ub * step[None, :]
     half_voxel = 0.5 * abs(float(np.linalg.det(voxel))) ** (1 / 3)
     coarse = WINDOW_VOXELS * np.linalg.norm(voxel, axis=0).max() > reach
+    warning = "The grid is coarse for this check: the turn can be wrong." if coarse else None
     history: list[RefinePass] = []
     result: UBFit | None = None
     centres: Centres | None = None
@@ -782,9 +783,7 @@ def refine_ub(
     shifted = fit_ub(centres.hkl, centres.nodes, vol.ub_matrix, fit=fit, ops=ops,
                      reject=reject, keep_within=half_voxel, origin=True)
     return Refinement(fit=result, centres=centres, passes=tuple(history),
-                      symmetry_break=broken, shifted=shifted,
-                      grid_warning=("One axis is binned too coarsely for this check: "
-                                    "the turn can read too small." if coarse else None))
+                      symmetry_break=broken, shifted=shifted, grid_warning=warning)
 
 
 def check_ub(vol: HKLVolume, ops: Ops | None, *, cell: tuple[int, int, int] = (1, 1, 1),

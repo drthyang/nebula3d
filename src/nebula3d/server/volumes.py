@@ -723,27 +723,34 @@ def _ub_check_in_turn(path: Path, cell: tuple[int, int, int], q_max: float | Non
         # Nothing to fit: the identity stands for a cell nobody recorded.
         return {"no_cell": True, "reason": NO_CELL_UB}
 
+    def own() -> HKLVolume:
+        return working_copy(cached)
+
     def trimmed(sym: GridSymmetry | None) -> tuple[HKLVolume, int]:
         """The cached volume's trimmed copy: the one the checks share where
         no symmetry shares the trim, else a copy of this check's own."""
         if sym is None:
             return trimmed_volume(path, cached, mtime, UB_EDGE_TRIM)
         turn.alone()  # a copy of this check's own: no other check beside it
-        vol = working_copy(cached)
+        vol = own()
         return vol, trim_coverage_edge(vol, UB_EDGE_TRIM, symmetry=sym)
 
     ops, ops_from = symmetry_ops_for(path)
-    lean = current_policy().lean_memory
-    vol = working_copy(cached) if lean else cached
-    checked = check_ub(vol, ops, cell=cell, q_max=q_max, edge_trim=UB_EDGE_TRIM,
-                       trimmed=None if lean else trimmed)
+    if current_policy().lean_memory:
+        # The browser's path: the check trims a copy of its own, in place.
+        vol = own()
+        checked = check_ub(vol, ops, cell=cell, q_max=q_max, edge_trim=UB_EDGE_TRIM)
+    else:
+        vol = cached  # read only: the trimmed volume is the check's to ask for
+        checked = check_ub(vol, ops, cell=cell, q_max=q_max, edge_trim=UB_EDGE_TRIM,
+                           trimmed=trimmed)
     fit, broken, r = checked.fit, checked.symmetry_break, checked.refinement
     f = r.fit
 
     def rounded(m: np.ndarray) -> list:
         return np.round(np.asarray(m, dtype=float), 8).tolist()
 
-    return {
+    out = {
         "fit": fit,
         "cell_nodes": list(cell),
         "operations": None if ops is None else len(ops),
@@ -776,6 +783,7 @@ def _ub_check_in_turn(path: Path, cell: tuple[int, int, int], q_max: float | Non
         "origin_doubt": r.origin_doubt,
         "grid_warning": r.grid_warning,
     }
+    return out
 
 
 def parse_ring_shells(q: str, fwhm: str) -> list[tuple[float, float]]:

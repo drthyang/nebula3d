@@ -153,6 +153,10 @@ Vector = tuple[float, float, float]
 class NoDecayMeasured(ValueError):
     """Too few of the vectors read hold a feature to fit a decay to."""
 
+    def __init__(self, reason: str, width_warning: str | None = None) -> None:
+        super().__init__(reason)
+        self.width_warning = width_warning
+
 
 @dataclass(frozen=True)
 class CorrelationLengths:
@@ -567,7 +571,7 @@ def correlation_lengths(
         if any(row.sum() == 1 and widths[i] != widths[row.argmax()]
                for op in np.abs(ops) for i, row in enumerate(op)):
             width_warning = ("These three widths do not follow the declared symmetry: "
-                             "the lengths can be wrong by about a quarter.")
+                             "the lengths can be wrong, the more so the more they differ.")
         sigma_q = widths / _FWHM_PER_SIGMA
         width = _resolution_tensor(sigma_q, basis)
         sigma_widest = float(np.sqrt(np.linalg.eigvalsh(width)[-1]))
@@ -577,14 +581,15 @@ def correlation_lengths(
         reps, values, x, r, y = reps[kept], values[kept], x[kept], r[kept], y[kept]
         pattern, damping = pattern[kept], damping[kept]
         if not len(y):
-            raise NoDecayMeasured("the resolution damps every vector read below 1/e")
+            raise NoDecayMeasured("the resolution damps every vector read below 1/e", width_warning)
     gain = np.abs(pattern) * damping
     feature = y >= min_sigma
     n_features = int(feature.sum())
     if n_features < free + 2:
         raise NoDecayMeasured(
             f"{n_features} of the {len(y)} values read reach {min_sigma:g}σ; "
-            f"a decay with {free} free component{'s' if free != 1 else ''} needs {free + 2}")
+            f"a decay with {free} free component{'s' if free != 1 else ''} needs {free + 2}",
+            width_warning)
 
     # A first guess from the features: log y = log A − κ·r, a straight line.
     r_nearest, r_range = float(r.min()), float(r.max())

@@ -130,13 +130,18 @@ describe("contradicting the tools' computed verdicts", () => {
     expect(contradictions(claim, [reached, tooFar]).map((t) => t.id)).toEqual(["coverage"]);
   });
 
-  it("knows a UB turned by the fit, or on a symmetrised volume, is not fine", () => {
+  it("rejects a right UB on a turn, a symmetrised volume or a coarse grid", () => {
     const turned = step("ub_check", {}, { symmetrised: false, orientation_change_deg: 0.6 });
     expect(contradictions("The UB is right; the peaks sit on their nodes.", [turned]).map((t) => t.id)).toEqual(["ub"]);
     const symmetrised = step("ub_check", {}, { symmetrised: true, orientation_change_deg: 0 });
     expect(contradictions("The UB is fine: the fit changed nothing.", [symmetrised]).map((t) => t.id)).toEqual(["ub"]);
     const right = step("ub_check", {}, { symmetrised: false, orientation_change_deg: 0.01 });
     expect(contradictions("The UB is right.", [right])).toEqual([]);
+    const grid_warning = "The grid is coarse for this check: the turn can be wrong.";
+    const ub = { symmetrised: false, orientation_change_deg: 0.01, grid_warning };
+    const coarse = step("ub_check", {}, ub);
+    expect(contradictions("The UB is right.", [right, coarse]).map((t) => t.id)).toEqual(["ub"]);
+    expect(verdicts({ report: { ub } }).achieved?.dataProblems).toEqual([grid_warning]);
   });
 
   it("holds a claim that the UB is right to grain_check's peaks beside the nodes, and names them among the data's problems (D3a, 2.4.3a)", () => {
