@@ -2,6 +2,7 @@
 // temperatures), side by side.
 
 import { fetchConsistencyCheck } from "../../../api/client";
+import { datasetCount } from "../../../pages/configSections";
 import { datasetLabel, safe } from "../../context/loadContext";
 import { SIGMA_OF } from "../../metrics/dpdf";
 import { num, oneOf } from "../shared/args";
@@ -78,7 +79,7 @@ export const compare_datasets: ChatTool = {
     }));
     // Each dataset's feature_snr is in its own section's σ.
     const sigma = kind === "dpdf" ? { sigma_of: SIGMA_OF.datasets } : {};
-    const summary = `${labels.join(" / ") || "no cuts read"} on ${rows.length} datasets`;
+    const summary = `${labels.join(" / ") || "no cuts read"} on ${datasetCount(read.length)}`;
     return { result: { cut, ...noCellFact(noCell), ...sigma, rows }, summary };
   },
 };

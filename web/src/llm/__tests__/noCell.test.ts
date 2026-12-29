@@ -299,6 +299,7 @@ describe("without a unit cell", () => {
     expect(json.rows.map((r: { cut: string }) => r.cut)).toEqual(cuts);
     expect(json.cut).toBeUndefined();
     for (const cut of cuts) expect(summary).toContain(cut);
+    expect(summary).toMatch(/ on 2 datasets$/);
   });
 
   it("compare_datasets takes the shared unit from the section it could read", async () => {
@@ -307,7 +308,7 @@ describe("without a unit cell", () => {
     const { json, summary } = await call("compare_datasets", { kind: "dpdf", plane: "xy", value: 1 });
     expect(json.rows[0]).toEqual({ dataset: expect.any(String), error: expect.any(String) });
     expect(json).toMatchObject({ cut: "ΔPDF x–y section at z = 1 c", no_cell: FACT });
-    expect(summary).toContain(json.cut);
+    expect(summary).toBe(`${json.cut} on 1 dataset`);
   });
 
   it.each([["reciprocal", "hk0"], ["dpdf", "xy"]])("compare_datasets reports only errors when no %s slice was read", async (kind, plane) => {
@@ -318,7 +319,7 @@ describe("without a unit cell", () => {
     for (const row of json.rows) expect(row).toEqual({ dataset: expect.any(String), error: expect.any(String) });
     expect(json.cut).toBeUndefined();
     expect(json.no_cell).toBeUndefined();
-    expect(summary).not.toContain(" = ");
+    expect(summary).toBe("no cuts read on 0 datasets");
   });
 
   it("a failed metadata request leaves the radius, the ratio of spreads and the direction out, everywhere the model reads them", async () => {

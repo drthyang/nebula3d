@@ -44,8 +44,10 @@ export function cutRead(meta: VolumeMeta | DeltaPdfMeta, fixed: Axis, requested:
   const step = gridStep(grid, fixed);
   const value = slices.find((s) => s?.header.cut_value != null)?.header.cut_value
     ?? grid.ranges[fixed][0] + snapIndex(grid, fixed, requested) * step;
-  // Remove float noise at the origin only. Rounding elsewhere can move a shell boundary.
-  return Math.abs(value) < Math.abs(step) * 1e-5 ? 0 : value;
+  // Keep an on-plane request exact. Even one last digit can move a shell boundary.
+  const tolerance = Math.abs(step) * 1e-5;
+  if (Math.abs(value - requested) <= tolerance) return requested;
+  return Math.abs(value) <= tolerance ? 0 : value;
 }
 
 // The reciprocal-space stage volumes, in pipeline order.
