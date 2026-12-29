@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import functools
 import itertools
+import json
 
 import numpy as np
 import pytest
@@ -214,6 +215,7 @@ def test_the_damping_of_three_widths_is_the_transform_of_the_peak_assumed(name, 
 @pytest.mark.parametrize("name, fwhm", THREE)
 def test_three_widths_give_the_planted_length(name, fwhm):
     fit = _fit(name, 12.0, fwhm, fwhm)
+    assert fit.width_warning is None
     assert "not applied" not in fit.grouped_by
     assert fit.xi_axes == pytest.approx((12.0,) * 3, rel=0.03)
     assert fit.xi == pytest.approx((12.0,) * 3, rel=0.03)
@@ -338,9 +340,10 @@ def test_the_route_on_a_hexagonal_cell(tmp_path):
     # Imported here: Pyodide has no server (scripts/wasm32/env-only.txt).
     from fastapi.testclient import TestClient
 
+    from nebula3d import webbridge
     from nebula3d.server.app import create_app
     from nebula3d.server.config import ServerConfig
-    from tests.test_correlation_length_api import URL, write_decay_dataset
+    from tests.test_correlation_length_api import URL, VID, write_decay_dataset
 
     lat, angles, label, ops = CELLS["hexagonal"]
     data, axes = _planted("hexagonal", 12.0, 0.15)
@@ -352,3 +355,18 @@ def test_the_route_on_a_hexagonal_cell(tmp_path):
     assert fit["xi_axes"] == pytest.approx([12.0] * 3, rel=0.03)
     want = np.exp(-0.5 * (0.15 / FWHM_PER_SIGMA * np.array(fit["points"]["r"])) ** 2)
     assert fit["points"]["gain"] == pytest.approx(want, abs=2e-4)
+    warning = ("These three widths do not follow the declared symmetry: "
+               "the lengths can be wrong by about a quarter.")
+    webbridge.setup(workdir=str(tmp_path))
+    for widths, symmetry, expected in [
+        (0.15, None, None),
+        ([0.16, 0.16, 0.11], None, None),
+        ([0.16, 0.08, 0.11], None, warning),
+        ([0.16, 0.1600000001, 0.11], None, warning),
+        ([0.16, 0.08, 0.11], "1", None),
+        ([0.16, 0.08, 0.11], "m-3m", None),  # incompatible cell: not applied
+    ]:
+        body = {"resolution_fwhm": widths, "symmetry": symmetry, "n_boot": 0}
+        served = client.post(URL, json=body).json()
+        bridged = json.loads(webbridge.dpdf_correlation_lengths_json(VID, json.dumps(body)))
+        assert served["fit"]["width_warning"] == bridged["fit"]["width_warning"] == expected

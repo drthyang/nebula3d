@@ -193,6 +193,7 @@ class CorrelationLengths:
     modulation: Vector | None = None  # k, r.l.u.
     pattern_agreement: float | None = None  # share of the features with c's sign
     resolution_sigma: Vector | None = None  # σ_Q along a*, b*, c* (Å⁻¹)
+    width_warning: str | None = None
 
     def envelope(self, rho: ArrayLike) -> NDArray[np.float64]:
         """The fitted envelope A·exp(−ρ)·ρ^(−power) + plateau, in σ, at *rho*:
@@ -469,8 +470,8 @@ def correlation_lengths(
     (Å⁻¹, of a Gaussian: one value, or three: the FWHM on a straight cut
     through the peak's centre along a*, b*, c*) is corrected for and sets
     ``ceiling``; *punch_radius* (Å⁻¹) only sets ``ceiling``. Three widths have
-    to be equal along axes that *symmetry_ops* makes equivalent; this is not
-    checked. On rhombohedral, monoclinic and triclinic cells, or if the peak
+    to be equal along equivalent axes; ``width_warning`` says when they differ.
+    On rhombohedral, monoclinic and triclinic cells, or if the peak
     breaks the cell's symmetry, they do not fix its shape: the fit assumes one
     (docs/algorithms/correlation_length.md).
     *floor* is :func:`~nebula3d.analysis.dpdf_features.sigma_outside_origin`'s
@@ -560,7 +561,13 @@ def correlation_lengths(
     sigma_q = None
     sigma_widest = 0.0  # σ_Q in the direction the resolution damps most
     cut_by_resolution = False
+    width_warning = None
     if widths is not None:
+        # The rows of each transposed operation are the images of a*, b*, c*.
+        if any(row.sum() == 1 and widths[i] != widths[row.argmax()]
+               for op in np.abs(ops) for i, row in enumerate(op)):
+            width_warning = ("These three widths do not follow the declared symmetry: "
+                             "the lengths can be wrong by about a quarter.")
         sigma_q = widths / _FWHM_PER_SIGMA
         width = _resolution_tensor(sigma_q, basis)
         sigma_widest = float(np.sqrt(np.linalg.eigvalsh(width)[-1]))
@@ -653,9 +660,8 @@ def correlation_lengths(
 
     # Of the features the pattern says something about, the share with its sign.
     agreement = None
-    if wave is not None:
-        if feature.any():
-            agreement = float(np.mean(np.sign(values[feature]) == np.sign(pattern[feature])))
+    if wave is not None and feature.any():
+        agreement = float(np.mean(np.sign(values[feature]) == np.sign(pattern[feature])))
 
     # A direction along a, b, c: v = B·w, scaled so its largest component is ±1.
     uvw = np.linalg.solve(basis, directions.T).T
@@ -677,4 +683,5 @@ def correlation_lengths(
         pattern=pattern, damping=damping,
         modulation=None if wave is None else triple(wave), pattern_agreement=agreement,
         resolution_sigma=None if sigma_q is None else triple(sigma_q),
+        width_warning=width_warning,
     )

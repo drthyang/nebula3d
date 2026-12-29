@@ -90,7 +90,7 @@ b* on trigonal, hexagonal and tetragonal cells, all three on cubic cells and
 rhombohedral axes. If the widths you measured there differ only by the scatter
 of the measurement, type their mean. A peak that is really wider along one of
 them does not have the declared symmetry, and no single number corrects for it.
-Different widths are taken as typed, with no warning, and the error can grow as
+Different widths are taken as typed, and the error can grow as
 they differ more: the images of a vector are averaged as one value, but it is
 corrected with the damping of one image. On hexagonal volumes with
 ξ = 12 Å and widths of 0.16, 0.08, 0.11 Å⁻¹ the lengths read too short or too

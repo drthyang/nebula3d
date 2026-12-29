@@ -204,7 +204,7 @@ STAGE_TABLE: tuple[Stage, ...] = (
 #: these results in memory only, so nothing saved goes by the number: it tells
 #: the same-bits gate that the move is wanted.
 PREFLIGHT_CALCULATION: dict[str, int] = {
-    "ub_check": 3,
+    "ub_check": 4,
     "laue_compare": 1,
     "ring_survey": 1,
     "bragg_sense": 1,
@@ -226,6 +226,8 @@ CALCULATION_HISTORY: dict[tuple[str, int], str] = {
     ("ub_check", 3): "a shifted HKL origin is fitted beside the UB and compared with it "
                      "(D-NEBULA3D-0038); the UB, the cell and the turn did not move, but "
                      "where a symmetric fit left a direction open: it stays as it was",
+    ("ub_check", 4): "it says when an axis is binned too coarsely for it (D-NEBULA3D-0051): "
+                     "every number as before",
     ("pdf", 2): "the automatic window reaches zero at the shortest reach of axes the "
                 "lattice maps onto each other, on a box whose extents along them differ, a "
                 "tetragonal or cubic box cropped unequally (THY-113 P2-A, pull request "

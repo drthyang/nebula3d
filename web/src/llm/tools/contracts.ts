@@ -629,6 +629,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
       mean_offset_rlu: nullable(v3),
       origin_shift_rlu: nullable(v3),
       origin_doubt: optional(str),
+      grid_warning: optional(str),
       reading: str,
     }),
     obj({ verdict: str, no_cell: lit(true) }),

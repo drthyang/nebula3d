@@ -2,9 +2,15 @@
 // (correlation/fit.ts): what a request carries, which fields stop it, what
 // the panel says about a fit, and the decay plot's points and scales.
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { correlationQuery } from "../../api/hooks";
 import type { CorrelationFit } from "../../api/types";
+import { CorrelationPanel } from "../../components/CorrelationPanel";
+import { useCorrelationStore } from "../../state/correlationStore";
 import {
   AGREEMENT_NOTE,
   alongAxes,
@@ -150,6 +156,27 @@ describe("writing a fit", () => {
 });
 
 describe("what the panel says about a fit", () => {
+  it("shows the fit's width warning beside Resolution FWHM", () => {
+    const client = new QueryClient();
+    const state = useCorrelationStore.getInitialState();
+    const lattice = { a: 4, b: 4, c: 5, alpha: 90, beta: 90, gamma: 120 };
+    const warning = "These three widths do not follow the declared symmetry: the lengths can be wrong by about a quarter.";
+    const show = (resolution: string, width_warning: string | null) => {
+      state.resolution = resolution;
+      const { request } = correlationRequest({ ...BLANK_INPUTS, resolution }, null);
+      const fit = { ...FIT, width_warning };
+      client.setQueryData(correlationQuery("v", 1, request).queryKey, { id: "v", lat: [4, 4, 5], fit, refused: null });
+      return renderToStaticMarkup(createElement(QueryClientProvider, { client },
+        createElement(CorrelationPanel, { volumeId: "v", written: 1, datasetId: undefined, lattice, noCell: false, structureCentering: null, onClose: () => {} })));
+    };
+    try {
+      expect(show("0.16 0.08 0.11", warning).split("Resolution FWHM (Å⁻¹)")[1].split("Cell a, b, c")[0]).toContain(warning);
+      expect(show("0.16", null)).not.toContain(warning);
+    } finally {
+      state.resolution = "";
+    }
+  });
+
   const texts = (fit: CorrelationFit) => fitNotes(fit).map((n) => `${n.tone}: ${n.text}`);
 
   it("says nothing about a clean fit", () => {

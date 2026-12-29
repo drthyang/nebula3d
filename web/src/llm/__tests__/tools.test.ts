@@ -1669,6 +1669,18 @@ describe("ub_check", () => {
     expect(out.unexplained).toBe(false); // no voxel size reported: nothing to judge against
   });
 
+  it.each([[0.01, "pass"], [0.6, "attention"]] as const)("reports coarse bins without changing the verdict for %s°", async (angle_deg, kind) => {
+    const grid_warning = "One axis is binned too coarsely for this check: the turn can read too small.";
+    const fit = { ...check, fit: "both", symmetrised: false, angle_deg };
+    api.fetchUbCheck.mockResolvedValueOnce(fit).mockResolvedValueOnce({ ...fit, grid_warning });
+    const plain = await run("ub_check", {});
+    const warned = await run("ub_check", {});
+    expect(warned.outcomes![0].kind).toBe(kind);
+    expect(JSON.parse(warned.text)).toEqual({ ...JSON.parse(plain.text), grid_warning });
+    expect(plain.summary).not.toContain(grid_warning);
+    expect(warned.summary).toContain(grid_warning);
+  });
+
   it("says when the peaks sit off their nodes for a reason no UB explains", async () => {
     // A shifted HKL origin: every peak off by the same vector, which the best UB cannot remove.
     api.fetchUbCheck.mockResolvedValue({ ...check, fit: "both", symmetrised: false, rms_start: 0.0445, rms: 0.0444, voxel_q: 0.0997 });

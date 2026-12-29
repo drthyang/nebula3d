@@ -529,9 +529,7 @@ def _correlation_request(request: dict, cell: tuple[float | None, ...]) -> dict:
     """A correlation-length request's fields as
     :func:`nebula3d.analysis.correlation_length.correlation_lengths` takes
     them, checked; a field left out (or None) is the fit's default."""
-    def given(name: str) -> object:
-        return request.get(name)
-
+    given = request.get
     known = {"lat", "differences", "symmetry", "modulation", "resolution_fwhm", "power",
              "r_max", "isotropic", "punch_radius", "min_sigma", "n_boot"}
     unknown = sorted(set(request) - known)
@@ -557,10 +555,9 @@ def _correlation_request(request: dict, cell: tuple[float | None, ...]) -> dict:
         if len(d) > CORRELATION_MAX_DIFFERENCES:
             raise ValueError(f"at most {CORRELATION_MAX_DIFFERENCES} pair differences are fitted")
         out["differences"] = d
-    if given("symmetry") is not None:
+    if (spec := given("symmetry")) is not None:
         from nebula3d.symmetry import laue_group
 
-        spec = given("symmetry")
         if not isinstance(spec, str) or len(spec) > 400:
             raise ValueError("symmetry must be a Laue class's name or its generators")
         group = laue_group(spec)
@@ -570,8 +567,7 @@ def _correlation_request(request: dict, cell: tuple[float | None, ...]) -> dict:
         if not any(k):
             raise ValueError("k = (0, 0, 0) is no modulation: leave it out")
         out["modulation"] = k
-    if given("resolution_fwhm") is not None:
-        w = given("resolution_fwhm")
+    if (w := given("resolution_fwhm")) is not None:
         widths = _triple(w, "resolution_fwhm (Å⁻¹)") if isinstance(w, (list, tuple)) \
             else (_number(w, "resolution_fwhm (Å⁻¹)"),) * 3
         if any(x < 0 for x in widths):
@@ -591,8 +587,7 @@ def _correlation_request(request: dict, cell: tuple[float | None, ...]) -> dict:
         if not isinstance(given("isotropic"), bool):
             raise ValueError("isotropic must be true or false")
         out["isotropic"] = given("isotropic")
-    if given("n_boot") is not None:
-        n = given("n_boot")
+    if (n := given("n_boot")) is not None:
         if isinstance(n, bool) or not isinstance(n, int) or not 0 <= n <= CORRELATION_MAX_BOOT:
             raise ValueError(f"n_boot must be a whole number from 0 to {CORRELATION_MAX_BOOT}")
         out["n_boot"] = n
@@ -692,6 +687,7 @@ def dpdf_correlation_lengths(path: Path, request: dict | None = None, *,
         "modulation": None if f.modulation is None else triple(f.modulation, 6),
         "pattern_agreement": None if f.pattern_agreement is None else clean(f.pattern_agreement),
         "resolution_fwhm": fwhm,
+        "width_warning": f.width_warning,
         "n_points": int(len(size)),
         "points": {
             "r": [clean(x, 3) for x in f.r[shown]],

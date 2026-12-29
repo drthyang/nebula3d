@@ -323,6 +323,7 @@ export interface UbCheck {
   voxel_q?: number | null; // the grid's finest step in Q (Å⁻¹)
   mean_offset_rlu?: number[] | null; // of the peaks from their nodes, after the fit
   origin_doubt?: string | null; // why the peaks do not tell it from a turn or another cell
+  grid_warning?: string | null;
 }
 
 /** The UB check of a volume that records no unit cell: nothing was fitted, and no number is given. */
@@ -620,6 +621,7 @@ export interface CorrelationFit {
   modulation: number[] | null;
   pattern_agreement: number | null; // share of the features with k's sign pattern
   resolution_fwhm: number[] | null; // along a*, b*, c*, Å⁻¹
+  width_warning?: string | null;
   n_points: number; // the values fitted; points holds at most a cap of them
   // The decay has gain |c|·E and the plateau only damping E.
   points: { r: number[]; rho: number[]; value: number[]; gain: number[]; damping: number[] };

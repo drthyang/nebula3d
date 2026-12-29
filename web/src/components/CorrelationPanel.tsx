@@ -66,23 +66,14 @@ export function CorrelationPanel({
   structureCentering: Centering | null; // of the structure drawn on the page, if any
   onClose: () => void;
 }) {
-  const k = useCorrelationStore((s) => s.k);
-  const resolution = useCorrelationStore((s) => s.resolution);
-  const rMax = useCorrelationStore((s) => s.rMax);
-  const centering = useCorrelationStore((s) => s.centering);
-  const symmetry = useCorrelationStore((s) => s.symmetry);
+  const inputs = useCorrelationStore();
+  const { k, resolution, rMax, centering, symmetry, form, isotropic, typed: saved, edit } = inputs;
   // A typed cell is this file's only: not a namesake's, nor the ΔPDF's once made anew.
   const file = JSON.stringify([volumeId, written]);
-  const typed = useCorrelationStore((s) => (s.typed?.file === file ? s.typed.cell : undefined));
+  const typed = saved?.file === file ? saved.cell : undefined;
   const lat = wholeCell(typed);
-  const form = useCorrelationStore((s) => s.form);
-  const isotropic = useCorrelationStore((s) => s.isotropic);
-  const edit = useCorrelationStore((s) => s.edit);
 
-  const { request, errors } = useMemo(
-    () => correlationRequest({ k, resolution, rMax, centering, symmetry, lat, form, isotropic }, structureCentering),
-    [k, resolution, rMax, centering, symmetry, lat, form, isotropic, structureCentering],
-  );
+  const { request, errors } = correlationRequest({ ...inputs, lat }, structureCentering);
   // Nothing is asked until the page knows whether the file has a cell and,
   // without one, until its three lengths are typed.
   const loading = !lattice;
@@ -184,6 +175,7 @@ export function CorrelationPanel({
               error={errors.resolution}
               onCommit={(v) => edit({ resolution: v })}
             />
+            {!q.isPlaceholderData && fit?.width_warning && <span className="struct-note warn">{fit.width_warning}</span>}
             <span className="struct-hint">
               The width of a sharp Bragg peak in this volume: one value, or three, each the FWHM on a straight cut
               through its centre along a*, b*, c* (not the Bragg page's extents), equal along equivalent axes. Without

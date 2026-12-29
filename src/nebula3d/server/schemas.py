@@ -393,6 +393,7 @@ class UbCheckOut(BaseModel):
     voxel_q: float | None = None  # the grid's finest step in Q (Å⁻¹)
     mean_offset_rlu: list[float] | None = None  # of the peaks from their nodes, after the fit
     origin_doubt: str | None = None  # why the peaks do not tell it from a turn or another cell
+    grid_warning: str | None = None
 
 
 class UbNotCheckedOut(BaseModel):
@@ -599,6 +600,7 @@ class CorrelationFitOut(BaseModel):
     modulation: list[float] | None
     pattern_agreement: float | None
     resolution_fwhm: list[float] | None  # on straight cuts along a*, b*, c*, Å⁻¹
+    width_warning: str | None = None
     n_points: int  # the values fitted; points holds at most a cap of them
     points: CorrelationPointsOut
 

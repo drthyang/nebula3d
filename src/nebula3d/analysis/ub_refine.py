@@ -191,6 +191,7 @@ class Refinement:
     passes: tuple[RefinePass, ...]
     symmetry_break: float | None  # None without operations
     shifted: UBFit  # the same fit of the same centres with a shifted HKL origin beside it
+    grid_warning: str | None = None
 
     @property
     def origin_doubt(self) -> str | None:
@@ -757,7 +758,9 @@ def refine_ub(
     step = np.array([(float(a[-1]) - float(a[0])) / (a.size - 1) if a.size > 1 else 1.0
                      for a in (vol.h_axis, vol.k_axis, vol.l_axis)])
     # Half a voxel in Q (Å⁻¹): ½·|det(UB·diag(Δh, Δk, Δl))|^⅓.
-    half_voxel = 0.5 * abs(float(np.linalg.det(ub * step[None, :]))) ** (1 / 3)
+    voxel = ub * step[None, :]
+    half_voxel = 0.5 * abs(float(np.linalg.det(voxel))) ** (1 / 3)
+    coarse = WINDOW_VOXELS * np.linalg.norm(voxel, axis=0).max() > reach
     history: list[RefinePass] = []
     result: UBFit | None = None
     centres: Centres | None = None
@@ -779,7 +782,9 @@ def refine_ub(
     shifted = fit_ub(centres.hkl, centres.nodes, vol.ub_matrix, fit=fit, ops=ops,
                      reject=reject, keep_within=half_voxel, origin=True)
     return Refinement(fit=result, centres=centres, passes=tuple(history),
-                      symmetry_break=broken, shifted=shifted)
+                      symmetry_break=broken, shifted=shifted,
+                      grid_warning=("One axis is binned too coarsely for this check: "
+                                    "the turn can read too small." if coarse else None))
 
 
 def check_ub(vol: HKLVolume, ops: Ops | None, *, cell: tuple[int, int, int] = (1, 1, 1),
