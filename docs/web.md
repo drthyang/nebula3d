@@ -15,6 +15,7 @@ the static in-browser build has **full feature parity** with the native backend.
 
 The standalone matplotlib viewers in `examples/explore_*.py` remain as a
 CLI fallback (see [commands.md](commands.md)).
+See [known limits](limits.md) for data folders, results on disk and NEBULA Pilot’s answers.
 
 ## Native run (`nebula3d-web`)
 

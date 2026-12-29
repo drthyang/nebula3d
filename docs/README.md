@@ -42,6 +42,7 @@ viewers, and reproducible command recipes in more detail.
 | Page | Use it when you need to... |
 | --- | --- |
 | [../QUICKSTART.md](../QUICKSTART.md) | Get the app running (native or in-browser). |
+| [Known limits](limits.md) | Check when a run can reuse old results or a measurement can be misleading. |
 | [web.md](web.md) | Launch, use, or develop the browser console (both run modes + consistency check), and make a slice into a figure for a paper (Figure production). |
 | [pilot.md](pilot.md) | Use or understand NEBULA Pilot, the console's agent: Apply cards, auto mode, highlights, the context meter, tools, guardrails, tuning, local models. |
 | [pilot-setup.md](pilot-setup.md) | Connect a model to NEBULA Pilot from nothing: hosted (API key), local (Ollama, LM Studio), Safari, a check with the demo, troubleshooting. |
