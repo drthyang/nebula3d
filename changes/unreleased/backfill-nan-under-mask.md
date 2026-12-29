@@ -17,8 +17,10 @@
     read. Also affected: NaN or infinity that the file calls measured, where it
     lies inside a punched Bragg hole. It stayed there and is now filled.
   - How to recognise it: the file `…_backfilled.h5` holds NaN or infinity at
-    voxels its mask calls measured. Every backfill is made again once by this
-    version (see the note on the direct beam's hole).
+    voxels its mask calls measured. A resumed run now sees this and makes the
+    backfill and the stages after it again. A saved backfill without such values
+    is kept. If
+    the backfill's file was deleted, the later files are not checked.
   - With the punch switched off, the `laplace` fill replaces the band of
     measured voxels around such a pocket too, as it always did around a pocket
     of zeros. The band is `laplace_gap` voxels wide, one by default.
@@ -31,6 +33,10 @@
   to run from. A tuning trial does the same when the output chosen in its tuning
   run was made from a file in the processed folder that is out of date or has
   been made again. Whole runs made these outputs again before too.
+  - After an update, a saved backfill without measured NaN or infinity is kept.
+    If you make it again by itself, a run of the later stages alone then asks
+    for the flatten, although no number changed. Running from the flatten, or
+    the whole run, settles it.
   - Not covered: a run of chosen stages that leaves out one in between. With the
     flatten switched on, a run of the backfill and the ΔPDF can still read or
     keep what the old flatten gave without saying so. (An affected old backfill

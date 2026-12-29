@@ -1,0 +1,1 @@
+A voxel stored as NaN or infinity in an HDF5 file without a mask, or one the file marks as measured, is masked when the file is read, as in Mantid and text files, and the backfill fills it. It stayed "measured", and the 3D-ΔPDF took it as zero. A backfill that holds such values is made again once; every other result stays.

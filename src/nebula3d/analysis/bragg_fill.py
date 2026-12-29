@@ -950,8 +950,8 @@ def _fill_direct_beam(
         pos = dqs[dqs > 1e-9]
         step = float(np.median(pos)) if pos.size else 0.0
         # a gap: a jump in the sorted |Q| larger than max(q_gap, 5 × the median
-        # non-zero spacing) (Å⁻¹); the step from the origin's own voxel is none
-        brk = np.where((dqs > max(q_gap, 5.0 * step)) & (qc[:-1] > 1e-9))[0]
+        # non-zero spacing) (Å⁻¹)
+        brk = np.where(dqs > max(q_gap, 5.0 * step))[0]
         if brk.size:
             q_beam = float(qc[brk[0]])
     # Fill ONLY the actual beam footprint — the connected punched holes plus the
