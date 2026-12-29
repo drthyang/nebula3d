@@ -622,7 +622,6 @@ export interface CorrelationFit {
   modulation: number[] | null;
   pattern_agreement: number | null; // share of the features with k's sign pattern
   resolution_fwhm: number[] | null; // along a*, b*, c*, Å⁻¹
-  width_warning?: string | null;
   n_points: number; // the values fitted; points holds at most a cap of them
   // The decay has gain |c|·E and the plateau only damping E.
   points: { r: number[]; rho: number[]; value: number[]; gain: number[]; damping: number[] };
@@ -632,6 +631,7 @@ export interface CorrelationFit {
 export interface CorrelationLengths {
   id: string;
   lat: number[]; // the cell lengths used, Å
+  width_warning?: string | null;
   refused: string | null;
   fit: CorrelationFit | null;
 }

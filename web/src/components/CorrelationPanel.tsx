@@ -80,8 +80,8 @@ export function CorrelationPanel({
   const cellMissing = noCell && !lat;
   const waiting = loading || cellMissing;
   const q = useCorrelationLengths(volumeId, written, waiting ? null : request);
-  const answer = waiting ? undefined : q.data; // nor the fit in the lengths before
-  const fit = answer?.fit ?? null;
+  const answer = waiting || q.isPlaceholderData ? undefined : q.data;
+  const fit = waiting ? null : q.data?.fit; // Only the previous fit stays while the next one runs.
 
   // The run's declared modulation, offered for k while the field is blank.
   const declared = useBraggProfile(datasetId).data?.modulation?.declared?.k;
@@ -175,7 +175,7 @@ export function CorrelationPanel({
               error={errors.resolution}
               onCommit={(v) => edit({ resolution: v })}
             />
-            {!q.isPlaceholderData && fit?.width_warning && <span className="struct-note warn">{fit.width_warning}</span>}
+            {answer?.width_warning && <span className="struct-note warn">{answer.width_warning}</span>}
             <span className="struct-hint">
               The width of a sharp Bragg peak in this volume: one value, or three, each the FWHM on a straight cut
               through its centre along a*, b*, c* (not the Bragg page's extents), equal along equivalent axes. Without
@@ -240,7 +240,7 @@ export function CorrelationPanel({
 
         {fit ? (
           <>
-            <FitTable fit={fit} lat={answer!.lat} stale={q.isPlaceholderData} />
+            <FitTable fit={fit} lat={q.data!.lat} stale={q.isPlaceholderData} />
             <DecayPlot fit={fit} />
           </>
         ) : (

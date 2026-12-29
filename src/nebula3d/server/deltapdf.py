@@ -555,9 +555,10 @@ def _correlation_request(request: dict, cell: tuple[float | None, ...]) -> dict:
         if len(d) > CORRELATION_MAX_DIFFERENCES:
             raise ValueError(f"at most {CORRELATION_MAX_DIFFERENCES} pair differences are fitted")
         out["differences"] = d
-    if (spec := given("symmetry")) is not None:
+    if given("symmetry") is not None:
         from nebula3d.symmetry import laue_group
 
+        spec = given("symmetry")
         if not isinstance(spec, str) or len(spec) > 400:
             raise ValueError("symmetry must be a Laue class's name or its generators")
         group = laue_group(spec)
@@ -567,7 +568,8 @@ def _correlation_request(request: dict, cell: tuple[float | None, ...]) -> dict:
         if not any(k):
             raise ValueError("k = (0, 0, 0) is no modulation: leave it out")
         out["modulation"] = k
-    if (w := given("resolution_fwhm")) is not None:
+    if given("resolution_fwhm") is not None:
+        w = given("resolution_fwhm")
         widths = _triple(w, "resolution_fwhm (Å⁻¹)") if isinstance(w, (list, tuple)) \
             else (_number(w, "resolution_fwhm (Å⁻¹)"),) * 3
         if any(x < 0 for x in widths):
@@ -587,7 +589,8 @@ def _correlation_request(request: dict, cell: tuple[float | None, ...]) -> dict:
         if not isinstance(given("isotropic"), bool):
             raise ValueError("isotropic must be true or false")
         out["isotropic"] = given("isotropic")
-    if (n := given("n_boot")) is not None:
+    if given("n_boot") is not None:
+        n = given("n_boot")
         if isinstance(n, bool) or not isinstance(n, int) or not 0 <= n <= CORRELATION_MAX_BOOT:
             raise ValueError(f"n_boot must be a whole number from 0 to {CORRELATION_MAX_BOOT}")
         out["n_boot"] = n
@@ -614,7 +617,7 @@ def dpdf_correlation_lengths(path: Path, request: dict | None = None, *,
     *declared_by* is the file that declares the point group the data were
     symmetrised with, as :func:`dpdf_features` takes it.
 
-    The answer holds ``lat`` (the lengths used), and either ``fit`` or
+    The answer holds ``lat``, ``width_warning`` and either ``fit`` or
     ``refused``: why nothing was fitted (too few features, or too many
     vectors). ``fit`` carries the result's numbers (a bootstrap limit that
     was not measured is None) and ``points``, for a plot of the decay: for
@@ -623,27 +626,27 @@ def dpdf_correlation_lengths(path: Path, request: dict | None = None, *,
     ``n_points`` says how many values there were. Raises ``ValueError`` for
     a malformed request.
     """
-    from nebula3d.analysis.correlation_length import NoDecayMeasured, correlation_lengths
+    from nebula3d.analysis import correlation_length as corr
     from nebula3d.analysis.dpdf_features import TooManyVectors
     from nebula3d.server.volumes import declared_symmetry
 
     d = load_dpdf(path)
     args = _correlation_request(dict(request or {}), (d.lat_a, d.lat_b, d.lat_c))
-    lengths = args.pop("lengths")
-    if "symmetry_ops" not in args:
-        label, ops = declared_symmetry(declared_by) if declared_by is not None else (None, None)
-        args["symmetry_label"], args["symmetry_ops"] = label, ops
+    lat = args.pop("lengths")
+    widths = args.get("resolution_fwhm")
+    if "symmetry_ops" not in args and declared_by is not None:
+        args["symmetry_label"], args["symmetry_ops"] = declared_symmetry(declared_by)
     axes, floor = (d.x_axis, d.y_axis, d.z_axis), None
     if d.in_angstrom:
         floor = dpdf_floor(path)
     else:  # units of a, b, c: in Å by the cell given, where σ and the origin's disk are found
-        axes = (d.x_axis * lengths[0], d.y_axis * lengths[1], d.z_axis * lengths[2])
-    out: dict[str, object] = {"lat": list(lengths), "refused": None, "fit": None}
+        axes = (d.x_axis * lat[0], d.y_axis * lat[1], d.z_axis * lat[2])
+    out: dict[str, object] = {"lat": list(lat), "refused": None, "fit": None}
+    out["width_warning"] = corr.width_warning(widths, args.get("symmetry_ops"), lat, d.cell_angles)
     try:
-        f = correlation_lengths(d.data, *axes, d.cell_angles, lengths, floor=floor, **args)
-    except NoDecayMeasured as exc:
-        warning = f" {exc.width_warning}" if exc.width_warning else ""
-        out["refused"] = f"No decay measured: {exc}.{warning}"
+        f = corr.correlation_lengths(d.data, *axes, d.cell_angles, lat, floor=floor, **args)
+    except corr.NoDecayMeasured as exc:
+        out["refused"] = f"No decay measured: {exc}."
         return out
     except TooManyVectors as exc:
         out["refused"] = (f"Too many vectors to read ({exc.n_values}): "
@@ -667,8 +670,6 @@ def dpdf_correlation_lengths(path: Path, request: dict | None = None, *,
         rest = rest[pick] if room else rest[:0]
     shown = np.sort(np.concatenate([keep, rest]))
     gain = np.abs(f.pattern) * f.damping
-    fwhm = None if f.resolution_sigma is None else [
-        clean(s * 2.0 * float(np.sqrt(2.0 * np.log(2.0))), 6) for s in f.resolution_sigma]
     # The cell the operations were held against: the file's, or the one given for it.
     grouped_by = (f.grouped_by if d.in_angstrom else
                   f.grouped_by.replace("the cell the ΔPDF records", "the cell you typed"))
@@ -687,8 +688,7 @@ def dpdf_correlation_lengths(path: Path, request: dict | None = None, *,
         "ceiling": clean(f.ceiling), "ceiling_from": f.ceiling_from, "n_boot": f.n_boot,
         "modulation": None if f.modulation is None else triple(f.modulation, 6),
         "pattern_agreement": None if f.pattern_agreement is None else clean(f.pattern_agreement),
-        "resolution_fwhm": fwhm,
-        "width_warning": f.width_warning,
+        "resolution_fwhm": None if widths is None else triple(widths, 6),
         "n_points": int(len(size)),
         "points": {
             "r": [clean(x, 3) for x in f.r[shown]],

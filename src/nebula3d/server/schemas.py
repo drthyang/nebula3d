@@ -601,7 +601,6 @@ class CorrelationFitOut(BaseModel):
     modulation: list[float] | None
     pattern_agreement: float | None
     resolution_fwhm: list[float] | None  # on straight cuts along a*, b*, c*, Å⁻¹
-    width_warning: str | None = None
     n_points: int  # the values fitted; points holds at most a cap of them
     points: CorrelationPointsOut
 
@@ -610,6 +609,7 @@ class CorrelationLengthsOut(BaseModel):
     """The answer to a correlation-length request: the fit, or why none was made."""
     id: str
     lat: list[float]  # the cell lengths the vectors were placed at, Å
+    width_warning: str | None
     refused: str | None  # too few features to fit, or too many vectors to read
     fit: CorrelationFitOut | None
 

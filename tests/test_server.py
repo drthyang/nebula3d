@@ -591,14 +591,18 @@ def test_volume_ub_check(tmp_path):
     assert client.get(f"/api/volumes/{SLUG}.raw/ub", params={"cell": "2,0,2"}).status_code == 400
 
 
-@pytest.mark.parametrize("nk, coarse", [(49, True), (59, False)])
-def test_volume_ub_check_with_operations_that_do_not_map_the_grid(tmp_path, nk, coarse):
+@pytest.mark.parametrize("nk, a, coarse", [
+    (49, 4.0, True),
+    (55, 4 * np.pi / 3, False),  # 1.5 × (2π/a) × (6/54) = 0.25 exactly
+    (59, 4.0, False),
+])
+def test_volume_ub_check_with_operations_that_do_not_map_the_grid(tmp_path, nk, a, coarse):
     """Operations borrowed for a grid binned otherwise (K coarser than H)
     cannot map it onto itself: the check fits the rotation and the cell, the
     operations constraining the cell only, instead of failing with a 422."""
     from nebula3d import webbridge
 
-    a, a_true = 4.0, 4.04
+    a_true = a * 1.01
     ub, ub_true = 2 * np.pi / a * np.eye(3), 2 * np.pi / a_true * np.eye(3)
     vol = HKLVolume.from_arrays(np.full((61, nk, 61), 10.0), (-3, 3), (-3, 3), (-3, 3),
                                 ub_matrix=ub)

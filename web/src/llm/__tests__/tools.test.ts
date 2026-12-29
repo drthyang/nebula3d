@@ -21,6 +21,7 @@ import { offLatticeBunching } from "../metrics/bunching";
 import { cut, DECLARED, directGroup, HEXAGONAL, orbit } from "./constructedDpdf";
 import { tableRows } from "../tools/shared/table";
 import { judge, TERSE_CRITERION, WORDS } from "../verdicts/rules";
+import { verdicts } from "../verdicts";
 import { BUNCHED_AT_THIRDS, makeSlice, recordOf } from "./helpers";
 import braggOverDiffuse from "../../state/__tests__/__fixtures__/laue-compare-bragg-over-diffuse.json";
 import hex6m from "../../state/__tests__/__fixtures__/laue-compare-hex-6m.json";
@@ -1684,6 +1685,8 @@ describe("ub_check", () => {
     const verdict = before.kind === "pass" ? grid_warning : before.words;
     const reasons = before.kind === "pass" ? ["grid too coarse"] : before.reasons;
     expect(warned.outcomes![0]).toMatchObject({ kind: "attention", reasons, words: verdict });
+    const report = { ub: JSON.parse(warned.text) };
+    expect(verdicts({ report }).achieved?.dataProblems).toEqual([grid_warning, ...before.dataProblems]);
     expect(JSON.parse(warned.text)).toEqual({ ...JSON.parse(plain.text), verdict, grid_warning });
     expect(warned.summary).toBe(`${plain.summary}; ${grid_warning}`);
   });

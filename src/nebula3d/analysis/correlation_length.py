@@ -110,7 +110,7 @@ from nebula3d.analysis.dpdf_features import TooManyVectors, _grouping, sigma_out
 from nebula3d.utils.counting import bincount
 
 __all__ = ["CorrelationLengths", "LANCZOS", "MIN_DAMPING", "MIN_PATTERN", "NoDecayMeasured",
-           "correlation_lengths"]
+           "correlation_lengths", "width_warning"]
 
 #: The Lanczos kernel's half-width in voxels: a value between voxels is read
 #: from the 2·LANCZOS voxels around it along each axis.
@@ -153,10 +153,6 @@ Vector = tuple[float, float, float]
 class NoDecayMeasured(ValueError):
     """Too few of the vectors read hold a feature to fit a decay to."""
 
-    def __init__(self, reason: str, width_warning: str | None = None) -> None:
-        super().__init__(reason)
-        self.width_warning = width_warning
-
 
 @dataclass(frozen=True)
 class CorrelationLengths:
@@ -197,7 +193,6 @@ class CorrelationLengths:
     modulation: Vector | None = None  # k, r.l.u.
     pattern_agreement: float | None = None  # share of the features with c's sign
     resolution_sigma: Vector | None = None  # σ_Q along a*, b*, c* (Å⁻¹)
-    width_warning: str | None = None
 
     def envelope(self, rho: ArrayLike) -> NDArray[np.float64]:
         """The fitted envelope A·exp(−ρ)·ρ^(−power) + plateau, in σ, at *rho*:
@@ -284,6 +279,19 @@ def _group_mean(rotations: NDArray[np.float64], s: NDArray[np.float64]) -> NDArr
 def _quadratic(x: NDArray[np.float64], m: NDArray[np.float64]) -> NDArray[np.float64]:
     """xᵀ·M·x for each row of *x* (n, 3)."""
     return ((x @ m) * x).sum(axis=1)
+
+
+def width_warning(widths: Vector | None, symmetry_ops: Sequence[ArrayLike] | None,
+                  lengths: Vector, cell_angles: Vector) -> str | None:
+    """Check the three FWHMs against the symmetry applicable to this cell."""
+    if widths is None or np.ptp(widths) == 0:
+        return None
+    ops = _grouping(symmetry_ops, None, lengths, cell_angles).ops
+    if ops is not None and any(row.sum() == 1 and widths[i] != widths[row.argmax()]
+                               for op in np.abs(ops) for i, row in enumerate(op)):
+        return ("These three widths do not follow the declared symmetry: "
+                "the lengths can be wrong, the more so the more they differ.")
+    return None
 
 
 def _resolution_tensor(sigma_q: NDArray[np.float64], basis: NDArray[np.float64],
@@ -474,7 +482,7 @@ def correlation_lengths(
     (Å⁻¹, of a Gaussian: one value, or three: the FWHM on a straight cut
     through the peak's centre along a*, b*, c*) is corrected for and sets
     ``ceiling``; *punch_radius* (Å⁻¹) only sets ``ceiling``. Three widths have
-    to be equal along equivalent axes; ``width_warning`` says when they differ.
+    to be equal along equivalent axes. Check with :func:`width_warning`.
     On rhombohedral, monoclinic and triclinic cells, or if the peak
     breaks the cell's symmetry, they do not fix its shape: the fit assumes one
     (docs/algorithms/correlation_length.md).
@@ -565,13 +573,7 @@ def correlation_lengths(
     sigma_q = None
     sigma_widest = 0.0  # σ_Q in the direction the resolution damps most
     cut_by_resolution = False
-    width_warning = None
     if widths is not None:
-        # The rows of each transposed operation are the images of a*, b*, c*.
-        if any(row.sum() == 1 and widths[i] != widths[row.argmax()]
-               for op in np.abs(ops) for i, row in enumerate(op)):
-            width_warning = ("These three widths do not follow the declared symmetry: "
-                             "the lengths can be wrong, the more so the more they differ.")
         sigma_q = widths / _FWHM_PER_SIGMA
         width = _resolution_tensor(sigma_q, basis)
         sigma_widest = float(np.sqrt(np.linalg.eigvalsh(width)[-1]))
@@ -581,15 +583,14 @@ def correlation_lengths(
         reps, values, x, r, y = reps[kept], values[kept], x[kept], r[kept], y[kept]
         pattern, damping = pattern[kept], damping[kept]
         if not len(y):
-            raise NoDecayMeasured("the resolution damps every vector read below 1/e", width_warning)
+            raise NoDecayMeasured("the resolution damps every vector read below 1/e")
     gain = np.abs(pattern) * damping
     feature = y >= min_sigma
     n_features = int(feature.sum())
     if n_features < free + 2:
         raise NoDecayMeasured(
             f"{n_features} of the {len(y)} values read reach {min_sigma:g}σ; "
-            f"a decay with {free} free component{'s' if free != 1 else ''} needs {free + 2}",
-            width_warning)
+            f"a decay with {free} free component{'s' if free != 1 else ''} needs {free + 2}")
 
     # A first guess from the features: log y = log A − κ·r, a straight line.
     r_nearest, r_range = float(r.min()), float(r.max())
@@ -688,5 +689,4 @@ def correlation_lengths(
         pattern=pattern, damping=damping,
         modulation=None if wave is None else triple(wave), pattern_agreement=agreement,
         resolution_sigma=None if sigma_q is None else triple(sigma_q),
-        width_warning=width_warning,
     )

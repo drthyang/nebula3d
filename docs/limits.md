@@ -44,7 +44,7 @@ The **Run** button and NEBULA Pilot’s pipeline command include every enabled s
 ## Fill and background
 
 - After a symmetry average, a weak peak near an axis or a mirror can look up
-  to about twice as significant as it is on fine grids, hardly at all on
+  to about three times as significant as it is on fine grids, hardly at all on
   coarse ones; raise Min σ if diffuse maxima there are punched.
 - In Python, flattening puts measurements outside `q_range` into the first or
   last shell and subtracts the background across the volume. Leave `q_range`

@@ -85,6 +85,11 @@ the Gaussian `exp(−½·qᵀ·A·q)` with `ê*ᵢ·A·ê*ⱼ = (ê*ᵢ·ê*ⱼ)
 vectors along a*, b*, c*, and the damping is `E(r) = exp(−½·rᵀ·A⁻¹·r)`. Three
 equal values are one width.
 
+The panel warns beside the widths even when the fit is refused. In Python,
+`width_warning(widths, symmetry_ops, lengths, cell_angles)` returns the same
+warning or `None`. It checks the three widths against the operations the fit
+can apply to that cell.
+
 Give equal widths along axes that the declared symmetry makes equivalent: a* and
 b* on trigonal, hexagonal and tetragonal cells, all three on cubic cells and
 rhombohedral axes. If the widths you measured there differ only by the scatter

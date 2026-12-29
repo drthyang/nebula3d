@@ -155,18 +155,26 @@ def test_a_symmetry_given_replaces_the_declared_one(tmp_path):
     assert client.post(URL, json={"symmetry": "p6mm"}).status_code == 400
 
 
-def test_too_few_features_is_an_answer_not_an_error(tmp_path):
-    """Noise alone: the route answers 200 and says why nothing was fitted."""
+@pytest.mark.parametrize("flat", [False, True])
+def test_too_few_features_is_an_answer_not_an_error(tmp_path, flat):
+    """Noise or no spread at all: the route answers 200 and says why nothing was fitted."""
     shape = (61, 61, 61)
     axes = [(np.arange(s) - s // 2) * 0.25 for s in shape]
     noise = np.random.default_rng(3).standard_normal(shape).astype(np.float32)
+    body = {}
+    if flat:
+        noise.fill(0)
+        body = {"symmetry": "m-3m", "lat": [4.0] * 3, "resolution_fwhm": [0.1, 0.1, 0.2]}
     write_decay_dataset(tmp_path, noise, axes)
     client = TestClient(create_app(ServerConfig(data_root=tmp_path)))
-    r = client.post(URL, json={})
+    r = client.post(URL, json=body)
     assert r.status_code == 200, r.text
     out = r.json()
     assert out["fit"] is None and out["refused"].startswith("No decay measured: ")
-    assert out["lat"] == pytest.approx(CELL, rel=1e-6)
+    assert out["lat"] == pytest.approx(body.get("lat", CELL), rel=1e-6)
+    assert bool(out["width_warning"]) == flat
+    if flat:
+        assert out["refused"].endswith("the ΔPDF has no spread outside the origin's disk.")
 
 
 def test_the_plot_keeps_every_feature_and_thins_the_rest(decay_root, monkeypatch):
