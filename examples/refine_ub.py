@@ -165,6 +165,8 @@ def main() -> None:
     print("UB_start⁻¹·UB:\n" + np.array2string(f.transform, precision=6, suppress_small=True))
     print("refined UB:\n" + np.array2string(f.ub, precision=6, suppress_small=True))
     print_offsets(f, r.centres)
+    if r.grid_warning:
+        print(r.grid_warning)
     if r.origin_doubt:
         raise SystemExit(f"\n{r.origin_doubt} Nothing was written.")
 

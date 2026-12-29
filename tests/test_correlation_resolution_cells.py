@@ -22,11 +22,16 @@ from __future__ import annotations
 
 import functools
 import itertools
+import json
 
 import numpy as np
 import pytest
 
-from nebula3d.analysis.correlation_length import _resolution_tensor, correlation_lengths
+from nebula3d.analysis.correlation_length import (
+    _resolution_tensor,
+    correlation_lengths,
+    width_warning,
+)
 from nebula3d.symmetry import parse_symmetry_ops
 
 STEP = 0.25  # Å per voxel
@@ -214,6 +219,8 @@ def test_the_damping_of_three_widths_is_the_transform_of_the_peak_assumed(name, 
 @pytest.mark.parametrize("name, fwhm", THREE)
 def test_three_widths_give_the_planted_length(name, fwhm):
     fit = _fit(name, 12.0, fwhm, fwhm)
+    lat, angles, _, ops = CELLS[name]
+    assert width_warning(fwhm, parse_symmetry_ops(ops), lat, angles) is None
     assert "not applied" not in fit.grouped_by
     assert fit.xi_axes == pytest.approx((12.0,) * 3, rel=0.03)
     assert fit.xi == pytest.approx((12.0,) * 3, rel=0.03)
@@ -233,12 +240,16 @@ def test_a_hexagonal_peak_damps_the_six_images_of_a_vector_alike():
         assert sizes == pytest.approx([sizes[0]] * 6, rel=1e-12)
 
 
-@pytest.mark.parametrize("name", OBLIQUE)
+@pytest.mark.parametrize("name", [*OBLIQUE, "cubic"])
 def test_nearly_equal_widths_give_nearly_the_result_of_one(name):
     """0.15, 0.15, 0.1501 is a hair from one width of 0.15: so are the
     lengths, the vectors fitted and the ceiling."""
     one = _fit(name, 12.0, 0.15, 0.15)
-    near = _fit(name, 12.0, 0.15, (0.15, 0.15, 0.1501))
+    widths = (0.15, 0.15, 0.1501)
+    near = _fit(name, 12.0, 0.15, widths)
+    lat, angles, _, ops = CELLS[name]
+    warning = width_warning(widths, parse_symmetry_ops(ops), lat, angles)
+    assert bool(warning) == (name in ("cubic", "rhombohedral"))
     assert near.xi == pytest.approx(one.xi, rel=2e-3)
     assert near.n_values == one.n_values
     assert near.damping == pytest.approx(one.damping, rel=5e-3)
@@ -338,9 +349,10 @@ def test_the_route_on_a_hexagonal_cell(tmp_path):
     # Imported here: Pyodide has no server (scripts/wasm32/env-only.txt).
     from fastapi.testclient import TestClient
 
+    from nebula3d import webbridge
     from nebula3d.server.app import create_app
     from nebula3d.server.config import ServerConfig
-    from tests.test_correlation_length_api import URL, write_decay_dataset
+    from tests.test_correlation_length_api import URL, VID, write_decay_dataset
 
     lat, angles, label, ops = CELLS["hexagonal"]
     data, axes = _planted("hexagonal", 12.0, 0.15)
@@ -352,3 +364,32 @@ def test_the_route_on_a_hexagonal_cell(tmp_path):
     assert fit["xi_axes"] == pytest.approx([12.0] * 3, rel=0.03)
     want = np.exp(-0.5 * (0.15 / FWHM_PER_SIGMA * np.array(fit["points"]["r"])) ** 2)
     assert fit["points"]["gain"] == pytest.approx(want, abs=2e-4)
+    warning = ("These three widths do not follow the declared symmetry: "
+               "the lengths can be wrong, the more so the more they differ.")
+    webbridge.setup(workdir=str(tmp_path))
+    for widths, options, expected, reason in [
+        (0.15, {}, None, None),
+        ([0.16, 0.16, 0.11], {}, None, None),
+        ([0.16, 0.08, 0.11], {}, warning, None),
+        ([0.16, 0.1600000001, 0.11], {}, warning, None),
+        ([0.16, 0.08, 0.11], {"symmetry": "1"}, None, None),
+        ([0.16, 0.08, 0.11], {"symmetry": "m-3m"}, None, None),  # incompatible cell
+        ([10, 8, 11], {}, warning, "the resolution damps every vector"),
+        ([10, 10, 11], {}, None, "the resolution damps every vector"),
+        ([0.16, 0.08, 0.11], {"min_sigma": 1e9}, warning, "values read reach"),
+        ([0.16, 0.08, 0.11], {"r_max": 1}, warning, "no vector lies"),
+        ([0.16, 0.08, 0.11], {"differences": [[0, 0, 0.5]], "modulation": [0, 0, 0.5]},
+         warning, "the pattern is weak at every vector"),
+        ([0.16, 0.08, 0.11], {"lat": [0.1] * 3}, warning, "Too many vectors"),
+    ]:
+        body = {"resolution_fwhm": widths, "n_boot": 0, **options}
+        served = client.post(URL, json=body).json()
+        bridged = json.loads(webbridge.dpdf_correlation_lengths_json(VID, json.dumps(body)))
+        assert served == bridged
+        assert served["width_warning"] == expected
+        if reason:
+            assert served["fit"] is None
+            assert reason in served["refused"] and warning not in served["refused"]
+            assert served["refused"].startswith(("No decay measured: ", "Too many vectors"))
+        else:
+            assert served["refused"] is None and "width_warning" not in served["fit"]

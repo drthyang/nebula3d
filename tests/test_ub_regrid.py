@@ -64,6 +64,7 @@ def _hex_ub(a: float, c: float) -> np.ndarray:
 
 
 UB = _hex_ub(4.0, 5.0)
+GRID_WARNING = "The grid is coarse for this check: the turn can be wrong."
 TURN_DEG = 0.3
 TURN = Rotation.from_rotvec(np.radians(TURN_DEG) * np.array([1, 2, 3]) / np.sqrt(14)).as_matrix()
 
@@ -228,7 +229,7 @@ def test_an_estimated_sigma_stays_estimated(tmp_path):
     assert np.allclose(new.sigma, np.sqrt(np.abs(new.data)))
 
 
-def test_the_regrid_refines_as_the_ub_check_does(tmp_path):
+def test_the_regrid_refines_as_the_ub_check_does(tmp_path, monkeypatch, capsys):
     """The turn the regrid acts on is the one the UB check reports."""
     root = _root(tmp_path)
     raw = _raw(root)
@@ -239,6 +240,14 @@ def test_the_regrid_refines_as_the_ub_check_does(tmp_path):
     assert u["fit"] == r.fit
     assert u["angle_deg"] == pytest.approx(f.angle_deg, abs=1e-9)
     assert np.allclose(u["ub"], f.ub, atol=1e-7)
+
+    from examples.refine_ub import main
+
+    monkeypatch.setenv("VOLUME", str(raw))
+    monkeypatch.delenv("OUT", raising=False)
+    main()
+    assert GRID_WARNING in capsys.readouterr().out.splitlines()
+    assert r.grid_warning == u["grid_warning"] == GRID_WARNING
 
 
 def test_an_existing_target_is_refused_and_left_alone(tmp_path):
@@ -325,6 +334,7 @@ def test_a_turn_under_the_rule_is_refused(tmp_path):
     raw = _raw(root, _crystal(UB))
     r = regrid_dataset(raw, data_root=root)
     assert not r.written and r.refusal.code == TURN_BELOW_NOISE
+    assert r.grid_warning == GRID_WARNING
     assert r.check.refinement.fit.angle_deg < UB_TURN == 0.05
     assert "0.05°" in r.refusal.reason
     assert not regrid_target(raw).exists()
@@ -589,9 +599,10 @@ def test_bridge_regrid_registers_the_new_dataset(tmp_path):
         webbridge.dataset_regrid_json(SLUG, "0,1,1")
 
 
+@pytest.mark.parametrize("step", [0.1, 1 / 12], ids=["coarse", "fine"])
 @pytest.mark.parametrize("right_ub", [False, True], ids=["turned", "right"])
-def test_the_api_and_the_bridge_return_the_same_fields(tmp_path, right_ub):
-    vol = _crystal(UB if right_ub else TURN @ UB)
+def test_the_api_and_the_bridge_return_the_same_fields(tmp_path, right_ub, step):
+    vol = _crystal(UB if right_ub else TURN @ UB, step=step)
     server_root = _root(tmp_path / "server")
     _raw(server_root, vol)
     client = _client(server_root)
@@ -606,9 +617,11 @@ def test_the_api_and_the_bridge_return_the_same_fields(tmp_path, right_ub):
     assert set(server) == set(bridge)
     assert server == bridge
     assert server["written"] is (not right_ub)
+    assert server["grid_warning"] == (GRID_WARNING if step == 0.1 else None)
     if not right_ub:  # and a refusal: the file exists now on both sides
         server, bridge = both()
         assert server == bridge and server["refusal"]["code"] == TARGET_EXISTS
+        assert server["grid_warning"] is None
 
 
 def test_symmetrising_a_regrid_gives_the_sigma_of_the_mean_as_the_stage_does():

@@ -40,7 +40,7 @@
     (a\* and b\* on a hexagonal cell). If yours differ there only by the scatter
     of the measurement, type their mean; a peak that is really wider along one
     of them does not have the declared symmetry, and no single number corrects
-    for it. Different widths are taken as typed, without a warning, as before,
+    for it. Different widths are taken as typed,
     and the error can grow as they differ more: with 0.16, 0.08, 0.11 on
     hexagonal volumes, 12 Å planted read between about 8 and 17 Å in our
     examples.

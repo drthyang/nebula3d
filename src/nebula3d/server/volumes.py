@@ -781,6 +781,7 @@ def _ub_check_in_turn(path: Path, cell: tuple[int, int, int], q_max: float | Non
         # origin_doubt where a fit with such a shift beside the UB gives another UB.
         "mean_offset_rlu": rounded(f.mean_offset),
         "origin_doubt": r.origin_doubt,
+        "grid_warning": r.grid_warning,
     }
     return out
 
