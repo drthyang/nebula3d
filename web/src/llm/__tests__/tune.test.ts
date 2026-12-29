@@ -545,13 +545,24 @@ describe("startTuning", () => {
     expect(app).not.toHaveProperty("maxTokens");
   });
 
-  it("re-runs the later stages when a tuned stage changed its settings", async () => {
-    llm.completeChat
-      .mockResolvedValueOnce('{"candidates": [{"changes": {"punchMinSig": 4}}]}')
-      .mockResolvedValueOnce('{"best": 2, "why": "0 leftover peaks"}');
-    await startTuning({ dataset, stages: ["punch"], trialsPerStage: 2, llm: DEFAULT_SETTINGS });
-    expect(runs.map((r) => r.trial)).toEqual(["punch-1", "punch-2", "backfill-1"]);
-    expect(useTuneStore.getState().finishedNote).toMatch(/processed files are unchanged/);
+  describe.each([false, true])("when no edit blocks the winner (auto %s)", (auto) => {
+    it.each([
+      [1, { punchMinSig: "9" }],
+      [2, undefined],
+      [2, { punchMargin: "0.3" }],
+    ] as const)("keeps the usual note and re-runs later stages only for a change (trial %s, edit %j)", async (best, edit) => {
+      llm.completeChat.mockResolvedValueOnce('{"candidates":[{"changes":{"punchMinSig":4}}]}').mockImplementationOnce(async () => {
+        if (edit) initial.patch(edit);
+        return JSON.stringify({ best });
+      });
+      await startTuning({ dataset, stages: ["punch"], trialsPerStage: 2, llm: DEFAULT_SETTINGS, auto });
+      const { finishedNote } = useTuneStore.getState();
+      expect(finishedNote).not.toContain("blocked");
+      expect(finishedNote).toContain(best === 1 ? "Your settings won every tuned stage, so nothing changed" : "Done. Your processed files are unchanged.");
+      if (edit) expect(usePipelineStore.getState()).toMatchObject(edit);
+      if (best === 2) expect(usePipelineStore.getState().punchMinSig).toBe("4");
+      expect(runs.map((r) => r.trial)).toEqual(best === 1 ? ["punch-1", "punch-2"] : ["punch-1", "punch-2", "backfill-1"]);
+    });
   });
 
   it("asks with the flatten's goal and settings without the skill's step when the skills are off (the switch)", async () => {
