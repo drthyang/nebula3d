@@ -30,6 +30,8 @@ The **Run** button and NEBULA Pilot’s pipeline command include every enabled s
 
 ## UB check and regridding
 
+- Older punch records contain no cell, so the grain check uses the cell on
+  Configure until you run the punch again.
 - Bragg peaks confined to one layer may leave part of the unit cell undetermined.
   Declare the known symmetry and skip UB refinement if the cell is still uncertain.
 - A gap through the peaks, a second grain or an error in |Q| can bias the fitted
