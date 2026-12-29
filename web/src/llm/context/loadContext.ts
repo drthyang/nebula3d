@@ -21,11 +21,8 @@ import { settingsOf } from "../../state/pipelineStore";
 import { buildPipelineContext, type PipelineContext, type StageSlices } from "./pipelineContext";
 import { datasetName } from "../../api/datasetName";
 
-// A tuning view measures the trial's punch, even after opening a form of its own.
-const punchSupercell = (dataset: string, recorded?: [number, number, number] | null): [number, number, number] => {
-  const source = tunedDataset(dataset);
-  if (source !== dataset && recorded) return recorded;
-  const s = settingsOf(source);
+const punchSupercell = (dataset: string): [number, number, number] => {
+  const s = settingsOf(tunedDataset(dataset));
   return [s.punchSupercellH, s.punchSupercellK, s.punchSupercellL].map((v) => Number(v) || 1) as [number, number, number];
 };
 
@@ -201,7 +198,7 @@ export async function loadPipelineContext(
 
   const slices: StageSlices = { raw, ringremoved, braggpunched, backfilled, flattened, dpdf: dpdfSlice };
 
-  const supercell = punchSupercell(dataset.id, protectedLabels?.header.cell);
+  const supercell = protectedLabels?.header.cell ?? punchSupercell(dataset.id);
   const context = buildPipelineContext({
     datasetLabel: datasetLabel(dataset),
     plane: recip?.plane ?? DEFAULT_RECIP_CUT.plane,

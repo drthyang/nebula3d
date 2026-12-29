@@ -11,6 +11,7 @@ import { useDatasetStore } from "../../state/datasetStore";
 import { settingsOf, usePipelineStore } from "../../state/pipelineStore";
 import { loadPipelineContext } from "../context/loadContext";
 import { DEFAULT_SETTINGS } from "../settings";
+import { callTool } from "../tools";
 import { startTuning, useTuneStore } from "../tune/tuner";
 import { labelsOn, makeSlice } from "./helpers";
 import { installBackend } from "./syntheticCrystal";
@@ -82,15 +83,18 @@ it.each([
   expect(JSON.stringify(llm.completeChat.mock.calls[1][0].messages)).toContain('leftover_at_nodes\\":1');
 });
 
-it.each(["Other-20K-a", "First-20K-b"])("opening the tuned result from %s measures on the trial's recorded cell", async (other) => {
-  const id = "First-10K-a~tune~r";
+it.each([
+  ["First-10K-a", "Other-20K-a"],
+  ["First-10K-a~tune~r", "Other-20K-a"],
+  ["First-10K-a~tune~r", "First-20K-b"],
+])("opening %s from %s measures on the punch's recorded cell", async (id, other) => {
   open("First-10K-a");
   stop = rememberConfig();
   usePipelineStore.getState().patch({ punchSupercellH: "2" });
   const labels = labelsOn(makeSlice(73, 73, () => 0, { half: 2.4 }), () => 0);
   labels.header.cell = [2, 1, 1];
   api.fetchProtectedLabels.mockResolvedValue(labels);
-  usePipelineStore.getState().patch({ punchSupercellH: "4" }); // the source form changed since the trial
+  usePipelineStore.getState().patch({ punchSupercellH: "4" }); // the source form changed since the punch
   open(other);
   usePipelineStore.getState().patch({ punchSupercellH: "3" });
   open(id);
@@ -98,14 +102,19 @@ it.each(["Other-20K-a", "First-20K-b"])("opening the tuned result from %s measur
   expect(result.scan?.supercell).toEqual([2, 1, 1]);
 });
 
-it("a tuned result keeps its own form but uses the source cell without a punch record", async () => {
+it("a tuned result keeps its own band but uses the source trim and, without a record, the source cell", async () => {
   open("mysample");
   stop = rememberConfig();
-  usePipelineStore.getState().patch({ punchSupercellH: "2" });
-  open("mysample~tune~r");
-  usePipelineStore.getState().patch({ punchMinSig: "9" });
-  const result = await loadPipelineContext(dataset("mysample~tune~r"), { records: false });
+  usePipelineStore.getState().patch({ punchSupercellH: "2", edgeTrim: "0" });
+  open("other");
+  const tuned = dataset("mysample~tune~r");
+  open(tuned.id);
+  usePipelineStore.getState().patch({ punchMinSig: "9", pdfQMax: "4" });
+  const result = await loadPipelineContext(tuned, { records: false });
   expect(result.scan?.supercell).toEqual([2, 1, 1]);
+  const coverage = await callTool({ dataset: tuned, datasets: [tuned] }, "qmax_coverage", {});
+  expect(api.fetchVolumeCoverage).toHaveBeenCalledWith("mysample~tune~r.raw", 0);
+  expect(JSON.parse(coverage.text).settings.pdfQMax).toBe("4");
   open("mysample");
-  expect(settingsOf("mysample~tune~r").punchMinSig).toBe("9");
+  expect(settingsOf(tuned.id).punchMinSig).toBe("9");
 });

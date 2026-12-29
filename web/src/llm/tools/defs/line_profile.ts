@@ -74,7 +74,7 @@ export const line_profile: ChatTool = {
     const ranges: VolumeGrid["ranges"] = dpdf
       ? [meta.x_range, meta.y_range, meta.z_range]
       : [meta.h_range, meta.k_range, meta.l_range];
-    for (const i of [fixed, across]) {
+    for (const i of at[axes[across]] == null ? [fixed] : [fixed, across]) {
       checkInRange(axes[i], coord(i), ranges[i], noCell ? axisUnit(XYZ[i], true) : "");
     }
     const plane = real
@@ -84,7 +84,7 @@ export const line_profile: ChatTool = {
     const slice = await safe(read(id, plane, coord(fixed)));
     if (!slice) throw new Error(`could not read the ${stage} slice`);
     const grid = { ranges, shape: meta.shape };
-    const cut = slice.header.cut_value ?? gridValue(grid, fixed, snapIndex(grid, fixed, coord(fixed)));
+    const cut = gridValue(grid, fixed, snapIndex(grid, fixed, slice.header.cut_value ?? coord(fixed)));
     const view = dpdf ? dpdfView(meta, plane, cut) : cleanupView(plane, cut);
 
     // In each plane the lower-indexed in-plane axis is x, the other y.

@@ -143,15 +143,29 @@ describe("describe_dataset", () => {
 describe("line_profile", () => {
   const grid = { shape: [31, 31, 31], x_range: [-3, 3], y_range: [-3, 3], z_range: [-3, 3] };
 
-  it.each([0.09, 0.1])("reports the section actually read for z = %s", async (z) => {
+  it.each([[0.09, -2.2e-16], [0.1, -2.4e-7]])("reports the section actually read for z = %s", async (z, cut) => {
     api.fetchDpdfMeta.mockResolvedValue(grid);
     const slice = makeSlice(31, 31, (_x, y) => y, { half: 3 });
-    slice.header.cut_value = 0;
+    slice.header.cut_value = cut;
     api.fetchDpdfSlice.mockResolvedValue(slice);
     const r = await run("line_profile", { stage: "delta_pdf", along: "x", at: { y: 0.19, z } });
     expect(JSON.parse(r.text).through).toEqual({ y: 0.2, z: 0 });
     expect(r.view).toMatchObject({ value: 0, index: [15, 15, 15] });
     expect(r.summary).toContain("y=0.2, z=0:");
+  });
+
+  it("defaults to the row nearest zero but still checks an explicit row and the cut plane", async () => {
+    api.fetchMeta.mockResolvedValue({ ...META, k_range: [1, 5] });
+    const slice = makeSlice(21, 21, (_x, y) => y + 3, { half: 2 });
+    slice.header.y_axis = slice.header.y_axis.map((y) => y + 3);
+    api.fetchSlice.mockResolvedValue(slice);
+    const args = { stage: "raw", along: "H" };
+    const r = await run("line_profile", args);
+    expect(r.ok, r.text).toBe(true);
+    expect(JSON.parse(r.text)).toMatchObject({ through: { K: 1, L: 0 }, median: 1 });
+    expect((await run("line_profile", { ...args, at: { K: 0 } })).ok).toBe(false);
+    const plane = await run("line_profile", { stage: "raw", along: "L" });
+    expect(plane.text).toContain("K = 0 is outside the data range [1, 5]");
   });
 
   it("refuses a row outside the section", async () => {

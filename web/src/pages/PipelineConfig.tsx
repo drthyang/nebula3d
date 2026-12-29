@@ -1981,7 +1981,7 @@ export function PipelineConfig({ onStarted }: { onStarted: () => void }) {
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm"
-                        title="Set the band to where the raw data's counts begin and end"
+                        title="Set the band to where raw counts begin and end after the run's edge trim"
                         onClick={() =>
                           updatePdfQBand(
                             rawEdges.q_min_edge != null ? Math.ceil(rawEdges.q_min_edge * 20) / 20 : 0,
