@@ -208,7 +208,7 @@ PREFLIGHT_CALCULATION: dict[str, int] = {
     "laue_compare": 1,
     "ring_survey": 1,
     "bragg_sense": 1,
-    "shell_floors": 1,
+    "shell_floors": 2,
 }
 
 #: Why each number was raised, a stage's or a preflight calculation's:
@@ -239,6 +239,8 @@ CALCULATION_HISTORY: dict[tuple[str, int], str] = {
     ("pdf", 5): "the separable window on an axis with an even number of points is centred on "
                 "Q = 0 and reaches zero at the last point both sides have (D-NEBULA3D-0034); it "
                 "was centred half a step below: every ΔPDF on odd axes kept every bit",
+    ("shell_floors", 2): "read from the backfilled volume, whose voxels beside the direct "
+                         "beam moved (backfill 4)",
     ("backfill", 2): "masked voxels stored as NaN or infinity are filled like the others "
                      "(pull request 267); they were skipped and marked as measured: a "
                      "volume with none under its mask kept every bit",
