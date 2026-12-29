@@ -133,12 +133,13 @@ export const autoOpen = (): boolean => {
 
 /** A run under way when the page went away: stopped there, its row marked stopped, its clock paused (at `now`, when it is read back). */
 export function interrupted(r: AutoRun, now = Date.now()): AutoRun {
-  if (r.state !== "running") return r;
+  if (r.state !== "running" && !(r.state === "paused" && r.pause?.kind === "fact")) return r;
   return {
     ...r,
     state: "stopped",
+    pause: null,
     now: "Stopped: the page reloaded.",
-    plan: r.plan.map((row) => (row.id === r.at && (row.status === "running" || row.status === "fixing") ? { ...row, status: "stopped" as const } : row)),
+    plan: r.plan.map((row) => (row.id === r.at && ["running", "fixing", "needs you"].includes(row.status) ? { ...row, status: "stopped" as const } : row)),
     clock: r.clock.pausedAt === null && r.clock.endedAt === null ? { ...r.clock, pausedAt: Math.max(r.clock.startedAt, now) } : r.clock,
   };
 }

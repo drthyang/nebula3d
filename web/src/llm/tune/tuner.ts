@@ -33,6 +33,7 @@ import {
   stageParams,
   TRIAL_STAGES,
   TUNE_STAGES,
+  TUNE_STAGE_TITLES,
   type ParamValue,
   type TuneStage,
 } from "./catalog";
@@ -116,12 +117,6 @@ const checkStop = (signal: AbortSignal) => {
 
 // The runs and their log; the settings are the tuned dataset's own (settingsOf), whichever is in view.
 const pipeline = () => usePipelineStore.getState();
-
-// The stage's form fields as they are now — the user's settings for trial 1.
-const snapshot = (stage: TuneStage, dataset: string): Partial<PipelineConfig> => {
-  const s = settingsOf(dataset);
-  return Object.fromEntries(stageParams(stage).map((p) => [p.key, s[p.key]])) as Partial<PipelineConfig>;
-};
 
 /** The model the tuning asks, the output cap it asks for, and where each request's token counts go (TuneOptions). */
 type TuneModel = Pick<TuneOptions, "llm" | "onUsage" | "maxTokens" | "auto">;
@@ -292,8 +287,10 @@ async function tuneStage(
   signal: AbortSignal,
   deadline: number | undefined,
   chatEdits: Map<string, number> | undefined,
-): Promise<void> {
-  const base = snapshot(stage, dataset.id);
+): Promise<string | undefined> {
+  const initial = settingsOf(dataset.id);
+  const base = Object.fromEntries(stageParams(stage).map((p) => [p.key, initial[p.key]])) as Partial<PipelineConfig>;
+  const baseSettings = currentStageSettings(stage, initial);
   const edits = chatEdits ?? userWrites(base, dataset.id);
   const edited = (k: string) => userWrite(k, dataset.id) !== edits.get(k);
   let refusedTail = false;
@@ -303,7 +300,6 @@ async function tuneStage(
     refusedTail = true;
     return Object.fromEntries(Object.entries(changes).filter(([k]) => k !== "punchFootprint"));
   };
-  const baseSettings = currentStageSettings(stage, settingsOf(dataset.id));
   setStage(stage, {
     status: "running",
     trials: [{ n: 1, changes: {}, settings: baseSettings, status: "pending" }],
@@ -447,14 +443,15 @@ async function tuneStage(
     let fields = (Object.keys(chosen) as (keyof PipelineConfig)[]).filter(
       (k) => chosen[k] !== before[k] && (model.auto || !sameValue(k, chosen[k], base[k])),
     );
-    if (best !== 1) {
-      const tail = tailHeld(model.auto, getStage(stage).trials[best - 1].settings, dataset.id);
-      if (tail || fields.some(edited)) {
-        best = 1;
-        fields = [];
-        why = "Your settings are kept.";
-        refusedTail = tail;
-      }
+    const tail = best !== 1 && tailHeld(model.auto, getStage(stage).trials[best - 1].settings, dataset.id);
+    const conflict = !tail && fields.some(edited)
+      ? `The model chose trial ${best} for ${TUNE_STAGE_TITLES[stage]}, but your edit during tuning blocked the change.`
+      : undefined;
+    if (tail || conflict) {
+      why = conflict ?? "Your settings are kept.";
+      best = 1;
+      fields = [];
+      refusedTail = tail;
     }
     const patch = (keys: typeof fields) => Object.fromEntries(keys.map((k) => [k, chosen[k]]));
     let adopted: StageRun["adopted"];
@@ -465,7 +462,7 @@ async function tuneStage(
       noteAgentEdit(fields, dataset.id);
     }
     if (refusedTail && userOwnsTail(dataset.id)) why += ` ${TAIL_REFUSAL}`;
-    setStage(stage, { status: "applying", best, why, ...(model.auto ? { adopted } : {}) });
+    setStage(stage, { status: "applying", ...(model.auto && { best, why, adopted }) });
     await keep(stage, best, run, signal);
     if (!model.auto) {
       checkStop(signal);
@@ -475,7 +472,7 @@ async function tuneStage(
       noteAgentEdit(kept, dataset.id);
     }
     setStage(stage, { status: "done", best, why });
-    return;
+    return conflict;
   }
   await keep(stage, 1, run, signal);
   setStage(stage, { status: "done", best: 1, ...(model.auto && { adopted: {} }), why: "One trial per stage: your settings were run and kept." });
@@ -519,6 +516,7 @@ export async function startTuning({ dataset, stages, trialsPerStage, llm, onUsag
   // its settings: otherwise they would only reproduce the processed outputs.
   const lastTuned = order.reduce((at, s, i) => (stages.includes(s) ? i : at), -1);
   let changed = false;
+  const notes: string[] = [];
   // The run the tuning starts from, while its log is still the store's: how long each stage took in it.
   if (lastRun?.datasetId === dataset.id) for (const stage of TUNE_STAGES) noteComputed(dataset.id, stage, jobOf(stage).ms);
   useTuneStore.setState({
@@ -554,7 +552,8 @@ export async function startTuning({ dataset, stages, trialsPerStage, llm, onUsag
         const t0 = performance.now();
         const deadline = budget && t0 + budget.stageMs - (budget.spentMs[stage] ?? 0);
         try {
-          await tuneStage(stage, dataset, run, trialsPerStage, earlier, { llm, onUsage, maxTokens, auto }, skills, abort.signal, deadline, chatEdits);
+          const note = await tuneStage(stage, dataset, run, trialsPerStage, earlier, { llm, onUsage, maxTokens, auto }, skills, abort.signal, deadline, chatEdits);
+          if (note) notes.push(note);
         } finally {
           if (budget) {
             budget.spentMs[stage] = (budget.spentMs[stage] ?? 0) + (performance.now() - t0);
@@ -578,11 +577,11 @@ export async function startTuning({ dataset, stages, trialsPerStage, llm, onUsag
       if (best !== 1) changed = true;
       earlier[stage] = kept ? kept.trials[best - 1].settings : currentStageSettings(stage, settingsOf(dataset.id));
     }
-    useTuneStore.setState({
-      finishedNote: changed
-        ? "Done. Your processed files are unchanged. Configure keeps each stage's winning settings except where you made edits. Later stages used the winning outputs, which you can open below."
-        : "Done. Your settings won every tuned stage, so nothing changed: your processed files and settings stand, and the later stages were not re-run.",
-    });
+    if (changed) {
+      notes.push("Done. Your processed files are unchanged. Configure keeps each stage's winning settings except where you made edits. Later stages used the winning outputs, which you can open below.");
+    }
+    const unchanged = "Done. Your settings won every tuned stage, so nothing changed: your processed files and settings stand, and the later stages were not re-run.";
+    useTuneStore.setState({ finishedNote: notes.join(" ") || unchanged });
   } catch (e) {
     if (e instanceof Stopped || (e as Error).name === "AbortError") {
       if (pipeline().running) await pipeline().cancel();
