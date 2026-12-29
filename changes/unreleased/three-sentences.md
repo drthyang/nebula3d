@@ -1,0 +1,3 @@
+- When the UB was turned and the HKL origin had shifted, the UB check told NEBULA Pilot to report only the shift. The check now leaves both findings in the verdict without telling Pilot to overlook the turn.
+- The Q–R page could silently show a different 3D-ΔPDF from the saved file. When an earlier transform needs updating, the page now says so and asks you to run the 3D-ΔPDF again.
+- With measurements mostly on one side, the Laue comparison could reject the right class when all the Friedel pairs fell in one block. The comparison and NEBULA Pilot now give no suggestion and say “Too few pairs to judge.”

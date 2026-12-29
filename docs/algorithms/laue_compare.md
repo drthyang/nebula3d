@@ -253,6 +253,12 @@ With δ = 10 % (`DELTA`) and z = 2 (`Z`), on each reading:
    or carry errors such as extinction or absorption that the diffuse does
    not), a note says so and the suggestion is again the class both support.
 
+A reading cannot judge if the lowest class has no Friedel pairs or all its
+pairs fall in one bootstrap block. If neither reading can judge for this
+reason, the comparison makes no suggestion and says “Too few pairs to judge.”
+With two or three occupied blocks the rule still applies, but the standard
+error can be too small and the rule can reject the right class.
+
 **Why δ = 10 %.** Where a subgroup's equivalents agree to the counting noise
 (ρ ≈ 1), a symmetry breaking whose deviations add in quadrature to the noise
 raises ρ to √(1 + b²) for a breaking of b times the noise per voxel. 10 %

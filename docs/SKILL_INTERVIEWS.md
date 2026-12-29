@@ -109,9 +109,10 @@ origin?
   nodes and the fit removes it; a shifted origin moves every peak by one
   vector, which no UB can remove. When the peaks sit more than a quarter voxel
   off their nodes and the fit removes less than a fifth of that, the offset is
-  unexplained. When the mean vector then makes 0.8 or more of the RMS the fit
-  leaves, the tool gives it as `origin_shift_rlu` and says "Report the origin,
-  not the UB" (:1305).
+  unexplained. When the mean vector accounts for at least 0.8 of the remaining
+  RMS and the two fits agree on the UB, the tool gives the vector as
+  `origin_shift_rlu` and says "the HKL origin shifted by about that much, which
+  no UB can make". The verdict also reports any UB turn that meets the threshold.
 - **Why it needs you:** The skill text is yours. What to do about a shifted
   origin (reduce again, shift the grid, or only report it) is a reduction
   decision.

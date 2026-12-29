@@ -44,10 +44,10 @@
     a cell that an earlier version made anew, once, whether its values change
     or not (the ΔPDF's calculation number is now 4). It also does when the
     operations its input declares are no longer those the ΔPDF records.
-  - On the Q–R page, "… was made by an earlier version's calculation: this page
-    shows today's" marks such an older ΔPDF. "The symmetry operations … records
-    differ from those this page uses" means that the file or the record has
-    changed since.
+  - For such an older ΔPDF the Q–R page says "This page uses a newer transform
+    than the one that made …, so run the 3D-ΔPDF again."
+    "The symmetry operations … records differ from those this page uses"
+    means that the file or the record has changed since.
   - Whether declared operations make a group is now decided in exact integers,
     with a cell too. Coefficients near 2⁶³ could overflow and pass for a
     symmetry; such operations are refused with the reason. Every other group

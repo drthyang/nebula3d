@@ -366,7 +366,8 @@ def _note(root):
     return consistency.consistency_meta(_view(root), None, None)["settings"]["note"]
 
 
-EARLIER = "{name} was made by an earlier version's calculation: this page shows today's"
+EARLIER = ("This page uses a newer transform than the one that made {name}, "
+           "so run the 3D-ΔPDF again.")
 DIFFER = "the symmetry operations {name} records differ from those this page uses"
 HUGE = "h,k,l; h+" + "9" * 400 + "k,k,l"
 WRAPS = "h,k,l; h+4611686018427387904k,k,l"  # a shear, whose fourth power is 1 in 64 bits
@@ -560,6 +561,21 @@ def test_the_view_of_an_older_delta_pdf_says_so_and_no_more(
     fresh = run_pipeline(raw, p, proc_dir=tmp_path / "fresh")
     assert np.array_equal(_view_data(tmp_path), load_delta_pdf(fresh.delta_pdf).data)
     assert _note(tmp_path) == EARLIER.format(name=paths.delta_pdf.name)
+
+
+def test_saved_band_keeps_the_input_warning_but_not_the_page_rerun_advice(tmp_path):
+    from nebula3d.server import consistency
+
+    raw = _raw(tmp_path)
+    paths = run_pipeline(raw, _params(False), proc_dir=tmp_path / "processed")
+    _record(paths.delta_pdf, calculation=3)
+    later = paths.delta_pdf.stat().st_mtime_ns + 1_000_000_000
+    os.utime(raw, ns=(later, later))
+    changed = f"{raw.name} may have changed since {paths.delta_pdf.name} was made"
+    assert _note(tmp_path) == f"{changed}; " + EARLIER.format(name=paths.delta_pdf.name)
+    saved = consistency.save_reconstruction(_view(tmp_path), (0, 1), None, tmp_path)
+    note = load_delta_pdf(saved, read_data=False).logs["window_note"]
+    assert changed in note and "newer transform" not in note
 
 
 def test_the_view_of_an_older_delta_pdf_whose_raw_input_is_gone_says_both(tmp_path):

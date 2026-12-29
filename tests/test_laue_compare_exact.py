@@ -240,6 +240,45 @@ def test_noisy_data_keep_the_rules_answer_and_numbers(label, cell, monkeypatch):
         assert on[key] == off[key], key
 
 
+@pytest.mark.parametrize("extent, pairs, suggestion", [
+    (0, 0, None), (0.25, 2, None), (0.5, 5, "mmm"),
+])
+def test_friedel_pairs_need_two_blocks_to_judge(extent, pairs, suggestion):
+    vol = known("mmm", "ortho", "noisy")
+    h, k, l_ax = np.ix_(vol.h_axis, vol.k_axis, vol.l_axis)
+    vol.mask[:] = (h >= 0) & (k >= 0) & (l_ax >= -extent)
+    cmp = compare_laue_classes(vol)
+    friedel = cmp.candidate("-1").all
+    assert friedel.pairs == pairs
+    assert cmp.suggestion == suggestion
+    if suggestion is None:
+        assert cmp.reason == "Too few pairs to judge."
+        assert friedel.ratio_se is None
+        if pairs:
+            assert friedel.ratio_se_orbits > 0
+        assert cmp.suggested_by == {"all": None, "diffuse": None}
+        assert not any(c.verdict_all.judged for c in cmp.candidates)
+        assert cmp.common["suggestion"] is None
+    else:
+        assert friedel.ratio_se > 0
+
+
+def test_one_diffuse_pair_leaves_the_full_reading_to_judge():
+    vol = known("mmm", "ortho", "noisy", seed=2)
+    vol.mask[:] = (vol.h_axis[:, None, None] > 0) | lc.bragg_neighbourhood(vol, radius_q=0.22)[0]
+    vol.mask[15, 15, 15] = True  # The diffuse mate of (0.5, 0.5, 0.5).
+    cmp = compare_laue_classes(vol)
+    friedel = cmp.candidate("-1")
+    assert (friedel.all.pairs, friedel.diffuse.pairs) == (1099, 1)
+    assert friedel.all.ratio_se > 0 and friedel.diffuse.ratio_se is None
+    assert cmp.suggestion == "mmm"
+    assert cmp.suggested_by == {"all": "mmm", "diffuse": None}
+    assert cmp.common["suggestion"] == "mmm"
+    assert cmp.readings["diffuse"]["cannot_judge"] == (
+        "fewer than two blocks contain pairs for the lowest class")
+    assert not any(c.verdict_diffuse.judged for c in cmp.candidates)
+
+
 def test_floor_margin_noise_a_few_times_the_floor_is_not_exact():
     # Counting noise of 5e-6 about a constant: R_int a few 1e-6, above the
     # floor. Nothing holds exactly, the rule applies, and whole |Q| shells agree

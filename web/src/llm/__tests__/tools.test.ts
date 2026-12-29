@@ -1531,6 +1531,16 @@ describe("compare_laue_classes", () => {
     expect(r.summary).toBe("suggests 6/m");
   });
 
+  it.each([
+    ["Too few pairs to judge.", "Too few pairs to judge."],
+    ["No meaningful preference: within the counting noise.", "no meaningful preference"],
+  ])("summarises a comparison with no suggestion (%s)", async (reason, summary) => {
+    api.compareLaueClasses.mockResolvedValue({ ...HEX, suggestion: null, suggested_by: { all: null, diffuse: null }, reason });
+    const r = await run("compare_laue_classes", {});
+    expect(JSON.parse(r.text)).toMatchObject({ suggestion: null, why: reason });
+    expect(r.summary).toBe(summary);
+  });
+
   it("passes the common subset's flag, terse, only when it is raised", async () => {
     api.compareLaueClasses.mockResolvedValue(poorlyCovered as unknown as LaueComparison);
     const r = await run("compare_laue_classes", {});
@@ -1643,12 +1653,14 @@ describe("ub_check", () => {
     mean_offset_rlu: [0.0305, 0.0195, 0], origin_doubt: null,
   };
 
-  it("gives a shifted origin's size: the peaks' mean offset that the fit leaves", async () => {
-    api.fetchUbCheck.mockResolvedValue(shifted);
+  it.each([0, 0.05])("gives the shift without dismissing a UB turn of %s°", async (angle_deg) => {
+    api.fetchUbCheck.mockResolvedValue({ ...shifted, angle_deg });
     const r = await run("ub_check", {});
     const out = JSON.parse(r.text);
     expect([out.origin_shift_rlu, out.mean_offset_rlu]).toEqual([[0.0305, 0.0195, 0], [0.0305, 0.0195, 0]]);
     expect(out.reading).toMatch(/Every peak sits a mean \(0\.0305, 0\.0195, 0\.0000\) r\.l\.u\. off its node.*the HKL origin shifted/);
+    if (angle_deg) expect(out.verdict).toMatch(/the UB is turned by 0\.05°.*the HKL origin is shifted/);
+    expect(out.reading).not.toContain("not the UB");
     expect(r.summary).toMatch(/origin shifted \(0\.0305, 0\.0195, 0\.0000\) r\.l\.u\.$/);
   });
 
@@ -1681,26 +1693,27 @@ describe("ub_check", () => {
     api.fetchUbCheck.mockResolvedValue({ ...shifted, rms_start: 0.0004, rms: 0.0004, mean_offset_rlu: [0, 0, 0] });
     expect(JSON.parse((await run("ub_check", {})).text).origin_shift_rlu).toBeNull();
     // Unexplained offsets (|Q| assigned wrong: they grow outward) whose mean is small: not the origin.
-    api.fetchUbCheck.mockResolvedValue({ ...shifted, mean_offset_rlu: [0.002, 0, 0] });
+    api.fetchUbCheck.mockResolvedValue({ ...shifted, angle_deg: 0.05, mean_offset_rlu: [0.002, 0, 0] });
     out = JSON.parse((await run("ub_check", {})).text);
     expect([out.unexplained, out.origin_shift_rlu]).toEqual([true, null]);
-    expect(out.reading).toMatch(/Look at the origin of the HKL grid, or at how \|Q\| was assigned/);
+    expect(out.verdict).toContain("the UB is turned by 0.05°");
+    expect(out.reading).toMatch(/Look at the origin of the HKL grid, or at how \|Q\| was assigned\.$/);
   });
 
   it("reads the fit whole with the skills on, and without its inference with them off (inference.ts)", async () => {
     const off = () =>
       callTool({ ...ctx, skills: false }, "ub_check", {}, { tools: toolsWithSkills(CHAT_TOOLS, false) });
     const reading = async (r: Promise<{ text: string }>) => JSON.parse((await r).text).reading as string;
-    // An origin shift: B names it and what to report; C, what the fit found.
+    // An origin shift: B names it; C gives what the fit found.
     api.fetchUbCheck.mockResolvedValue(shifted);
     const b = await reading(run("ub_check", {}));
-    const tail = ", the HKL origin shifted by about that much, which no UB can make. Report the origin, not the UB.";
+    const tail = ", the HKL origin shifted by about that much, which no UB can make.";
     expect(b.endsWith(`Every peak sits a mean (0.0305, 0.0195, 0.0000) r.l.u. off its node, after the fit as before it: one vector moves them all${tail}`)).toBe(true);
     expect(await reading(off())).toBe(`${b.slice(0, -tail.length)}.`);
     // No common vector: B says where to look; C does not.
     api.fetchUbCheck.mockResolvedValue({ ...shifted, mean_offset_rlu: [0.002, 0, 0] });
     const b2 = await reading(run("ub_check", {}));
-    const look = " Look at the origin of the HKL grid, or at how |Q| was assigned, not at the UB.";
+    const look = " Look at the origin of the HKL grid, or at how |Q| was assigned.";
     expect(b2.endsWith(`no UB change explains it.${look}`)).toBe(true);
     expect(await reading(off())).toBe(b2.slice(0, -look.length));
   });

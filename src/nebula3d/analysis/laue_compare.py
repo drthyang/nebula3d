@@ -351,6 +351,7 @@ class Verdict:
 #: the same two on the common subset (the voxels the lowest class can judge).
 READINGS = ("all", "diffuse")
 COMMON = ("common_all", "common_diffuse")
+_TOO_FEW = "fewer than two blocks contain pairs for the lowest class"
 
 
 @dataclass
@@ -1606,6 +1607,10 @@ def _tells_apart(candidates: Sequence[Candidate], iso: Reading, reading: str,
     must rise against its lowest candidate by the rule.  With the rise, and
     why not when it cannot judge."""
     rs = [getattr(c, reading) for c in candidates]
+    first = rs[0] if rs else None
+    if first is not None and (first.pairs == 0
+                              or (first.ratio is not None and first.ratio_se is None)):
+        return False, None, _TOO_FEW
     if not rs or any(r is None or r.ratio is None for r in rs):
         return False, None, "a class has no orbit measured twice, or no noise floor (σ)"
     if iso.ratio is None:
@@ -1633,24 +1638,30 @@ def _suggest(cmp: LaueComparison) -> None:
     the disagreement flag and the per-reading verdicts into *cmp*."""
     cands = cmp.candidates
     used: list[str] = []
-    for reading in READINGS:
-        verdicts = judge(cands, reading, cmp.delta, cmp.z)
-        for c in cands:
-            setattr(c, f"verdict_{reading}", verdicts[c.label])
+    unjudged = Verdict(False, False, None, None, judged=False)
+    for reading, common in zip(READINGS, COMMON):
         apart, rise, why = _tells_apart(cands, cmp.isotropic[reading], reading, cmp.delta, cmp.z)
-        supported = [c for c in cands if verdicts[c.label].supported]
+        for name in (reading, common):
+            verdicts = None if why == _TOO_FEW else judge(cands, name, cmp.delta, cmp.z)
+            for c in cands:
+                verdict = verdicts[c.label] if verdicts is not None else unjudged
+                setattr(c, f"verdict_{name}", verdict)
+        supported = [c for c in cands if getattr(c, f"verdict_{reading}").supported]
         best = max(supported, key=lambda c: (c.order, -(getattr(c, reading).ratio or 0.0)),
                    default=None)
+        suggestion = best.label if best is not None and apart else None
         cmp.readings[reading] = {"tells_apart": apart, "isotropic_rise": rise,
-                                 "cannot_judge": why,
-                                 "suggests": best.label if best is not None and apart else None}
-        cmp.suggested_by[reading] = best.label if best is not None and apart else None
+                                 "cannot_judge": why, "suggests": suggestion}
+        cmp.suggested_by[reading] = suggestion
         if apart:
             used.append(reading)
     if not cands:
         cmp.reason = "No Laue class is a candidate: every class was refused (see refused)."
         return
     if not used:
+        if all(cmp.readings[r]["cannot_judge"] == _TOO_FEW for r in READINGS):
+            cmp.reason = "Too few pairs to judge."
+            return
         lo = [c.all.ratio for c in cands if c.all is not None and c.all.ratio is not None]
         span = (f" (R_int / noise floor {min(lo):.2f}–{max(lo):.2f})" if lo else "")
         iso = cmp.readings["all"]["isotropic_rise"]
@@ -1765,10 +1776,6 @@ def _common_flag(cmp: LaueComparison, lowest: Candidate | None, voxels: int) -> 
     judged there; flagged when its suggestion differs from the main
     readings' on the same classes."""
     cands = cmp.candidates
-    for reading in COMMON:
-        verdicts = judge(cands, reading, cmp.delta, cmp.z)
-        for c in cands:
-            setattr(c, f"verdict_{reading}", verdicts[c.label])
     share = voxels / cmp.measured if cmp.measured else None
     cmp.common = {"lowest": None if lowest is None else lowest.label, "voxels": voxels,
                   "share": share, "suggestion": None, "main": None, "flag": None}
@@ -1933,6 +1940,9 @@ def compare_laue_classes(
         r = s.reading()
         if r.ratio is None:
             return r
+        # Resampling one occupied block repeats the same ratio up to roundoff.
+        if s.block_noise is not None and np.count_nonzero(s.block_noise) == 1:
+            return replace(r, ratio_se=None)
         se = _spread(row)
         return replace(r, ratio_se=se if se is not None else r.ratio_se, replicates=row)
 

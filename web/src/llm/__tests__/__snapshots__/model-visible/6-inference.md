@@ -1,6 +1,6 @@
 # The inference arm C does not read
 
-Every span of the text the model reads that is inference (inference.ts), where it is written: which reading or check to use for a conclusion (reading), what a value or a pattern is evidence of (evidence), or what a finding calls for, a change, a check to run next or what to report (remedy). With the skills on (the console, arm B) the text is read whole; with them off (arm C) these spans are left out, and the rest, the definitions, is read as written. A sentence that mixes the two is split at the span; where the definitions left would not read whole, a small connective beside the span gives them the words they need in arm C only. 89 spans in 32 texts or sets: reading 25, evidence 44, remedy 20.
+Every span of the text the model reads that is inference (inference.ts), where it is written: which reading or check to use for a conclusion (reading), what a value or a pattern is evidence of (evidence), or what a finding calls for, a change, a check to run next or what to report (remedy). With the skills on (the console, arm B) the text is read whole; with them off (arm C) these spans are left out, and the rest, the definitions, is read as written. A sentence that mixes the two is split at the span; where the definitions left would not read whole, a small connective beside the span gives them the words they need in arm C only. 88 spans in 32 texts or sets: reading 25, evidence 44, remedy 19.
 
 Update from web/: `npx vitest run src/llm/__tests__/modelVisible.test.ts -u`, then read the diff.
 
@@ -261,13 +261,12 @@ Is the volume's UB right? Fits a UB to the raw volume's Bragg-peak centres (the 
 
 ## tools/index.ts: ub_check's reading
 
-3 spans: evidence 1, remedy 2.
+2 spans: evidence 1, remedy 1.
 
 Spans of a text built for each call (its numbers vary), each as written:
 
 - evidence: “, the HKL origin shifted by about that much, which no UB can make”
-- remedy: “ Report the origin, not the UB.”
-- remedy: “ Look at the origin of the HKL grid, or at how |Q| was assigned, not at the UB.”
+- remedy: “ Look at the origin of the HKL grid, or at how |Q| was assigned.”
 
 ## tools/shared/fields.ts: measure_dpdf_cut's fields
 
