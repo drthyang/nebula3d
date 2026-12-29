@@ -150,10 +150,6 @@ peak integration does:
   brightest of the window's `n` voxels. The threshold is the z whose one-sided
   tail is that of `min_significance` divided by `n`: 5.9 for 5σ and 125
   voxels, 6.0 for 343.
-- **After a symmetry average** a weak peak near an axis or a mirror can look up to
-  about 1.6 times as significant as it is: copies of one measurement fall into the
-  same test region and count as independent. Raise `min_significance` (web: Min σ)
-  if diffuse maxima there are punched.
 - **Width** (`integer_max_shell_fraction`, pipeline 0.15). The peak must not
   be resolvably broader than a Bragg peak:
   - against the median of a far shell (3–4× the resolution ellipsoid),
