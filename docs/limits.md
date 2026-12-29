@@ -81,5 +81,8 @@ Check the block count and seek more coverage before ruling out a class.
 
 ## NEBULA Pilot
 
+On a grid without a plane at 0, the stage assessment, the symmetry check
+and the report’s figures measure the plane nearest 0 and call it 0.
+
 Pilot’s answer check recognises a limited set of phrases and can miss a
 contradiction. Read the measurement’s own verdict before acting on the reply.

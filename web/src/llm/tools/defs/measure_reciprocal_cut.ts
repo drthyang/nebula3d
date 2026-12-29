@@ -12,7 +12,7 @@ import { described, description } from "../shared/describe";
 import { RECIP_FIELDS } from "../shared/fields";
 import type { ChatTool } from "../types";
 
-const recipSummary = (m: Awaited<ReturnType<typeof measureRecip>>): string =>
+const recipSummary = (m: Omit<Awaited<ReturnType<typeof measureRecip>>, "value">): string =>
   [
     m.ring_removal?.ring_energy_ratio != null && `ring ratio ${m.ring_removal.ring_energy_ratio}`,
     m.bragg_punch_leftover &&
@@ -41,8 +41,7 @@ export const measure_reciprocal_cut: ChatTool = {
   },
   run: async (args, ctx) => {
     const plane = oneOf(args, "plane", RECIP_PLANES);
-    const value = num(args, "value");
-    const measured = await measureRecip(ctx.dataset, plane, value);
+    const { value, ...measured } = await measureRecip(ctx.dataset, plane, num(args, "value"));
     // What the fields mean, once in a reply (arm C reads its definitions: call.ts).
     const result = fieldsSent(ctx.replySteps, "measure_reciprocal_cut") ? measured : { ...measured, fields: RECIP_FIELDS.whole };
     return { result, summary: `${measured.cut}: ${recipSummary(measured)}`, view: cleanupView(plane, value) };

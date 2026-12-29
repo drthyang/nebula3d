@@ -3,24 +3,24 @@
 
 import { fetchDpdfSlice, fetchSlice } from "../../../api/client";
 import { axisUnit, pdfHasNoCell } from "../../../components/lengthUnit";
-import { gridValue, snapIndex, type VolumeGrid } from "../../../components/regionMark";
+import { snapToGrid } from "../../../components/regionMark";
 import { dpdfVolumeId, RECIP_STAGES, safe, stageVolumeId } from "../../context/loadContext";
 import { reading } from "../../inference";
 import { median, roundSig } from "../../metrics/sliceStats";
 import { keysOf } from "../facts";
 import { num, oneOf } from "../shared/args";
 import {
-  checkInRange,
+  checkedCut,
   cleanupView,
   DPDF_FIXED,
-  DPDF_PLANES,
   dpdfMeta,
+  dpdfRange,
   dpdfView,
   HKL,
   noCellFact,
   RECIP_FIXED,
-  RECIP_PLANES,
   recipMeta,
+  recipRange,
   XYZ,
 } from "../shared/cuts";
 import { described, description } from "../shared/describe";
@@ -71,20 +71,16 @@ export const line_profile: ChatTool = {
     if (!id) throw new ToolArgError(`stage ${stage} has no output for this dataset`);
     const dpdf = "x_range" in meta;
     const noCell = dpdf && pdfHasNoCell(meta);
-    const ranges: VolumeGrid["ranges"] = dpdf
-      ? [meta.x_range, meta.y_range, meta.z_range]
-      : [meta.h_range, meta.k_range, meta.l_range];
-    for (const i of at[axes[across]] == null ? [fixed] : [fixed, across]) {
-      checkInRange(axes[i], coord(i), ranges[i], noCell ? axisUnit(XYZ[i], true) : "");
-    }
-    const plane = real
-      ? DPDF_PLANES.find((p) => DPDF_FIXED[p] === fixed)!
-      : RECIP_PLANES.find((p) => RECIP_FIXED[p] === fixed)!;
+    const position = checkedCut(meta, fixed, coord(fixed));
+    if (at[axes[across]] != null) checkedCut(meta, across, coord(across));
+    // Keep the profile's grid precision for the displayed position.
+    const [lo, hi] = dpdf ? dpdfRange(meta, fixed) : recipRange(meta, fixed);
+    const cut = snapToGrid(position, (hi - lo) / (meta.shape[fixed] - 1));
+    const fixedAxes = real ? DPDF_FIXED : RECIP_FIXED;
+    const plane = Object.keys(fixedAxes).find((p) => fixedAxes[p] === fixed)!;
     const read = real ? fetchDpdfSlice : fetchSlice;
-    const slice = await safe(read(id, plane, coord(fixed)));
+    const slice = await safe(read(id, plane, position));
     if (!slice) throw new Error(`could not read the ${stage} slice`);
-    const grid = { ranges, shape: meta.shape };
-    const cut = gridValue(grid, fixed, snapIndex(grid, fixed, slice.header.cut_value ?? coord(fixed)));
     const view = dpdf ? dpdfView(meta, plane, cut) : cleanupView(plane, cut);
 
     // In each plane the lower-indexed in-plane axis is x, the other y.

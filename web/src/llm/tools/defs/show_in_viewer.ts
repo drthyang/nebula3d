@@ -1,22 +1,19 @@
 // show_in_viewer: opens a cut in the console's viewer, for the user to see.
 
 import { pdfHasNoCell } from "../../../components/lengthUnit";
-import { openView, type ViewTarget } from "../openView";
+import { openView } from "../openView";
 import { num, oneOf } from "../shared/args";
 import {
-  checkDpdfCut,
-  checkInRange,
+  checkedCut,
   cleanupView,
   DPDF_FIXED,
   DPDF_PLANES,
   dpdfMeta,
   dpdfView,
-  HKL,
   noCellFact,
   RECIP_FIXED,
   RECIP_PLANES,
   recipMeta,
-  recipRange,
 } from "../shared/cuts";
 import type { ChatTool } from "../types";
 
@@ -37,20 +34,13 @@ export const show_in_viewer: ChatTool = {
   run: async (args, { dataset }) => {
     const view = oneOf(args, "view", ["cleanup", "dpdf"] as const);
     const value = num(args, "value");
-    let target: ViewTarget;
-    let noCell = false;
-    if (view === "cleanup") {
-      const plane = oneOf(args, "plane", RECIP_PLANES);
-      const meta = await recipMeta(dataset);
-      checkInRange(HKL[RECIP_FIXED[plane]], value, recipRange(meta, RECIP_FIXED[plane]));
-      target = cleanupView(plane, value);
-    } else {
-      const plane = oneOf(args, "plane", DPDF_PLANES);
-      const meta = await dpdfMeta(dataset);
-      noCell = pdfHasNoCell(meta);
-      checkDpdfCut(meta, DPDF_FIXED[plane], value);
-      target = dpdfView(meta, plane, value);
-    }
+    const cleanup = view === "cleanup";
+    const plane = oneOf(args, "plane", cleanup ? RECIP_PLANES : DPDF_PLANES);
+    const meta = cleanup ? await recipMeta(dataset) : await dpdfMeta(dataset);
+    const real = "x_range" in meta;
+    checkedCut(meta, (real ? DPDF_FIXED : RECIP_FIXED)[plane], value);
+    const target = real ? dpdfView(meta, plane, value) : cleanupView(plane, value);
+    const noCell = real && pdfHasNoCell(meta);
     openView(target);
     return { result: { opened: target.label, ...noCellFact(noCell) }, summary: `Opened ${target.label}`, view: target };
   },

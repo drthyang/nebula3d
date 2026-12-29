@@ -19,6 +19,7 @@ import type { AgentStep } from "../agent";
 import { callTool, CHAT_TOOLS, toolsWithSkills, type Args, type RunModel, type ToolContext } from "../tools";
 import { offLatticeBunching } from "../metrics/bunching";
 import { cut, DECLARED, directGroup, HEXAGONAL, orbit } from "./constructedDpdf";
+import { dpdfView } from "../tools/shared/cuts";
 import { tableRows } from "../tools/shared/table";
 import { judge, TERSE_CRITERION, WORDS } from "../verdicts/rules";
 import { BUNCHED_AT_THIRDS, makeSlice, recordOf } from "./helpers";
@@ -199,7 +200,7 @@ describe("line_profile", () => {
     slice.data[3 * 21 + 12] = 9; // L = -0.4 (row 3), H = 0.4 (column 12)
     api.fetchSlice.mockResolvedValue(slice);
     const r = await run("line_profile", { stage: "raw", along: "L", at: { H: 0.4, K: 0.09 } });
-    expect(api.fetchSlice).toHaveBeenCalledWith("demo.raw", "h0l", 0.09);
+    expect(api.fetchSlice).toHaveBeenCalledWith("demo.raw", "h0l", 0);
     const res = JSON.parse(r.text);
     expect(res.through).toEqual({ H: 0.4, K: 0 });
     expect(res.max).toEqual({ at: -0.4, value: 9 });
@@ -1912,6 +1913,102 @@ describe("consistency_details", () => {
   });
 });
 
+// Expected index by inspection. Ratios are main's on the measured planes
+// for the tilted cell in texture_check below.
+const noisy = [Math.fround(-1.2000007), Math.fround(1.1999993)];
+const zero = (noisy[0] + noisy[1]) / 2;
+const planes = [
+  { value: 0.09, n: 11, index: 5, expected: 0, ratio: 2.5 },
+  { value: 0.1, n: 11, index: 5, expected: 0, ratio: 2.5 },
+  { value: 0, n: 25, index: 12, range: noisy, expected: 0, ratio: 2.5 },
+  { value: zero, n: 25, index: 12, range: noisy, line: 0, expected: zero, ratio: 2.99 },
+  { value: 0.04, n: 25, index: 12, range: noisy, expected: 0, ratio: 2.5 },
+  { value: 1 / 3, n: 7, index: 4, line: 0.3333, ratio: 6.39 },
+  { value: 1 / 7, n: 15, index: 8, line: 0.1429, ratio: 3.99 },
+  { value: 5 / 12, n: 25, index: 17, line: 0.41667, ratio: 7.32 },
+  { value: 5 / 11, n: 23, index: 16, line: 0.45455, ratio: 7.65 },
+  { value: 0.12, n: 51, index: 28, ratio: 4 },
+].map(({ value, range = [-1, 1], expected = value, ...row }) => ({
+  ...row, value, range, expected, named: Number(expected.toPrecision(4)),
+}));
+
+describe.each(planes)("cut requested at $value on $n planes", ({ value, range, n, expected, named, index, line: displayed = expected }) => {
+  const args = { plane: "hk0", value };
+  const label = `H–K plane at L = ${named}`;
+  const shift = 3e-7 * (range[1] - range[0]) / (n - 1);
+  beforeEach(() => {
+    api.fetchMeta.mockImplementation(async (id) => ({
+      ...META, shape: [41, 41, n], l_range: id === "demo.flattened" ? range.map((v) => v + shift) : range,
+      ub_matrix: [[2, 0, 0], [0, 2, 0], [0, 0, 2]],
+    }));
+  });
+
+  it("takes |Q| at (0, 0, L) on both stages", async () => {
+    api.fetchSlice.mockImplementation(async (id) => {
+      const s = makeSlice(41, 41, (h, k) => h || k ? NaN : 7, { half: 2 });
+      s.header.cut_value = expected + (id === "demo.flattened" ? shift : 0);
+      return s;
+    });
+    const r = await run("radial_profile", args);
+    expect(api.fetchSlice.mock.calls).toEqual(["demo.raw", "demo.flattened"].map((id) => [id, "hk0", expected]));
+    const q = Number((2 * Math.abs(expected)).toPrecision(3));
+    expect(JSON.parse(r.text)).toMatchObject({ cut: label, shells: { rows: [[q, 7, 7]] } });
+    expect(r.view).toMatchObject({ label, value: expected });
+  });
+
+  it("scans the punch at full precision on the same plane as every stage", async () => {
+    const peak = makeSlice(41, 41, (x, y) => 1 + Math.sin(37 * x + 29 * y) / 100 + 2 * Math.exp(-50 * ((x - 1) ** 2 + y ** 2)), { half: 2 });
+    api.fetchSlice.mockResolvedValue(peak);
+    api.fetchProtectedLabels.mockResolvedValue({ header: { recorded: false, cell: [1, 1, 1] } });
+    const r = await runOn(full, "measure_reciprocal_cut", args);
+    expect(api.fetchSlice.mock.calls).toEqual(STAGE_NAMES.map((s) => [`demo.${s}`, "hk0", expected]));
+    expect(api.fetchProtectedLabels).toHaveBeenCalledWith("demo", "hk0", expected);
+    expect(JSON.parse(r.text)).toMatchObject({
+      cut: label,
+      bragg_punch_leftover: { suspicious_peaks: [{ hkl: [1, 0, named], at_node: Math.abs(expected) <= 0.12 }] },
+    });
+    expect(r.view).toMatchObject({ label, value: expected });
+  });
+
+  it("compares with a second grid whose nearest plane is always 0.25", async () => {
+    const other = { ...dataset, id: "other", stages: [{ ...dataset.stages[0], volume_id: "other.raw" }] };
+    const meta = api.fetchMeta.getMockImplementation()!;
+    api.fetchMeta.mockImplementation(async (id) => id === "other.raw" ? { ...META, shape: [41, 41, 3], l_range: [-0.75, 1.25] } : meta(id));
+    api.fetchSlice.mockResolvedValue(makeSlice(41, 41, () => 1, { half: 2 }));
+    const r = await callTool({ dataset, datasets: [dataset, other] }, "compare_datasets", { kind: "reciprocal", ...args });
+    const { cut, rows } = JSON.parse(r.text);
+    expect(api.fetchSlice).toHaveBeenCalledWith("demo.raw", "hk0", expected);
+    expect(api.fetchSlice).toHaveBeenCalledWith("other.raw", "hk0", 0.25);
+    expect(cut).toBeUndefined();
+    expect(rows.map((row: { cut?: string }) => row.cut)).toEqual([label, "H–K plane at L = 0.25"]);
+    expect(r.summary).toContain(label);
+  });
+
+  it("opens the measured ΔPDF section without a cell and reads the line on it", async () => {
+    api.fetchDpdfMeta.mockResolvedValue({ ...await api.fetchDpdfMeta(), shape: [41, 41, n], z_range: range, length_unit: "a, b, c" });
+    api.fetchDpdfSlice.mockResolvedValue(makeSlice(41, 41, (x, y) => Math.sin(x + y)));
+    const section = await run("measure_dpdf_cut", { plane: "xy", value });
+    const line = await run("line_profile", { stage: "delta_pdf", along: "x", at: { z: value } });
+    expect(api.fetchDpdfSlice.mock.calls).toEqual(Array(2).fill(["demo.delta_pdf", "xy", expected]));
+    expect(JSON.parse(section.text)).toMatchObject({ cut: `ΔPDF x–y section at z = ${named} c`, no_cell: expect.any(String) });
+    expect(section.view).toMatchObject({ value: expected, index: [20, 20, index] });
+    expect(JSON.parse(line.text).through).toEqual({ y: 0, z: Number(displayed.toPrecision(4)) });
+    expect(line.view).toMatchObject({ value: displayed, index: [20, 20, index] });
+  });
+});
+
+it("rejects an explicit cut on a descending axis and keeps its viewer index", async () => {
+  const meta = { ...await api.fetchDpdfMeta(), z_range: [10, -10] };
+  api.fetchDpdfMeta.mockResolvedValue(meta);
+  const r = await run("measure_dpdf_cut", { plane: "xy", value: 3 });
+  expect(r.text).toContain("z = 3 is outside the data range [10, -10]");
+  expect(api.fetchDpdfSlice).not.toHaveBeenCalled();
+  expect(dpdfView(meta, "xy", 3).index).toEqual([20, 20, 7]);
+  api.fetchMeta.mockResolvedValue({ ...META, l_range: [1, -1] });
+  expect((await run("radial_profile", { value: 0 })).text).toContain("L = 0 is outside the data range [1, -1]");
+  expect(api.fetchSlice).not.toHaveBeenCalled();
+});
+
 describe("texture_check", () => {
   // The cuts, for the azimuthal texture: 3×3 holes on the nodes of a noisy
   // diffuse (±3 r.l.u., 0.05 r.l.u. a voxel), filled with the diffuse, or
@@ -1984,6 +2081,19 @@ describe("texture_check", () => {
     median_fill_bias_sigma: 41.412564914693164, median_fill_bias_level: 0.5163301414738879, above_fraction: 1, above_floor_fraction: 1,
     holes: [row(0, [-1, -1, 0], 123, 2418, [1.7900651656929363, 1.1389149366967461, 0.013955049115759488, -0.01893101790564045, 1.179545958419301, 1.2014012799038618, 0.5886638857890745, 42.182860189599346, 0.5168637857155572])],
   });
+  it.each(planes)("uses the measured shell and azimuth for L = $value", async ({ value, expected, named, ratio, range, n }) => {
+    onCuts(30);
+    api.fetchVolumeTexture.mockResolvedValue(TRUTH);
+    api.fetchMeta.mockResolvedValue({
+      ...META, shape: [121, 121, n], h_range: [-3, 3], k_range: [-3, 3], l_range: range,
+      ub_matrix: [[1, 0, 0.3], [0, 1, 0], [0, 0, 1]],
+    });
+    const r = await runOn(full, "texture_check", { plane: "hk0", value });
+    expect(api.fetchSlice.mock.calls.map((c) => c[2])).toEqual([expected, expected, expected]);
+    expect(JSON.parse(r.text).per_cut).toEqual([{ cut: `H–K plane at L = ${named}`, azimuthal_ratio: ratio }]);
+    expect(r.view?.value).toBe(expected);
+  });
+
   const LIMITS = { minSigma: 0.5, oneWay: 0.75, minHoles: 5, floor: 0.2 };
 
   it("judges a fill equal to the truth by every hole in 3-D: no bias", async () => {
@@ -2036,7 +2146,7 @@ describe("texture_check", () => {
     // The hole farthest outside its range: the H–K plane through it.
     expect(r.view).toMatchObject({ plane: "hk0", value: -1.953, label: "H–K plane at L = -1.953" });
     // A cut asked for is the figure.
-    expect((await runOn(full, "texture_check", { plane: "h0l", value: 0.5 })).view).toMatchObject({ plane: "h0l", value: 0.5 });
+    expect((await runOn(full, "texture_check", { plane: "h0l", value: 0.5 })).view).toMatchObject({ plane: "h0l", value: -2 + 12 * 0.2 });
   });
 
   it("does not judge the fills on a grid too coarse for the holes' rims, and says why (the 3-D not_judged)", async () => {
@@ -2117,7 +2227,7 @@ describe("the figure each step looked at", () => {
   it("is the cut a measurement was taken on", async () => {
     api.fetchSlice.mockResolvedValue(makeSlice(21, 21, () => 1, { half: 2 }));
     const r = await run("measure_reciprocal_cut", { plane: "h0l", value: 0.5 });
-    expect(r.view).toEqual({ view: "cleanup", plane: "h0l", value: 0.5, label: "H–L plane at K = 0.5", axis: "K" });
+    expect(r.view).toEqual({ view: "cleanup", plane: "h0l", value: -2 + 12 * 0.2, label: "H–L plane at K = 0.4", axis: "K" });
   });
 
   it("is the plane a stage did worst on, or the back-FFT check for the ΔPDF", async () => {
