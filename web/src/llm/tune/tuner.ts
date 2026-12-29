@@ -71,7 +71,7 @@ export interface StageRun {
   status: StageStatus;
   trials: Trial[];
   best?: number;
-  adopted?: Record<string, ParamValue>; // auto: actual changes put on Configure, distinct from a trial
+  adopted?: Record<string, ParamValue>; // actual changes put on Configure, distinct from a trial
   why?: string;
   message?: string;
 }
@@ -290,6 +290,7 @@ async function tuneStage(
 ): Promise<string | undefined> {
   const initial = settingsOf(dataset.id);
   const base = Object.fromEntries(stageParams(stage).map((p) => [p.key, initial[p.key]])) as Partial<PipelineConfig>;
+  const trialBase = () => model.auto ? { ...settingsOf(dataset.id), ...base } : initial;
   const baseSettings = currentStageSettings(stage, initial);
   const edits = chatEdits ?? userWrites(base, dataset.id);
   const edited = (k: string) => userWrite(k, dataset.id) !== edits.get(k);
@@ -348,7 +349,7 @@ async function tuneStage(
         }
         try {
           const patch = proposalToPatch(stage, changes);
-          const form = { ...settingsOf(dataset.id), ...base, ...patch };
+          const form = { ...trialBase(), ...patch };
           if (model.auto && userOwnsTail(dataset.id) && Object.keys(changes).length) form.punchFootprint = "tail";
           const settings = currentStageSettings(stage, form);
           const seen = [baseSettings, ...accepted.map((a) => a.settings)];
@@ -369,15 +370,9 @@ async function tuneStage(
       }
     }
 
-    for (const [i, cand] of accepted.entries()) {
-      const n = i + 2;
-      useTuneStore.setState((s) => ({
-        stages: s.stages.map((r) =>
-          r.stage === stage
-            ? { ...r, status: "running", trials: [...r.trials, { n, changes: cand.changes, settings: cand.settings, why: cand.why, status: "pending" }] }
-            : r,
-        ),
-      }));
+    for (const [i, { changes, settings, why }] of accepted.entries()) {
+      const trial: Trial = { n: i + 2, changes, settings, why, status: "pending" };
+      setStage(stage, { status: "running", trials: [...getStage(stage).trials, trial] });
     }
     let outOfTime = 0;
     for (const [i, cand] of accepted.entries()) {
@@ -393,8 +388,8 @@ async function tuneStage(
         setTrial(stage, i + 2, { status: "skipped", error: TAIL_REFUSAL });
         continue;
       }
-      // Run with the settings it is judged by: those the tuning started from, and its own change.
-      const form = { ...settingsOf(dataset.id), ...base, ...cand.patch };
+      // Only auto mode takes live edits outside the stage's settings.
+      const form = { ...trialBase(), ...cand.patch };
       if (model.auto) {
         if (userOwnsTail(dataset.id)) form.punchFootprint = "tail";
         setTrial(stage, i + 2, { settings: currentStageSettings(stage, form) });
@@ -443,7 +438,8 @@ async function tuneStage(
     let fields = (Object.keys(chosen) as (keyof PipelineConfig)[]).filter(
       (k) => chosen[k] !== before[k] && (model.auto || !sameValue(k, chosen[k], base[k])),
     );
-    const tail = best !== 1 && tailHeld(model.auto, getStage(stage).trials[best - 1].settings, dataset.id);
+    const winner = getStage(stage).trials[best - 1];
+    const tail = best !== 1 && tailHeld(model.auto, winner.settings, dataset.id);
     const conflict = !tail && fields.some(edited)
       ? `The model chose trial ${best} for ${TUNE_STAGE_TITLES[stage]}, but your edit during tuning blocked the change.`
       : undefined;
@@ -453,25 +449,23 @@ async function tuneStage(
       fields = [];
       refusedTail = tail;
     }
-    const patch = (keys: typeof fields) => Object.fromEntries(keys.map((k) => [k, chosen[k]]));
-    let adopted: StageRun["adopted"];
-    if (model.auto) {
-      const changes = getStage(stage).trials[best - 1].changes;
-      adopted = Object.fromEntries(fields.map((k) => [k, changes[k]]));
-      if (fields.length) writeAutoSettings(patch(fields), dataset.id);
-      noteAgentEdit(fields, dataset.id);
-    }
+    const adopt = () => {
+      if (!model.auto) checkStop(signal);
+      // Edits during promotion stay on Configure. Later stages read the kept output.
+      const keys = model.auto ? fields : fields.filter((k) => !edited(k));
+      if (!keys.length) return {};
+      const patch = Object.fromEntries(keys.map((k) => [k, chosen[k]]));
+      if (model.auto) writeAutoSettings(patch, dataset.id);
+      else patchSettingsOf(dataset.id, patch);
+      noteAgentEdit(keys, dataset.id);
+      return Object.fromEntries(keys.map((k) => [k, winner.changes[k]]));
+    };
+    let adopted = model.auto ? adopt() : undefined;
     if (refusedTail && userOwnsTail(dataset.id)) why += ` ${TAIL_REFUSAL}`;
     setStage(stage, { status: "applying", ...(model.auto && { best, why, adopted }) });
     await keep(stage, best, run, signal);
-    if (!model.auto) {
-      checkStop(signal);
-      // Edits during promotion stay on Configure. Later stages read the kept output.
-      const kept = fields.filter((k) => !edited(k));
-      if (kept.length) patchSettingsOf(dataset.id, patch(kept));
-      noteAgentEdit(kept, dataset.id);
-    }
-    setStage(stage, { status: "done", best, why });
+    if (!model.auto) adopted = adopt();
+    setStage(stage, { status: "done", best, why, adopted });
     return conflict;
   }
   await keep(stage, 1, run, signal);
@@ -479,7 +473,7 @@ async function tuneStage(
 }
 
 export interface TuneOptions {
-  auto?: boolean; // auto mode records the settings it adopts for each stage
+  auto?: boolean; // auto mode writes the winner before promotion, chat after
   dataset: Dataset;
   stages: TuneStage[];
   trialsPerStage: number; // including the user's settings
@@ -579,7 +573,7 @@ export async function startTuning({ dataset, stages, trialsPerStage, llm, onUsag
     }
     if (changed) {
       notes.push("Done. Your processed files are unchanged. Configure keeps each stage's winning settings except where you made edits. Later stages used the winning outputs, which you can open below.");
-    }
+    } else if (notes.length) notes.push("Your processed files are unchanged.");
     const unchanged = "Done. Your settings won every tuned stage, so nothing changed: your processed files and settings stand, and the later stages were not re-run.";
     useTuneStore.setState({ finishedNote: notes.join(" ") || unchanged });
   } catch (e) {

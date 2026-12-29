@@ -265,9 +265,10 @@ describe("a tuning asked for in the chat", () => {
   });
   it.each(edits)("another setting of the stage edited %s stays", async (_, at) => {
     llm.completeChat.mockResolvedValueOnce(PROPOSE).mockResolvedValue('{"best":2,"why":"scripted"}');
-    at(() => patch({ punchMargin: "0.09" }));
+    at(() => patch({ punchMargin: "0.09", pdfQMax: "4.1" }));
     await tune();
-    expect(form()).toMatchObject({ ...FORM_A, punchMinSig: "5", punchMargin: "0.09" });
+    expect(form()).toMatchObject({ ...FORM_A, punchMinSig: "5", punchMargin: "0.09", pdfQMax: "4.1" });
+    expect(sent.slice(0, 4).map((r) => r.params.pdf_q_max)).toEqual([9, 9, 9, 4.1]);
     // Each trial ran with the settings it is listed and judged with: those the tuning started from, and its own change.
     expect(sent.slice(0, 3).map((r) => [r.params.punch_min_significance, r.params.punch_margin])).toEqual([[7, 0.04], [5, 0.04], [8, 0.04]]);
     const { trials } = useTuneStore.getState().stages.find((s) => s.stage === "punch")!;

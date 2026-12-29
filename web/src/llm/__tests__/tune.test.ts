@@ -317,7 +317,7 @@ describe("startTuning", () => {
     expect(usePipelineStore.getState()).toMatchObject({ punchMinSig: when === "back at the starting value" ? "" : "9", punchMargin: "" });
     const why = "The model chose trial 2 for Bragg punch, but your edit during tuning blocked the change.";
     expect(useTuneStore.getState().stages[0]).toMatchObject({ best: 1, ...(auto && { adopted: {} }), why });
-    expect(result).toMatchObject({ note: why });
+    expect(result).toMatchObject({ note: `${why} Your processed files are unchanged.` });
   });
 
   it.each(["before", "proposing"])("auto tuning never tries or adopts a different footprint after tail is picked %s", async (when) => {
@@ -358,6 +358,15 @@ describe("startTuning", () => {
     expect(useTuneStore.getState().error).toBe(failure.message);
     expect(usePipelineStore.getState().punchMinSig).toBe("");
     expect(useTuneStore.getState().stages[0].best).toBeUndefined();
+  });
+
+  it("reports only the winning fields written after a chat promotion", async () => {
+    llm.completeChat.mockResolvedValueOnce('{"candidates":[{"changes":{"punchMinSig":4,"punchMargin":0.1}}]}').mockResolvedValueOnce('{"best":2}');
+    api.promoteTrial.mockImplementationOnce(async () => initial.patch({ punchMargin: "0.3" }));
+    const { result } = await tunePunch(false);
+    expect(usePipelineStore.getState()).toMatchObject({ punchMinSig: "4", punchMargin: "0.3" });
+    expect(result).toHaveProperty("stages.0.changes", { punchMinSig: 4 });
+    expect(result).toHaveProperty("stages.0.trials.1.changes", { punchMinSig: 4, punchMargin: 0.1 });
   });
 
   it.each([false, true])("a stop during promotion reports only what reached Configure (auto %s)", async (auto) => {

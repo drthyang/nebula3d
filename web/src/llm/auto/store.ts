@@ -18,13 +18,11 @@ import type { Dataset } from "../../api/types";
 
 import { resetsWithVolume } from "../../state/volumeReset";
 import type { PipelineConfig } from "../../state/pipelineStore";
-import type { AgentStep } from "../agent";
+import type { AgentStep, SeedForm } from "../agent";
 import type { RunClock } from "../clock";
 import { NO_USAGE, type Usage } from "../usage";
-import type { SeedForm } from "../agent";
-import { RUN_STAGES, type RunStage } from "../tune/catalog";
+import { RUN_STAGES, TUNE_STAGES, type RunStage, type TuneStage } from "../tune/catalog";
 import { AUTO_LIMITS, freshPlan, ROW_IDS, type AutoLimits, type LimitHit, type PlanRow, type RowId, type RowStatus } from "./plan";
-import type { TuneStage } from "../tune/catalog";
 
 export type AutoState = "running" | "paused" | "stopped" | "done";
 
@@ -132,13 +130,13 @@ export const autoOpen = (): boolean => {
 };
 
 /** A run under way when the page went away: stopped there, its row marked stopped, its clock paused (at `now`, when it is read back). */
-export function interrupted(r: AutoRun, now = Date.now()): AutoRun {
+export function interrupted(r: AutoRun, now = Date.now(), message = "Stopped: the page reloaded."): AutoRun {
   if (r.state !== "running" && !(r.state === "paused" && r.pause?.kind === "fact")) return r;
   return {
     ...r,
     state: "stopped",
     pause: null,
-    now: "Stopped: the page reloaded.",
+    now: message,
     plan: r.plan.map((row) => (row.id === r.at && ["running", "fixing", "needs you"].includes(row.status) ? { ...row, status: "stopped" as const } : row)),
     clock: r.clock.pausedAt === null && r.clock.endedAt === null ? { ...r.clock, pausedAt: Math.max(r.clock.startedAt, now) } : r.clock,
   };
@@ -183,7 +181,7 @@ export const onReplaced = (stop: () => void): void => { letGo = stop; };
 /** Replace the record with a saved one (a session file's, read by readAutoRun). */
 export function restoreAutoRun(run: AutoRun | null): void {
   letGo();
-  useAutoStore.setState({ run: run && interrupted(run), live: null, work: null });
+  useAutoStore.setState({ run: run && interrupted(run, Date.now(), "Stopped."), live: null, work: null });
 }
 
 // --------------------------------------------------------------- reading back
@@ -304,6 +302,9 @@ export function readAutoRun(v: unknown, { fromFile }: { fromFile: boolean }): Au
     ...(Array.isArray(v.problems) ? { problems: strings(v.problems) } : v.problems === null ? { problems: null } : {}),
     pendingRun: oneOf(v.pendingRun, RUN_STAGES) ? v.pendingRun : null,
     seedForm: oneOf(v.seedForm, ["round", "message"] as const) ? v.seedForm : null,
+    tuneSpentMs: isObj(v.tuneSpentMs)
+      ? Object.fromEntries(Object.entries(v.tuneSpentMs).filter(([stage, ms]) => oneOf(stage, TUNE_STAGES) && isNum(ms) && ms >= 0))
+      : undefined,
     ...(Array.isArray(v.fixEdits) ? { fixEdits: v.fixEdits.flatMap((f) => isObj(f) && isNum(f.turn) && Array.isArray(f.changes) ? [{ turn: f.turn, judged: f.judged === true, changes: f.changes.flatMap((c) => isObj(c) && isStr(c.title) && isStr(c.from) && isStr(c.to) ? [{ title: c.title, from: c.from, to: c.to }] : []) }] : []) } : {}),
     ...(isSensed(v.sensed) ? { sensed: { decisions: [...v.sensed.decisions], judged: v.sensed.judged, ...(v.sensed.worse === true ? { worse: true } : {}), ...(v.sensed.tail === true ? { tail: true } : {}) } } : {}),
   };

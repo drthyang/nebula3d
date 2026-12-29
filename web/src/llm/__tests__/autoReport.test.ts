@@ -145,14 +145,21 @@ describe("the app's own report of a run Stop ended", () => {
 });
 
 it("reloads a running auto run stopped at its active row for Resume", async () => {
-  const run = { ...sampleRun(), state: "running", at: "punch", clock: startClock(0) };
+  const run = {
+    ...sampleRun(),
+    state: "running",
+    at: "punch",
+    clock: startClock(0),
+    tuneSpentMs: { punch: 2 * M, rings: 0, pdf: -1, backfill: "10", unknown: 1 },
+  };
   run.plan.find((row) => row.id === "punch")!.status = "fixing";
   vi.stubGlobal("sessionStorage", { getItem: (key: string) => key === "nebula3d.pilot.auto.v1" ? JSON.stringify(run) : null });
   try {
     vi.resetModules();
     const { useAutoStore, rowOf } = await import("../auto/store");
     const back = useAutoStore.getState().run!;
-    expect(back).toMatchObject({ id: run.id, state: "stopped", at: "punch" });
+    expect(back).toMatchObject({ id: run.id, state: "stopped", at: "punch", now: "Stopped: the page reloaded." });
+    expect(back.tuneSpentMs).toEqual({ punch: 2 * M, rings: 0 });
     expect(rowOf(back, "punch").status).toBe("stopped");
     expect(back.clock.pausedAt).not.toBeNull();
   } finally {
@@ -168,7 +175,7 @@ describe("an auto run in a session file", () => {
     expect(session.auto?.id).toBe("A1");
     expect(session.auto?.steps.every((s) => s.restored)).toBe(true);
     restoreAutoRun(session.auto ?? null);
-    expect(useAutoStore.getState().run).toMatchObject({ state: "stopped", now: "Stopped: the page reloaded." });
+    expect(useAutoStore.getState().run).toMatchObject({ state: "stopped", now: "Stopped." });
     expect(useAutoStore.getState().run!.plan.find((r) => r.id === "punch")!.status).toBe("fixed");
     // A file from before auto mode has none, and a malformed record is none.
     const old = JSON.parse(file) as Record<string, unknown>;

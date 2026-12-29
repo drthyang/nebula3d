@@ -575,7 +575,7 @@ describe("a run that pauses for a sample fact", () => {
       const saved = run();
       await endAuto(); // discard the live session and its card watcher
       restoreAutoRun(saved);
-      expect(run()).toMatchObject({ state: "stopped", pause: null, clock: saved.clock });
+      expect(run()).toMatchObject({ state: "stopped", pause: null, clock: saved.clock, now: "Stopped." });
       expect(status().run).toBe("stopped");
       if (answer === "dismiss before Resume") {
         const card = useDecisionStore.getState().proposals.find((p) => p.id === saved.facts[0].proposal)!;
