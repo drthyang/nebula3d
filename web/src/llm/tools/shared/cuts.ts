@@ -8,8 +8,8 @@ import { fetchDpdfMeta, fetchMeta } from "../../../api/client";
 import { parseDataError } from "../../../api/dataError";
 import type { Dataset, DeltaPdfMeta, VolumeMeta } from "../../../api/types";
 import { axisUnit, pdfHasNoCell } from "../../../components/lengthUnit";
-import { snapIndex, type Vec3 } from "../../../components/regionMark";
-import { cutRead, dpdfVolumeId, hklVolumeId, loadPipelineContext, rangesOf, RECIP_FIXED, safe } from "../../context/loadContext";
+import { gridOf, HKL, RECIP_FIXED, snapIndex, type Vec3 } from "../../../components/regionMark";
+import { cutRead, dpdfVolumeId, hklVolumeId, loadPipelineContext, safe } from "../../context/loadContext";
 import { roundSig } from "../../metrics/sliceStats";
 import type { AgentStep } from "../../agent";
 import type { ViewTarget } from "../openView";
@@ -18,9 +18,8 @@ import { ToolArgError } from "../types";
 export const RECIP_PLANES = ["hk0", "h0l", "0kl"] as const;
 export const DPDF_PLANES = ["xy", "xz", "yz"] as const;
 // The fixed (cut) axis of each plane, as an H/K/L or x/y/z index.
-export { RECIP_FIXED };
+export { HKL, RECIP_FIXED };
 export const DPDF_FIXED: Record<string, 0 | 1 | 2> = { xy: 2, xz: 1, yz: 0 };
-export const HKL = ["H", "K", "L"] as const;
 export const XYZ = ["x", "y", "z"] as const;
 
 /** On a volume without a unit cell, beside positions and cuts in units of a, b, c. */
@@ -44,7 +43,15 @@ export const planeLabel = (plane: string, value: number, noCell: boolean | null 
   return `ΔPDF ${inPlane} section at ${XYZ[fixed]} = ${v}${noCell === null ? "" : ` ${axisUnit(XYZ[fixed], noCell)}`}`;
 };
 
-export const recipRange = (meta: VolumeMeta, axis: number) => rangesOf(meta)[axis];
+export const recipRange = (meta: VolumeMeta, axis: number) => gridOf(meta).ranges[axis];
+
+/** Principal cuts within the volume. Without metadata, try all three. */
+export const principalCuts = (meta: VolumeMeta | null) =>
+  RECIP_PLANES.filter((plane) => {
+    if (!meta) return true;
+    const [lo, hi] = recipRange(meta, RECIP_FIXED[plane]);
+    return lo <= 0 && hi >= 0;
+  }).map((plane) => ({ plane, value: 0 }));
 
 export const checkInRange = (name: string, value: number, range: [number, number], unit = "") => {
   const tol = 1e-6 * Math.max(1, Math.abs(range[1] - range[0]));
@@ -55,7 +62,7 @@ export const checkInRange = (name: string, value: number, range: [number, number
 
 /** A cut within the ΔPDF's range along x, y or z (0–2); the error names the unit where it is not Å. */
 export const checkDpdfCut = (meta: DeltaPdfMeta, axis: number, value: number) =>
-  checkInRange(XYZ[axis], value, rangesOf(meta)[axis], pdfHasNoCell(meta) ? axisUnit(XYZ[axis], true) : "");
+  checkInRange(XYZ[axis], value, gridOf(meta).ranges[axis], pdfHasNoCell(meta) ? axisUnit(XYZ[axis], true) : "");
 
 export async function recipMeta(dataset: Dataset): Promise<VolumeMeta> {
   const id = hklVolumeId(dataset);
@@ -90,7 +97,7 @@ export const cleanupView = (plane: string, value: number): ViewTarget => ({
 export const dpdfView = (meta: DeltaPdfMeta, plane: string, value: number): ViewTarget => {
   const fixed = DPDF_FIXED[plane];
   const index = meta.shape.map((n) => Math.floor(n / 2)) as Vec3;
-  index[fixed] = snapIndex({ ranges: rangesOf(meta), shape: meta.shape }, fixed, value);
+  index[fixed] = snapIndex(gridOf(meta), fixed, value);
   return { view: "dpdf", plane, value, label: planeLabel(plane, value, pdfHasNoCell(meta)), index };
 };
 

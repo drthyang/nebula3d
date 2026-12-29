@@ -106,7 +106,7 @@ describe("the Bragg punch", () => {
     expect(overlaysOf(step("assess_stage", { stage: "punch" }, { punch: { missing: "no braggpunched output yet" } }))).toBeNull();
   });
 
-  it("measure_reciprocal_cut: the leftovers its result lists, on its cut", () => {
+  it.each([0.5, 0.6])("measure_reciprocal_cut: leftovers on the cut read for K = %s", (value) => {
     const r = {
       cut: "H–L plane at K = 0.5",
       bragg_punch_leftover: {
@@ -117,7 +117,9 @@ describe("the Bragg punch", () => {
         ],
       },
     };
-    const set = overlaysOf(step("measure_reciprocal_cut", { plane: "h0l", value: 0.5 }, r))!;
+    const measured = step("measure_reciprocal_cut", { plane: "h0l", value }, r);
+    if (value !== 0.5) measured.view = { view: "cleanup", plane: "h0l", value: 0.5, label: r.cut };
+    const set = overlaysOf(measured)!;
     const peaks = set.items.filter((i) => i.kind === "peak");
     expect(peaks).toEqual([
       { kind: "peak", cls: "sharp", plane: "h0l", cut: 0.5, x: 1, y: 0.5, sigma: 20 },

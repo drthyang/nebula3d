@@ -11,6 +11,7 @@ import { UNRECORDED_PROTECTION_NOTE } from "../context/pipelineContext";
 import { offLatticeBunching } from "../metrics/bunching";
 import { FLATTEN_UNRECORDED_NOTE, pedestalLeft } from "../metrics/flatten";
 import { operationName } from "../metrics/symmetry";
+import { callTool } from "../tools";
 import { evaluateStage, headline, outOfBounds } from "../tune/evaluate";
 import { judge } from "../verdicts";
 import { cut, directGroup, HKL, orbit } from "./constructedDpdf";
@@ -82,6 +83,21 @@ describe("evaluateStage", () => {
     expect(e.fitted_peaks).toBe(12);
     expect(headline("punch", e)).toBe("0 missed at nodes · 0 Bragg tails · 0 sharp off-lattice · 0 broad maxima kept · punched 0.04");
     expect(e).not.toHaveProperty("sigma_note");
+  });
+
+  it.each([-0.15, 0.15])("scans the punch and fill on the same plane at L = %s", async (l) => {
+    const filled: Dataset = { ...dataset, stages: [...dataset.stages, { name: "backfilled", exists: true, kind: "hkl", volume_id: "demo.backfilled" }] };
+    api.fetchMeta.mockResolvedValue({ ...await api.fetchMeta(), shape: [41, 41, 2], l_range: [-0.15, 0.15] });
+    const slice = makeSlice(41, 41, (x, y) => 1 + 0.01 * Math.sin(37 * x + 29 * y) + 2 * Math.exp(-50 * ((x - 1) ** 2 + y * y)), { half: 2 });
+    slice.header.cut_value = l;
+    api.fetchSlice.mockImplementation(async (_id: string, plane: string) => plane === "hk0" ? slice : null);
+    const r = await callTool({ dataset: filled, datasets: [filled] }, "assess_stage", { stage: "punch" });
+    expect(r.ok, r.text).toBe(true);
+    const { punch, measured_on } = JSON.parse(r.text);
+    expect.soft(punch).toMatchObject({ leftover_at_nodes: 0, left_after_backfill: 0, strongest_leftover: { hkl: [1, 0, l] } });
+    expect.soft(r.overlay?.leftovers?.[0].cut).toBe(l);
+    expect.soft(measured_on[0]).toBe(`H–K plane at L = ${l}`);
+    expect(r.view).toMatchObject({ plane: "hk0", value: l });
   });
 
   it("counts every sharp leftover on the protected planes, on its own line, and leaves them out of the verdict (D5, 2.4.5)", async () => {

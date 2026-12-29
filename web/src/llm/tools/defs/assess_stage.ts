@@ -19,16 +19,6 @@ import type { AgentStep } from "../../agent";
 
 const ASSESS_CHOICES = [...TUNE_STAGES, "all"] as const;
 
-// The detail a stage's result leaves out with every stage's (stage=all): its
-// per-plane numbers, and the flatten's judged |Q| range.
-const DETAIL: Record<TuneStage, string[]> = {
-  rings: ["per_plane"],
-  punch: ["per_plane"],
-  backfill: ["per_plane"],
-  flatten: ["per_plane", "floor_judged_q"],
-  pdf: ["per_plane"],
-};
-
 // The per-plane number that is worse when larger, for each reciprocal stage.
 const WORSE_WHEN_LARGER: Partial<Record<TuneStage, string>> = {
   rings: "ring_energy_ratio",
@@ -134,14 +124,15 @@ export const assess_stage: ChatTool = {
       }
       const drawn = overlayDataOf(evaluation);
       if (drawn) overlay = { ...overlay, ...drawn };
-      const planes = Object.keys((evaluation.per_plane as object | undefined) ?? {});
+      const { cut_values, ...metrics } = evaluation;
+      const planes = Object.keys(metrics.per_plane ?? {});
       if (!measuredOn && planes.length) {
         const noCell = stage === "pdf" && noCellOf(await safe(dpdfMeta(dataset)));
-        measuredOn = planes.map((p) => planeLabel(p, 0, noCell));
+        measuredOn = planes.map((p) => planeLabel(p, cut_values?.[p] ?? 0, noCell));
       }
       if (!view) {
         const plane = stage === "pdf" ? null : worstPlane(stage, evaluation);
-        if (plane) view = cleanupView(plane, 0);
+        if (plane) view = cleanupView(plane, cut_values?.[plane] ?? 0);
         else if (stage === "pdf") view = { view: "consistency", label: "the back-FFT check" };
       }
       // The verdict is computed from the numbers, by the stage's rule
@@ -151,13 +142,16 @@ export const assess_stage: ChatTool = {
       const verdict = outcome.words;
       // All five stages' detail, or their goals, would overflow the result
       // (MAX_RESULT_CHARS): one stage at a time gives both.
-      if (pick === "all") for (const key of DETAIL[stage]) delete evaluation[key];
+      if (pick === "all") {
+        delete metrics.per_plane;
+        if (stage === "flatten") delete metrics.floor_judged_q;
+      }
       result[stage] = {
         verdict,
         // The whole criterion once in a reply, the terse one after it.
         criterion: sent.has(stage) ? TERSE_CRITERION[stage] : outcome.criterion,
         headline: headline(stage, evaluation),
-        ...evaluation,
+        ...metrics,
         // Which σ the sections' feature_snr are in: with their per-plane
         // detail, which stage=all leaves out.
         ...(stage === "pdf" && pick !== "all" ? { sigma_of: SIGMA_OF.sections } : {}),

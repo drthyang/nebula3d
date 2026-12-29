@@ -7,14 +7,14 @@
 import { fetchVolumeTexture } from "../../../api/client";
 import { readSlices } from "../../../api/sliceBatch";
 import type { VolumeTexture } from "../../../api/types";
-import { safe, stageVolumeId } from "../../context/loadContext";
+import { cutRead, safe, stageVolumeId } from "../../context/loadContext";
 import { qAzimuth, qRadius } from "../../context/pipelineContext";
 import { isTooCoarse } from "../../metrics/coarse";
 import { roundSig } from "../../metrics/sliceStats";
 import { azimuthalTexture, FILL_BIAS_FLOOR, FILL_BIAS_LIMITS, FILL_BIAS_MIN_HOLES, FILL_BIAS_MIN_SIGMA, FILL_BIAS_ONE_WAY, volumeFillBias } from "../../metrics/texture";
 import { judge } from "../../verdicts/rules";
 import { num, oneOf } from "../shared/args";
-import { checkInRange, cleanupView, HKL, planeLabel, RECIP_FIXED, RECIP_PLANES, recipMeta, recipRange } from "../shared/cuts";
+import { checkInRange, cleanupView, HKL, principalCuts, RECIP_FIXED, RECIP_PLANES, recipMeta, recipRange } from "../shared/cuts";
 import { described, description } from "../shared/describe";
 import type { ChatTool } from "../types";
 
@@ -61,10 +61,7 @@ export const texture_check: ChatTool = {
     const asked = args.plane !== undefined;
     const cuts = asked
       ? [{ plane: oneOf(args, "plane", RECIP_PLANES), value: num(args, "value", 0) }]
-      : RECIP_PLANES.filter((p) => {
-          const r = recipRange(meta, RECIP_FIXED[p]);
-          return r[0] <= 0 && r[1] >= 0;
-        }).map((plane) => ({ plane, value: 0 }));
+      : principalCuts(meta);
     for (const c of cuts) checkInRange(HKL[RECIP_FIXED[c.plane]], c.value, recipRange(meta, RECIP_FIXED[c.plane]));
     // Every hole of the volume (the one farthest outside its range listed,
     // for the figure), and each cut's azimuthal texture, which only a cut measures.
@@ -75,10 +72,11 @@ export const texture_check: ChatTool = {
         // Volume by volume: each stage's volume is read once for all the cuts (api/sliceBatch.ts).
         const slices = ids.map((id) => (id ? readSlices(id, cuts).map(safe) : null));
         return Promise.all(
-          cuts.map(async ({ plane, value }, i) => {
+          cuts.map(async ({ plane, value: requested }, i) => {
             const [before, punched, filled] = await Promise.all(slices.map((s) => s?.[i] ?? Promise.resolve(null)));
+            const value = cutRead(meta, RECIP_FIXED[plane], requested, before, punched, filled);
             const { azimuthal_ratio } = azimuthalTexture(before, punched, filled, qRadius(plane, value, meta), qAzimuth(plane, value, meta));
-            return { cut: planeLabel(plane, value), azimuthal_ratio };
+            return { view: cleanupView(plane, value), azimuthal_ratio };
           }),
         );
       })(),
@@ -88,7 +86,8 @@ export const texture_check: ChatTool = {
     const fills = volumeFillBias(volume);
     // The rule's limits, where the model reads the result (THY-63 R2: out of
     // the description, which keeps the contract).
-    const result = { ...fills, criterion: FILL_BIAS_CRITERION, per_cut: rows };
+    const per_cut = rows.map(({ view, azimuthal_ratio }) => ({ cut: view.label, azimuthal_ratio }));
+    const result = { ...fills, criterion: FILL_BIAS_CRITERION, per_cut };
     const ratios = rows.map((r) => r.azimuthal_ratio).filter((x): x is number => x != null);
     const said =
       fills.systematic_fill_bias === true
@@ -103,9 +102,7 @@ export const texture_check: ChatTool = {
     const view =
       !asked && far && far.not_judged === null && far.bias_level
         ? cleanupView("hk0", roundSig(far.centre_hkl[2], 4))
-        : cuts.length
-          ? cleanupView(cuts[0].plane, cuts[0].value)
-          : undefined;
+        : rows[0]?.view;
     // The holes filled outside their range, beside the result (examine/data.ts).
     const fillHoles = {
       nHoles: volume.n_holes,

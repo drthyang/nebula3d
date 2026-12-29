@@ -6,7 +6,7 @@
 import { fetchDpdfSlice } from "../../../api/client";
 import { readDpdfSlices } from "../../../api/sliceBatch";
 import { axisUnit, pdfHasNoCell } from "../../../components/lengthUnit";
-import { declaringMeta, dpdfVolumeId } from "../../context/loadContext";
+import { cutRead, declaringMeta, dpdfVolumeId } from "../../context/loadContext";
 import { evidence } from "../../inference";
 import {
   inPlaneOperations,
@@ -21,7 +21,7 @@ import { roundSig } from "../../metrics/sliceStats";
 import { skillsOn } from "../../skills";
 import { judge } from "../../verdicts/rules";
 import { num } from "../shared/args";
-import { dpdfMeta, dpdfView, noCellFact } from "../shared/cuts";
+import { DPDF_FIXED, dpdfMeta, dpdfView, noCellFact } from "../shared/cuts";
 import { described, description } from "../shared/describe";
 import type { ChatTool } from "../types";
 
@@ -101,7 +101,8 @@ export const symmetry_check: ChatTool = {
     // The x–y section's height on the grid (the one the backend cut), and the
     // section at the opposite height, which an operation sending z to −z maps it onto.
     const zAxis = xz.header.y_axis;
-    const iz = nearest(zAxis, z);
+    const readZ = cutRead(meta, DPDF_FIXED.xy, z, xy);
+    const iz = nearest(zAxis, readZ);
     const iOrigin = nearest(zAxis, 0);
     const iMirror = 2 * iOrigin - iz;
     const mirror = iMirror !== iz && iMirror >= 0 && iMirror < zAxis.length ? await fetchDpdfSlice(id, "xy", zAxis[iMirror]) : null;
@@ -168,7 +169,7 @@ export const symmetry_check: ChatTool = {
           : broken.length
             ? `not kept: ${broken.join(", ")}`
             : `every operation tested holds${untested}`,
-      view: dpdfView(meta, "xy", z),
+      view: dpdfView(meta, "xy", readZ),
     };
   },
 };

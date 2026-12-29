@@ -21,13 +21,13 @@
 
 import { queryClient } from "../api/queryClient";
 import type { Dataset, DeltaPdfMeta, VolumeMeta } from "../api/types";
-import { clipRegion, cutIndexFor, frameIn, gridStep, gridValue, sectionBounds, sectionOf, type Axis, type Frame, type MarkRegion, type PlaneAxes, type Vec3, type VolumeGrid } from "../components/regionMark";
+import { clipRegion, cutIndexFor, frameIn, gridOf, gridStep, gridValue, HKL, RECIP_FIXED, sectionBounds, sectionOf, type Axis, type Frame, type MarkRegion, type PlaneAxes, type Vec3, type VolumeGrid } from "../components/regionMark";
 import { clampHalf, extentBounds, fitViewport, type SliceGeom, type Viewport } from "../components/viewport";
 import { axisUnit, drawnLattice, NO_CELL_LENGTH_UNIT, openingView, pdfHasNoCell, viewKey, type RealAxis } from "../components/lengthUnit";
 import { useDpdfStore } from "./dpdfStore";
 import { CLEANUP_WHERE, DPDF_MARK_PLANES, isReciprocal, marksInFileUnits, shortLabel, useMarkStore, WHERE_OUTPUT, type DpdfMarkPlane, type Mark, type MarkView, type MarkWhere } from "./markStore";
 import { useNavStore } from "./navStore";
-import { AXIS_TO_PLANE, useViewerStore, type FixedAxis } from "./viewerStore";
+import { AXIS_INDEX, AXIS_TO_PLANE, useViewerStore, type FixedAxis } from "./viewerStore";
 
 /** A mark as asked for: where, the region (in the volume's coordinates), a label, and the steps it rests on. */
 export interface MarkSpec {
@@ -76,14 +76,14 @@ const cellOf = (recorded: VolumeMeta["lattice"]): Cell => {
 
 /** A reciprocal volume's grid and cell, from its metadata (the cleanup page's), with the dataset's outputs. */
 export const recipVolume = (meta: VolumeMeta, outputs: readonly string[]): MarkVolume => ({
-  grid: { ranges: [meta.h_range, meta.k_range, meta.l_range], shape: meta.shape, names: ["H", "K", "L"], unit: "r.l.u." },
+  grid: { ...gridOf(meta), names: [...HKL], unit: "r.l.u." },
   cell: cellOf(meta.lattice),
   outputs,
 });
 
 /** The 3D-ΔPDF's grid and cell, from its metadata, with the dataset's outputs. */
 export const dpdfVolume = (meta: DeltaPdfMeta, outputs: readonly string[]): MarkVolume => ({
-  grid: { ranges: [meta.x_range, meta.y_range, meta.z_range], shape: meta.shape, names: ["x", "y", "z"], unit: pdfHasNoCell(meta) ? ["a", "b", "c"] : "Å" },
+  grid: { ...gridOf(meta), names: ["x", "y", "z"], unit: pdfHasNoCell(meta) ? ["a", "b", "c"] : "Å" },
   cell: cellOf(meta.lattice),
   outputs,
 });
@@ -101,7 +101,6 @@ export type MarkPlan =
   | { ok: true; region: MarkRegion; unit?: Mark["unit"]; clipped: string[]; view: MarkView; drawn: DrawnView[]; missed: DrawnView[]; zoomed: boolean }
   | { ok: false; reason: string };
 
-const HKL_AXES: FixedAxis[] = ["H", "K", "L"];
 // The cleanup page's in-plane axes for each cut axis (ReciprocalViewer's PLANE_AXES).
 const IN_PLANE: Record<FixedAxis, [Axis, Axis]> = { H: [1, 2], K: [0, 2], L: [0, 1] };
 // The ΔPDF sections: in-plane axes, cut axis, and the cell angle between the in-plane axes.
@@ -114,7 +113,6 @@ const DPDF_PLANES: Record<DpdfMarkPlane, PlaneAxes & { angle: "alpha" | "beta" |
 const TIE_ORDER: FixedAxis[] = ["L", "K", "H"];
 
 const sig = (x: number): string => String(Number(x.toPrecision(4)) + 0);
-const AXIS_IDX: Record<FixedAxis, Axis> = { H: 0, K: 1, L: 2 };
 
 /** A plane's words, as the tools' (tools/shared/cuts.ts planeLabel). */
 export function markPlaneLabel(plane: string, value: number, noCell = false): string {
@@ -123,9 +121,9 @@ export function markPlaneLabel(plane: string, value: number, noCell = false): st
     const n: RealAxis[] = ["x", "y", "z"];
     return `ΔPDF ${n[p.u]}–${n[p.v]} section at ${n[p.cut]} = ${sig(value)} ${axisUnit(n[p.cut], noCell)}`;
   }
-  const axis = HKL_AXES.find((a) => AXIS_TO_PLANE[a] === plane) ?? "L";
+  const axis = HKL[RECIP_FIXED[plane]] ?? "L";
   const [u, v] = IN_PLANE[axis];
-  return `${HKL_AXES[u]}–${HKL_AXES[v]} plane at ${axis} = ${sig(value)}`;
+  return `${HKL[u]}–${HKL[v]} plane at ${axis} = ${sig(value)}`;
 }
 
 /** Why a mark on `where` cannot be drawn on a dataset with these outputs (its stage has none), or null. */
@@ -140,12 +138,12 @@ export function outputProblem(where: MarkWhere, outputs: readonly string[]): str
 function cleanupAxis(region: MarkRegion, grid: VolumeGrid, cell: Cell, current: FixedAxis): FixedAxis {
   const lat = [cell.a, cell.b, cell.c];
   const score = (a: FixedAxis): number => {
-    const i = AXIS_IDX[a];
+    const i = AXIS_INDEX[a];
     // Points: more on the plane is better; a region: thinner along the cut axis is better.
     // a region's score: its half-width along the axis in Å⁻¹, half·2π/a (r.l.u. → Å⁻¹)
     return region.shape === "points" ? -cutIndexFor(region, grid, i).count : (region.half[i] * 2 * Math.PI) / lat[i];
   };
-  const best = Math.min(...HKL_AXES.map(score));
+  const best = Math.min(...HKL.map(score));
   const tied = (a: FixedAxis) => score(a) <= best + Math.abs(best) * 0.05 + 1e-12;
   return [current, ...TIE_ORDER].find(tied) ?? current;
 }
@@ -168,7 +166,7 @@ export function planMark(spec: MarkSpec, volume: MarkVolume, now: ViewsNow): Mar
 
   if (isReciprocal(spec.where)) {
     const axis = cleanupAxis(region, grid, cell, now.fixedAxis);
-    const cutAxis = AXIS_IDX[axis];
+    const cutAxis = AXIS_INDEX[axis];
     const [u, v] = IN_PLANE[axis];
     const plane = AXIS_TO_PLANE[axis];
     const value = gridValue(grid, cutAxis, cutIndexFor(region, grid, cutAxis).index);

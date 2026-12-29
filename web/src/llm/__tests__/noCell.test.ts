@@ -281,6 +281,22 @@ describe("without a unit cell", () => {
     expect(mixed.rows.map((r: { no_cell?: string }) => r.no_cell)).toEqual([undefined, FACT]);
   });
 
+  it.each([
+    ["reciprocal", "hk0", 0.1, ["H–K plane at L = 0.125", "H–K plane at L = 0"]],
+    ["dpdf", "xz", 0.14, ["ΔPDF x–z section at y = 0 Å", "ΔPDF x–z section at y = 0.125 b"]],
+  ] as const)("compare_datasets labels different %s cuts by row", async (kind, plane, value, cuts) => {
+    backend((id) => id.startsWith("synthetic_b"));
+    const meta = api.fetchMeta.getMockImplementation()!;
+    api.fetchMeta.mockImplementation(async (id: string) => {
+      const m = await meta(id);
+      return id.startsWith("synthetic_b") ? { ...m, shape: [97, 97, 25] } : m;
+    });
+    const { json, summary } = await call("compare_datasets", { kind, plane, value });
+    expect(json.rows.map((r: { cut: string }) => r.cut)).toEqual(cuts);
+    expect(json.cut).toBeUndefined();
+    for (const cut of cuts) expect(summary).toContain(cut);
+  });
+
   it("compare_datasets where a cut could not be measured: the label's unit is the files', and none where the metadata could not be read", async () => {
     const cutOf = async (args: Args) => (await call("compare_datasets", args)).json;
     const far = { kind: "dpdf", plane: "xy", value: 40 };

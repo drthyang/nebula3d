@@ -1,6 +1,5 @@
-- NEBULA Pilot's radial profile and cut measurements now name the plane they
-  read, and the radial profile's |Q| is that plane's, not the one asked for.
-- The grain check now judges a punch's peaks with the cell of that punch, also
-  after the cell on Configure was changed.
-- For an opened tuned result, the UB check and the regrid now use the cell set
-  for the dataset it was tuned from.
+- NEBULA Pilot names the planes it reads, including when datasets have
+  different grids. Profiles, texture checks and punch assessments use those
+  planes for their measurements and Highlights.
+- The grain check uses the cell recorded when the peaks were punched, even
+  after the cell on Configure changes.

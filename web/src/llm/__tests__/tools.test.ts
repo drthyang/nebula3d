@@ -1395,7 +1395,10 @@ describe("symmetry_check", () => {
   // a pair ±(0.4, 0, 0) that keeps the two-fold ∥ c but not the six-fold.
   const hexagonal = async () => {
     const meta = await api.fetchDpdfMeta();
-    api.fetchDpdfMeta.mockResolvedValue({ ...meta, lattice: { a: HEXAGONAL.a, b: HEXAGONAL.a, c: HEXAGONAL.c, alpha: 90, beta: 90, gamma: 120 } });
+    api.fetchDpdfMeta.mockResolvedValue({
+      ...meta, shape: [41, 41, 41], x_range: [-4, 4], y_range: [-4, 4], z_range: [-6, 6],
+      lattice: { a: HEXAGONAL.a, b: HEXAGONAL.a, c: HEXAGONAL.c, alpha: 90, beta: 90, gamma: 120 },
+    });
     const features = [...orbit([{ at: [0.3, 0.1, 0.25], amp: 1, width: 0.35 }], directGroup(DECLARED["6/mmm"])), { at: [0.4, 0, 0], amp: 0.5, width: 0.35 }];
     api.fetchDpdfSlice.mockImplementation(async (_id: string, plane: "xy" | "xz" | "yz", value: number) => cut(HEXAGONAL, features, plane, value));
   };
@@ -1403,14 +1406,15 @@ describe("symmetry_check", () => {
   it("reports each operation of a hexagonal ΔPDF of data declared symmetrised: with none declared, the cell's in-plane ones", async () => {
     await hexagonal();
     api.fetchMeta.mockResolvedValue({ ...META, symmetry: "6/mmm" });
-    const r = await runOn(full, "symmetry_check", {});
+    const r = await runOn(full, "symmetry_check", { z: 0.09 });
     const out = JSON.parse(r.text);
+    expect(r.view).toMatchObject({ value: 0, label: "ΔPDF x–y section at z = 0 Å" });
     expect(out.operations).toBe("the cell's in-plane ones (hexagonal): no operations declared");
     expect(out.symmetry_declared).toBe(true);
     expect(out.holds).toEqual(["two-fold ∥ c"]);
     expect(out.ops.map((o: { op: string }) => o.op)).toEqual(["six-fold ∥ c (60°)", "three-fold ∥ c (120°)", "two-fold ∥ c", "mirror ⊥ [1-10]"]);
     expect(r.outcomes).toMatchObject([{ check: "symmetry", kind: "attention", reasons: ["symmetry broken"], words: out.verdict }]);
-    expect(api.fetchDpdfSlice).toHaveBeenCalledWith("demo.delta_pdf", "xy", 0);
+    expect(api.fetchDpdfSlice).toHaveBeenCalledWith("demo.delta_pdf", "xy", 0.09);
     expect(api.fetchDpdfSlice).toHaveBeenCalledWith("demo.delta_pdf", "xz", 0);
     expect(api.fetchDpdfSlice).toHaveBeenCalledWith("demo.delta_pdf", "yz", 0);
   });
@@ -1456,7 +1460,8 @@ describe("the ΔPDF's sections in σ (4.10)", () => {
   it("compare_datasets names its σ for the ΔPDF: each dataset's own on the section", async () => {
     api.fetchDpdfSlice.mockResolvedValue(section);
     api.fetchConsistencyCheck.mockResolvedValue({ dataset_id: "demo", check_path: "", has_check: false, metrics: null });
-    const dpdf = JSON.parse((await run("compare_datasets", { kind: "dpdf", plane: "xy", value: 0 })).text);
+    const dpdf = JSON.parse((await run("compare_datasets", { kind: "dpdf", plane: "xy", value: 0.4 })).text);
+    expect(dpdf.cut).toBe("ΔPDF x–y section at z = 0 Å");
     expect(Object.keys(dpdf)).toEqual(["cut", "sigma_of", "rows"]);
     expect(dpdf.sigma_of).toBe(SIGMA_OF.datasets);
     expect(dpdf.rows[0].feature_snr).toBeGreaterThan(5);
@@ -1476,7 +1481,8 @@ describe("dpdf_contrast", () => {
   });
 
   it("sets the viewer's ± limit on the features, not the ripple or the origin peak", async () => {
-    api.fetchDpdfSlice.mockResolvedValue(section);
+    api.fetchDpdfMeta.mockResolvedValue({ ...await api.fetchDpdfMeta(), shape: [81, 81, 2], z_range: [-0.15, 0.15] });
+    api.fetchDpdfSlice.mockResolvedValue({ ...section, header: { ...section.header, cut_value: -0.15 } });
     useDpdfStore.setState({ limit: null });
     const r = await run("dpdf_contrast", {});
     expect(r.ok).toBe(true);
@@ -1487,7 +1493,7 @@ describe("dpdf_contrast", () => {
     expect(Object.keys(out.not_applied)).toEqual(["99.5th percentile", "99.97th percentile"]);
     expect(useDpdfStore.getState().limit).toEqual({ value: 100, dataset: "demo" });
     expect(api.fetchDpdfSlice).toHaveBeenCalledWith("demo.delta_pdf", "yz", 0);
-    expect(r.view).toMatchObject({ view: "dpdf", plane: "xy" });
+    expect(r.view).toMatchObject({ view: "dpdf", plane: "xy", value: -0.15 });
   });
 
   it("takes a limit in σ, refuses a percentile out of range, and goes back to Auto", async () => {
@@ -2038,7 +2044,14 @@ describe("texture_check", () => {
     // The hole farthest outside its range: the H–K plane through it.
     expect(r.view).toMatchObject({ plane: "hk0", value: -1.953, label: "H–K plane at L = -1.953" });
     // A cut asked for is the figure.
-    expect((await runOn(full, "texture_check", { plane: "h0l", value: 0.5 })).view).toMatchObject({ plane: "h0l", value: 0.5 });
+    const slices = stages(30);
+    slices["demo.backfilled"].header.cut_value = 0.4;
+    api.fetchSlice.mockImplementation(async (id: string) => slices[id]);
+    api.fetchMeta.mockResolvedValue({ ...META, lattice: { ...META.lattice, alpha: 70 } });
+    const texture = (value: number) => runOn(full, "texture_check", { plane: "h0l", value });
+    const asked = await texture(0.5);
+    expect.soft(JSON.parse(asked.text).per_cut).toEqual(JSON.parse((await texture(0.4)).text).per_cut);
+    expect(asked.view).toMatchObject({ plane: "h0l", value: 0.4, label: "H–L plane at K = 0.4" });
   });
 
   it("does not judge the fills on a grid too coarse for the holes' rims, and says why (the 3-D not_judged)", async () => {

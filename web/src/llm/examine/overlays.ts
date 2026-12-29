@@ -17,6 +17,7 @@
 // rotated copy's nodes) and a line profile's line.
 
 import { unitPosition, vectorText } from "../../components/lengthUnit";
+import { HKL, RECIP_FIXED } from "../../components/regionMark";
 import { SIGN_WORDS, type MapKind } from "../../structure/signal";
 import type { AgentStep } from "../agent";
 import { found, type Found } from "../readings";
@@ -198,9 +199,7 @@ export function leftoverClass(p: Pick<LeftoverPeak, "at_node" | "on_protected_pl
   return p.broad ? "broad" : "sharp";
 }
 
-// The plane's name as the result writes it, from a cut's label ("K–L plane at H = 0") or a plane id.
-const RECIP_PLANES = ["hk0", "h0l", "0kl"];
-const FIXED_AXIS: Record<string, string> = { hk0: "L", h0l: "K", "0kl": "H" };
+const RECIP_PLANES = Object.keys(RECIP_FIXED);
 
 function punchItems(leftovers: readonly LeftoverPeak[], round2: readonly number[] | undefined): OverlayItem[] {
   const items: OverlayItem[] = leftovers
@@ -363,7 +362,7 @@ interface Mapped {
   classViews?: Partial<Record<ClassId, ClassDef["views"]>>; // a class's views for this set alone (the profile's line)
 }
 
-type Mapper = (r: Found, args: Record<string, unknown>, data: OverlayData | undefined) => Mapped | null;
+type Mapper = (r: Found, args: Record<string, unknown>, data: OverlayData | undefined, view?: ViewTarget) => Mapped | null;
 
 const PUNCH_HELP = [
   "Leftovers: red ring at a lattice node (a missed Bragg peak); red, a Bragg tail beside a punch hole (3 % or more of its peak); grey, a faint rim (under 3 %); amber diamond sharp off the lattice; cyan dashed broad (a diffuse maximum, kept); grey where the run's search left the position alone (protected, kept).",
@@ -462,9 +461,9 @@ const assessStage: Mapper = (r, args, data) => {
   };
 };
 
-const measureCut: Mapper = (r, args) => {
+const measureCut: Mapper = (r, args, _data, view) => {
   const plane = typeof args.plane === "string" ? args.plane : null;
-  const cut = num(args.value);
+  const cut = num(view?.value ?? args.value);
   if (!plane || !RECIP_PLANES.includes(plane) || cut == null) return null;
   const lo = r.bragg_punch_leftover;
   const total = isObj(lo) ? num(lo.n_suspicious) : null;
@@ -472,7 +471,7 @@ const measureCut: Mapper = (r, args) => {
   const shown = leftovers.length;
   return {
     title: "Bragg punch",
-    where: `${plane}, ${FIXED_AXIS[plane]} = ${cut}: ${total ?? shown} leftover peak${(total ?? shown) === 1 ? "" : "s"}${total != null && total > shown ? `, the strongest ${shown} drawn` : ""}`,
+    where: `${plane}, ${HKL[RECIP_FIXED[plane]]} = ${cut}: ${total ?? shown} leftover peak${(total ?? shown) === 1 ? "" : "s"}${total != null && total > shown ? `, the strongest ${shown} drawn` : ""}`,
     help: PUNCH_HELP,
     measured: [PUNCHED],
     views: { [PUNCHED]: "primary", [RAW]: "reading" },
@@ -901,7 +900,7 @@ export function overlaysOf(step: AgentStep): OverlaySet | null {
   if (!isMapper(entry)) return null;
   const r = found(step);
   if (!r) return null;
-  const m = entry(r, step.args ?? {}, step.overlay);
+  const m = entry(r, step.args ?? {}, step.overlay, step.view);
   if (!m || !m.items.length) return null;
   const present = new Set(m.items.map((i) => i.cls));
   const order = Object.keys(CLASSES) as ClassId[];

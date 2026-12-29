@@ -12,6 +12,7 @@
 // section's angle), so it stays on the data while the view is zoomed and
 // panned, on an oblique section too.
 
+import type { DeltaPdfMeta, VolumeMeta } from "../api/types";
 import {
   displayToPixel,
   sliceToDisplay,
@@ -23,6 +24,9 @@ import {
 export type Vec3 = [number, number, number];
 export type Range = [number, number];
 export type Axis = 0 | 1 | 2;
+
+export const HKL = ["H", "K", "L"] as const;
+export const RECIP_FIXED: Record<string, Axis> = { hk0: 2, h0l: 1, "0kl": 0 };
 
 export type MarkRegion =
   | { shape: "box" | "ellipsoid"; center: Vec3; half: Vec3 } // half: the half-widths (a box) or semi-axes (an ellipsoid)
@@ -38,6 +42,11 @@ export interface VolumeGrid {
   names: [string, string, string]; // "H", "K", "L" or "x", "y", "z"
   unit: string | readonly [string, string, string]; // "r.l.u." or "Å"; an axis each, "a", "b" and "c", on a ΔPDF without a unit cell
 }
+
+export const gridOf = (meta: VolumeMeta | DeltaPdfMeta): Pick<VolumeGrid, "ranges" | "shape"> => ({
+  ranges: "x_range" in meta ? [meta.x_range, meta.y_range, meta.z_range] : [meta.h_range, meta.k_range, meta.l_range],
+  shape: meta.shape,
+});
 
 /** A plane of the grid as a view shows it: its in-plane axes (horizontal, vertical) and the axis it is cut along. */
 export interface PlaneAxes {

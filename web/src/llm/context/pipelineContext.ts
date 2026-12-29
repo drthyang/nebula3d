@@ -120,7 +120,7 @@ export const UNRECORDED_PROTECTION_NOTE =
   "the punch's record does not say what its search left alone (a run from before it kept that), so no leftover is marked as in a protected position";
 
 // The in-plane (x, y) reciprocal axes of each plane alias, as H/K/L indices.
-export const PLANE_HKL_AXES: Record<string, [number, number]> = {
+const PLANE_HKL_AXES: Record<string, [number, number]> = {
   hk0: [0, 1],
   h0l: [0, 2],
   "0kl": [1, 2],
@@ -195,6 +195,32 @@ export function datasetSummary(meta: VolumeMeta | null | undefined, stages: read
   return summary;
 }
 
+export type ScanInput = Pick<BuildContextInput, "plane" | "cutValue" | "hklMeta" | "dpdfMeta" | "supercell" | "protectedLabels">;
+
+/** Both scans use the punched cut's coordinates and labels. After the fill, its holes still come from the punch. */
+export function scanCut(input: ScanInput, slice: Slice, before?: Slice | null, topK?: number, punched?: Slice) {
+  const { plane, cutValue, hklMeta, supercell } = input;
+  const axes = PLANE_HKL_AXES[plane];
+  const toHkl = axes
+    ? (x: number, y: number): [number, number, number] => {
+        const hkl: [number, number, number] = [cutValue, cutValue, cutValue];
+        hkl[axes[0]] = x;
+        hkl[axes[1]] = y;
+        return hkl;
+      }
+    : undefined;
+  const lattice = hklMeta?.lattice ?? input.dpdfMeta?.lattice;
+  const G = metricFromUb(hklMeta?.ub_matrix) ?? reciprocalMetric(lattice);
+  const qOf = G ? (v: [number, number, number]) => qNorm(G, v) : undefined;
+  const protectedLabels = input.protectedLabels?.header.recorded === false ? null : input.protectedLabels;
+  return measuredOnce(
+    "leftovers",
+    [slice, protectedLabels, before, punched],
+    { plane, cutValue, ub: hklMeta?.ub_matrix, lattice, supercell, topK },
+    () => scanLeftoverPeaks(slice, { toHkl, supercell, protectedLabels, topK, before, punched, qOf }),
+  );
+}
+
 export const buildPipelineContext = (input: BuildContextInput): PipelineContext => {
   const { datasetLabel, plane, cutValue, hklMeta, dpdfMeta, braggProfile, consistency, slices } = input;
   const notes: string[] = [];
@@ -228,37 +254,14 @@ export const buildPipelineContext = (input: BuildContextInput): PipelineContext 
   // 2. Bragg punch — leftover-peak scan on the punched slice + fitted profile.
   const punchSlice = slices.braggpunched;
   if (punchSlice || braggProfile) {
-    const axes = PLANE_HKL_AXES[plane];
-    const toHkl = axes
-      ? (x: number, y: number): [number, number, number] => {
-          const hkl: [number, number, number] = [cutValue, cutValue, cutValue];
-          hkl[axes[0]] = x;
-          hkl[axes[1]] = y;
-          return hkl;
-        }
-      : undefined;
-    const labels = input.protectedLabels;
-    const recorded = labels?.header.recorded !== false;
-    // |Q| of a reciprocal vector, for the Bragg tails' reach and the beam (metrics/punch.ts).
-    const G = metricFromUb(hklMeta?.ub_matrix) ?? reciprocalMetric(lat);
-    const qOf = G ? (v: [number, number, number]) => qNorm(G, v) : undefined;
-    const protectedLabels = recorded ? labels : null;
-    // The cut before the punch: the maxima beside its holes are judged too (THY-43).
-    const before = slices.ringremoved ?? null;
     ctx.bragg_punch = {
       leftover: punchSlice
-        ? measuredOnce(
-            "leftovers",
-            [punchSlice, protectedLabels, before],
-            // What toHkl and qOf are made from, and the scan's own values.
-            { plane, cutValue, ub: hklMeta?.ub_matrix, lattice: lat, supercell: input.supercell, topK: input.leftoverTopK },
-            () => scanLeftoverPeaks(punchSlice, { toHkl, supercell: input.supercell, protectedLabels, topK: input.leftoverTopK, before, qOf }),
-          )
+        ? scanCut(input, punchSlice, slices.ringremoved, input.leftoverTopK)
         : { suspicious_peaks: [], n_suspicious: 0, n_skipped_noisy: 0, scan_sigma_threshold: 8 },
       peak_profile: summarizePeakProfile(braggProfile),
     };
     if (!punchSlice) notes.push("bragg punch: no punched slice at this cut; leftover-peak scan skipped");
-    else if (labels && !recorded) notes.push(`bragg punch: ${UNRECORDED_PROTECTION_NOTE}`);
+    else if (input.protectedLabels?.header.recorded === false) notes.push(`bragg punch: ${UNRECORDED_PROTECTION_NOTE}`);
   }
 
   // 3. Backfill — punched (holes) vs backfilled at the same cut.

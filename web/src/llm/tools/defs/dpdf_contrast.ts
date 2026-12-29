@@ -5,12 +5,12 @@
 import { readDpdfSlices } from "../../../api/sliceBatch";
 import { DPDF_AUTO_PERCENTILE, withoutOrigin } from "../../../components/dpdfLevels";
 import { useDpdfStore } from "../../../state/dpdfStore";
-import { dpdfVolumeId } from "../../context/loadContext";
+import { cutRead, dpdfVolumeId } from "../../context/loadContext";
 import { remedy } from "../../inference";
 import { SIGMA_OF } from "../../metrics/dpdf";
 import { median, roundSig } from "../../metrics/sliceStats";
 import { num } from "../shared/args";
-import { dpdfMeta, dpdfView } from "../shared/cuts";
+import { DPDF_FIXED, dpdfMeta, dpdfView } from "../shared/cuts";
 import { described, description } from "../shared/describe";
 import { ToolArgError, type ChatTool } from "../types";
 
@@ -43,10 +43,9 @@ export const dpdf_contrast: ChatTool = {
   },
   run: async (args, { dataset }) => {
     const meta = await dpdfMeta(dataset);
-    const view = dpdfView(meta, "xy", 0);
     if (args.reset === true) {
       useDpdfStore.getState().setLimit(null);
-      return { result: { applied: "Auto: the 99.9th percentile of |ΔPDF|" }, summary: "back on Auto", view };
+      return { result: { applied: "Auto: the 99.9th percentile of |ΔPDF|" }, summary: "back on Auto", view: dpdfView(meta, "xy", 0) };
     }
     const id = dpdfVolumeId(dataset)!;
     // Together: the ΔPDF is read once for the three (api/sliceBatch.ts).
@@ -105,7 +104,7 @@ export const dpdf_contrast: ChatTool = {
         sections: "xy, xz and yz through the origin, the origin's disk left out",
       },
       summary: `± ${applied.limit} (${applied.limit_sigma ?? "–"}σ, ${applied.share_of_strongest} of the strongest feature) · ${roundSig(applied.coloured_fraction * 100, 2)} % coloured`,
-      view,
+      view: dpdfView(meta, "xy", cutRead(meta, DPDF_FIXED.xy, 0, sections[0])),
     };
   },
 };

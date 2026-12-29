@@ -6,12 +6,11 @@
 
 import { fetchBraggProfile, fetchConsistencyCheck, fetchDpdfMeta, fetchMeta, fetchRingDiagnostics, fetchRingIsotropy, fetchShellFloors } from "../../api/client";
 import type { Dataset, RingDiagnostics } from "../../api/types";
-import { declaringMeta, dpdfVolumeId, loadPipelineContext, readCuts, readFlattenRecord, safe, hklVolumeId, stageVolumeId, type Cut } from "../context/loadContext";
-import { PLANE_HKL_AXES } from "../context/pipelineContext";
-import { metricFromUb, qNorm, reciprocalMetric } from "../../components/reciprocal";
+import { declaringMeta, dpdfVolumeId, loadPipelineContext, readCuts, readFlattenRecord, safe, hklVolumeId, stageVolumeId } from "../context/loadContext";
+import { scanCut } from "../context/pipelineContext";
+import { DPDF_PLANES, principalCuts } from "../tools/shared/cuts";
 import { offLatticeBunching } from "../metrics/bunching";
 import { measuredOnce } from "../metrics/measuredOnce";
-import { scanLeftoverPeaks } from "../metrics/punch";
 import { OPEN_WEIGHT_OK } from "../metrics/coverage";
 import { FLATTEN_UNRECORDED_NOTE, flattenJudging, pedestalLeft, volumePedestal } from "../metrics/flatten";
 import { roundSig } from "../metrics/sliceStats";
@@ -23,22 +22,13 @@ import { judge, pedestalOfVolume, shownWeight, UNROUNDED, WEIGHT_FIGURES, type U
 import type { TuneStage } from "./catalog";
 import { withOverlayData, type LeftoverPeak, type OverlayData } from "../examine/data";
 
-const RECIP_CUTS: Cut[] = [
-  { plane: "hk0", value: 0 },
-  { plane: "h0l", value: 0 },
-  { plane: "0kl", value: 0 },
-];
-const DPDF_CUTS: Cut[] = [
-  { plane: "xy", value: 0 },
-  { plane: "xz", value: 0 },
-  { plane: "yz", value: 0 },
-];
+const DPDF_CUTS = DPDF_PLANES.map((plane) => ({ plane, value: 0 }));
 
 // A stage's numbers, as the tools and the tuning show them; the ΔPDF's keeps
 // its window's raw weight beside the shown one (UNROUNDED, which JSON never
 // writes), for the ΔPDF's rule.
 // What its overlays draw rides beside it, out of every copy (examine/data.ts).
-export type StageEvaluation = Record<string, unknown> & { [UNROUNDED]?: Unrounded };
+export type StageEvaluation = Record<string, unknown> & { cut_values?: Record<string, number>; [UNROUNDED]?: Unrounded };
 
 /** What the ring stage's record gives the overlays (examine/data.ts): the shells left on its grid, and those it removed. */
 function ringOverlay(atGrid: number[] | undefined, removed: RingDiagnostics["removed_shells"]): OverlayData | null {
@@ -187,12 +177,7 @@ export async function evaluateStage(stage: TuneStage, dataset: Dataset): Promise
   // Cuts outside the grid (an L range not containing 0) are skipped.
   const metaId = hklVolumeId(dataset);
   const meta = metaId ? await safe(fetchMeta(metaId)) : null;
-  const ranges = meta ? [meta.h_range, meta.k_range, meta.l_range] : null;
-  const fixed: Record<string, number> = { hk0: 2, h0l: 1, "0kl": 0 };
-  const cuts = RECIP_CUTS.filter((c) => {
-    const r = ranges?.[fixed[c.plane]];
-    return !r || (c.value >= r[0] && c.value <= r[1]);
-  });
+  const cuts = principalCuts(meta);
   // The flatten's pedestal is judged on the whole volume's shell floors (plan
   // 4.1), measured on the run's own shells and at its percentile, with what the
   // flatten recorded (plan 4.11), which the three cuts read too: once for all of
@@ -205,7 +190,12 @@ export async function evaluateStage(stage: TuneStage, dataset: Dataset): Promise
   // The cuts' slices volume by volume: each stage's volume is read once for the three planes.
   const slices = readCuts(dataset, cuts, []);
   const contexts = await Promise.all(cuts.map((recip) => loadPipelineContext(dataset, { recip, dpdf: null, records: false, allLeftovers: true, flattenRecord, slices })));
-  const per = (f: (i: number) => unknown) => Object.fromEntries(cuts.map((c, i) => [c.plane, f(i)]));
+  const perPlane = <T>(f: (i: number) => T) => Object.fromEntries(cuts.map((c, i) => [c.plane, f(i)]));
+  const cut_values = perPlane((i) => contexts[i].context.cut_value);
+  const planeMetrics = (f: (i: number) => unknown) => ({
+    per_plane: perPlane(f),
+    ...(Object.values(cut_values).some((v) => v !== 0) ? { cut_values } : {}),
+  });
 
   if (stage === "rings") {
     const r = contexts.map((c) => c.context.ring_removal);
@@ -311,7 +301,7 @@ export async function evaluateStage(stage: TuneStage, dataset: Dataset): Promise
               }];
             }),
           }),
-      per_plane: per((i) => {
+      ...planeMetrics((i) => {
         const residuals = planeResiduals[i];
         return r[i] && {
           ring_energy_ratio: r[i]!.ring_energy_ratio,
@@ -338,27 +328,10 @@ export async function evaluateStage(stage: TuneStage, dataset: Dataset): Promise
     // The backfilled cuts scanned the same way, their holes the punch's
     // (THY-43): the Bragg peaks and tails the fill left in the data the 3D-ΔPDF
     // reads, missed at a node or beside a hole. Reported, not judged.
-    const G = metricFromUb(meta?.ub_matrix) ?? reciprocalMetric(meta?.lattice);
-    const qOf = G ? (v: [number, number, number]) => qNorm(G, v) : undefined;
-    const afterFill = contexts.map((c, i) => {
+    const afterFill = contexts.map((c) => {
       const { ringremoved, braggpunched, backfilled } = c.slices;
       if (!ringremoved || !braggpunched || !backfilled) return null;
-      const axes = PLANE_HKL_AXES[cuts[i].plane];
-      const toHkl = (x: number, y: number): [number, number, number] => {
-        const hkl: [number, number, number] = [cuts[i].value, cuts[i].value, cuts[i].value];
-        hkl[axes[0]] = x;
-        hkl[axes[1]] = y;
-        return hkl;
-      };
-      const supercell = c.scan?.supercell;
-      const protectedLabels = c.scan?.protectedLabels ?? null;
-      // Once for these cuts (metrics/measuredOnce.ts); toHkl and qOf named by what they are made from.
-      const scan = measuredOnce(
-        "leftovers after backfill",
-        [backfilled, protectedLabels, ringremoved, braggpunched],
-        { plane: cuts[i].plane, cutValue: cuts[i].value, ub: meta?.ub_matrix, lattice: meta?.lattice, supercell, topK: 0 },
-        () => scanLeftoverPeaks(backfilled, { toHkl, supercell, protectedLabels, before: ringremoved, punched: braggpunched, qOf, topK: 0 }),
-      );
+      const scan = scanCut(c.scan, backfilled, ringremoved, 0, braggpunched);
       return (scan.n_at_nodes ?? 0) + (scan.n_bragg_tails ?? 0);
     });
     const total = (key: "n_at_nodes" | "n_off_nodes" | "n_on_protected" | "n_broad_off_nodes" | "n_bragg_tails" | "n_beside_holes") =>
@@ -388,7 +361,7 @@ export async function evaluateStage(stage: TuneStage, dataset: Dataset): Promise
     const drawn: LeftoverPeak[] = cuts.flatMap((c, i) =>
       (leftovers[i]?.suspicious_peaks ?? []).map((p) => ({
         plane: c.plane,
-        cut: c.value,
+        cut: cut_values[c.plane],
         x: p.xy[0],
         y: p.xy[1],
         sigma: p.sigma,
@@ -424,7 +397,7 @@ export async function evaluateStage(stage: TuneStage, dataset: Dataset): Promise
       // Only when the run's record says so (metrics/bunching.ts).
       ...(bunching ? { off_lattice_bunching: bunching } : {}),
       ...(ubTurn ? { ub_turn: ubTurn } : {}),
-      per_plane: per((i) => ({
+      ...planeMetrics((i) => ({
         leftover_peaks: leftovers[i]?.n_suspicious ?? null,
         at_nodes: leftovers[i]?.n_at_nodes ?? null,
         ...(leftovers[i]?.n_bragg_tails !== undefined ? { bragg_tails: leftovers[i]!.n_bragg_tails, beside_holes: leftovers[i]!.n_beside_holes } : {}),
@@ -442,7 +415,7 @@ export async function evaluateStage(stage: TuneStage, dataset: Dataset): Promise
     return {
       mean_median_seam_sigma: mean(b.map((x) => x?.median_seam_sigma)),
       max_bright_fill_fraction: max(b.map((x) => x?.bright_fill_fraction)),
-      per_plane: per((i) => b[i] ?? null),
+      ...planeMetrics((i) => b[i] ?? null),
     };
   }
   // flatten
@@ -465,7 +438,7 @@ export async function evaluateStage(stage: TuneStage, dataset: Dataset): Promise
     // "does it want flattenQ2", stated, not left to the model to read off two numbers.
     pedestal_left: pedestalLeft(volume.floor_trend, volume.floor_span_fraction),
     // Each plane's own numbers, the pedestal's among them, as the chat's context gives its cut's.
-    per_plane: per((i) => f[i] ?? null),
+    ...planeMetrics((i) => f[i] ?? null),
   };
 }
 

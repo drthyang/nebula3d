@@ -3,7 +3,8 @@
 
 import { fetchDpdfSlice, fetchSlice } from "../../../api/client";
 import { axisUnit, pdfHasNoCell } from "../../../components/lengthUnit";
-import { cutRead, dpdfVolumeId, rangesOf, RECIP_FIXED, RECIP_STAGES, safe, stageVolumeId } from "../../context/loadContext";
+import { gridOf, RECIP_FIXED } from "../../../components/regionMark";
+import { cutRead, dpdfVolumeId, RECIP_STAGES, safe, stageVolumeId } from "../../context/loadContext";
 import { reading } from "../../inference";
 import { median, roundSig } from "../../metrics/sliceStats";
 import { keysOf } from "../facts";
@@ -67,7 +68,7 @@ export const line_profile: ChatTool = {
     if (!id) throw new ToolArgError(`stage ${stage} has no output for this dataset`);
     const dpdf = "x_range" in meta;
     const noCell = dpdf && pdfHasNoCell(meta);
-    const ranges = rangesOf(meta);
+    const { ranges } = gridOf(meta);
     for (const i of at[axes[across]] == null ? [fixed] : [fixed, across]) {
       checkInRange(axes[i], coord(i), ranges[i], noCell ? axisUnit(XYZ[i], true) : "");
     }

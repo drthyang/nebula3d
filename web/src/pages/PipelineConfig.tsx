@@ -21,6 +21,7 @@ import { PunchPreview } from "../components/PunchPreview";
 import { RingModelHelp } from "../components/RingModelHelp";
 import type { HklAxis, PunchGeom } from "../components/punchGeometry";
 import { boxQMax, metricFromUb, reciprocalMetric } from "../components/reciprocal";
+import { gridOf } from "../components/regionMark";
 import { Field, HelpTip, RangeSlider, Switch } from "../components/ui";
 import { ubTurnText } from "../components/ubTurn";
 import { useDatasetStore, useInitializeDataset } from "../state/datasetStore";
@@ -166,7 +167,7 @@ function readLaue(spec: string, meta: VolumeMeta | undefined): LaueReading {
   try {
     const group = laueGroup(spec);
     const metric = meta?.ub_matrix && !ubUnknown(meta.ub_matrix) ? metricChange(group.ops, meta.ub_matrix) : null;
-    const grid = meta ? gridProblem(group.ops, { shape: meta.shape, ranges: [meta.h_range, meta.k_range, meta.l_range] }) : null;
+    const grid = meta ? gridProblem(group.ops, gridOf(meta)) : null;
     return { group, error: null, metric, grid };
   } catch (e) {
     return { group: null, error: (e as Error).message, metric: null, grid: null };

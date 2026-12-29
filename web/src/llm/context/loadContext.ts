@@ -15,15 +15,15 @@ import {
   fetchProtectedLabels,
 } from "../../api/client";
 import { readDpdfSlices, readSlices } from "../../api/sliceBatch";
-import type { Dataset, DeltaPdfMeta, FlattenSettings, ProtectedLabels, Slice, VolumeMeta } from "../../api/types";
-import { gridValue, snapIndex, type Axis, type Vec3, type VolumeGrid } from "../../components/regionMark";
+import type { Dataset, DeltaPdfMeta, FlattenSettings, Slice, VolumeMeta } from "../../api/types";
+import { gridOf, gridValue, RECIP_FIXED, snapIndex, type Axis, type Vec3 } from "../../components/regionMark";
 import { tunedDataset } from "../../state/datasetSettings";
 import { settingsOf } from "../../state/pipelineStore";
-import { buildPipelineContext, type PipelineContext, type StageSlices } from "./pipelineContext";
+import { buildPipelineContext, type PipelineContext, type ScanInput, type StageSlices } from "./pipelineContext";
 import { datasetName } from "../../api/datasetName";
 
-/** Use the recorded cell for punch outputs and the source dataset's form for raw data. */
-export const punchCell = (dataset: string, recorded?: number[] | null): Vec3 => {
+/** Older punch records lack a cell. Fall back to the source dataset's settings. */
+export const punchCell = (dataset: string, recorded: number[] | null | undefined): Vec3 => {
   if (recorded) return [recorded[0], recorded[1], recorded[2]];
   const s = settingsOf(tunedDataset(dataset));
   return [s.punchSupercellH, s.punchSupercellK, s.punchSupercellL].map((v) => Number(v) || 1) as Vec3;
@@ -39,13 +39,8 @@ export interface Cut {
 export const DEFAULT_RECIP_CUT: Cut = { plane: "hk0", value: 0 };
 export const DEFAULT_DPDF_CUT: Cut = { plane: "xy", value: 0 };
 
-export const RECIP_FIXED: Record<string, Axis> = { hk0: 2, h0l: 1, "0kl": 0 };
-
-export const rangesOf = (meta: VolumeMeta | DeltaPdfMeta): VolumeGrid["ranges"] =>
-  "x_range" in meta ? [meta.x_range, meta.y_range, meta.z_range] : [meta.h_range, meta.k_range, meta.l_range];
-
 export function cutRead(meta: VolumeMeta | DeltaPdfMeta, fixed: Axis, requested: number, ...slices: (Slice | null | undefined)[]) {
-  const grid = { ranges: rangesOf(meta), shape: meta.shape };
+  const grid = gridOf(meta);
   const value = slices.find((s) => s?.header.cut_value != null)?.header.cut_value ?? requested;
   return gridValue(grid, fixed, snapIndex(grid, fixed, value));
 }
@@ -102,10 +97,7 @@ export interface AssistantContext {
   context: PipelineContext;
   slices: StageSlices;
   lattice: { a: number | null; b: number | null; c: number | null } | null;
-  // What the leftover scan read beside the slices: the run's protected
-  // positions on the cut (as recorded), and the punch cell, so another scan of
-  // the cut (the backfilled one's, tune/evaluate.ts) classes peaks alike.
-  scan?: { protectedLabels: ProtectedLabels | null; supercell: [number, number, number] };
+  scan: ScanInput;
 }
 
 /** What the flatten recorded in its output, as a caller read it: `settings` null when the file records none, undefined when unknown. */
@@ -210,21 +202,21 @@ export async function loadPipelineContext(
       recip && stageVolumeId(dataset, "braggpunched") ? safe(fetchProtectedLabels(dataset.id, recip.plane, recip.value)) : Promise.resolve(null),
     ]);
 
-  const slices: StageSlices = { raw, ringremoved, braggpunched, backfilled, flattened, dpdf: dpdfSlice };
+  const reciprocal = { raw, ringremoved, braggpunched, backfilled, flattened };
+  const slices = { ...reciprocal, dpdf: dpdfSlice };
 
   const supercell = punchCell(dataset.id, protectedLabels?.header.cell);
   const { plane, value } = recip ?? DEFAULT_RECIP_CUT;
+  const cutValue = recip && hklMeta
+    ? cutRead(hklMeta, RECIP_FIXED[plane], value, ...Object.values(reciprocal))
+    : value;
+  const scan = { plane, cutValue, hklMeta, dpdfMeta, supercell, protectedLabels };
   const context = buildPipelineContext({
     datasetLabel: datasetLabel(dataset),
-    plane,
-    cutValue: recip && hklMeta?.h_range ? cutRead(hklMeta, RECIP_FIXED[plane], value, ...RECIP_STAGES.map((name) => slices[name])) : value,
-    hklMeta,
-    dpdfMeta,
+    ...scan,
     braggProfile,
     consistency: consistencyCheck?.metrics ?? null,
     slices,
-    supercell,
-    protectedLabels,
     ...(allLeftovers ? { leftoverTopK: Infinity } : {}),
     flattenSettings: flatten.settings,
     stages: dataset.stages,
@@ -234,6 +226,6 @@ export async function loadPipelineContext(
     context,
     slices,
     lattice: hklMeta?.lattice ?? dpdfMeta?.lattice ?? null,
-    scan: { protectedLabels: protectedLabels?.header.recorded !== false ? protectedLabels : null, supercell },
+    scan,
   };
 }
