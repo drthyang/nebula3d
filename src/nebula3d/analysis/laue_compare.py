@@ -123,7 +123,7 @@ SE_CAP = True
 #: were symmetrised over it already or are noise-free, and what is left is the
 #: storage's rounding (≤ 1e-14 in float64, ≤ 1e-7 in float32), which the rule
 #: cannot read as noise.  The rule is then not applied
-#: (:func:`_without_rule`, THY-86).
+#: (:func:`_exact_outcome`, THY-86).
 EXACT = 1e-6
 
 #: ... and its R_int over its noise floor (ρ, the table's "× noise") at most
@@ -351,6 +351,7 @@ class Verdict:
 #: the same two on the common subset (the voxels the lowest class can judge).
 READINGS = ("all", "diffuse")
 COMMON = ("common_all", "common_diffuse")
+_TOO_FEW = "fewer than two blocks contain pairs for the lowest class"
 
 
 @dataclass
@@ -447,7 +448,7 @@ class LaueComparison:
     notes: list[str] = field(default_factory=list)
     bootstrap: dict[str, Any] = field(default_factory=dict)
     common: dict[str, Any] = field(default_factory=dict)
-    # The exact outcome (_without_rule): the largest class that holds exactly,
+    # The exact outcome (_exact_outcome): the largest class that holds exactly,
     # the floors (R_int, ρ, orbits with intensity), that class's R_int and the
     # flag; class and flag None otherwise.
     exact: dict[str, Any] = field(default_factory=lambda: {
@@ -1554,7 +1555,7 @@ def _rises(r: Reading, ref: Reading, delta: float,
     rise, unbounded, is None).  One at 0 on fewer than :data:`EXACT_ORBITS`
     orbits with intensity may agree by chance: nothing rises against it.  The
     main outcome never weighs one where a class holds exactly over the
-    measured voxels (:func:`_without_rule`); the diffuse and common-subset
+    measured voxels (:func:`_exact_outcome`); the diffuse and common-subset
     readings can."""
     if r.ratio is None or ref.ratio is None or ref.ratio < 0:
         return False, None, None
@@ -1606,6 +1607,10 @@ def _tells_apart(candidates: Sequence[Candidate], iso: Reading, reading: str,
     must rise against its lowest candidate by the rule.  With the rise, and
     why not when it cannot judge."""
     rs = [getattr(c, reading) for c in candidates]
+    first = rs[0] if rs else None
+    if first is not None and (first.pairs == 0
+                              or (first.ratio is not None and first.ratio_se is None)):
+        return False, None, _TOO_FEW
     if not rs or any(r is None or r.ratio is None for r in rs):
         return False, None, "a class has no orbit measured twice, or no noise floor (σ)"
     if iso.ratio is None:
@@ -1633,24 +1638,30 @@ def _suggest(cmp: LaueComparison) -> None:
     the disagreement flag and the per-reading verdicts into *cmp*."""
     cands = cmp.candidates
     used: list[str] = []
-    for reading in READINGS:
-        verdicts = judge(cands, reading, cmp.delta, cmp.z)
-        for c in cands:
-            setattr(c, f"verdict_{reading}", verdicts[c.label])
+    unjudged = Verdict(False, False, None, None, judged=False)
+    for reading, common in zip(READINGS, COMMON):
         apart, rise, why = _tells_apart(cands, cmp.isotropic[reading], reading, cmp.delta, cmp.z)
-        supported = [c for c in cands if verdicts[c.label].supported]
+        for name in (reading, common):
+            verdicts = None if why == _TOO_FEW else judge(cands, name, cmp.delta, cmp.z)
+            for c in cands:
+                verdict = verdicts[c.label] if verdicts is not None else unjudged
+                setattr(c, f"verdict_{name}", verdict)
+        supported = [c for c in cands if getattr(c, f"verdict_{reading}").supported]
         best = max(supported, key=lambda c: (c.order, -(getattr(c, reading).ratio or 0.0)),
                    default=None)
+        suggestion = best.label if best is not None and apart else None
         cmp.readings[reading] = {"tells_apart": apart, "isotropic_rise": rise,
-                                 "cannot_judge": why,
-                                 "suggests": best.label if best is not None and apart else None}
-        cmp.suggested_by[reading] = best.label if best is not None and apart else None
+                                 "cannot_judge": why, "suggests": suggestion}
+        cmp.suggested_by[reading] = suggestion
         if apart:
             used.append(reading)
     if not cands:
         cmp.reason = "No Laue class is a candidate: every class was refused (see refused)."
         return
     if not used:
+        if all(cmp.readings[r]["cannot_judge"] == _TOO_FEW for r in READINGS):
+            cmp.reason = "Too few pairs to judge."
+            return
         lo = [c.all.ratio for c in cands if c.all is not None and c.all.ratio is not None]
         span = (f" (R_int / noise floor {min(lo):.2f}–{max(lo):.2f})" if lo else "")
         iso = cmp.readings["all"]["isotropic_rise"]
@@ -1721,28 +1732,31 @@ def _exact_class(cands: Sequence[Candidate]) -> Candidate | None:
     return max(exact, key=lambda c: (c.order, -(c.all.r_int if c.all and c.all.r_int else 0.0)))
 
 
-def _without_rule(cmp: LaueComparison, top: Candidate | None) -> None:
-    """A class holds exactly, or the Friedel pairs give no bootstrap error.
+def _exact_outcome(cmp: LaueComparison, top: Candidate, lowest: Candidate | None,
+                   voxels: int) -> None:
+    """The outcome where a class holds exactly (:func:`_exact_class`).
 
-    Rounding is no counting noise (THY-86). Only classes that hold exactly
-    are marked as such, and the other classes are not judged.
-    """
-    for c in cmp.candidates:
-        v = (Verdict(True, False, None, None, exact=True) if _holds(c.all)
-             else Verdict(False, False, None, None, judged=False))
-        for reading in (*READINGS, *COMMON):
+    Its equivalents agree to the storage's rounding, beyond any counting
+    noise: the data were symmetrised over it already or are noise-free.  The
+    rule weighs disagreements against counting noise, and rounding is none
+    (THY-86: mmm's rounding residue, 1.9× −1's, rose at z = 500 and 2/m (c)
+    was suggested), so it is not applied.  The suggestion is *top*, every
+    class that holds exactly is marked so, the others are not judged; no
+    reading tells the classes apart by the |Q|-shell test, and the common
+    subset makes no suggestion."""
+    exact = {c.label for c in cmp.candidates if _holds(c.all)}
+    for reading in (*READINGS, *COMMON):
+        for c in cmp.candidates:
+            v = (Verdict(True, False, None, None, exact=True) if c.label in exact
+                 else Verdict(False, False, None, None, judged=False))
             setattr(c, f"verdict_{reading}", v)
-    x = top.label if top else None
-    why = "exact" if top else "Too few pairs to judge."
+    x = top.label
+    r_int = top.all.r_int if top.all is not None else None
     for reading in READINGS:
         cmp.readings[reading] = {"tells_apart": False, "isotropic_rise": None,
-                                 "cannot_judge": why, "suggests": x}
+                                 "cannot_judge": "exact", "suggests": x}
         cmp.suggested_by[reading] = x
     cmp.suggestion = x
-    if top is None:
-        cmp.reason = why
-        return
-    r_int = top.all.r_int if top.all is not None else None
     rho = top.all.ratio if top.all is not None else None
     cmp.reason = (f"{x} holds exactly: over the measured voxels R_int {_sci(r_int or 0.0)} ≤ "
                   f"{_sci(EXACT)} and x_noise {_x_noise(rho or 0.0)} ≤ {EXACT_RHO:g}, below any "
@@ -1751,18 +1765,20 @@ def _without_rule(cmp: LaueComparison, top: Candidate | None) -> None:
             f"{x}, R_int cannot show the sample's own class. Classes above {x} are not judged.")
     cmp.exact = {"class": x, "tau": EXACT, "tau_rho": EXACT_RHO, "orbits_min": EXACT_ORBITS,
                  "r_int": r_int, "flag": flag}
+    share = voxels / cmp.measured if cmp.measured else None
+    cmp.common = {"lowest": None if lowest is None else lowest.label, "voxels": voxels,
+                  "share": share, "suggestion": None, "main": None, "flag": None}
 
 
-def _common_flag(cmp: LaueComparison, lowest: Candidate | None) -> None:
+def _common_flag(cmp: LaueComparison, lowest: Candidate | None, voxels: int) -> None:
     """The common-subset diagnostic: the rule again on each class's readings
     restricted to the voxels the lowest class can judge, among the classes
     judged there; flagged when its suggestion differs from the main
     readings' on the same classes."""
     cands = cmp.candidates
-    for reading in COMMON:
-        verdicts = judge(cands, reading, cmp.delta, cmp.z)
-        for c in cands:
-            setattr(c, f"verdict_{reading}", verdicts[c.label])
+    share = voxels / cmp.measured if cmp.measured else None
+    cmp.common = {"lowest": None if lowest is None else lowest.label, "voxels": voxels,
+                  "share": share, "suggestion": None, "main": None, "flag": None}
     used = [r for r in READINGS if cmp.readings.get(r, {}).get("tells_apart")]
     if lowest is None or cmp.suggestion is None or not used:
         return
@@ -1773,7 +1789,6 @@ def _common_flag(cmp: LaueComparison, lowest: Candidate | None) -> None:
     cmp.common["suggestion"] = None if common is None else common.label
     if main is None or common is None or main.label == common.label:
         return
-    share = cmp.common["share"]
     pct = "" if share is None else f" ({100 * share:.0f}% of the measured voxels)"
     if common.order > main.order:
         cmp.common["flag"] = (
@@ -1974,17 +1989,11 @@ def compare_laue_classes(
         cmp.notes.append(
             "σ was estimated (√|I|): the noise floor and χ² are only as right as that estimate, "
             "and the ratios compare classes by their orbits' sizes rather than by counting noise.")
-    share = n_common / n_measured if n_measured else None
-    cmp.common = {"lowest": None if lowest is None else lowest.label, "voxels": n_common,
-                  "share": share, "suggestion": None, "main": None, "flag": None}
     top = _exact_class(candidates)
-    too_few = lowest is not None and any(
-        r is not None and r.ratio is not None and r.ratio_se is None
-        for r in (lowest.all, lowest.diffuse))
-    if top or too_few:
-        _without_rule(cmp, top)
+    if top is not None:
+        _exact_outcome(cmp, top, lowest, n_common)
     else:
         _suggest(cmp)
-        _common_flag(cmp, lowest)
+        _common_flag(cmp, lowest, n_common)
     emit(1.0, "done")
     return cmp

@@ -33,7 +33,7 @@ const rlu = (v: number[]): string => `(${v.map((x) => x.toFixed(4)).join(", ")})
 // What ub_check's reading infers from an offset no UB explains: the result
 // built for each call takes them from here (inference.ts).
 const UB_ORIGIN_SHIFTED = inference("tools/index.ts: ub_check's reading", "evidence", ", the HKL origin shifted by about that much, which no UB can make");
-const UB_LOOK_ELSEWHERE = inference("tools/index.ts: ub_check's reading", "remedy", " Look at the origin of the HKL grid, or at how |Q| was assigned, not at the UB.");
+const UB_LOOK_ELSEWHERE = inference("tools/index.ts: ub_check's reading", "remedy", " Look at the origin of the HKL grid, or at how |Q| was assigned.");
 
 // How to read radial (a UB error gives the same relative offset at every |Q|
 // along a direction) is reduction-qc's step 2, word for word; it is inference.

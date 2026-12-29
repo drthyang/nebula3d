@@ -266,7 +266,7 @@ Is the volume's UB right? Fits a UB to the raw volume's Bragg-peak centres (the 
 Spans of a text built for each call (its numbers vary), each as written:
 
 - evidence: “, the HKL origin shifted by about that much, which no UB can make”
-- remedy: “ Look at the origin of the HKL grid, or at how |Q| was assigned, not at the UB.”
+- remedy: “ Look at the origin of the HKL grid, or at how |Q| was assigned.”
 
 ## tools/shared/fields.ts: measure_dpdf_cut's fields
 

@@ -221,10 +221,14 @@ def _record(path: str, version: tuple[int, ...]
     ΔPDF made from the raw input records an ``edge_trim``
     (:func:`~nebula3d.pipeline.recorded_edge_trim`)."""
     logs = load_delta_pdf(path, read_data=False).logs
+    try:
+        made = int(float(logs.get("calculation") or 1))
+    except (ValueError, OverflowError):
+        made = 1  # Assume the first calculation if the number is unreadable.
     return (str(logs.get("source_file") or ""), str(logs.get("transform_config") or ""),
             recorded_edge_trim(logs), str(logs.get("source_record") or ""),
             "float32" if stored_precision(Path(path)) == "float32" else "float64",
-            _whole(logs.get("calculation")), recorded_operations(Path(path)))
+            made, recorded_operations(Path(path)))
 
 
 @functools.lru_cache(maxsize=16)
@@ -271,17 +275,9 @@ def _trim_of(ds: Dataset, record: Path, followed: Path, edge_trim: int | None,
 
 
 def _doubt(view: ViewInput, res: dict) -> str | None:
-    """Notes on the input, window and calculation, for the page and saved band.
-    With no coverage edge the trim cannot differ. Check older calculations
-    against the recorded input, never the fallback, and only here, not per slice."""
+    """Input and window notes shared by the page and the saved band."""
     said = view.doubt_complete if res.get("no_edge") else view.doubt
-    run = view.run
-    notes = [said, res.get("window_doubt")]
-    if run and run.calculation < STAGE["pdf"].calculation:
-        source = view.path if view.settings["same_input"] else None
-        if calculation_difference("pdf", run.calculation, run.path, source):
-            notes.append(PDF_EARLIER.format(name=run.path.name))
-    return "; ".join(filter(None, notes)) or None
+    return "; ".join(filter(None, (said, res.get("window_doubt")))) or None
 
 
 def _window_operations(view: ViewInput, vol: HKLVolume) -> tuple[Operations, str | None]:
@@ -315,14 +311,6 @@ def _window_operations(view: ViewInput, vol: HKLVolume) -> tuple[Operations, str
         if not records_operations(run.window_symmetry, ops):
             said.append(OPERATIONS_DIFFER.format(name=run.path.name))
     return ops, "; ".join(said) or None
-
-
-def _whole(text: float | str | None) -> int:
-    """A ΔPDF's calculation number as recorded; 1 for none, or none that reads."""
-    try:
-        return int(float(text or 1))
-    except (ValueError, OverflowError):
-        return 1
 
 
 def run_settings(ds: Dataset) -> ViewInput | None:
@@ -554,15 +542,16 @@ def clear_cache() -> None:
 def consistency_meta(
     view: ViewInput, q_band: tuple[float, float] | None, r_band: tuple[float, float] | None
 ) -> dict:
-    """Grid ranges, available span, the agreement metrics, and the transform's
-    settings with where they came from (``settings``, :func:`run_settings`;
-    its ``note`` ends with the doubt about a raw input's trim or the window's
-    operations: :func:`_doubt`)."""
+    """Grid ranges, agreement metrics and settings, with the page's notes.
+    Check older calculations against the recorded input, never the fallback."""
     res = reconstruction(view, q_band, r_band)
     recon = res["recon"]
-    settings = view.settings
-    if (doubt := _doubt(view, res)) is not None:
-        settings = {**settings, "note": "; ".join(filter(None, (settings["note"], doubt)))}
+    notes = [view.settings["note"], _doubt(view, res)]
+    run = view.run
+    if run and run.calculation < STAGE["pdf"].calculation:
+        source = view.path if view.settings["same_input"] else None
+        if calculation_difference("pdf", run.calculation, run.path, source):
+            notes.append(PDF_EARLIER.format(name=run.path.name))
     return {
         "shape": [int(n) for n in recon.data.shape],
         "h_range": [float(recon.h_axis[0]), float(recon.h_axis[-1])],
@@ -577,7 +566,7 @@ def consistency_meta(
         "q_data_max": res["metrics"]["q_data_max"],
         "r_data_max": res["metrics"]["r_data_max"],
         "metrics": res["metrics"],
-        "settings": settings,
+        "settings": {**view.settings, "note": "; ".join(filter(None, notes)) or None},
     }
 
 

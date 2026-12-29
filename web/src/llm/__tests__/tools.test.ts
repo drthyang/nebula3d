@@ -1531,12 +1531,14 @@ describe("compare_laue_classes", () => {
     expect(r.summary).toBe("suggests 6/m");
   });
 
-  it("says why there is no suggestion when the pairs fall in one block", async () => {
-    const reason = "Too few pairs to judge.";
+  it.each([
+    ["Too few pairs to judge.", "Too few pairs to judge."],
+    ["No meaningful preference: within the counting noise.", "no meaningful preference"],
+  ])("summarises a comparison with no suggestion (%s)", async (reason, summary) => {
     api.compareLaueClasses.mockResolvedValue({ ...HEX, suggestion: null, suggested_by: { all: null, diffuse: null }, reason });
     const r = await run("compare_laue_classes", {});
     expect(JSON.parse(r.text)).toMatchObject({ suggestion: null, why: reason });
-    expect(r.summary).toBe(reason);
+    expect(r.summary).toBe(summary);
   });
 
   it("passes the common subset's flag, terse, only when it is raised", async () => {
@@ -1691,10 +1693,11 @@ describe("ub_check", () => {
     api.fetchUbCheck.mockResolvedValue({ ...shifted, rms_start: 0.0004, rms: 0.0004, mean_offset_rlu: [0, 0, 0] });
     expect(JSON.parse((await run("ub_check", {})).text).origin_shift_rlu).toBeNull();
     // Unexplained offsets (|Q| assigned wrong: they grow outward) whose mean is small: not the origin.
-    api.fetchUbCheck.mockResolvedValue({ ...shifted, mean_offset_rlu: [0.002, 0, 0] });
+    api.fetchUbCheck.mockResolvedValue({ ...shifted, angle_deg: 0.05, mean_offset_rlu: [0.002, 0, 0] });
     out = JSON.parse((await run("ub_check", {})).text);
     expect([out.unexplained, out.origin_shift_rlu]).toEqual([true, null]);
-    expect(out.reading).toMatch(/Look at the origin of the HKL grid, or at how \|Q\| was assigned/);
+    expect(out.verdict).toContain("the UB is turned by 0.05°");
+    expect(out.reading).toMatch(/Look at the origin of the HKL grid, or at how \|Q\| was assigned\.$/);
   });
 
   it("reads the fit whole with the skills on, and without its inference with them off (inference.ts)", async () => {
@@ -1710,7 +1713,7 @@ describe("ub_check", () => {
     // No common vector: B says where to look; C does not.
     api.fetchUbCheck.mockResolvedValue({ ...shifted, mean_offset_rlu: [0.002, 0, 0] });
     const b2 = await reading(run("ub_check", {}));
-    const look = " Look at the origin of the HKL grid, or at how |Q| was assigned, not at the UB.";
+    const look = " Look at the origin of the HKL grid, or at how |Q| was assigned.";
     expect(b2.endsWith(`no UB change explains it.${look}`)).toBe(true);
     expect(await reading(off())).toBe(b2.slice(0, -look.length));
   });
