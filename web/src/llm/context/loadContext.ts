@@ -16,7 +16,7 @@ import {
 } from "../../api/client";
 import { readDpdfSlices, readSlices } from "../../api/sliceBatch";
 import type { Dataset, DeltaPdfMeta, FlattenSettings, Slice, VolumeMeta } from "../../api/types";
-import { gridOf, gridValue, RECIP_FIXED, snapIndex, type Axis, type Vec3 } from "../../components/regionMark";
+import { gridOf, gridStep, RECIP_FIXED, snapIndex, type Axis, type Vec3 } from "../../components/regionMark";
 import { tunedDataset } from "../../state/datasetSettings";
 import { settingsOf } from "../../state/pipelineStore";
 import { buildPipelineContext, type PipelineContext, type ScanInput, type StageSlices } from "./pipelineContext";
@@ -41,8 +41,11 @@ export const DEFAULT_DPDF_CUT: Cut = { plane: "xy", value: 0 };
 
 export function cutRead(meta: VolumeMeta | DeltaPdfMeta, fixed: Axis, requested: number, ...slices: (Slice | null | undefined)[]) {
   const grid = gridOf(meta);
-  const value = slices.find((s) => s?.header.cut_value != null)?.header.cut_value ?? requested;
-  return gridValue(grid, fixed, snapIndex(grid, fixed, value));
+  const step = gridStep(grid, fixed);
+  const value = slices.find((s) => s?.header.cut_value != null)?.header.cut_value
+    ?? grid.ranges[fixed][0] + snapIndex(grid, fixed, requested) * step;
+  // Remove float noise at the origin only. Rounding elsewhere can move a shell boundary.
+  return Math.abs(value) < Math.abs(step) * 1e-5 ? 0 : value;
 }
 
 // The reciprocal-space stage volumes, in pipeline order.

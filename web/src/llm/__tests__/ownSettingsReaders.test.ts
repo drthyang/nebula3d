@@ -111,8 +111,10 @@ describe("a tool asks the server with its own sample's settings", () => {
 describe("a tool lists its own sample's settings", () => {
   it.each([[null], [[3, 1, 2]]])("grain_check: the recorded cell %j, falling back to the form", async (cell) => {
     const profile = await api.fetchBraggProfile(A);
-    api.fetchBraggProfile.mockResolvedValue({ ...profile, modulation: cell && { ...profile.modulation, cell } });
-    expect((await run("grain_check")).punch_cell).toEqual(cell ?? CELL_A);
+    // Near the recorded H = 3 node, far from the form's H = 2 and 4.
+    const peaks = [{ center_hkl: [3.1, 0, 0], intensity: 100 }];
+    api.fetchBraggProfile.mockResolvedValue({ ...profile, peaks, modulation: cell && { ...profile.modulation, cell } });
+    expect(await run("grain_check")).toMatchObject({ punch_cell: cell ?? CELL_A, near_bragg_nodes: cell ? 1 : 0 });
     expect(api.fetchProtectedLabels).not.toHaveBeenCalled();
   });
 

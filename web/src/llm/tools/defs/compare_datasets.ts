@@ -5,7 +5,7 @@ import { fetchConsistencyCheck } from "../../../api/client";
 import { datasetLabel, safe } from "../../context/loadContext";
 import { SIGMA_OF } from "../../metrics/dpdf";
 import { num, oneOf } from "../shared/args";
-import { DPDF_PLANES, dpdfMeta, measureDpdf, measureRecip, noCellFact, noCellOf, planeLabel, RECIP_PLANES } from "../shared/cuts";
+import { DPDF_PLANES, measureDpdf, measureRecip, noCellFact, RECIP_PLANES } from "../shared/cuts";
 import { r4 } from "../shared/figures";
 import { ToolArgError, type ChatTool } from "../types";
 
@@ -39,8 +39,7 @@ export const compare_datasets: ChatTool = {
             const m = await measureRecip(d, plane, value);
             return {
               dataset,
-              view: m.view,
-              noCell: null,
+              cut: m.view.label,
               ring_energy_ratio: m.ring_removal?.ring_energy_ratio ?? null,
               over_subtraction_fraction: m.ring_removal?.over_subtraction_fraction ?? null,
               leftover_peaks: m.bragg_punch_leftover?.n_suspicious ?? null,
@@ -53,7 +52,7 @@ export const compare_datasets: ChatTool = {
           const p = m.delta_pdf;
           return {
             dataset,
-            view: m.view,
+            cut: m.view.label,
             noCell: m.noCell,
             feature_snr: p.feature_snr,
             strong_feature_fraction: p.strong_feature_fraction,
@@ -64,26 +63,22 @@ export const compare_datasets: ChatTool = {
             back_fft_r: check?.metrics ? r4(check.metrics.pearson_r) : null,
           };
         } catch (e) {
-          const noCell = kind === "dpdf" ? noCellOf(await safe(dpdfMeta(d))) : null;
-          return { dataset, noCell, view: undefined, error: (e as Error).message };
+          return { dataset, error: (e as Error).message };
         }
       }),
     );
-    // Only measured rows have a plane. If none did, name the request with the units we could read.
-    const units = measured.map((r) => r.noCell).filter((u) => u !== null);
-    const noCell = units.length > 0 && units.every(Boolean);
-    const values = new Set(measured.flatMap((r) => r.view?.value ?? []));
-    const [first] = values;
-    const labelWithoutCell = kind === "dpdf" && !units.length ? null : noCell;
-    const cut = values.size > 1 ? undefined : planeLabel(plane, first ?? value, labelWithoutCell);
-    const rows = measured.map(({ view, noCell: own, ...row }) => ({
+    const read = measured.filter((r) => r.cut);
+    const labels = [...new Set(read.map((r) => r.cut))];
+    const cut = labels.length === 1 ? labels[0] : undefined;
+    const noCell = read.length > 0 && read.every((r) => r.noCell);
+    const rows = measured.map(({ cut: label, noCell: own, ...row }) => ({
       ...row,
-      ...(!cut && view ? { cut: view.label } : {}),
+      cut: cut ? undefined : label,
       ...noCellFact(!noCell && own === true),
     }));
     // Each dataset's feature_snr is in its own section's σ.
     const sigma = kind === "dpdf" ? { sigma_of: SIGMA_OF.datasets } : {};
-    const labels = cut ?? [...new Set(rows.flatMap((row) => row.cut ?? []))].join(" / ");
-    return { result: { cut, ...noCellFact(noCell), ...sigma, rows }, summary: `${labels} on ${rows.length} datasets` };
+    const summary = `${labels.join(" / ") || "no cuts read"} on ${rows.length} datasets`;
+    return { result: { cut, ...noCellFact(noCell), ...sigma, rows }, summary };
   },
 };

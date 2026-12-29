@@ -106,7 +106,8 @@ export const dpdfView = (meta: DeltaPdfMeta, plane: string, value: number): View
 export async function measureRecip(dataset: Dataset, plane: string, value: number) {
   const meta = await recipMeta(dataset);
   checkInRange(HKL[RECIP_FIXED[plane]], value, recipRange(meta, RECIP_FIXED[plane]));
-  const { context } = await loadPipelineContext(dataset, { recip: { plane, value }, dpdf: null, records: false });
+  const { context, slices } = await loadPipelineContext(dataset, { recip: { plane, value }, dpdf: null, records: false });
+  if (!Object.values(slices).some(Boolean)) throw new Error("could not read that reciprocal cut");
   return {
     view: cleanupView(plane, context.cut_value),
     ring_removal: context.ring_removal ?? null,

@@ -752,7 +752,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
           back_fft_r: maybeNum,
           no_cell: optional(str), // beside datasets with a cell
         }),
-        obj({ dataset: str, error: str, no_cell: optional(str) }),
+        obj({ dataset: str, error: str }),
       ),
     ),
   }),

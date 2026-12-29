@@ -270,14 +270,18 @@ describe("without a unit cell", () => {
     expect(json).toMatchObject({ dpdf_cuts_A: null, dpdf_cuts_abc: { x: 0, y: 0, z: 1 }, no_cell: FACT });
   });
 
-  it("compare_datasets: one label; beside datasets with a cell, each row without one says so", async () => {
+  it("compare_datasets shares a label only when the units agree", async () => {
     backend(() => true);
+    // The two planes at 1.0001 and 1 have the same four-significant-digit label.
+    const meta = await api.fetchDpdfMeta("synthetic_a.delta_pdf");
+    api.fetchDpdfMeta.mockResolvedValueOnce({ ...meta, y_range: [-2.9999, 3.0001] });
     const all = (await call("compare_datasets", { kind: "dpdf", plane: "xz", value: 1 })).json;
     expect(all.cut).toBe("ΔPDF x–z section at y = 1 b");
-    expect(all.rows.some((r: object) => "no_cell" in r)).toBe(false);
+    expect(all.rows.some((r: object) => "cut" in r || "no_cell" in r)).toBe(false);
     backend((id) => id.startsWith("synthetic_b"));
     const mixed = (await call("compare_datasets", { kind: "dpdf", plane: "xz", value: 1 })).json;
-    expect(mixed.cut).toBe("ΔPDF x–z section at y = 1 Å");
+    expect(mixed.cut).toBeUndefined();
+    expect(mixed.rows.map((r: { cut: string }) => r.cut)).toEqual(["ΔPDF x–z section at y = 1 Å", all.cut]);
     expect(mixed.rows.map((r: { no_cell?: string }) => r.no_cell)).toEqual([undefined, FACT]);
   });
 
@@ -297,23 +301,24 @@ describe("without a unit cell", () => {
     for (const cut of cuts) expect(summary).toContain(cut);
   });
 
-  it("compare_datasets where a cut could not be measured: the label's unit is the files', and none where the metadata could not be read", async () => {
-    const cutOf = async (args: Args) => (await call("compare_datasets", args)).json;
-    const far = { kind: "dpdf", plane: "xy", value: 40 };
-    backend(() => true);
-    const failed = await cutOf(far);
-    expect(failed.rows.every((r: object) => "error" in r)).toBe(true);
-    expect([failed.cut, failed.no_cell]).toEqual(["ΔPDF x–y section at z = 40 c", FACT]);
-    // One without a cell among the failed, the other with one: the row says so.
+  it("compare_datasets takes the shared unit from the section it could read", async () => {
     backend((id) => id.startsWith("synthetic_b"));
-    const mixed = await cutOf(far);
-    expect([mixed.cut, mixed.rows.map((r: { no_cell?: string }) => r.no_cell)]).toEqual(["ΔPDF x–y section at z = 40 Å", [undefined, FACT]]);
+    api.fetchDpdfSlice.mockRejectedValueOnce(new Error("offline"));
+    const { json, summary } = await call("compare_datasets", { kind: "dpdf", plane: "xy", value: 1 });
+    expect(json.rows[0]).toEqual({ dataset: expect.any(String), error: expect.any(String) });
+    expect(json).toMatchObject({ cut: "ΔPDF x–y section at z = 1 c", no_cell: FACT });
+    expect(summary).toContain(json.cut);
+  });
+
+  it.each([["reciprocal", "hk0"], ["dpdf", "xy"]])("compare_datasets reports only errors when no %s slice was read", async (kind, plane) => {
     backend(() => false);
-    expect((await cutOf(far)).cut).toBe("ΔPDF x–y section at z = 40 Å");
-    // Nothing read, nothing known: no unit.
-    api.fetchDpdfMeta.mockImplementation(async () => Promise.reject(new Error("offline")));
-    const unread = await cutOf(far);
-    expect([unread.cut, unread.no_cell]).toEqual(["ΔPDF x–y section at z = 40", undefined]);
+    api.fetchSlice.mockRejectedValue(new Error("offline"));
+    api.fetchDpdfSlice.mockRejectedValue(new Error("offline"));
+    const { json, summary } = await call("compare_datasets", { kind, plane, value: 1 });
+    for (const row of json.rows) expect(row).toEqual({ dataset: expect.any(String), error: expect.any(String) });
+    expect(json.cut).toBeUndefined();
+    expect(json.no_cell).toBeUndefined();
+    expect(summary).not.toContain(" = ");
   });
 
   it("a failed metadata request leaves the radius, the ratio of spreads and the direction out, everywhere the model reads them", async () => {
