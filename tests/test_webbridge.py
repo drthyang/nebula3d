@@ -767,9 +767,25 @@ def test_run_async_with_pool_matches_sync_run(tmp_path, monkeypatch):
     assert by_name["delta_pdf"]["exists"]
 
 
+def test_run_async_refuses_a_missing_step_before_the_pool_starts(tmp_path, monkeypatch):
+    """The punch switched on, left out and without an output: said before the ring stage, which
+    the pool computes on its own ahead of run_pipeline."""
+    import asyncio
+
+    from nebula3d.pipeline import StaleInputError
+
+    webbridge.setup(workdir=str(tmp_path))
+    webbridge.make_demo_input(n=25)
+    monkeypatch.setattr(webbridge, "_ring_pool_js", lambda: object())
+    monkeypatch.setattr(webbridge, "_JsPlaneExecutor", lambda *_a, **_k: pytest.fail("computed"))
+    with pytest.raises(StaleInputError, match="the Bragg punch is switched on but has no output"):
+        asyncio.run(webbridge.run_async("rings,backfill", json.dumps({"rings_model": "patched"}),
+                                        flatten_enabled=True))
+
+
 def test_run_async_pool_skipped_when_rings_current(tmp_path, monkeypatch):
     """A resume run whose ring artifact is current must not engage the pool
-    (ring_stage_pending is the shared gate)."""
+    (resume_plan is the shared gate)."""
     import asyncio
 
     webbridge.setup(workdir=str(tmp_path / "work"))
@@ -795,7 +811,7 @@ def test_run_async_from_the_punch_fans_out_stale_rings_and_reuses_current_ones(
         tmp_path, monkeypatch):
     """The console's run from the punch with the symmetry average off: every
     enabled stage, force_from the punch. A ring setting changed since leaves
-    the ring output stale, and the pool makes it again (ring_stage_pending,
+    the ring output stale, and the pool makes it again (resume_plan,
     the shared gate, decides it by its record); a current one is reused
     without the pool."""
     import asyncio
@@ -958,7 +974,7 @@ def test_run_with_a_stage_switched_off_passes_its_input_through(tmp_path):
 
 def test_run_async_never_fans_out_a_switched_off_ring_stage(tmp_path, monkeypatch):
     """With the ring removal off, the ring pool is not engaged even when
-    forced (ring_stage_pending is the shared gate), and the punch reads the
+    forced (resume_plan is the shared gate), and the punch reads the
     raw input."""
     import asyncio
 

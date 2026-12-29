@@ -65,9 +65,10 @@ from nebula3d.pipeline import (
     delta_pdf_transform_config,
     finish_ring_stage,
     pdf_consistency_check,
+    refuse_out_of_date_inputs,
     remove_rings_async,
     resolve_symmetry_average,
-    ring_stage_pending,
+    resume_plan,
     run_pipeline,
 )
 from nebula3d.pipeline import load_input as _load_run_input
@@ -904,7 +905,7 @@ async def run_async(
     Everything else — parameter handling, resume/force semantics, artifacts,
     progress events — matches :func:`run` exactly: when the pool is absent,
     empty, the ring model is a global one, or the ring stage would be skipped
-    anyway (`ring_stage_pending` is the shared gate), this delegates to the
+    anyway (:func:`~nebula3d.pipeline.resume_plan` says), this delegates to the
     very same single ``run_pipeline`` call ``run`` makes.  A tuning trial
     (*tuning_run* + *tuning_trial*) writes into its own folder on every path.
     """
@@ -946,15 +947,17 @@ async def run_async(
     proc_dir, inputs, force = _run_target(
         stages, bool(force), tuning_run, tuning_trial, params,
         (delta_pdf_transform_config(params.delta_pdf) + _GPU_FFT_TOKEN,) if split_pdf else None)
+    # The whole run is judged, by the files there now, before any part of it computes.
+    plan = resume_plan(_S.input, params, proc_dir=proc_dir, stages=stages,
+                       force=bool(force), force_from=force_from, inputs=inputs)
+    refuse_out_of_date_inputs(plan)
 
     executor = None
     pool = _ring_pool_js()
     if (
         pool is not None
         and params.rings.ring_model.strip().lower() in {"patched", "parametric"}
-        and ring_stage_pending(_S.input, effective, proc_dir=proc_dir,
-                               stages=stages, force=bool(force),
-                               force_from=force_from, inputs=inputs)
+        and "rings" in plan
     ):
         candidate = _JsPlaneExecutor(pool, progress=cb)
         if candidate.workers() > 0:
@@ -1150,8 +1153,6 @@ async def _run_pdf_stages_gpu(
         _pdf_source_record,
         _run_paths,
         _stage_input,
-        refuse_out_of_date_inputs,
-        resume_plan,
         window_operations,
         write_check_stage,
         write_pdf_stage,

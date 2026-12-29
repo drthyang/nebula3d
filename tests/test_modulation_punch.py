@@ -255,7 +255,7 @@ def test_run_pipeline_hands_the_punch_the_samples_modulation(tmp_path):
     for name, declared, fired in (("none", None, True), ("fifth", "1/5, 0, 0", False),
                                   ("default", default_modulation(), True),
                                   ("thirds", THIRDS, True)):
-        params = PipelineParams(modulation=declared, flatten_enabled=False)
+        params = PipelineParams(modulation=declared, rings_enabled=False, flatten_enabled=False)
         paths = run_pipeline(raw, params, proc_dir=tmp_path / name, stages=("punch",))
         record = json.loads(paths.bragg_profile_json.read_text())["modulation"]
         assert record["declared"] == (None if declared is None
@@ -295,7 +295,8 @@ def test_no_declaration_protects_nothing(tmp_path):
     ``declared: null`` and no legacy planes, and its search punches the
     satellites at H = n ± 1/3 that the old default left alone: every one of
     the 200 inside the grid. With k = (1/3, 0, 0) declared as planes, none."""
-    profile, out, _ = _thirds_run(tmp_path, PipelineParams(flatten_enabled=False))
+    profile, out, _ = _thirds_run(tmp_path, PipelineParams(rings_enabled=False,
+                                                             flatten_enabled=False))
     record = profile["modulation"]
     assert record["declared"] is None and record["legacy"] is None
     voxels = _satellite_voxels(out, 1 / 3)
@@ -304,8 +305,8 @@ def test_no_declaration_protects_nothing(tmp_path):
     off = [r for r in profile["peaks"]
            if r["found_by"] == "search" and r["source_node_hkl"] is None]
     assert len(off) == 200
-    declared, kept, _ = _thirds_run(tmp_path, PipelineParams(modulation=THIRDS,
-                                                             flatten_enabled=False))
+    declared, kept, _ = _thirds_run(tmp_path, PipelineParams(
+        modulation=THIRDS, rings_enabled=False, flatten_enabled=False))
     assert declared["modulation"]["declared"] == THIRDS.to_json()
     assert all(kept.mask[i] for i in voxels)
 
@@ -329,7 +330,8 @@ def test_an_undeclared_thirds_family_raises_the_question(tmp_path):
     records that its sharp peaks off the lattice bunch at H ≡ ±1/3 (mod 1),
     names that fraction, and says so in one line of its log. Declared as
     planes, the punch asks nothing."""
-    profile, _, lines = _thirds_run(tmp_path, PipelineParams(flatten_enabled=False))
+    profile, _, lines = _thirds_run(tmp_path, PipelineParams(rings_enabled=False,
+                                                             flatten_enabled=False))
     bunching = profile["modulation"]["bunching"]
     assert bunching is not None
     assert (bunching["coordinate"], bunching["denominator"], bunching["where"]) == (
@@ -338,8 +340,8 @@ def test_an_undeclared_thirds_family_raises_the_question(tmp_path):
     said = [m for m in lines if m.startswith("sharp peaks off the lattice bunch")]
     assert len(said) == 1 and said[0].startswith(
         "sharp peaks off the lattice bunch at H ≡ ±1/3 (mod 1): ")
-    declared, _, lines = _thirds_run(tmp_path, PipelineParams(modulation=THIRDS,
-                                                              flatten_enabled=False))
+    declared, _, lines = _thirds_run(tmp_path, PipelineParams(
+        modulation=THIRDS, rings_enabled=False, flatten_enabled=False))
     assert declared["modulation"]["bunching"] is None
     assert not any(m.startswith("sharp peaks off the lattice") for m in lines)
 

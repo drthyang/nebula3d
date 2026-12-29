@@ -243,8 +243,8 @@ def test_an_output_older_than_its_input_is_made_again(raw, stubbed):
 def test_the_ring_stage_gate_follows_the_records(raw, stubbed):
     _run(raw)
     proc = raw.parent.parent / "proc"
-    assert not pipeline.ring_stage_pending(raw, proc_dir=proc)
-    assert pipeline.ring_stage_pending(raw, pipeline.PipelineParams(edge_trim=3), proc_dir=proc)
+    assert "rings" not in pipeline.resume_plan(raw, proc_dir=proc)
+    assert "rings" in pipeline.resume_plan(raw, pipeline.PipelineParams(edge_trim=3), proc_dir=proc)
 
 
 # ---------------------------------------------------------------------------
