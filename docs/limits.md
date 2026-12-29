@@ -50,9 +50,10 @@ The **Run** button and NEBULA Pilot’s pipeline command include every enabled s
 - On an even grid, subtracting a smooth background (`subtract_smooth_bg`) can
   break mirror symmetry in the 3D-ΔPDF by about 0.2% (relative RMS difference).
   Repeat with the option off or crop to an odd grid centred on zero.
-- With voxels wider than about 0.1 Å⁻¹, a one-voxel halo around the direct beam
-  can bias the central fill. Inspect the beam edge and set `direct_beam_q_gap`
-  in `backfill_bragg` wide enough to sample beyond the halo.
+- A ring of too low intensity beside the direct beam's hole can leave a large
+  error in the 3D-ΔPDF on any grid: it stays in the data as measured and can
+  bias the central fill. Look at the beam's edge in the raw slices and mask the
+  ring in the input. A wider `direct_beam_q_gap` does not cure it.
 
 ## Correlation length
 
