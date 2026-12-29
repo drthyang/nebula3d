@@ -23,8 +23,8 @@ MDHistoWorkspace/nebula3d/      (only in files NEBULA3D wrote)
 NEBULA3D writes every volume (:func:`save_mantid_nxs`) and every 3D-ΔPDF in
 this layout — the one Mantid Workbench's SaveMD writes (version 2) — so LoadMD
 and other NeXus tools open them and the unit cell sits in the standard place.
-A file with a ``nebula3d`` group loads back losslessly; any other is a raw
-Mantid file, whose masked and NaN voxels are zeroed.
+A file with a ``nebula3d`` group loads back losslessly (a value that is no
+number masked); any other is a raw Mantid file, whose masked and NaN voxels are zeroed.
 
 Convention note
 ---------------
@@ -168,8 +168,8 @@ def load_mantid_nxs(
 
     Voxels with NaN signal or Mantid mask=1 are zeroed and set mask=False —
     except in a file NEBULA3D wrote (:func:`save_mantid_nxs`), which loads back
-    losslessly: the values under the mask are kept, and the exact axes, UB and
-    instrument text are restored.
+    losslessly: the values under the mask are kept, a value that is no number is
+    masked, and the exact axes, UB and instrument text are restored.
 
     Parameters
     ----------
@@ -728,7 +728,7 @@ def _assemble(
     without ``errors_squared`` (the NeXus Viewer's synthetic examples) gets
     σ = √|I|, the estimate the legacy layout takes without ``sigma``.  With
     *keep_masked* (a NEBULA3D file) the values under the mask are kept as
-    stored; otherwise NaN or masked voxels are zeroed and set invalid.
+    stored; otherwise they are zeroed.  NaN and infinity are masked in both.
     """
     perm = (axes["H"][0], axes["K"][0], axes["L"][0])
 
@@ -738,15 +738,11 @@ def _assemble(
     else:
         sigma = np.sqrt(np.abs(sig))
     valid = _read_canonical(data_grp["mask"], perm, np.bool_, _unmasked)
-    if keep_masked:
-        return sig, sigma, valid
-
     valid &= np.isfinite(sig)
-    # zero out invalid voxels so downstream code never sees NaN (in place)
-    invalid = ~valid
-    sig[invalid] = 0.0
-    sigma[invalid] = 0.0
-
+    if not keep_masked:
+        invalid = ~valid
+        sig[invalid] = 0.0
+        sigma[invalid] = 0.0
     return sig, sigma, valid
 
 

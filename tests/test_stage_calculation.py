@@ -357,8 +357,9 @@ def test_a_backfill_that_left_nan_marked_measured_is_made_again(
         _backfill_of_number_1(old)
         paths = run_pipeline(raw, params, proc_dir=proc)
         assert resume_plan(raw, params, proc_dir=proc) == {}
-    before = nebula3d.load(paths.backfilled)
-    assert int((~np.isfinite(before.data) & before.mask).sum()) == 8
+    with h5py.File(paths.backfilled) as f:  # the reader would mask them
+        data = f["MDHistoWorkspace/data"]
+        assert (~np.isfinite(data["signal"][:]) & (data["mask"][:] == 0)).sum() == 8
 
     # a run of the later stages alone would read it: refused
     with pytest.raises(pipeline.StaleInputError, match="run from the backfill"):
@@ -366,10 +367,11 @@ def test_a_backfill_that_left_nan_marked_measured_is_made_again(
     # the whole run makes it, and what follows, again, and once
     plan = resume_plan(raw, params, proc_dir=proc)
     assert set(plan) == set(LATER)
-    assert "calculation 1, now 2" in plan["backfill"]
+    assert "calculation 1, now 3" in plan["backfill"]
     run_pipeline(raw, params, proc_dir=proc)
     after = nebula3d.load(paths.backfilled)
-    assert np.isfinite(after.data[after.mask]).all()
+    pocket = after.mask[11:13, 19:21, 12:14]
+    assert pocket.all() and np.isfinite(after.data[after.mask]).all()
     assert resume_plan(raw, params, proc_dir=proc) == {}
 
 
@@ -395,10 +397,9 @@ def test_a_backfill_that_left_no_nan_marked_measured_is_kept(tmp_path, monkeypat
                        stages=("flatten", "pdf", "pdf_check")) == {}
 
 
-def test_a_backfill_of_nan_the_raw_file_calls_measured_is_made_again_once(tmp_path, monkeypatch):
-    """An HDF5 file without a mask calls its NaN measured, and either number
-    leaves it so.  The backfill's file cannot tell that from the fault: it is
-    made again, comes out the same, and is then kept."""
+def test_a_backfill_of_nan_the_raw_file_calls_measured_is_made_again(tmp_path, monkeypatch):
+    """Number 2 read NaN in an HDF5 file without a mask as measured, and left it so.  The
+    punch is read with it masked, and the backfill made again is a fresh run's."""
     vol = nebula3d.load(_raw(tmp_path, ORTHORHOMBIC, n=33))
     pocket = (slice(11, 13), slice(19, 21), slice(12, 14))
     vol.data[pocket] = np.nan
@@ -406,21 +407,28 @@ def test_a_backfill_of_nan_the_raw_file_calls_measured_is_made_again_once(tmp_pa
     with h5py.File(raw, "w") as f:
         for name in ("data", "sigma", "h_axis", "k_axis", "l_axis", "ub_matrix"):
             f[f"entry/{name}"] = getattr(vol, name)
-    proc = tmp_path / "processed"
+    proc, today = tmp_path / "processed", nebula3d.load
+
+    def as_number_2_read_it(path, **kwargs):
+        out = today(path, **kwargs)
+        out.mask |= ~np.isfinite(out.data)
+        return out
     with monkeypatch.context() as old:
-        _backfill_of_number_1(old)
+        old.setattr(nebula3d, "load", as_number_2_read_it)
+        old.setitem(stages.STAGE, "backfill",
+                    dataclasses.replace(stages.STAGE["backfill"], calculation=2))
         paths = run_pipeline(raw, _params(), proc_dir=proc)
-    before = nebula3d.load(paths.backfilled)
-    assert np.isnan(before.data[pocket]).all() and before.mask[pocket].all()
+        assert np.isnan(as_number_2_read_it(paths.backfilled).data[pocket]).all()
 
     with pytest.raises(pipeline.StaleInputError, match="run from the backfill"):
         run_pipeline(raw, _params(), proc_dir=proc, stages=("flatten", "pdf", "pdf_check"))
     assert set(resume_plan(raw, _params(), proc_dir=proc)) == set(LATER)
     run_pipeline(raw, _params(), proc_dir=proc)
-    after = nebula3d.load(paths.backfilled)
-    np.testing.assert_array_equal(after.data, before.data)
-    np.testing.assert_array_equal(after.sigma, before.sigma)
-    np.testing.assert_array_equal(after.mask, before.mask)
+    fresh = run_pipeline(raw, _params(), proc_dir=tmp_path / "fresh")
+    again, new = nebula3d.load(paths.backfilled), nebula3d.load(fresh.backfilled)
+    assert again.mask[pocket].all() and np.isfinite(again.data[pocket]).all()
+    np.testing.assert_array_equal(again.data, new.data)
+    np.testing.assert_array_equal(again.mask, new.mask)
     assert resume_plan(raw, _params(), proc_dir=proc) == {}
 
 
