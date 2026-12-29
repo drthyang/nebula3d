@@ -1,4 +1,4 @@
-// Reciprocal-space cleanup viewer — replaces examples/explore_slice.py.
+// Reciprocal-space cleanup viewer.
 // One view per existing HKLVolume stage in a workspace (grid · focus · single),
 // all on the same plane and cut, one shared colour scale and one linked view,
 // so the cleanup stages are directly comparable.

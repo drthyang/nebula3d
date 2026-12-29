@@ -1,7 +1,7 @@
 """End-to-end integration test of the full pipeline on synthetic data.
 
 Exercises the real API:
-    EmptySubtractor → PatchedRingModel → bragg_mask → backfill_bragg
+    PatchedRingModel → bragg_mask → backfill_bragg
     → compute_delta_pdf
 """
 
@@ -12,7 +12,7 @@ import numpy as np
 
 from nebula3d.analysis import backfill_bragg, bragg_mask, compute_delta_pdf
 from nebula3d.core import HKLVolume
-from nebula3d.preprocessing import EmptySubtractor, PatchedRingModel
+from nebula3d.preprocessing import PatchedRingModel
 from nebula3d.preprocessing.ring_model import _gaussian
 
 RING_Q = 2.6
@@ -28,7 +28,7 @@ def _azimuthal_texture(vol: HKLVolume) -> np.ndarray:
     return 1.0 + 0.3 * np.cos(2 * phi)
 
 
-def _synthetic_vol(shape=(25, 25, 25), seed=0, with_environment_ring=True):
+def _synthetic_vol(shape=(25, 25, 25), seed=0):
     rng = np.random.default_rng(seed)
     h = np.linspace(-3, 3, shape[0])
     k = np.linspace(-3, 3, shape[1])
@@ -51,69 +51,35 @@ def _synthetic_vol(shape=(25, 25, 25), seed=0, with_environment_ring=True):
         bragg[ih, ik, il] = 500.0
 
     data = diffuse + ring + bragg + rng.normal(0, 0.05, shape)
-    if not with_environment_ring:
-        data = data - 0.0  # placeholder; empty scan has its own ring below
     return HKLVolume.from_arrays(data, (h[0], h[-1]), (k[0], k[-1]), (l[0], l[-1]), ub_matrix=ub)
-
-
-def _empty_scan(shape=(25, 25, 25)):
-    """Environment ring only (no sample diffuse / Bragg)."""
-    h = np.linspace(-3, 3, shape[0])
-    k = np.linspace(-3, 3, shape[1])
-    l = np.linspace(-3, 3, shape[2])
-    ub = 2 * np.pi * np.eye(3) / 4.0
-    vol = HKLVolume.from_arrays(
-        np.ones(shape), (h[0], h[-1]), (k[0], k[-1]), (l[0], l[-1]), ub_matrix=ub
-    )
-    q_mag = vol.q_magnitude()
-    # Small environment ring at a different |Q| than the sample-holder ring.
-    data = 0.5 + _gaussian(q_mag, 20.0, 3.4, 0.08)
-    return HKLVolume.from_arrays(data, (h[0], h[-1]), (k[0], k[-1]), (l[0], l[-1]), ub_matrix=ub)
-
-
-def test_empty_subtraction_reduces_environment_ring():
-    sample = _synthetic_vol()
-    empty = _empty_scan()
-    # Inject the environment ring into the sample too.
-    sample = dataclasses.replace(sample, data=sample.data + empty.data - 0.5)
-
-    sub = EmptySubtractor(empty, scale_q_range=(3.2, 3.6))
-    out = sub.subtract(sample)
-    assert np.isfinite(out.data).all()
-    assert 0.0 < sub.scale < 5.0
 
 
 def test_full_pipeline_runs_and_produces_finite_dpdf():
     vol = _synthetic_vol()
 
-    # (1) Empty-scan subtraction (no-op environment here; exercises the API).
-    empty = _empty_scan()
-    vol1 = EmptySubtractor(empty, scale=0.0).subtract(vol)
-    assert np.isfinite(vol1.data).all()
-
-    # (2) Factored ring model: fit with an explicit hint, then subtract.
+    # (1) Factored ring model: fit with an explicit hint, then subtract.
     model = PatchedRingModel(n_patches=24, n_fourier=4, n_radial_bins=30,
                              snr_mask_threshold=2.0)
-    fitted = model.fit(vol1, ring_hints=[RING_Q])
+    fitted = model.fit(vol, ring_hints=[RING_Q])
     assert len(fitted.rings) == 1
     assert np.isfinite(fitted.rank1_variance)
-    vol2, I_ring = model.subtract(vol1, fitted)
+    vol2, I_ring = model.subtract(vol, fitted)
     assert np.isfinite(vol2.data).all()
     assert np.isfinite(I_ring).all()
 
-    # (3) Bragg punch (the ring model's SNR mask stays masked too).
+    # (2) Bragg punch (the ring model's SNR mask stays masked too).
     b_keep = bragg_mask(vol2, punch_frame="q", punch_q_radius=0.35 * np.pi / 2)
     punched = vol2.mask & ~b_keep
     vol2.apply_mask(b_keep)
     assert not vol2.mask.all()
 
-    # (4) Backfill every punched hole from its surroundings.  The box corners
+    # (3) Backfill every punched hole from its surroundings.  The box corners
     # the ring model left unmodelled reach the box edge, so they stay masked.
     vol_diffuse = backfill_bragg(vol2, method="laplace", punched=punched)
     assert np.isfinite(vol_diffuse.data).all()
     assert vol_diffuse.mask[punched | vol2.mask].all()
 
-    # (5) 3D-ΔPDF.
+    # (4) 3D-ΔPDF.
     dpdf = compute_delta_pdf(vol_diffuse, apodization="hann", zero_pad=False)
     assert dpdf.data.shape == vol.data.shape
     assert np.isfinite(dpdf.data).all()

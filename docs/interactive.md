@@ -12,43 +12,17 @@ GUI: each plot function takes an `HKLVolume`, draws into a Matplotlib `Axes`
 IPython session, or a Jupyter notebook. Future interactive front-ends (widget
 panels, a dashboard, Mantid-side hooks) should build on these same primitives.
 
-> This page documents the **matplotlib viewers and the `nebula3d.visualization`
-> API**. For copy-paste launch commands, see
+> Beside the page's cleanup viewer (section 1), this documents the **matplotlib
+> viewers and the `nebula3d.visualization` API**. For copy-paste launch commands, see
 > [commands.md](commands.md); for the browser console, see [web.md](web.md).
 
 ---
 
 ## 1. Cleanup QA Viewer
 
-The current real-data QA entry point is `examples/explore_slice.py`. It processes
-all H planes, then opens a four-panel viewer with an **H/K/L plane selector** and
-a cut-position slider:
-
-```bash
-env PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl USE_BACKGROUND=0 \
-PUNCH_PRESET=cc_on MODE=both MIN_I=0.8 \
-INTEGER_FIT_POSITION=1 INTEGER_FIT_SHAPE=1 INTEGER_H_GUARD=0.12 \
-SEARCH_EXCLUDE_H=-0.6667,-0.3333,0.3333,0.6667 SEARCH_EXCLUDE_H_WIDTH=0.08 \
-BACKFILL_METHOD=local H_VALUE=0.3333 \
-python3 examples/explore_slice.py
-```
-
-Panels:
-
-- `data`
-- `Removed ring`
-- `Punched`
-- `Backfilled`
-
-The H/K/L radio selector (bottom-left, above the linear/log toggle) retargets the
-slider to the matching fixed axis and redraws all four panels as `0kl`, `h0l`, or
-`hk0` slices. Set the initial orientation with `VIEW_AXIS=H|K|L` (default `H`)
-and the initial cut with `{H,K,L}_VALUE` (default `0.3333` for H, else `0.0`).
-
-> The selector only changes how the volumes are **displayed**. The in-script
-> ring-removal compute path always works along H (`0kl` planes); to ring-remove
-> along K or L, process the volume with `remove_rings_3d.py SLICE_AXIS=K|L` and
-> load the result via `RING_FILE`.
+The **Reciprocal cleanup** viewer in the [web console](web.md) shows the available
+cleanup stages side by side with an **H/K/L plane selector** and a cut-position
+slider.
 
 Use this viewer to inspect integer-H Bragg cleanup and fractional-H diffuse
 preservation before running the final 3D-ΔPDF transform.
@@ -66,8 +40,8 @@ TEMP=<T> PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl python3 examples/compare_ring_mode
 ```
 
 All image panels share their axes, so zooming one zooms all, and the zoom holds
-while you scrub the plane slider. The H/K/L selector, vmin/vmax and linear/log₁₀
-controls work as in `explore_slice.py`; "removed max" scales the bottom row.
+while you scrub the plane slider. The H/K/L selector switches planes, vmin/vmax
+and linear/log₁₀ scale the top row, and "removed max" scales the bottom row.
 
 Each model is computed once through the pipeline's own path
 (`pipeline.load_input` → `pipeline.remove_rings` with that model's default
@@ -326,7 +300,7 @@ import matplotlib; matplotlib.use("Agg")
   as more views are added.
 - **Implemented interactive front-ends** (see sections 1–2):
   - cleanup before/after panel wired to the pipeline with an H/K/L plane
-    selector and a cut slider (`examples/explore_slice.py`);
+    selector and a cut slider (**Reciprocal cleanup** in the web console);
   - linked ΔPDF real-space views — single-plane `x_H`-slider viewer
     (`examples/explore_delta_pdf.py`) and the three-plane orthoslice viewer
     with movable cuts (`examples/explore_delta_pdf_ortho.py`);

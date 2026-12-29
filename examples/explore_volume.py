@@ -1,11 +1,9 @@
-"""Interactive 3D-volume ring-removal preview — same 3 panels as
-``explore_slice.py`` (data | removed rings | residual) but with an extra **H
-slider** so you can scrub through every plane of the *already-processed* volume.
+"""Interactive 3D-volume ring-removal preview (data | removed rings | residual).
 
-Unlike ``explore_slice.py`` (which fits ONE slice live), this loads the full 3D
-residual written by ``examples/remove_rings_3d.py`` and the raw data, then scrubs
-in place — the heavy compute already happened in the driver, so moving the H
-slider just re-indexes the in-memory volumes (responsive even at 301 planes).
+This loads the full 3D residual written by ``examples/remove_rings_3d.py``
+and the raw data, then scrubs in place — the heavy compute already happened
+in the driver, so moving the H slider just re-indexes the in-memory volumes
+(responsive even at 301 planes).
 Loading both 689 MB volumes is the only heavy part (~1.4 GB RAM).
 
 Run::
@@ -78,8 +76,8 @@ slider_max = float(os.environ.get("SLIDER_MAX", "1.0"))
 print(f"volume (H,K,L)={data.data.shape}  H range "
       f"[{data.h_axis.min():.3g}, {data.h_axis.max():.3g}]  "
       f"start H={H_VALUE}", flush=True)
-print("Drag the H slider to scrub planes; vmin/vmax sliders + linear/log toggle "
-      "as in explore_slice.  Close the window to exit.", flush=True)
+print("Drag the H slider to scrub planes.  Use the vmin/vmax sliders and linear/log "
+      "toggle to adjust the display.  Close the window to exit.", flush=True)
 
 interactive_slices(
     [("0kl data", data), ("removed rings (I_ring)", removed),

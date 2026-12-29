@@ -16,8 +16,7 @@ order makes them weaker with distance. The correlation length ξ is the length
 over which they fade, and it can differ with direction.
 
 The same number is the inverse width of the diffuse maximum in reciprocal
-space (`nebula3d.analysis.peak_profile` fits that, on line cuts through one
-peak). The two routes see different ranges. A long ξ is a narrow reciprocal
+space. The two routes see different ranges. A long ξ is a narrow reciprocal
 peak, which the Bragg punch removes if it sits on a node, so the ΔPDF cannot
 show it. A short ξ is a broad peak that is hard to separate from background
 on a line cut, but it is a handful of clear features in the ΔPDF.

@@ -780,23 +780,20 @@ The metrics are in `nebula3d.analysis.bragg_qa`.
 
 ## Recommended QA Settings
 
-For the cleanup viewer, `examples/explore_slice.py`, which reads the punch and
-backfill settings below (it takes the protected planes as an explicit
-`SEARCH_EXCLUDE_H` list):
+Settings for the [punch and backfill scripts](../pipeline.md#run-stages-manually):
 
-```bash
-PUNCH_PRESET=cc_on MODE=both MIN_I=0.8 \
-INTEGER_FIT_POSITION=1 INTEGER_FIT_SHAPE=1 INTEGER_H_GUARD=0.12 \
-MIN_SIGNIFICANCE=5 PUNCH_FOOTPRINT=profile PROFILE_N_SIGMA=0.5 \
-SEARCH_EXCLUDE_H=-0.6667,-0.3333,0.3333,0.6667 SEARCH_EXCLUDE_H_WIDTH=0.08 \
-BACKFILL_METHOD=laplace \
-python3 examples/explore_slice.py
+```text
+PUNCH_PRESET=cc_on MODE=both MIN_I=0.8
+INTEGER_FIT_POSITION=1 INTEGER_FIT_SHAPE=1 INTEGER_H_GUARD=0.12
+MIN_SIGNIFICANCE=5 PUNCH_FOOTPRINT=profile PROFILE_N_SIGMA=0.5
+SEARCH_EXCLUDE_H=-0.6667,-0.3333,0.3333,0.6667 SEARCH_EXCLUDE_H_WIDTH=0.08
+METHOD=laplace
 ```
 
 The pipeline's own default footprint is `own`, not `profile`. The punch script,
 `punch_bragg_3d.py`, takes no `MIN_PROM` (its integer-mode prominence is fixed
-at 1.0, as the viewer's default is), and the backfill script,
-`backfill_bragg_3d.py`, reads `METHOD`, not `BACKFILL_METHOD`.
+at 1.0).
 
+Use the web console's **Reciprocal cleanup** viewer to compare stages.
 Inspect `H=0` for residual Bragg peaks and `H=±1/3`, `±2/3` for diffuse
 preservation.

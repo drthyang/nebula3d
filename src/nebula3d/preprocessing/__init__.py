@@ -14,11 +14,10 @@ The stack-pooled sector model (``fit_pooled_rings``) reads each ring's radial
 profile non-parametrically in small solid-angle cells pooled across neighbouring
 planes, so it follows rings whose |Q| position and width wander with direction.
 
-The earlier empty-subtraction, per-slice patched/parametric, masking, and backfill
+The earlier per-slice patched/parametric, masking, and backfill
 components remain public for comparison and specialized workflows.
 """
 
-from nebula3d.preprocessing.empty_subtraction import EmptySubtractor
 from nebula3d.preprocessing.flatten_floors import ShellFloors, shell_floors
 from nebula3d.preprocessing.global_rings import (
     AluminumLine,
@@ -41,11 +40,9 @@ from nebula3d.preprocessing.pooled_rings import (
     fit_pooled_rings,
 )
 from nebula3d.preprocessing.powder_rings import (
-    RingProfile,
     RingShell,
     al_ring_q_positions,
     detect_ring_shells,
-    fit_ring_profiles,
     line_profile,
     mask_ring_shells,
     radial_profile,
@@ -73,7 +70,6 @@ from nebula3d.preprocessing.sampling import azimuthal_sampling_mask, trim_covera
 
 __all__ = [
     # Primary pipeline
-    "EmptySubtractor",
     "GlobalRingConfig",
     "GlobalRingDiagnostics",
     "GlobalRingResult",
@@ -109,11 +105,9 @@ __all__ = [
     "trim_coverage_edge",
     # Utilities / diagnostics
     "RingShell",
-    "RingProfile",
     "detect_ring_shells",
     "mask_ring_shells",
     "radial_profile",
     "line_profile",
-    "fit_ring_profiles",
     "al_ring_q_positions",
 ]

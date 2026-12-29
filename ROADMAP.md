@@ -90,14 +90,13 @@ Current production path:
 
 - `examples/punch_bragg_3d.py`
 - `examples/backfill_bragg_3d.py`
-- `examples/explore_slice.py` for interactive all-H QA.
+- The web console's **Reciprocal cleanup** viewer for interactive all-H QA.
 
 Current recommended QA settings:
 
 ```bash
 MODE=both
 MIN_I=0.8
-MIN_PROM=0.8
 INTEGER_FIT_POSITION=1
 INTEGER_FIT_SHAPE=1
 INTEGER_H_GUARD=0.12
@@ -106,7 +105,7 @@ PUNCH_FOOTPRINT=profile
 PROFILE_N_SIGMA=0.5
 SEARCH_EXCLUDE_H_FRACTIONS=0.3333,0.6667
 SEARCH_EXCLUDE_H_WIDTH=0.08
-BACKFILL_METHOD=laplace
+METHOD=laplace
 ```
 
 Current decisions:
@@ -270,9 +269,9 @@ Next work / open validation:
 - Interpret the correlation lattice against the average structure and any
   satellite modulation.
 
-## Phase 4b — 3D-PDF And Satellite Diagnostic  Implemented
+## Phase 4b — 3D-PDF  Implemented
 
-Two siblings to the ΔPDF path, added 2026-06-08:
+A sibling to the ΔPDF path, added 2026-06-08:
 
 - **3D-PDF (total scattering, Bragg kept).** `examples/run_pipeline_pdf.py` +
   `examples/pdf_3d.py` skip the punch/backfill and transform the total
@@ -280,11 +279,6 @@ Two siblings to the ΔPDF path, added 2026-06-08:
   Reuses `compute_delta_pdf` and the shared `*_ringremoved.h5`; `SUBTRACT_BG` is
   off (it is a ΔPDF-only axis-cross fix). Output `*_3dpdf.h5` carries a `kind`
   attr so the ortho viewer labels 3D-PDF vs 3D-ΔPDF.
-- **Bragg/diffuse separation diagnostic.** `examples/investigate_bragg_diffuse.py`
-  + `nebula3d.analysis.peak_profile`, for diffuse scattering co-located with
-  sharp Bragg or satellite features. Calibrates resolution σ(|Q|) on sharp
-  Bragg peaks, fits a sharp core + broad diffuse per axis, and reports ξ and the
-  diffuse fraction.
 
 Open: decide "Phase B" — subtract the sharp core but keep the broad diffuse at
 the satellites, rather than punching them.

@@ -481,16 +481,8 @@ lever is texture **contrast** (lower `texture_ridge`, higher `n_fourier`).
 The older algorithm is still useful background and remains available for
 comparison. It assumes a shared azimuthal texture across all rings.
 
-### Step 1 — Empty-scan subtraction  (`EmptySubtractor`)
-
-```
-I_residual(Q) = I_sample(Q) − s × I_empty(Q)
-```
-
-The empty-environment scan removes the cryostat/furnace ring. The scale `s` is estimated
-analytically by minimising the residual in a ring-dominated |Q| window
-(`s = Σ I_sample·I_empty / Σ I_empty²`). A residual ring from the **sample holder**
-remains, because the holder is present only during the sample scan.
+It starts from data with the empty scan already subtracted (in the data reduction); the
+package's own step 1 for that was taken out.
 
 ### Step 2 — Factored ring model  (`PatchedRingModel`)
 
