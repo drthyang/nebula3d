@@ -28,7 +28,7 @@ A test that mocks the API and checks the wiring is not one.
 | `grain_check` | Groups off-lattice peaks into orbits; tests them against the nodes and as a rotated lattice | A second grain and its angle, a UB 0.9° off, random directions (`grains.test.ts`) | None found |
 | `ub_check` | Fits the UB to the Bragg nodes' centres; the offsets by \|Q\| band and direction | Fit of a known rotation and cell (`test_ub_refine.py`); a 0.5° rotation (`test_faults.py`); replay, 0.602° for 0.6°. The sweep read 0.601° for 0.6° | Reports an unexplained offset (origin shift) only as an RMS, not the shift (finding 2) |
 | `line_profile` | A row or column through any stage, with its maximum | Row and column of a constructed slice | None found |
-| `bragg_peaks` | The punch's fitted peaks, sorted | Sorting (`tools.test.ts`); the fit is tested in Python (`test_peak_profile.py`) | None found |
+| `bragg_peaks` | The punch's fitted peaks, sorted | Sorting (`tools.test.ts`); the fit is tested in Python (`test_bragg.py`) | None found |
 | `consistency_details` | The saved back-FFT check | None for the tool | Its r is limited by noise on unsymmetrised data (finding 3) |
 | `run_log` | The last run's log lines | Line selection | None found |
 | `compare_datasets` | One cut's metrics across datasets | None | Untested; a validation run is given one dataset |

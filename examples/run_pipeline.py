@@ -1,7 +1,7 @@
 """End-to-end nebula3d workflow: raw .nxs → 3D-ΔPDF → consistency QA.
 
 Runs the processing stages in order, runs the back-FFT consistency check, then
-opens the interactive viewers:
+opens the interactive viewer:
 
     1. remove_rings_3d.py     raw .nxs                  → *_ringremoved.h5
     2. punch_bragg_3d.py      *_ringremoved.h5          → *_braggpunched.h5
@@ -11,9 +11,7 @@ opens the interactive viewers:
                                background-removal step; default ON, FLATTEN=0 to skip)
     5. delta_pdf.py           *_flattened.h5            → *_delta_pdf.h5
     6. delta_pdf_consistency.py  back-FFT ΔPDF check    → *_consistency.png
-    7. explore_slice.py       (4-panel KL QA: data | ring removed | punched |
-                               backfilled — H + vmin/vmax sliders)
-    8. explore_delta_pdf_ortho.py   (ΔPDF real-space orthoslices, sliders)
+    7. explore_delta_pdf_ortho.py   (ΔPDF real-space orthoslices, sliders)
 
 Background removal is an explicit step (4 — the radial flatten), NOT a hidden
 blur inside the FFT: the ΔPDF's own Gaussian `SUBTRACT_BG` is OFF by default
@@ -106,7 +104,6 @@ STAGE_DEFAULTS = {
         "SUBTRACT_BG": "0",
         "APODIZE": "gaussian", "GAUSSIAN_SIGMA": "0.4",
     },
-    "qa": {"H_VALUE": "0.3333", "SLIDER_MIN": "0.0", "SLIDER_MAX": "1.0"},
     "viewer": {"RMAX": "50"},
 }
 
@@ -200,14 +197,14 @@ print(f"chain : ringremoved → braggpunched → backfilled {flatten_link}→ _d
 # ------------------------------------------------------------------
 # stages 1–4 (rings, punch, backfill, background flatten)
 # ------------------------------------------------------------------
-_stage("rings", "1/8 ring removal", "remove_rings_3d.py", ring_out, "DATA_FILE", raw)
-_stage("punch", "2/8 Bragg punch", "punch_bragg_3d.py", punch_out, "DATA_FILE", ring_out)
-_stage("backfill", "3/8 Bragg backfill", "backfill_bragg_3d.py", fill_out, "DATA_FILE", punch_out)
+_stage("rings", "1/7 ring removal", "remove_rings_3d.py", ring_out, "DATA_FILE", raw)
+_stage("punch", "2/7 Bragg punch", "punch_bragg_3d.py", punch_out, "DATA_FILE", ring_out)
+_stage("backfill", "3/7 Bragg backfill", "backfill_bragg_3d.py", fill_out, "DATA_FILE", punch_out)
 if FLATTEN:
-    _stage("flatten", "4/8 radial background flatten (background removal)",
+    _stage("flatten", "4/7 radial background flatten (background removal)",
            "flatten_background_3d.py", flatten_out, "DATA_FILE", fill_out)
 else:
-    print("[skip] 4/8 radial background flatten: FLATTEN=0 — background NOT "
+    print("[skip] 4/7 radial background flatten: FLATTEN=0 — background NOT "
           "removed unless an explicit SUBTRACT_BG is set", flush=True)
 
 # ------------------------------------------------------------------
@@ -282,14 +279,14 @@ print(f"[background] step-4 radial flatten: {'ON' if FLATTEN else 'OFF'}   |   "
 pdf_config = _pdf_transform_config(pdf_env)
 ran_pdf = False
 if _pdf_is_current(pdf_out, pdf_input.name, pdf_config, pdf_input) and not _forced("pdf"):
-    print(f"[skip] 5/8 3D-ΔPDF: {pdf_out.name} is current for this dataset "
+    print(f"[skip] 5/7 3D-ΔPDF: {pdf_out.name} is current for this dataset "
           "and transform config (FORCE=1 or FORCE_FROM=pdf to redo)", flush=True)
 else:
     if pdf_out.exists():
         print(f"[stale] {pdf_out.name} is from a different dataset/config, or older than "
               f"{pdf_input.name} — recomputing",
               flush=True)
-    _run("5/8 3D-ΔPDF", "delta_pdf.py", pdf_env)
+    _run("5/7 3D-ΔPDF", "delta_pdf.py", pdf_env)
     ran_pdf = True
 
 # ------------------------------------------------------------------
@@ -297,35 +294,25 @@ else:
 # ------------------------------------------------------------------
 if CONSISTENCY:
     if consistency_png.exists() and not ran_pdf and not _forced("check"):
-        print(f"[skip] 6/8 consistency check: {consistency_png.name} exists "
+        print(f"[skip] 6/7 consistency check: {consistency_png.name} exists "
               "(FORCE=1 or FORCE_FROM=check to redo)", flush=True)
     else:
         _run(
-            "6/8 consistency check (back-FFT ΔPDF → reciprocal space)",
+            "6/7 consistency check (back-FFT ΔPDF → reciprocal space)",
             "delta_pdf_consistency.py",
             _stage_env("pdf", DATA_FILE=pdf_input, OUT_PNG=consistency_png),
         )
 else:
-    print("[skip] 6/8 consistency check: CONSISTENCY=0", flush=True)
+    print("[skip] 6/7 consistency check: CONSISTENCY=0", flush=True)
 
 # ------------------------------------------------------------------
-# stages 7–8: interactive viewers (close each window to advance)
+# stage 7: ΔPDF real-space orthoslice viewer
 # ------------------------------------------------------------------
 if os.environ.get("NO_VIEWER", "0") == "1":
     print(f"\nNO_VIEWER=1 — done. ΔPDF cached at {pdf_out}", flush=True)
     sys.exit(0)
 
-# 7/8 processed-data QA: 4-panel KL viewer (data | ring removed | punched |
-# backfilled) with H + vmin/vmax sliders, loading the precomputed stages so
-# nothing is recomputed.
-print(f"\n{'='*70}\n▶ 7/8 processed-data QA viewer (KL plane; H + vmin/vmax sliders)"
-      f"\n{'='*70}", flush=True)
-qa_env = _stage_env("qa", DATA_FILE=raw, RING_FILE=ring_out,
-                    PUNCH_FILE=punch_out, BACKFILL_FILE=fill_out)
-subprocess.run([PY, str(HERE / "explore_slice.py")], env=qa_env, cwd=REPO)
-
-# 8/8 ΔPDF real-space orthoslice viewer
-print(f"\n{'='*70}\n▶ 8/8 3D-ΔPDF orthoslice viewer\n{'='*70}", flush=True)
+print(f"\n{'='*70}\n▶ 7/7 3D-ΔPDF orthoslice viewer\n{'='*70}", flush=True)
 viewer_env = _stage_env("viewer", PDF_FILE=pdf_out)
 subprocess.run([PY, str(HERE / "explore_delta_pdf_ortho.py")], env=viewer_env, cwd=REPO)
 print("workflow complete.", flush=True)

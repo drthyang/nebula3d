@@ -376,10 +376,8 @@ class PatchedRadialRingModel:
         second differences between neighboring patch amplitudes.
     ring_templates : sequence, optional
         Fixed radial ring shapes, each an object with ``q_center`` and ``sigma``
-        attributes (e.g. :class:`~nebula3d.preprocessing.powder_rings.RingProfile`)
-        or a ``(q_center, sigma)`` tuple — typically from a Bragg-free linecut
-        (:func:`~nebula3d.preprocessing.powder_rings.fit_ring_profiles`).  When
-        given, each patch's ring profile is rebuilt as Σ aᵢ·Gᵢ(|Q|) with the
+        attributes or a ``(q_center, sigma)`` tuple — typically from a Bragg-free
+        linecut.  When given, each patch's ring profile is rebuilt as Σ aᵢ·Gᵢ(|Q|) with the
         amplitudes ``aᵢ`` projected from the patch's baseline-subtracted profile,
         so the subtracted radial *shape* matches the measured ring width exactly
         (the trimmed per-patch profile otherwise slightly under-fills the peak

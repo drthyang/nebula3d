@@ -1651,7 +1651,7 @@ def build_manual(output_path: str) -> None:
         "The script <tt>examples/run_pipeline.py</tt> runs the compute stages in "
         "order: ring removal, Bragg punch, backfill, background correction, the "
         "3D-ΔPDF transform and the consistency check. It skips the stages whose "
-        "outputs already exist, then opens the cleanup and ΔPDF viewers:"
+        "outputs already exist, then opens the ΔPDF viewer:"
     ))
     story.append(code_block(
         "DATA_FILE=data/raw/your_volume_cc_sub_bkg.nxs \\\n"
@@ -2083,17 +2083,9 @@ def build_manual(output_path: str) -> None:
 
     story.append(H3("Cleanup QA Viewer"))
     story.append(P(
-        "Four-panel view (raw → ring-removed → Bragg-punched → backfilled) "
-        "with H/K/L plane selector and cut-position slider. Use to verify that integer-H "
-        "Bragg peaks are cleanly removed and fractional-H diffuse planes are preserved:"
-    ))
-    story.append(code_block(
-        "PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl \\\n"
-        "  PUNCH_PRESET=cc_on MODE=both MIN_I=0.8 MIN_PROM=0.8 \\\n"
-        "  INTEGER_FIT_POSITION=1 INTEGER_FIT_SHAPE=1 INTEGER_H_GUARD=0.12 \\\n"
-        "  SEARCH_EXCLUDE_H_FRACTIONS=0.3333,0.6667 SEARCH_EXCLUDE_H_WIDTH=0.08 \\\n"
-        "  H_VALUE=0.3333 \\\n"
-        "  python examples/explore_slice.py"
+        "In the browser console's Reciprocal cleanup viewer, compare the available "
+        "stages on the same H, K or L cut. Use it to verify that integer-H "
+        "Bragg peaks are cleanly removed and fractional-H diffuse planes are preserved."
     ))
 
     story.append(H3("3D-ΔPDF Orthoslice Viewer (Recommended)"))

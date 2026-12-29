@@ -808,7 +808,7 @@ function sec6() {
     lead("One command for the whole pipeline, or run each stage on its own — outputs are kept and skipped when present."),
 
     h2("6.1", "One-Command Pipeline"),
-    p("examples/run_pipeline.py runs the compute stages in order: ring removal, Bragg punch, backfill, background correction, the 3D-ΔPDF transform and the consistency check. It skips the stages whose outputs already exist, then opens the cleanup and ΔPDF viewers:"),
+    p("examples/run_pipeline.py runs the compute stages in order: ring removal, Bragg punch, backfill, background correction, the 3D-ΔPDF transform and the consistency check. It skips the stages whose outputs already exist, then opens the ΔPDF viewer:"),
     ...code(`DATA_FILE=data/raw/your_volume_cc_sub_bkg.nxs \\
 PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl \\
   python3 examples/run_pipeline.py`, "bash"),
@@ -1067,13 +1067,7 @@ plot_azimuthal_map(data, q_center=2.69)`, "python"),
     h2("8.5", "Interactive Viewers"),
     p("These Matplotlib viewers run from the command line. The browser console (Section 9) shows the same stages in linked views."),
     h3("Cleanup QA viewer"),
-    p("Four panels — raw → ring-removed → Bragg-punched → backfilled — with an H/K/L plane selector and a cut slider. Use it to confirm integer-H Bragg peaks are removed and fractional-H diffuse planes are preserved."),
-    ...code(`PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl \\
-  PUNCH_PRESET=cc_on MODE=both MIN_I=0.8 MIN_PROM=0.8 \\
-  INTEGER_FIT_POSITION=1 INTEGER_FIT_SHAPE=1 INTEGER_H_GUARD=0.12 \\
-  SEARCH_EXCLUDE_H_FRACTIONS=0.3333,0.6667 SEARCH_EXCLUDE_H_WIDTH=0.08 \\
-  H_VALUE=0.3333 \\
-  python examples/explore_slice.py`, "bash"),
+    p("In the browser console's Reciprocal cleanup viewer, compare the available stages on the same H, K or L cut. Use it to confirm integer-H Bragg peaks are removed and fractional-H diffuse planes are preserved."),
     h3("3D-ΔPDF orthoslice viewer (recommended)"),
     p("All three orthogonal real-space planes (x_H–y_K, x_H–z_L, y_K–z_L) with independent cut sliders, a contrast multiplier, and a unit-cell gridline toggle:"),
     ...code(`PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl \\

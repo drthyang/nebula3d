@@ -23,14 +23,13 @@ HKL volume (NeXus Viewer export, Mantid, or NEBULA3D's own)
   4. background correction (flatten) examples/flatten_background_3d.py
   5. 3D-ΔPDF transform              examples/delta_pdf.py
   6. back-FFT consistency check     examples/delta_pdf_consistency.py
-  7. cleanup / ΔPDF viewers         examples/explore_slice.py, examples/explore_delta_pdf_ortho.py
+  7. ΔPDF viewer                    examples/explore_delta_pdf_ortho.py
   8. AI review and tuning (optional) web NEBULA Pilot — local or cloud LLM
 ```
 
 For a **3D-PDF** (total scattering with the Bragg peaks *kept* — a Patterson-like
 map) instead of the ΔPDF, use `examples/run_pipeline_pdf.py`, which skips the
-punch and backfill stages. To characterise magnetic diffuse that sits *at* the
-Bragg satellites, use `examples/investigate_bragg_diffuse.py`.
+punch and backfill stages.
 
 ## Input data
 
@@ -88,7 +87,7 @@ python3 examples/run_pipeline.py
 
 `examples/run_pipeline.py` runs all compute stages, skips stages whose outputs
 already exist, writes the 3D-ΔPDF, runs the consistency check, then opens the
-cleanup and ΔPDF viewers. The stages are: (1) ring removal, (2) Bragg punch,
+ΔPDF viewer. The stages are: (1) ring removal, (2) Bragg punch,
 (3) Bragg backfill, (4) **background correction** (the radial-background flatten) — the explicit
 background-removal step (default on; `FLATTEN=0` to skip), (5) 3D-ΔPDF FFT,
 (6) back-FFT consistency check. The background is removed at step 4, not by a
@@ -125,7 +124,7 @@ Useful overrides:
 | Variable | Effect |
 | --- | --- |
 | `DATA_FILE=/path/to/file.nxs` | Use a specific input file. |
-| `NO_VIEWER=1` | Stop after writing outputs and the consistency check; do not open GUI viewers. |
+| `NO_VIEWER=1` | Stop after writing outputs and the consistency check; do not open the GUI viewer. |
 | `FORCE=1` | Recompute every stage. |
 | `FORCE_FROM=rings|punch|backfill|flatten|pdf|check` | Recompute from one stage onward. |
 | `FLATTEN=0` | Skip the radial-background flatten (step 4). |
@@ -793,19 +792,8 @@ saved check.
 
 ## Visual QA
 
-Inspect cleanup across H:
-
-```bash
-PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl USE_BACKGROUND=0 \
-PUNCH_PRESET=cc_on MODE=both MIN_I=0.8 \
-INTEGER_FIT_POSITION=1 INTEGER_FIT_SHAPE=1 INTEGER_H_GUARD=0.12 \
-SEARCH_EXCLUDE_H=-0.6667,-0.3333,0.3333,0.6667 SEARCH_EXCLUDE_H_WIDTH=0.08 \
-BACKFILL_METHOD=local H_VALUE=0.3333 \
-python3 examples/explore_slice.py
-```
-
-The viewer shows raw data, removed ring intensity, punched data, and backfilled
-data, with an H slider for scrubbing through the volume.
+Use the web console's **Reciprocal cleanup** viewer to compare the raw,
+ring-removed, punched and backfilled data on the same H, K or L cut.
 
 Inspect the real-space 3D-ΔPDF:
 

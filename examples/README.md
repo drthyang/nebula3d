@@ -15,7 +15,7 @@ Regenerate those files by rerunning the scripts below.
 
 | Script | Purpose |
 | --- | --- |
-| `run_pipeline.py` | End-to-end 3D-ΔPDF workflow: ring removal, Bragg punch, backfill, background correction (the radial-background flatten), 3D-ΔPDF, consistency check, and viewers. |
+| `run_pipeline.py` | End-to-end 3D-ΔPDF workflow: ring removal, Bragg punch, backfill, background correction (the radial-background flatten), 3D-ΔPDF, consistency check, and ΔPDF viewer. |
 | `run_pipeline_pdf.py` | End-to-end **3D-PDF** workflow — KEEP Bragg (no punch, no backfill): ring removal → 3D-PDF → viewer. |
 | `remove_rings_3d.py` | Remove powder rings from a raw Mantid HKL volume. |
 | `punch_bragg_3d.py` | Punch Bragg and satellite peaks from a ring-removed volume. |
@@ -29,7 +29,6 @@ Regenerate those files by rerunning the scripts below.
 
 | Script | Purpose |
 | --- | --- |
-| `explore_slice.py` | Reciprocal-space cleanup QA: raw, ring removed, punched, and backfilled slices. |
 | `explore_delta_pdf_ortho.py` | Single-volume 3D-ΔPDF orthoslice viewer. |
 | `explore_delta_pdf_multi.py` | Multi-volume 3D-ΔPDF comparison viewer. |
 | `explore_delta_pdf.py` | Single-plane ΔPDF viewer with an `x_H` slider. |
@@ -43,7 +42,6 @@ Regenerate those files by rerunning the scripts below.
 | `delta_pdf_plane.py` | 2D ΔPDF for one reciprocal H plane. |
 | `compare_delta_pdf_methods.py` | Compare ΔPDF background-removal methods. |
 | `ring_linecut.py` | Inspect a Bragg-free linecut and ring positions. |
-| `investigate_bragg_diffuse.py` | Separate Bragg from co-located diffuse scattering: line-cut peak-shape fits, resolution `σ(\|Q\|)`, correlation length ξ, diffuse fraction, and optional series overlays. |
 | `validate_flatten.py` | Robustness QA for the step-4 background correction (non-circular): background isotropy, feature-contrast retention, over-subtraction, high-`\|Q\|` coverage. |
 | `qa_punch_fill.py` | Real-data QA of a Bragg punch + backfill: detection significance, hole sizes and merging, Bragg tails leaking past each hole (by distance in Å⁻¹), and the fill against each hole's surroundings. |
 | `refine_ub.py` | Refine the UB from the Bragg peaks' centres (orientation, cell, both, or the changes a symmetrised volume can show), report the peaks' radial offsets by \|Q\| band, and optionally write the volume regridded onto the refined UB, symmetrised or not. |
@@ -57,7 +55,7 @@ Run the complete workflow:
 PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl python3 examples/run_pipeline.py
 ```
 
-Run without opening viewers:
+Run without opening the viewer:
 
 ```bash
 PYTHONPATH=src MPLCONFIGDIR=/tmp/mpl NO_VIEWER=1 python3 examples/run_pipeline.py

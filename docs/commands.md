@@ -77,18 +77,15 @@ $PY examples/delta_pdf.py
 
 ## View Processed Reciprocal-Space Data
 
-These commands open the four-panel cleanup QA viewer:
+Use the web console's **Reciprocal cleanup** viewer to compare the available
+cleanup stages on the same H, K or L cut.
 
-```text
-raw -> ring removed -> Bragg punched -> backfilled
-```
+To compare raw data, removed rings and the residual across H planes on macOS:
 
 ```bash
 DATA_FILE="data/raw/example_volume.nxs" \
-RING_FILE="data/processed/example_volume_ringremoved.h5" \
-PUNCH_FILE="data/processed/example_volume_ringremoved_braggpunched.h5" \
-BACKFILL_FILE="data/processed/example_volume_ringremoved_braggpunched_backfilled.h5" \
-$PY examples/explore_slice.py
+PROC_FILE="data/processed/example_volume_ringremoved.h5" \
+$PY examples/explore_volume.py
 ```
 
 ## View ΔPDF
@@ -153,19 +150,3 @@ transform the raw data directly. View it with the orthoslice viewer:
 PDF_FILE="data/processed/example_volume_ringremoved_3dpdf.h5" \
 $PY examples/explore_delta_pdf_ortho.py
 ```
-
-## Bragg / Diffuse Separation Diagnostic
-
-When diffuse scattering sits *at* sharp Bragg or satellite positions,
-characterise the peak shape before separating it.
-`examples/investigate_bragg_diffuse.py` calibrates the resolution on sharp Bragg
-features, then decomposes each selected feature into a sharp
-(resolution-limited) core plus a broad diffuse component on H/K/L line cuts.
-
-```bash
-$PY examples/investigate_bragg_diffuse.py
-```
-
-Writes cut/fit figures, a summary plot (resolution σ(|Q|), points across the
-FWHM, correlation length ξ and diffuse fraction), and a CSV of each peak's
-fitted sharp and broad widths, points across the FWHM, ξ and diffuse fraction.
