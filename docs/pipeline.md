@@ -456,6 +456,11 @@ Output:
 data/processed/*_braggpunched_backfilled.h5
 ```
 
+The backfill uses an outer shell to fill the direct-beam hole and replace
+measured voxels within 0.05 Å⁻¹ in Q of it, including at least the next voxel
+across each face. This replaces real signal when there is no negative ring.
+The run log gives the number of measured voxels replaced.
+
 #### The fills' texture
 
 Every punch sits on a reciprocal-lattice node, so fills that are

@@ -9,6 +9,7 @@ import dataclasses
 import warnings
 
 import numpy as np
+import pytest
 
 from nebula3d.analysis import backfill_bragg, bragg_mask, compute_delta_pdf
 from nebula3d.core import HKLVolume
@@ -122,14 +123,121 @@ def test_direct_beam_fill_uses_background_outside_not_adjacent_halo():
     assert np.isfinite(new.data).all()
     # NEW: whole beam ball replaced with the ~0.3 background sampled outside.
     assert abs(float(new.data[i0, i0, i0]) - 0.3) < 0.05
-    assert np.allclose(new.data[holes], new.data[i0, i0, i0])
+    assert np.allclose(new.data[holes | halo], new.data[i0, i0, i0])
     # OLD: generic fill samples the adjacent −2 halo, so it goes negative.
     assert float(old.data[i0, i0, i0]) < 0.0
 
     # The Laplace method routes the beam through the same outside-|Q| fill.
     lap = backfill_bragg(vol, method="laplace", direct_beam_q_gap=0.2,
                          direct_beam_q_width=0.15)
-    assert abs(float(lap.data[i0, i0, i0]) - 0.3) < 0.05
+    np.testing.assert_allclose(lap.data[holes | halo], 0.3)
+
+
+@pytest.mark.parametrize("method", ["laplace", "local", "q_shell"])
+@pytest.mark.parametrize("step, shadow", [(0.04, False), (0.055, False), (0.063, True)])
+def test_direct_beam_and_measured_ring_share_the_outer_level(method, step, shadow):
+    from scipy import ndimage
+
+    from nebula3d.pipeline import BackfillParams, PunchParams, backfill, punch_bragg_output
+
+    vol = HKLVolume.from_arrays(np.full((41,) * 3, 5.0), *[(-0.8, 0.8)] * 3,
+                                ub_matrix=np.eye(3) * step / 0.04)
+    beam = punch_bragg_output(vol, PunchParams(mode="integer")).punched
+    # Above 0.05 the Q cutoff alone misses the entire one-voxel ring.
+    band = ndimage.binary_dilation(beam) & ~beam
+    vol.data[band] = -3.0
+    vol.sigma[band] = 20.0
+    notes = []
+
+    def run():
+        punched = np.zeros_like(beam) if shadow else ~vol.mask
+        return backfill(vol, BackfillParams(method=method), punched=punched,
+                        progress=lambda s, st, f, m: notes.append(m))
+
+    # With a measured origin even a nearby punch must leave the ring alone.
+    vol.mask[22, 20, 20] = False
+    clear = run()
+    np.testing.assert_array_equal(clear.data[band], vol.data[band])
+    assert not any("direct beam" in m for m in notes)
+
+    vol.mask[:] = ~beam
+    filled = run()
+    np.testing.assert_array_equal(filled.data[beam | band], 5.0)
+    np.testing.assert_array_equal(filled.sigma[band], np.sqrt(5.0))
+    keep = vol.mask & ~band
+    np.testing.assert_array_equal(filled.data[keep], vol.data[keep])
+    np.testing.assert_array_equal(filled.sigma[keep], vol.sigma[keep])
+    assert [m for m in notes if "direct beam" in m] == [
+        f"direct beam: filled the hole and {band.sum():,} measured voxels "
+        "from the outer shell (within 0.05 1/A in Q, at least the next voxel)"]
+
+
+@pytest.mark.parametrize("method", ["laplace", "local", "q_shell"])
+@pytest.mark.parametrize("group", [None, "6/mmm", "-3"])
+def test_coarse_beam_band_includes_equivalent_face_neighbours(method, group):
+    from nebula3d.pipeline import BackfillParams, backfill
+    from nebula3d.symmetry import GridSymmetry, laue_group
+
+    ub = np.array([[1, 0.5, 0], [0, np.sqrt(0.75), 0], [0, 0, 1.2]]) * 0.063
+    vol = HKLVolume.from_arrays(np.full((13,) * 3, 5.0), *[(-6, 6)] * 3, ub_matrix=ub)
+    vol.mask[6, 6, 6] = False
+    h, k, l = np.indices(vol.shape) - 6
+    faces = abs(h) + abs(k) + abs(l) == 1
+    # Both rotations take a face neighbour to the (1, -1, 0) diagonal.
+    diagonals = (abs(h) == 1) & (k == -h) & (l == 0)
+    vol.data[faces | diagonals] = -3.0
+    vol.sigma[faces | diagonals] = 20.0
+    symmetry = GridSymmetry.for_volume(vol, laue_group(group).ops) if group else None
+    notes = []
+    filled = backfill(vol, BackfillParams(method=method), symmetry=symmetry,
+                      progress=lambda s, st, f, m: notes.append(m))
+    band = faces | diagonals if group else faces
+    np.testing.assert_array_equal(filled.data != vol.data, band)
+    np.testing.assert_array_equal(filled.sigma != vol.sigma, band)
+    np.testing.assert_array_equal(filled.data[band], 5.0)
+    np.testing.assert_array_equal(filled.sigma[band], filled.sigma[6, 6, 6])
+    assert any(f"{band.sum()} measured voxels" in m for m in notes)
+
+
+@pytest.mark.parametrize("steps, edge, node", [
+    ((0.063, 0.063, 0.0693), 0.18, (3, 2, 2)),
+    ((0.03, 0.03, 0.12), 0.09, (0, 0, 2)),
+])
+def test_a_gap_after_the_origin_step_leaves_a_bridged_node_its_own_fill(steps, edge, node):
+    vol = HKLVolume.from_arrays(np.full((25,) * 3, 5.0), *[(-12, 12)] * 3,
+                                ub_matrix=np.diag(steps))
+    q = vol.q_magnitude()
+    beam = q <= edge
+    if node == (0, 0, 2):
+        beam[12, 12, 13] = True  # bridge along the coarse axis
+        vol.data[8, 12, 12] = -3.0  # one fine step outside the hole
+    vol.mask[beam] = False
+    pos = tuple(12 + i for i in node)
+    vol.mask[pos] = False
+    vol.data[tuple(slice(i - 1, i + 2) for i in pos)] = 9.0
+
+    filled = backfill_bragg(vol, method="local", local_radius=1)
+    np.testing.assert_array_equal(filled.data[beam], 5.0)
+    assert filled.data[8, 12, 12] == 5.0
+    assert filled.data[pos] == 9.0
+
+
+def test_beam_band_follows_the_q_metric_and_skips_other_holes():
+    # The hexagonal sixfold maps an axial step to a diagonal of the same length.
+    ub = [[0.05, 0.025, 0], [0, 0.025 * np.sqrt(3), 0], [0, 0, 0.005]]
+    vol = HKLVolume.from_arrays(np.full((25,) * 3, 5.0), *[(-12, 12)] * 3,
+                                ub_matrix=np.array(ub))
+    vol.mask[12, 12, 12] = False
+    vol.data[13, 11, 12] = vol.data[13, 13, 12] = -3.0
+    vol.data[12, 12, 2] = -3.0  # ten steps on the fine axis
+    vol.data[11:14, 11:14, 21:24] = 9.0
+    vol.mask[12, 12, 22] = False
+
+    filled = backfill_bragg(vol, method="local", local_radius=1)
+    assert filled.data[13, 11, 12] == 5.0
+    assert filled.data[13, 13, 12] == -3.0
+    assert filled.data[12, 12, 2] == 5.0
+    assert filled.data[12, 12, 22] == 9.0
 
 
 def _ramp_vol(n=15):

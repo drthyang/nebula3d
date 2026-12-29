@@ -1589,49 +1589,12 @@ def _in_angstrom(path: Path, _source: Path | None = None) -> bool:
         return False
 
 
-def _backfill_without_nan(path: Path, _source: Path | None = None) -> bool:
-    """A backfill made by number 1 or 2 that masking and filling NaN left as it
-    was: every voxel its mask calls measured holds a number.
-
-    Number 1 skipped a masked voxel stored as NaN or infinity and marked it as
-    measured, so the fault shows in its output: nothing after the fill (the
-    symmetry sharing writes finite voxels only) replaces such a value, and the
-    file stores it as it is, whatever the run's precision.  The direct-beam
-    fill does replace it, with what number 2 writes there.  A file with none
-    was therefore made as number 2 makes it.  NaN the raw input itself calls
-    measured (an HDF5 file without a mask) stayed with either number, outside
-    the punched holes; number 3 has it masked and filled.  The values and the
-    mask are read, a chunk's worth of planes at a time, once per version of the
-    file; a file where either does not read is made again."""
-    try:
-        return not _nan_marked_measured(path, _file_version(path))
-    except Exception:
-        return False
-
-
-@functools.lru_cache(maxsize=256)
-def _nan_marked_measured(path: Path, _version: tuple[int, ...]) -> bool:
-    """Whether the volume file *path*, in this version of it, holds a NaN or an
-    infinity at a voxel its mask calls measured."""
-    import h5py
-
-    with h5py.File(path, "r") as fh:
-        signal, mask = (fh[f"MDHistoWorkspace/data/{name}"] for name in ("signal", "mask"))
-        step = signal.chunks[0] if signal.chunks else 1
-        for lo in range(0, signal.shape[0], step):
-            measured = mask[lo:lo + step] == 0
-            if (measured & ~np.isfinite(signal[lo:lo + step])).any():
-                return True
-    return False
-
-
 #: Raises of a stage's number that left some of its earlier outputs as they
 #: were, bit for bit: (stage, the number raised to) → whether the output at a
 #: path, made from the input at the second path when the caller knows it, is
 #: one of them.  An output made by an earlier number stays valid when every
 #: raise since passes its test (read from the files' metadata or the record
-#: beside them, cheaply, but for the backfill's, which reads the values once);
-#: else it is made again.  Each entry's claim is checked by the hashes of the
+#: beside them), else it is made again.  Each entry's claim is checked by the hashes of the
 #: pull request that raised the number (:data:`nebula3d.stages.CALCULATION_HISTORY`).
 _RAISES_THAT_KEPT: dict[tuple[str, int], Callable[[Path, Path | None], bool]] = {
     # Pull request 241 changed the own-width footprint on oblique cells only.
@@ -1649,10 +1612,6 @@ _RAISES_THAT_KEPT: dict[tuple[str, int], Callable[[Path, Path | None], bool]] = 
     ("pdf", 4): _in_angstrom,
     # Only the separable taper along an even axis moved.
     ("pdf", 5): _odd_box_kept,
-    # Masked voxels stored as NaN are filled: nothing else moved.
-    ("backfill", 2): _backfill_without_nan,
-    # NaN the raw file calls measured is masked and filled: nothing else moved.
-    ("backfill", 3): _backfill_without_nan,
 }
 
 
@@ -3091,13 +3050,10 @@ def backfill(vol: HKLVolume, params: BackfillParams | None = None, *,
     unmeasured coverage; see :func:`backfill_bragg`.  Unmeasured space that
     reaches the box edge stays masked (``params.unmeasured``).
 
-    With the *symmetry* the data were symmetrised with, the Laplace fill's gap
-    band is closed under the group, and every voxel the fill wrote (the holes
-    and their band) is averaged over its symmetry orbit
-    (:meth:`GridSymmetry.orbit_mean`): the fill is solved on an index-space
-    stencil, which an operation that mixes the grid axes (the hexagonal
-    6-fold) does not map onto itself, so equivalent peaks were filled — and
-    their Bragg tails replaced — differently.
+    With the *symmetry* used to symmetrise the data, the direct-beam band
+    and the Laplace gap band include all symmetry equivalents.  The fill
+    averages the intensities it writes over each symmetry orbit
+    (:meth:`GridSymmetry.orbit_mean`).
     """
     p = params or BackfillParams()
     if punched is None:

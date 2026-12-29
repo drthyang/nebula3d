@@ -41,6 +41,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy import ndimage, sparse
 
+from nebula3d.analysis.footprint import grid_steps
 from nebula3d.core import HKLVolume, q_magnitude_from_axes
 from nebula3d.run_policy import current_policy, units_in_order
 from nebula3d.utils.counting import bincount
@@ -51,6 +52,8 @@ if TYPE_CHECKING:
 
 BraggFillMethod = Literal["local", "q_shell", "laplace"]
 UnmeasuredFill = Literal["enclosed", "all"]
+
+_FACE_NEIGHBOURS = ndimage.generate_binary_structure(3, 1)
 
 #: Most unknowns one ``method="laplace"`` solve holds.  Caps the solver's
 #: working set (~200 B per unknown, so ≲0.4 GB) however many voxels are masked,
@@ -110,15 +113,12 @@ def backfill_bragg(
     Components whose ``|Q|`` bins are too sparsely sampled fall back to the
     local-shell median.
 
-    The **direct beam** (the punched hole at the origin) is filled differently
-    from ordinary Bragg holes: a generic dilated shell around that large,
-    elongated hole straddles the over-subtracted halo that hugs the beam, so the
-    fill is biased.  Instead the whole beam region is filled with the diffuse
-    background measured in a thin ``|Q|`` shell *just outside* it
-    (``|Q| > beam edge``), which is the physically meaningful low-|Q| diffuse
-    level.  Controlled by ``direct_beam_fill`` / ``direct_beam_q_gap`` /
-    ``direct_beam_q_width``; it falls back to the generic local fill when no
-    clean outside shell is available (e.g. tiny synthetic volumes).
+    A negative halo can bias a local estimate beside the **direct beam**.
+    All three methods fill the origin hole and a band of measured voxels
+    from the median of an outer ``|Q|`` shell.  The band extends
+    ``direct_beam_q_gap`` in Q from the hole and includes at least the next
+    voxel across each face.  If the shell has too few samples, the selected
+    method handles the hole.
 
     Parameters
     ----------
@@ -138,25 +138,26 @@ def backfill_bragg(
         Minimum valid samples in a radial bin before it can be used for
         ``method="q_shell"``.
     laplace_gap:
-        For ``method="laplace"``: how many voxels outside the punch the
-        Dirichlet boundary sits (default 1); the fill replaces the voxels in
+        For ``method="laplace"``: how many voxels outside an ordinary
+        punch the Dirichlet boundary sits (default 1); the fill replaces the voxels in
         between too.  0 uses the voxels adjacent to the hole and changes only
         the punched ones — best when the punch fully clears the Bragg tails.
     direct_beam_fill:
-        If True (default), fill the origin hole from the ``|Q|``-just-outside
-        diffuse background instead of the generic dilated shell.
+        If True (default), fill the origin hole and its band from the
+        ``|Q|``-just-outside diffuse background instead of the generic dilated shell.
     direct_beam_q_gap:
-        Å⁻¹ offset from the beam's outer ``|Q|`` edge to the start of the
-        sampling shell — pushes the sample past the beam halo / over-subtraction
-        trough that hugs the direct beam.
+        Distance in Q from any hole voxel to include in the band (default
+        0.05 Å⁻¹), with at least the next voxel across each face.  The
+        sampling shell starts this distance beyond the hole's largest ``|Q|``.
     direct_beam_q_width:
         Å⁻¹ thickness of the ``|Q|`` shell sampled for the direct-beam fill.
     laplace_max_unknowns:
         For ``method="laplace"``: most unknowns per CG solve, and the largest
         connected region Laplace-filled (see :data:`LAPLACE_MAX_UNKNOWNS`).
     report:
-        Receives notes about the fill (oversized regions, CG not converging);
-        they are raised as ``RuntimeWarning`` when it is None.
+        Receives notes about the fill (oversized regions, CG not converging)
+        and the number of measured voxels replaced beside the direct beam.
+        When it is None, only problems raise a ``RuntimeWarning``.
     punched:
         For ``local``, ``q_shell`` and ``laplace``: the voxels the Bragg punch
         removed (the punch stage records them).  Each punched hole is then
@@ -167,12 +168,10 @@ def backfill_bragg(
         gets one fill value — on a volume with large coverage gaps, most of
         the punched voxels.
     symmetry:
-        For ``method="laplace"``: the Laue symmetry the data were symmetrised
-        with.  The gap band is a 6-neighbour dilation in index space, which an
-        operation that mixes the grid axes (the hexagonal 6-fold) does not map
-        onto itself: equivalent holes got different bands, one keeping a Bragg
-        tail its partner had replaced.  The band is closed under the group
-        (:meth:`GridSymmetry.orbit_any`) before it is solved.
+        The Laue symmetry used to symmetrise the data.  The direct-beam
+        band and the Laplace gap band include all symmetry equivalents
+        (:meth:`GridSymmetry.orbit_any`).  A hexagonal rotation can map
+        a face neighbour to a diagonal.
     unmeasured:
         Which never-measured voxels (masked, not punched) are filled.
         ``"enclosed"`` (default): only those enclosed by measured data — the
@@ -218,7 +217,7 @@ def backfill_bragg(
             q_shell_min_count=q_shell_min_count,
             direct_beam_fill=direct_beam_fill,
             db_q_gap=direct_beam_q_gap, db_q_width=direct_beam_q_width,
-            punched=punched, exterior=exterior,
+            punched=punched, exterior=exterior, report=report, symmetry=symmetry,
         )
     raise ValueError(
         f"Unknown backfill method {method!r}; choose 'local', 'laplace' or 'q_shell'")
@@ -266,6 +265,8 @@ def _local_background_fill(
     db_q_width: float = 0.15,
     punched: NDArray[np.bool_] | None = None,
     exterior: NDArray[np.bool_] | None = None,
+    report: Callable[[str], None] | None = None,
+    symmetry: GridSymmetry | None = None,
 ) -> HKLVolume:
     """Fill each punched connected component from its local valid shell.
 
@@ -298,22 +299,18 @@ def _local_background_fill(
     data = vol.data.copy()
     sigma = vol.sigma.copy()
 
-    # Direct beam first: fill the origin hole (and its interior) from the diffuse
-    # background just outside it in |Q|, then exclude it from the generic loop.
-    resolved: NDArray[np.bool_] = np.zeros(vol.shape, dtype=bool)
+    # Remove the direct beam from the holes still to fill.
     if direct_beam_fill:
-        resolved = _fill_direct_beam(
+        holes &= ~_fill_direct_beam(
             vol, data, sigma, holes, valid, global_sigma,
             q_gap=db_q_gap, q_width=db_q_width, min_count=min_count,
-            exterior=exterior,
+            exterior=exterior, report=report, symmetry=symmetry,
         )
 
-    targets = holes & ~resolved
-    del holes
     # With the punch record, punched holes and unmeasured coverage are filled
     # as separate components: a hole never joins the coverage it touches.
-    for part in ((targets,) if punched is None
-                 else (targets & punched, targets & ~punched)):
+    for part in ((holes,) if punched is None
+                 else (holes & punched, holes & ~punched)):
         _shell_fill_components(
             data, sigma, part, valid, radius=radius,
             min_count=min_count, global_fill=global_fill,
@@ -451,7 +448,7 @@ def _laplace_fill(
         resolved = _fill_direct_beam(
             vol, data, sigma, holes, valid, global_sigma,
             q_gap=db_q_gap, q_width=db_q_width, min_count=db_min_count,
-            exterior=exterior,
+            exterior=exterior, report=report, symmetry=symmetry,
         )
     remaining = holes & ~resolved
     del holes
@@ -476,10 +473,9 @@ def _laplace_fill(
     # Unknowns = the holes plus a ``gap``-voxel band of valid data around them;
     # the band is solved (so the boundary sits past any Bragg tail) and
     # written, so the fill meets the kept data at its boundary.
-    cross = ndimage.generate_binary_structure(3, 1)
     unknown = remaining.copy()
     if gap > 0:
-        band = (ndimage.binary_dilation(remaining, structure=cross, iterations=int(gap))
+        band = (ndimage.binary_dilation(remaining, structure=_FACE_NEIGHBOURS, iterations=int(gap))
                 & valid & ~resolved)
         if symmetry is not None:
             band = symmetry.orbit_any(band) & valid & ~resolved
@@ -488,7 +484,7 @@ def _laplace_fill(
     known = (valid & ~unknown).reshape(-1)
     # The stencil's connected blocks are the 6-connected components of the
     # unknowns; labels come out in raster order of each block's first voxel.
-    labels, n_comp = ndimage.label(unknown, structure=cross)
+    labels, n_comp = ndimage.label(unknown, structure=_FACE_NEIGHBOURS)
     del unknown
     idx = np.flatnonzero(labels)  # sorted → searchsorted neighbour lookup
     comp = labels.reshape(-1)[idx] - 1
@@ -879,6 +875,8 @@ def _fill_direct_beam(
     q_width: float,
     min_count: int,
     exterior: NDArray[np.bool_] | None = None,
+    report: Callable[[str], None] | None = None,
+    symmetry: GridSymmetry | None = None,
 ) -> NDArray[np.bool_]:
     """Fill the origin (direct-beam) region from the |Q|-just-outside background.
 
@@ -886,9 +884,11 @@ def _fill_direct_beam(
     *originally-unmeasured* voxels (the direct beam casts a detector shadow at
     |Q|≈0 that reads as unmeasured, not as a punched hole).  Both are filled so
     the centre is not left as a pit.  The blob is capped at the first ``|Q|`` gap
-    in its voxels, so a punch that bridges toward a low-|Q| Bragg node (e.g.
-    ``(0,0,2)``) does not drag that node into the beam region.  The fill value is
-    the median diffuse level in a thin shell just outside that ``|Q|`` edge.
+    after the step from zero, so a punch that bridges toward a low-|Q| Bragg
+    node (e.g. ``(0,0,2)``) does not drag that node into the beam region.  The fill
+    value is the median diffuse level in a thin shell just outside that ``|Q|`` edge.
+    Measured voxels within ``q_gap`` in Q and at least the next voxel across
+    each face take the same value, as do their symmetry equivalents.
 
     Returns a boolean mask of the voxels resolved here (empty if no direct-beam
     region is found, the region is too large to be a beam, or no clean outside
@@ -905,11 +905,7 @@ def _fill_direct_beam(
     il = int(np.argmin(np.abs(vol.l_axis)))
 
     # The direct beam is punched holes ∪ the unmeasured detector shadow at |Q|≈0.
-    beam_like = holes | ~vol.mask
-    if exterior is not None:
-        beam_like &= ~exterior
-    structure = np.ones((3, 3, 3), dtype=bool)
-    labels, _ = ndimage.label(beam_like, structure=structure)
+    labels, _ = ndimage.label(holes, structure=np.ones((3, 3, 3), dtype=bool))
     lbl = int(labels[ih, ik, il])
     if lbl == 0:
         box = (slice(max(0, ih - 2), min(nh, ih + 3)),
@@ -937,6 +933,7 @@ def _fill_direct_beam(
     )
 
     comp_box = labels[region] == lbl
+    del labels
     q_box = _q_in_region(vol, region)
 
     # Outer |Q| edge of the beam = the first gap in the component's sorted |Q|.
@@ -950,11 +947,11 @@ def _fill_direct_beam(
         pos = dqs[dqs > 1e-9]
         step = float(np.median(pos)) if pos.size else 0.0
         # a gap: a jump in the sorted |Q| larger than max(q_gap, 5 × the median
-        # non-zero spacing) (Å⁻¹)
-        brk = np.where(dqs > max(q_gap, 5.0 * step))[0]
+        # non-zero spacing) (Å⁻¹).  The step from zero is never a gap.
+        brk = np.where((dqs > max(q_gap, 5.0 * step)) & (qc[:-1] > 1e-9))[0]
         if brk.size:
             q_beam = float(qc[brk[0]])
-    # Fill ONLY the actual beam footprint — the connected punched holes plus the
+    # Start with the actual beam footprint — the connected punched holes plus the
     # unmeasured central shadow they enclose — capped at the |Q| gap.
     # ``binary_fill_holes`` adds the enclosed interior (the central detector
     # shadow, which ``punch_only`` flips to a "valid" 0 so it is neither a hole nor
@@ -962,8 +959,8 @@ def _fill_direct_beam(
     # NB: do NOT fill the whole |Q| ball ``q_box <= q_beam`` — the lattice is very
     # anisotropic, so a ball isotropic in Å⁻¹ bleeds many rlu along the fine axis
     # and across H into the origin column of neighbouring planes (e.g. the H=0.333
-    # diffuse).  The component is confined to small |H| (~0.15 rlu punch), so this
-    # cannot reach other H planes.
+    # diffuse).  The component is confined to small |H| (~0.15 rlu punch).
+    # The measured band must follow that footprint even on its short sides.
     solid_box = ndimage.binary_fill_holes(comp_box) & (q_box <= q_beam)
     if exterior is not None:
         # fill_holes judges enclosure inside this box only, and 6-connected
@@ -979,14 +976,30 @@ def _fill_direct_beam(
     fill_val = float(np.median(vals))
     fill_sig = float(np.std(vals)) if vals.size > 1 else global_sigma
 
-    data_region = data[region]
-    sigma_region = sigma[region]
-    data_region[solid_box] = fill_val
-    sigma_region[solid_box] = max(fill_sig, global_sigma)
-    data[region] = data_region
-    sigma[region] = sigma_region
-
     resolved[region] = solid_box
+    # A nearby punch gets its usual fill. Only a hole enclosing the origin gets a band.
+    if resolved[ih, ik, il]:
+        # A fine axis can need more room than the shell.  Each row of the
+        # inverse maps a Q displacement to a voxel offset along that axis.
+        matrix = vol.ub_matrix * grid_steps(vol)
+        reach = (q_gap + 1e-9) * np.linalg.norm(np.linalg.inv(matrix), axis=1)
+        radii = np.clip(reach, 1, vol.shape).astype(int)
+        dh, dk, dl = (np.arange(-r, r + 1, dtype=float) for r in radii)
+        footprint = q_magnitude_from_axes(dh, dk, dl, matrix) <= q_gap + 1e-9
+        # Include at least the next voxel across each face, even on a coarse axis.
+        centre = tuple(slice(r - 1, r + 2) for r in radii)
+        footprint[centre] |= _FACE_NEIGHBOURS
+        window = tuple(slice(max(0, s.start - r), min(n, s.stop + r))
+                       for s, r, n in zip(obj, radii, vol.shape))
+        resolved[window] |= ndimage.binary_dilation(resolved[window], footprint) & valid[window]
+        if symmetry is not None:
+            resolved |= symmetry.orbit_any(resolved) & valid
+        if report is not None:
+            report(f"direct beam: filled the hole and {valid[resolved].sum():,} measured voxels "
+                   f"from the outer shell (within {q_gap:g} 1/A in Q, at least the next voxel)")
+
+    data[resolved] = fill_val
+    sigma[resolved] = max(fill_sig, global_sigma)
     return resolved
 
 

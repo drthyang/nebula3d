@@ -17,8 +17,17 @@ filled = backfill_bragg(punched)                    # method="laplace" (default)
 filled = backfill_bragg(punched, method="local")    # the local-mean alternative
 ```
 
-Both fill each hole from the diffuse around it, while the direct beam keeps its
-special just-outside-`|Q|` fill. `method="local"` uses the median of the hole's
+All three methods fill the direct-beam hole and a band of measured voxels
+around it. The band includes measured voxels within `direct_beam_q_gap`
+(default 0.05 Å⁻¹) in Q of any hole voxel and at least the next voxel
+across each face. On symmetrised data it includes their symmetry equivalents
+too. A wider negative ring can extend beyond the band.
+
+The fill takes the median from a shell starting `direct_beam_q_gap` beyond
+the hole’s largest `|Q|`. If the shell has too few samples, the chosen method
+handles the hole. Separate holes keep their own fill.
+
+`method="local"` uses the median of the hole's
 own dilated shell. `method="laplace"` solves the discrete Laplace equation in
 every hole (a sparse block-diagonal system, one block per hole, solved in
 batches of whole blocks by Jacobi-preconditioned CG so memory stays bounded),

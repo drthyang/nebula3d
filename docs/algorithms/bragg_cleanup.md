@@ -523,9 +523,13 @@ INCIDENT_ELLIPSOID_R_HKL=0.15,0.50,1.00
 INCIDENT_SPHERE_R_HKL=
 ```
 
-The ellipsoid is sized from H/K/L linecuts through the origin. The direct-beam
-backfill uses a special just-outside-`|Q|` shell so the fill does not sample the
-negative over-subtraction halo adjacent to the beam.
+The ellipsoid is sized from H/K/L linecuts through the origin. The first step
+from `|Q| = 0` inside the hole never ends the beam. A later gap separates a bridged
+Bragg peak. Without such a gap, a joined peak or satellite shares the beam fill.
+The backfill takes the median in a 0.15 Å⁻¹ shell starting 0.05 Å⁻¹ beyond
+the hole’s largest `|Q|`. All three methods use it for the hole and for
+measured voxels within 0.05 Å⁻¹ in Q of any hole voxel, including at least
+the next voxel across each face.
 
 ## Punch Coordinate Space (Q)
 

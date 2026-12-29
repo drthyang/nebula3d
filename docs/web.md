@@ -280,6 +280,10 @@ hosted — the privacy-preserving path to a public, fully-functional app.
   fill applies the same cap to its region's bounding box: unmeasured coverage
   that reaches the origin is not a beam, and gets the generic fill.)
 
+  The run log counts the measured voxels replaced around the direct-beam
+  hole. The band extends 0.05 Å⁻¹ in Q and includes at least the next voxel
+  across each face, plus symmetry equivalents on symmetrised data.
+
 Local dev for this build: `cd web && npm run dev:pyodide` (loads `.env.pages`,
 base `/`).
 

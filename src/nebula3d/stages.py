@@ -179,7 +179,7 @@ STAGE_TABLE: tuple[Stage, ...] = (
     Stage("backfill", "backfill",
           output=StageFile("backfilled", "braggpunched", "_backfilled.h5"),
           switch="backfill_enabled", cleanup=True, left_undone="no punched voxels filled",
-          record="stage", tune="backfill", listing="hkl", calculation=3),
+          record="stage", tune="backfill", listing="hkl", calculation=4),
     Stage("flatten", "flatten",
           output=StageFile("flattened", "backfilled", "_flattened.h5"),
           switch="flatten_enabled", cleanup=True, left_undone="no background removed",
@@ -244,6 +244,9 @@ CALCULATION_HISTORY: dict[tuple[str, int], str] = {
                      "volume with none under its mask kept every bit",
     ("backfill", 3): "a value that is no number is masked when an HDF5 file is read (pull "
                      "request 282), and filled: a volume without one kept every bit",
+    ("backfill", 4): "the first step from Q = 0 no longer ends the direct-beam hole, and "
+                     "the fill replaces measured voxels within 0.05 Å⁻¹ in Q of the hole "
+                     "and at least the next voxel across each face (D-NEBULA3D-0048 A)",
 }
 
 #: Each stage by name.
