@@ -621,9 +621,8 @@ export interface CorrelationFit {
   pattern_agreement: number | null; // share of the features with k's sign pattern
   resolution_fwhm: number[] | null; // along a*, b*, c*, Å⁻¹
   n_points: number; // the values fitted; points holds at most a cap of them
-  // For a plot of the decay: |r| (Å), the fitted ρ, the value (σ, signed) and
-  // gain = |c|·E, which a value is divided by to compare with the envelope.
-  points: { r: number[]; rho: number[]; value: number[]; gain: number[] };
+  // The decay has gain |c|·E and the plateau only damping E.
+  points: { r: number[]; rho: number[]; value: number[]; gain: number[]; damping: number[] };
 }
 
 /** The answer: the fit, or why none was made (too few features, too many vectors). */

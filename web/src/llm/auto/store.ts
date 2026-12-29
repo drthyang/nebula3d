@@ -110,30 +110,6 @@ export const keptStep = (s: AgentStep): AgentStep => {
 
 const forStorage = (r: AutoRun): AutoRun => ({ ...r, steps: r.steps.map(keptStep) });
 
-const restore = (): AutoRun | null => {
-  try {
-    const run = readAutoRun(JSON.parse(sessionStorage.getItem(KEY) ?? "null"), { fromFile: false });
-    return run && interrupted(run);
-  } catch {
-    return null; // no storage (private mode, tests)
-  }
-};
-
-export const useAutoStore = create<AutoStore>(() => ({ run: restore(), live: null, work: null }));
-
-useAutoStore.subscribe((s, prev) => {
-  if (s.run === prev.run) return;
-  try {
-    if (s.run) sessionStorage.setItem(KEY, JSON.stringify(forStorage(s.run)));
-    else sessionStorage.removeItem(KEY);
-  } catch {
-    // Full or blocked: the record just does not survive a reload.
-  }
-});
-
-// Closing the volume ends the conversation, and the run with it.
-resetsWithVolume(useAutoStore, { fresh: () => ({ run: null, live: null, work: null }) });
-
 /** Change the run (none: nothing). */
 export function patchRun(patch: Partial<AutoRun> | ((r: AutoRun) => Partial<AutoRun>)): void {
   useAutoStore.setState((s) => (s.run ? { run: { ...s.run, ...(typeof patch === "function" ? patch(s.run) : patch) } } : {}));
@@ -331,3 +307,29 @@ export function readAutoRun(v: unknown, { fromFile }: { fromFile: boolean }): Au
     ...(isSensed(v.sensed) ? { sensed: { decisions: [...v.sensed.decisions], judged: v.sensed.judged, ...(v.sensed.worse === true ? { worse: true } : {}), ...(v.sensed.tail === true ? { tail: true } : {}) } } : {}),
   };
 }
+
+const restore = (): AutoRun | null => {
+  let saved: unknown;
+  try {
+    saved = JSON.parse(sessionStorage.getItem(KEY) ?? "null");
+  } catch {
+    return null; // no storage (private mode, tests)
+  }
+  const run = readAutoRun(saved, { fromFile: false });
+  return run && interrupted(run);
+};
+
+export const useAutoStore = create<AutoStore>(() => ({ run: restore(), live: null, work: null }));
+
+useAutoStore.subscribe((s, prev) => {
+  if (s.run === prev.run) return;
+  try {
+    if (s.run) sessionStorage.setItem(KEY, JSON.stringify(forStorage(s.run)));
+    else sessionStorage.removeItem(KEY);
+  } catch {
+    // Full or blocked: the record just does not survive a reload.
+  }
+});
+
+// Closing the volume ends the conversation, and the run with it.
+resetsWithVolume(useAutoStore, { fresh: () => ({ run: null, live: null, work: null }) });

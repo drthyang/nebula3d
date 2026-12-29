@@ -374,7 +374,7 @@ function DecayPlot({ fit }: { fit: CorrelationFit }) {
   }, [fit, points, xMax, top, floor]);
 
   const corrected = fit.modulation !== null || fit.resolution_fwhm !== null;
-  const yLabel = corrected ? "|ΔPDF| / (|c|·E)  (σ)" : "|ΔPDF|  (σ)";
+  const yLabel = corrected ? "(|ΔPDF|/E − b)/|c| + b  (σ)" : "|ΔPDF|  (σ)";
   const nearest = (e: React.PointerEvent<SVGSVGElement>) => {
     const box = e.currentTarget.getBoundingClientRect();
     const x = ((e.clientX - box.left) / box.width) * W;

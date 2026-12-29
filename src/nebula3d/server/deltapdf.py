@@ -629,8 +629,8 @@ def dpdf_correlation_lengths(path: Path, request: dict | None = None, *,
     ``refused``: why nothing was fitted (too few features, or too many
     vectors). ``fit`` carries the result's numbers (a bootstrap limit that
     was not measured is None) and ``points``, for a plot of the decay: for
-    each value kept its |r| (Å), fitted ρ, value (σ, signed) and ``gain``
-    (|c|·E, what the value is divided by to compare with the envelope);
+    each value kept its |r| (Å), fitted ρ, value (σ, signed), ``gain``
+    (|c|·E on the decay) and ``damping`` (E on the plateau).
     ``n_points`` says how many values there were. Raises ``ValueError`` for
     a malformed request.
     """
@@ -704,6 +704,7 @@ def dpdf_correlation_lengths(path: Path, request: dict | None = None, *,
             "rho": [clean(x, 4) for x in f.rho[shown]],
             "value": [clean(x, 3) for x in f.values[shown]],
             "gain": [clean(x, 4) for x in gain[shown]],
+            "damping": [clean(x, 4) for x in f.damping[shown]],
         },
     }
     return out

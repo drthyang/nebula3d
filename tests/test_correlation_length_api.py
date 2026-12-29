@@ -117,6 +117,7 @@ def test_the_request_sets_the_fit(decay_root):
     # No bootstrap: the limits are not measured, and say so as null.
     assert fit["n_boot"] == 0 and fit["xi_axes_low"] == [None] * 3 == fit["xi_high"]
     assert max(fit["points"]["gain"]) <= 1.0 and min(fit["points"]["gain"]) > 0.3
+    assert fit["points"]["damping"] == pytest.approx(want.damping, abs=1e-4)
     # One width is all three; one length is all three.
     one = client.post(URL, json={"resolution_fwhm": 0.03, "isotropic": True, "n_boot": 0}).json()
     assert one["fit"]["resolution_fwhm"] == pytest.approx([0.03] * 3, rel=1e-4)

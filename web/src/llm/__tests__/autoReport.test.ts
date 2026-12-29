@@ -3,7 +3,7 @@
 // with the conversation, read back value by value, stopped, its steps never
 // evidence for a later reply. Synthetic only.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { captureSession, parseSession } from "../../state/session";
 import { APP_REPORT_TURN, appReportQuestion, appReportTurn, autoReportSection, isAutoReportTurn } from "../auto/report";
@@ -142,6 +142,22 @@ describe("the app's own report of a run Stop ended", () => {
     expect(back.problems).toEqual(["the UB is turned by 0.601° (ub_check)"]);
     expect(readAutoRun({ ...JSON.parse(JSON.stringify(stopped())), appReport: "bogus" }, { fromFile: true })!.appReport).toBeNull();
   });
+});
+
+it("reloads a running auto run stopped at its active row for Resume", async () => {
+  const run = { ...sampleRun(), state: "running", at: "punch", clock: startClock(0) };
+  run.plan.find((row) => row.id === "punch")!.status = "fixing";
+  vi.stubGlobal("sessionStorage", { getItem: (key: string) => key === "nebula3d.pilot.auto.v1" ? JSON.stringify(run) : null });
+  try {
+    vi.resetModules();
+    const { useAutoStore, rowOf } = await import("../auto/store");
+    const back = useAutoStore.getState().run!;
+    expect(back).toMatchObject({ id: run.id, state: "stopped", at: "punch" });
+    expect(rowOf(back, "punch").status).toBe("stopped");
+    expect(back.clock.pausedAt).not.toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 describe("an auto run in a session file", () => {

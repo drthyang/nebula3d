@@ -78,23 +78,24 @@ const WHO: Record<Decision["by"], string> = { you: "you", auto: "auto mode" };
 
 /**
  * The line for `decisions` (those since the last reply, oldest first), or null
- * when there are none. Who made each is named where it changes: "you applied
- * A; declined B; auto mode applied C". `lead`: the words before them, "since
- * the last reply" unless given (an auto run's digest: "in this auto run",
- * auto/prompts.ts).
+ * when there are none. Name the dataset and actor where they change.
+ * An auto run's digest already identifies its one dataset.
  */
-export function sinceLine(all: readonly Decision[], proposals: readonly Proposal[], lead = "since the last reply"): string | null {
+export function sinceLine(all: readonly Decision[], proposals: readonly Proposal[], lead = "since last reply"): string | null {
   // A change made on a page (decisions.ts, `page`) is the user's own edit, as one on Configure: not listed.
   const decisions = all.filter((d) => !d.page);
   if (!decisions.length) return null;
   const listed = decisions.slice(-SINCE_MAX);
   const earlier = decisions.length - listed.length;
   let by: Decision["by"] | null = null;
+  let dataset: string | undefined;
   const items = listed.map((d) => {
-    const item = sinceItem(d, proposals.find((p) => p.id === d.proposal));
-    const who = d.by === by ? "" : `${WHO[d.by]} `;
+    const p = proposals.find((p) => p.id === d.proposal);
+    const sample = p && p.dataset !== dataset && lead !== "in this auto run" ? `${p.dataset}: ` : "";
+    const who = d.by === by && !sample ? "" : `${WHO[d.by]} `;
+    dataset = p?.dataset;
     by = d.by;
-    return who + item;
+    return sample + who + sinceItem(d, p);
   });
   return `- ${lead}, ${items.join("; ")}${earlier ? ` (and ${earlier} earlier)` : ""}`;
 }

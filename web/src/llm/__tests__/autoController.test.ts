@@ -123,7 +123,7 @@ describe("a clean run", () => {
     expect(api.compareLaueClasses).toHaveBeenCalledTimes(comparisons);
     expect(decisions().map((d) => [d.kind, d.by, d.action])).toEqual([["run", "auto", "apply"]]);
     // The next reply's "since the last reply" line says who ran it.
-    expect(sinceLine(decisions(), useDecisionStore.getState().proposals)).toBe("- since the last reply, auto mode ran the pipeline from the start");
+    expect(sinceLine(decisions(), useDecisionStore.getState().proposals)).toBe("- since last reply, synthetic_a: auto mode ran the pipeline from the start");
     expect(run().clock.endedAt).not.toBeNull();
     // The problems the final checks found: the app's list, computed from their verdicts, each with its tool.
     expect(run().problems).toEqual(["the counts end at 4.4 Å⁻¹, inside the box (qmax_coverage)"]);
