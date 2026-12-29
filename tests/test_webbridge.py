@@ -183,8 +183,9 @@ def test_hkl_meta_and_slice(ran_pipeline):
     assert flat["flatten_settings"]["fit_q_range"] == [0.8, 10.0]
     assert flat["flatten_settings"]["floor_percentile"] == 25.0
 
-    env = webbridge.volume_slice(vid, "hk", 0.0, False)
+    env = webbridge.volume_slice(vid, "hk", 0.01, False)
     header, data = _decode_envelope(bytes(env))
+    assert header["cut_value"] == pytest.approx(0)
     assert header["nx"] * header["ny"] == data.size
     assert header["ny"] == 25 and header["nx"] == 25
 
@@ -197,8 +198,9 @@ def test_dpdf_meta_and_slice(ran_pipeline):
     assert len(meta["shape"]) == 3
     assert set(meta["planes"]) == {"xy", "xz", "yz"}
 
-    env = webbridge.dpdf_slice(vid, "xy", 0.0)
+    env = webbridge.dpdf_slice(vid, "xy", 0.01)
     header, data = _decode_envelope(bytes(env))
+    assert header["cut_value"] == pytest.approx(0)
     assert header["nx"] * header["ny"] == data.size
     assert header["robust_max"] > 0
 
@@ -300,40 +302,95 @@ def test_volume_shell_floors_json_is_the_servers_response(tmp_path, monkeypatch)
         webbridge.volume_shell_floors_json("nope.flattened")
 
 
-@pytest.mark.parametrize("stored", ["nan", "zeros"])
-def test_volume_coverage_json_is_the_servers_response(tmp_path, stored):
-    """The browser build's coverage is the native server's, field for field, on a
-    raw volume whose counts end inside the box (tests/test_coverage.py's known
-    answers): the counts' edge, and where the measured voxels end, with the
-    counts when unmeasured space is NaN and at the box's corners when it holds
-    zeros the volume marks measured.  qmax_coverage reads it through either."""
+@pytest.mark.parametrize("stored", ["nan", "zeros", "coarse", "demo", "cubic", "hexagonal"])
+def test_volume_coverage_json_is_the_servers_response(tmp_path, stored, monkeypatch):
+    """Both adapters measure the run's input without changing the slices' volume."""
     from fastapi.testclient import TestClient
 
+    from nebula3d.analysis.coverage import q_coverage
+    from nebula3d.analysis.ub_refine import regrid
+    from nebula3d.pipeline import PipelineParams, _write_nebula3d_attrs, load_input, pipeline_paths
     from nebula3d.server import volumes as vol_mod
     from nebula3d.server.app import create_app
     from nebula3d.server.config import ServerConfig
     from nebula3d.server.schemas import CoverageOut
     from tests.test_coverage import Q_CUT, cut_volume
+    from tests.test_dpdf_features import M3M, SIX_MMM
+    from tests.test_edge_trim import EDGE_CASES, edge_case
     from tests.test_server import SLUG, STEM
 
     (tmp_path / "raw").mkdir()
     (tmp_path / "processed").mkdir()
-    nebula3d.save(cut_volume(stored), tmp_path / "raw" / f"{STEM}.nxs")
-    vol_mod.clear_cache()
+    path = tmp_path / "raw" / f"{STEM}.nxs"
+    if stored in EDGE_CASES:
+        vol = edge_case(stored)
+        if stored == "demo":
+            vol = regrid(vol, 1.01 * vol.ub_matrix)
+    elif stored == "coarse":
+        vol = nebula3d.HKLVolume.from_arrays(np.ones((25,) * 3), *[(-3, 3)] * 3,
+                                             ub_matrix=np.eye(3) * np.pi / 2)
+        vol.mask[:] = vol.q_magnitude() <= 2.7
+    else:
+        vol = cut_volume(stored)
+    nebula3d.save(vol, path)
+    if stored in ("cubic", "hexagonal"):
+        _write_nebula3d_attrs(path, symmetry_ops=M3M if stored == "cubic" else SIX_MMM)
+    if stored == "demo":
+        _write_nebula3d_attrs(path, regrid_operations=M3M, source_file="original.nxs")
+    stage = pipeline_paths(path, proc_dir=tmp_path / "processed").ringremoved
+    nebula3d.save(vol, stage)
     client = TestClient(create_app(ServerConfig(data_root=tmp_path)))
     vid = f"{SLUG}.raw"
-    served = client.get(f"/api/volumes/{vid}/coverage")
-    assert served.status_code == 200, served.text
-    vol_mod.clear_cache()  # the bridge computes its own
+
+    def serve(volume_id, trim):
+        params = {} if trim == 1 else {"edge_trim": trim}
+        response = client.get(f"/api/volumes/{volume_id}/coverage", params=params)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def bridge(volume_id, trim):
+        args = () if trim == 1 else (trim,)
+        return json.loads(webbridge.volume_coverage_json(volume_id, *args))
+
+    def snapshot(cached):
+        return [a.tobytes() for a in (cached.mask, cached.data, cached.sigma)]
+
+    def check(read, precision):
+        vol_mod.release()
+        cached = vol_mod.load_volume(path)
+        before = snapshot(cached)
+        answers = []
+        for trim in (0, 1, 2):
+            params = PipelineParams(edge_trim=trim, precision=precision)
+            expected = q_coverage(load_input(path, params))
+            with monkeypatch.context() as mp:
+                mp.setattr(nebula3d, "load", lambda *a, **kw: pytest.fail("reread cached input"))
+                got = read(vid, trim)
+            assert vol_mod.load_volume(path) is cached
+            assert snapshot(cached) == before
+            assert set(got) == set(CoverageOut.model_fields)
+            assert got["id"] == vid
+            for key in got.keys() - {"id", "q", "counted"}:
+                assert got[key] == getattr(expected, key)
+            for key in ("q", "counted"):
+                assert got[key] == [round(float(x), 4) for x in getattr(expected, key)]
+            answers.append(got)
+        saved_id = f"{SLUG}.ringremoved"
+        assert read(saved_id, 2) == {**answers[0], "id": saved_id}
+        return answers
+
+    monkeypatch.setenv("NEBULA3D_LOW_MEMORY", "0")
+    served = check(serve, "float64")
     webbridge.setup(workdir=str(tmp_path))
-    bridged = json.loads(webbridge.volume_coverage_json(vid))
-    assert bridged == served.json()
-    assert set(bridged) == set(CoverageOut.model_fields)
-    assert bridged["q_max_edge"] == pytest.approx(Q_CUT, abs=bridged["q_step"] / 2)
-    if stored == "nan":
-        assert bridged["measured_q_max"] == bridged["full_q_max"]
-    else:
-        assert bridged["measured_q_max"] > bridged["box_q"] > bridged["full_q_max"]
+    assert check(bridge, "float32") == served
+    untrimmed, trimmed, _ = served
+    if stored not in EDGE_CASES:
+        assert untrimmed["q_max_edge"] == pytest.approx(2.7 if stored == "coarse" else Q_CUT,
+                                                        abs=untrimmed["q_step"] / 2)
+        if stored != "zeros":
+            assert trimmed["measured_q_max"] == trimmed["full_q_max"]
+        else:
+            assert trimmed["measured_q_max"] > trimmed["box_q"] > trimmed["full_q_max"]
 
 
 def test_volume_texture_json_is_the_servers_response(tmp_path, monkeypatch):
@@ -483,6 +540,7 @@ def test_modulation_payloads_are_the_servers(ran_pipeline, tmp_path):
     assert header["legend"] == [] and not labels.any()
     assert labels.size == header["nx"] * header["ny"]
     record = json.loads(webbridge.bragg_profile_json(dataset_id))["modulation"]
+    assert header["cell"] == record["cell"]
     assert record["declared"] is None and record["legacy"] is None
     assert record["bunching"] is None
     with pytest.raises(KeyError):

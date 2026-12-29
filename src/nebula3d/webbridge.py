@@ -1564,11 +1564,11 @@ def slice_version_json(volume_id: str) -> str:
 # ---------------------------------------------------------------------------
 # Real-space ΔPDF
 # ---------------------------------------------------------------------------
-def volume_coverage_json(volume_id: str) -> str:
+def volume_coverage_json(volume_id: str, edge_trim: int = 1) -> str:
     """Where an HKL stage's counts begin and end in |Q| (mirrors
     GET /api/volumes/{id}/coverage)."""
     stage = _resolve(volume_id, "hkl")
-    m = _vol.volume_coverage(stage.path)
+    m = _vol.volume_coverage(stage.path, edge_trim if stage.name == "raw" else None)
     return _json({**m, "id": volume_id})
 
 

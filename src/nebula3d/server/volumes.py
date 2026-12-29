@@ -584,6 +584,7 @@ def pack_slice(sd: SliceData) -> bytes:
         "x_label": sd.x_label,
         "y_label": sd.y_label,
         "cut_label": sd.cut_label,
+        "cut_value": sd.cut_value,
         "robust_max": _robust_max(data),
     }
     if sd.axes_angle is not None:  # a section drawn at a non-right angle (ΔPDF)
@@ -597,17 +598,20 @@ def pack_slice(sd: SliceData) -> bytes:
 _coverage_cache: dict[tuple, dict] = {}
 
 
-def volume_coverage(path: Path) -> dict:
-    """The share of voxels holding counts per |Q| shell, where the counts
-    begin and end, and where the shells stop being fully measured
-    (:func:`nebula3d.analysis.coverage.q_coverage`), cached by
-    ``(path, mtime)``.  Both adapters serve it: the server's
-    ``GET /api/volumes/{id}/coverage`` and the webbridge's
-    ``volume_coverage_json``."""
+def volume_coverage(path: Path, edge_trim: int | None = None) -> dict:
+    """Coverage of the run's trimmed input, or a saved stage (no further trim)."""
     from nebula3d.analysis.coverage import q_coverage
+    from nebula3d.pipeline import PipelineParams, input_symmetry
+    from nebula3d.preprocessing.sampling import coverage_edge
 
     def compute() -> dict:
-        c = q_coverage(load_volume(path))
+        vol = load_volume(path)
+        if edge_trim is not None:
+            symmetry = input_symmetry(vol, PipelineParams(), path)
+            edge = coverage_edge(vol, edge_trim, symmetry)
+            if edge is not None:
+                vol = replace(vol, mask=vol.mask & ~edge)
+        c = q_coverage(vol)
         return {
             "q": [round(float(x), 4) for x in c.q],
             "counted": [round(float(x), 4) for x in c.counted],
@@ -617,8 +621,8 @@ def volume_coverage(path: Path) -> dict:
             "box_q": c.box_q, "box_corner_q": c.box_corner_q, "q_step": c.q_step,
         }
 
-    # One volume's worth: they are small, but unbounded otherwise.
-    return _shared("coverage", _coverage_cache, (str(path), path.stat().st_mtime), compute)
+    key = (str(path), path.stat().st_mtime, edge_trim)
+    return _shared("coverage", _coverage_cache, key, compute)
 
 
 _ub_cache: dict[tuple, dict] = {}

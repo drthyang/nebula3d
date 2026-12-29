@@ -75,7 +75,7 @@ def _format_cut_value(value: float, precision: int, zero_tol: float = 1e-4) -> s
 class SliceData(NamedTuple):
     """2D slice extracted from an HKLVolume or a 3D-ΔPDF.
 
-    The last three fields describe a section whose axes are not perpendicular
+    The angle, centre and distance describe a section whose axes are not perpendicular
     (see :func:`nebula3d.analysis.delta_pdf.section_geometry`); ``None`` means
     a plain orthogonal slice.
     """
@@ -89,6 +89,7 @@ class SliceData(NamedTuple):
     axes_angle: float | None = None  # angle between the x and y axes (deg)
     r_center: tuple[float, float] | None = None  # drawn point nearest the origin
     r_perp: float | None = None      # section plane's distance from the origin
+    cut_value: float | None = None   # fixed coordinate before formatting
 
 
 def extract_slice(
@@ -157,6 +158,7 @@ def extract_slice(
         y_label=y_label,
         x_label=x_label,
         cut_label=f"{fixed_name} = {_format_cut_value(actual, 4)} r.l.u.",
+        cut_value=actual,
     )
 
 
@@ -220,6 +222,7 @@ def extract_slice_dpdf(
         y_label=y_label,
         x_label=x_label,
         cut_label=f"{fixed_name} = {_format_cut_value(actual, 2)} {fixed_unit}",
+        cut_value=actual,
         axes_angle=angle,
         r_center=center,
         r_perp=perp,

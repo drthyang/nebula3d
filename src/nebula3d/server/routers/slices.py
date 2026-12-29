@@ -85,10 +85,12 @@ def meta(volume_id: str, cfg: ServerConfig = Depends(get_config)) -> VolumeMetaO
 
 
 @router.get("/{volume_id}/coverage", response_model=CoverageOut)
-def coverage(volume_id: str, cfg: ServerConfig = Depends(get_config)) -> CoverageOut:
+def coverage(volume_id: str, edge_trim: int = Query(1, ge=0, le=10),
+             cfg: ServerConfig = Depends(get_config)) -> CoverageOut:
     """Where the volume's counts begin and end in |Q|: the ΔPDF band's limits."""
     stage = _resolve_hkl(cfg, volume_id)
-    return CoverageOut(id=volume_id, **volume_coverage(stage.path))
+    out = volume_coverage(stage.path, edge_trim if stage.name == "raw" else None)
+    return CoverageOut(id=volume_id, **out)
 
 
 def parse_cell(text: str) -> tuple[int, int, int]:
