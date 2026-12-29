@@ -9,9 +9,10 @@ import type { Dataset } from "../../api/types";
 import { rememberConfig } from "../../state/configMemory";
 import { useDatasetStore } from "../../state/datasetStore";
 import { settingsOf, usePipelineStore } from "../../state/pipelineStore";
+import { loadPipelineContext } from "../context/loadContext";
 import { DEFAULT_SETTINGS } from "../settings";
 import { startTuning, useTuneStore } from "../tune/tuner";
-import { makeSlice } from "./helpers";
+import { labelsOn, makeSlice } from "./helpers";
 import { installBackend } from "./syntheticCrystal";
 
 const llm = vi.hoisted(() => ({ completeChat: vi.fn() }));
@@ -81,11 +82,30 @@ it.each([
   expect(JSON.stringify(llm.completeChat.mock.calls[1][0].messages)).toContain('leftover_at_nodes\\":1');
 });
 
-it("a tuned result opened once keeps the settings it was opened with", () => {
+it.each(["Other-20K-a", "First-20K-b"])("opening the tuned result from %s measures on the trial's recorded cell", async (other) => {
+  const id = "First-10K-a~tune~r";
+  open("First-10K-a");
+  stop = rememberConfig();
+  usePipelineStore.getState().patch({ punchSupercellH: "2" });
+  const labels = labelsOn(makeSlice(73, 73, () => 0, { half: 2.4 }), () => 0);
+  labels.header.cell = [2, 1, 1];
+  api.fetchProtectedLabels.mockResolvedValue(labels);
+  usePipelineStore.getState().patch({ punchSupercellH: "4" }); // the source form changed since the trial
+  open(other);
+  usePipelineStore.getState().patch({ punchSupercellH: "3" });
+  open(id);
+  const result = await loadPipelineContext(dataset(id), { records: false });
+  expect(result.scan?.supercell).toEqual([2, 1, 1]);
+});
+
+it("a tuned result keeps its own form but uses the source cell without a punch record", async () => {
   open("mysample");
   stop = rememberConfig();
+  usePipelineStore.getState().patch({ punchSupercellH: "2" });
   open("mysample~tune~r");
   usePipelineStore.getState().patch({ punchMinSig: "9" });
+  const result = await loadPipelineContext(dataset("mysample~tune~r"), { records: false });
+  expect(result.scan?.supercell).toEqual([2, 1, 1]);
   open("mysample");
   expect(settingsOf("mysample~tune~r").punchMinSig).toBe("9");
 });

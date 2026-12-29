@@ -201,6 +201,7 @@ def labels_envelope(cfg: ServerConfig, dataset_id: str, plane: str, value: float
         "cut_label": f"{fixed_attr[0].upper()} = {_format_cut_value(cut, 4)} r.l.u.",
         "robust_max": float(max(len(positions), 1)),
         "recorded": record is not None,
+        "cell": None if record is None else record["cell"],
         "declared": None if record is None else record["declared"],
         "legend": [p.to_json() for p in positions],
     }

@@ -9,8 +9,8 @@
 
 import { fetchDpdfMeta, fetchVolumeCoverage } from "../../../api/client";
 import type { VolumeCoverage } from "../../../api/types";
-import { settingsOf, type PipelineConfig } from "../../../state/pipelineStore";
-import { dpdfVolumeId, hklVolumeId, safe, stageVolumeId } from "../../context/loadContext";
+import { edgeTrimLayers, settingsOf, type PipelineConfig } from "../../../state/pipelineStore";
+import { dpdfVolumeId, hklVolumeId, safe } from "../../context/loadContext";
 import { qRadius } from "../../context/pipelineContext";
 import { roundSig } from "../../metrics/sliceStats";
 import { skillsOn } from "../../skills";
@@ -73,8 +73,8 @@ export const qmax_coverage: ChatTool = {
   run: async (_args, ctx) => {
     const { dataset } = ctx;
     const meta = await recipMeta(dataset);
-    const rawId = stageVolumeId(dataset, "raw") ?? hklVolumeId(dataset)!;
-    const c = await fetchVolumeCoverage(rawId);
+    const s = settingsOf(dataset.id);
+    const c = await fetchVolumeCoverage(hklVolumeId(dataset)!, edgeTrimLayers(s));
     // The planes only show where: the first principal plane through the origin.
     const shown = RECIP_PLANES.find((p) => {
       const r = recipRange(meta, RECIP_FIXED[p]);
@@ -89,7 +89,6 @@ export const qmax_coverage: ChatTool = {
     const dmeta = dId ? await safe(fetchDpdfMeta(dId)) : null;
     // The ΔPDF records max |Q| over its grid: the box corner.
     const cornerQ = dmeta?.q_max ?? null;
-    const s = settingsOf(dataset.id);
     const settled = windowReach(s, { corner: cornerQ, box: boxQ, measured: c.measured_q_max, zeros });
     // An ellipsoid window (what a lattice whose symmetry mixes axes gets) is
     // inscribed in the box: its reach varies with direction, and only the

@@ -141,6 +141,27 @@ describe("describe_dataset", () => {
 });
 
 describe("line_profile", () => {
+  const grid = { shape: [31, 31, 31], x_range: [-3, 3], y_range: [-3, 3], z_range: [-3, 3] };
+
+  it.each([0.09, 0.1])("reports the section actually read for z = %s", async (z) => {
+    api.fetchDpdfMeta.mockResolvedValue(grid);
+    const slice = makeSlice(31, 31, (_x, y) => y, { half: 3 });
+    slice.header.cut_value = 0;
+    api.fetchDpdfSlice.mockResolvedValue(slice);
+    const r = await run("line_profile", { stage: "delta_pdf", along: "x", at: { y: 0.19, z } });
+    expect(JSON.parse(r.text).through).toEqual({ y: 0.2, z: 0 });
+    expect(r.view).toMatchObject({ value: 0, index: [15, 15, 15] });
+    expect(r.summary).toContain("y=0.2, z=0:");
+  });
+
+  it("refuses a row outside the section", async () => {
+    api.fetchDpdfMeta.mockResolvedValue(grid);
+    api.fetchDpdfSlice.mockResolvedValue(makeSlice(31, 31, (_x, y) => y, { half: 3 }));
+    const r = await run("line_profile", { stage: "delta_pdf", along: "x", at: { y: 40 } });
+    expect(r.ok).toBe(false);
+    expect(r.text).toBe("Error: invalid arguments — y = 40 is outside the data range [-3, 3]");
+  });
+
   it("reads the row through the requested coordinate and finds its maximum", async () => {
     // hk0 plane: x = H, y = K.  A peak on the K = 1 row at H = 0.6.
     api.fetchSlice.mockResolvedValue(
@@ -156,15 +177,15 @@ describe("line_profile", () => {
   });
 
   it("reads a column when the line runs along the plane's y axis", async () => {
-    // Line along L through H = 0.4, K = 0 → the h0l plane (x = H, y = L) at K = 0,
+    // Line along L through H = 0.4, K = 0.09 → the h0l plane (x = H, y = L) at K = 0,
     // on the meta's grid: H ∈ [-2, 2] (21 points), L ∈ [-1, 1] (11 points).
     const slice = makeSlice(21, 11, () => 0);
     slice.header.x_axis = Array.from({ length: 21 }, (_v, i) => -2 + 0.2 * i);
     slice.header.y_axis = Array.from({ length: 11 }, (_v, i) => -1 + 0.2 * i);
     slice.data[3 * 21 + 12] = 9; // L = -0.4 (row 3), H = 0.4 (column 12)
     api.fetchSlice.mockResolvedValue(slice);
-    const r = await run("line_profile", { stage: "raw", along: "L", at: { H: 0.4, K: 0 } });
-    expect(api.fetchSlice).toHaveBeenCalledWith("demo.raw", "h0l", 0);
+    const r = await run("line_profile", { stage: "raw", along: "L", at: { H: 0.4, K: 0.09 } });
+    expect(api.fetchSlice).toHaveBeenCalledWith("demo.raw", "h0l", 0.09);
     const res = JSON.parse(r.text);
     expect(res.through).toEqual({ H: 0.4, K: 0 });
     expect(res.max).toEqual({ at: -0.4, value: 9 });
@@ -1137,7 +1158,7 @@ describe("qmax_coverage", () => {
 
   it("reads the coverage Python measures, once, and shows it on the first plane through the origin", async () => {
     const r = await run("qmax_coverage", {});
-    expect(api.fetchVolumeCoverage).toHaveBeenCalledWith("demo.raw");
+    expect(api.fetchVolumeCoverage).toHaveBeenCalledWith("demo.raw", 1);
     expect(api.fetchSlice).not.toHaveBeenCalled(); // the planes only show where
     expect(r.view).toMatchObject({ view: "cleanup", plane: "hk0", value: 0 });
     const out = JSON.parse(r.text);
@@ -1210,7 +1231,7 @@ describe("qmax_coverage", () => {
       id: "demo.raw", q: [], counted: [], q_min_edge: 0.61, q_max_edge: 14.204,
       full_q_min: 0.74, full_q_max: 13.6, measured_q_max: 13.6, box_q: 11.05, box_corner_q: 29.4, q_step: 0.1,
     });
-    usePipelineStore.setState({ pdfQMin: "", pdfQMax: "" });
+    usePipelineStore.setState({ pdfQMin: "", pdfQMax: "", edgeTrim: "0" });
     const none = await check();
     expect(none.raw_counts).toEqual({ q_min_edge: 0.61, q_max_edge: 14.2, fully_measured: [0.74, 13.6], box_face_q: 11.05 });
     expect(none.suggested_band).toEqual([0.65, 14.2]);
@@ -1219,8 +1240,8 @@ describe("qmax_coverage", () => {
     expect((await check()).band_check).toBe("the band 0.65–14.2 Å⁻¹ stays inside the counts");
     usePipelineStore.setState({ pdfQMin: "0.2", pdfQMax: "18" });
     expect((await check()).band_check).toMatch(/^Qmin below the counts' lower edge .*; Qmax past the counts' upper edge/);
-    expect(api.fetchVolumeCoverage).toHaveBeenCalledWith("demo.raw");
-    usePipelineStore.setState({ pdfQMin: "", pdfQMax: "" });
+    expect(api.fetchVolumeCoverage).toHaveBeenCalledWith("demo.raw", 0);
+    usePipelineStore.setState({ pdfQMin: "", pdfQMax: "", edgeTrim: "" });
   });
 
   it("judges an explicit |Q| band by its reach where the window is not fitted, and a flat window by the box corners", async () => {
