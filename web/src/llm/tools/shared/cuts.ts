@@ -62,12 +62,12 @@ export function checkedCut(meta: VolumeMeta | DeltaPdfMeta, axis: number, value:
     throw new ToolArgError(`${name} = ${value} is outside the data range [${roundSig(lo, 4)}, ${roundSig(hi, 4)}]${unit}`);
   }
   const step = planeStep(range, meta.shape[axis]);
-  if (step === 0) return lo;
+  if (step === 0) return lo + 0;
   const index = nearestPlane(range, meta.shape[axis], value);
+  if (index === 0 || index === meta.shape[axis] - 1) return (index === 0 ? lo : hi) + 0;
   const plane = lo + index * step;
-  const noise = 1e-5 * Math.abs(step);
-  if (Math.abs(value - plane) <= noise) return value;
-  return Math.abs(plane) <= noise ? 0 : plane;
+  if (Math.abs(value - plane) <= 4 * Number.EPSILON * Math.max(Math.abs(value), Math.abs(value - lo))) return value + 0;
+  return Math.abs(plane) <= 1e-5 * Math.abs(step) ? 0 : plane;
 }
 
 export async function recipMeta(dataset: Dataset): Promise<VolumeMeta> {

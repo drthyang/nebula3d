@@ -113,3 +113,41 @@ describe("the cut tools say what their fields mean once in a reply", () => {
     });
   }
 });
+
+it.each<[lo: number, hi: number, n: number, value: number, expected: number | null, digits?: number]>([
+  [-1, 1, 11, 1e-6, 0],
+  [-1, 1, 11, -1e-6, 0],
+  [-1, 1, 11, -0, 0],
+  [-1, 1, 11, 0.200001, 0.2, 15],
+  [-1, 1, 11, -0.200001, -0.2, 15],
+  [-1, 1, 11, 0.2, 0.2],
+  [-1, 1, 11, -0.2, -0.2],
+  [-0.1, 1.1, 13, 0.6, 0.6],
+  [-1.1, 0.1, 13, -0.6, -0.6],
+  [-1, 1, 2, 1.000001, 1],
+  [-1, 1, 2, -1.000001, -1],
+  [-1, 1, 2, 0.999999, 1],
+  [-1, 1, 2, -0.999999, -1],
+  [-1, 1, 2, 1.000003, null],
+  [-1, 1, 2, -1.000003, null],
+  [1e-6, 1.000001, 2, 0.04, 1e-6],
+  [-1.000001, -1e-6, 2, -0.04, -1e-6],
+  [-1e-6, 1e-6, 11, 2e-7, 2e-7],
+  [-1e-6, 1e-6, 11, -2e-7, -2e-7],
+  [-1e-6, 1e-6, 11, 1e-12, 0],
+  [-0, 1, 2, 0.04, 0],
+  [-1, -0, 2, -0.04, 0],
+  [-0, -0, 1, -0, 0],
+])("cut coordinate on [%d, %d] with %i planes at %d", async (lo, hi, n, value, expected, digits) => {
+  const shape = [1, 1, n];
+  const range = [lo, hi];
+  for (const meta of [
+    { ...await api.fetchMeta("synthetic_a.raw"), shape, l_range: range },
+    { ...await api.fetchDpdfMeta("synthetic_a.delta_pdf"), shape, z_range: range },
+  ]) {
+    const cut = () => checkedCut(meta, 2, value);
+    if (expected === null) expect(cut).toThrow("outside the data range");
+    else if (digits !== undefined) expect(cut()).toBeCloseTo(expected, digits);
+    else expect(cut()).toBe(expected);
+  }
+});
