@@ -18,7 +18,8 @@ import { queryClient } from "../../api/queryClient";
 import type { Dataset, TuningRun } from "../../api/types";
 import { stageInfo, stageMs } from "../../pages/executionLog";
 import { noteAgentEdit } from "../../state/agentEdits";
-import { patchSettingsOf, userOwnsTail, userWrite, tailHeld, TAIL_REFUSAL, writeAutoSettings } from "../auto/settingsWrites";
+import { autoSettings, patchSettingsOf, userOwnsTail, userWrite, writeAutoSettings } from "../../state/configWrites";
+import { tailHeld, TAIL_REFUSAL } from "../auto/settingsWrites";
 import { formToParams, pipelineBusy, settingsOf, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
 import { completeChat, type ChatMessage, type TokenUsage, type UsageReport } from "../provider/client";
 import { baseTokens, estimateTokens, PROSE_CHARS_PER_TOKEN } from "../provider/tokens";
@@ -272,7 +273,7 @@ async function keep(stage: TuneStage, n: number, run: TuningRun, signal: AbortSi
   await queryClient.invalidateQueries();
 }
 
-// Chat protects edits since the run began, auto mode since the stage began.
+// Chat protects edits since tuning began. Auto also excludes earlier edits from its proposals.
 const userWrites = (form: Partial<PipelineConfig>, dataset: string) =>
   new Map(Object.keys(form).map((k) => [k, userWrite(k, dataset)]));
 
@@ -294,13 +295,9 @@ async function tuneStage(
   const baseSettings = currentStageSettings(stage, initial);
   const edits = chatEdits ?? userWrites(base, dataset.id);
   const edited = (k: string) => userWrite(k, dataset.id) !== edits.get(k);
+  const protectedFields = model.auto ? autoSettings.protectedFields(dataset.id) : [];
   let refusedTail = false;
   let proposed = false;
-  const allowed = (changes: Record<string, unknown>): Record<string, unknown> => {
-    if (!tailHeld(model.auto, changes, dataset.id)) return changes;
-    refusedTail = true;
-    return Object.fromEntries(Object.entries(changes).filter(([k]) => k !== "punchFootprint"));
-  };
   setStage(stage, {
     status: "running",
     trials: [{ n: 1, changes: {}, settings: baseSettings, status: "pending" }],
@@ -342,8 +339,10 @@ async function tuneStage(
           problems.push("a candidate had no changes object");
           continue;
         }
-        const changes = allowed(candidate as Record<string, unknown>);
-        if ("punchFootprint" in candidate && !Object.keys(changes).length) {
+        const tail = tailHeld(model.auto, candidate as Record<string, unknown>, dataset.id);
+        if (tail) refusedTail = true;
+        const changes = Object.fromEntries(Object.entries(candidate).filter(([k]) => !protectedFields.includes(k) && !(tail && k === "punchFootprint")));
+        if (tail && !Object.keys(changes).length) {
           if (!problems.includes(TAIL_REFUSAL)) problems.push(TAIL_REFUSAL);
           continue;
         }

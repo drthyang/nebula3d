@@ -949,8 +949,9 @@ describe("the user owns edits made during a fix", () => {
 
   it.each([["", "5"], ["8", "8"]])("reports an override of auto's 6 ending at %j", async (end, shown) => {
     const line = await editDuringFix((round) => {
-      if (round === 0) usePipelineStore.getState().patch({ punchMinSig: "7" });
-      if (round === 2) usePipelineStore.getState().patch({ punchMinSig: end });
+      if (round !== 2) return;
+      usePipelineStore.getState().patch({ punchMinSig: "7" });
+      usePipelineStore.getState().patch({ punchMinSig: end });
     }, [""]);
     expect(line).toContain(`You changed Punch min σ 6 → ${shown} meanwhile: it stands`);
   });
@@ -992,17 +993,19 @@ describe("the user owns edits made during a fix", () => {
     });
   });
 
-  it("attributes only the last writer even when auto returns to the user's value", async () => {
+  it("keeps an edit through mixed automatic writes and attributes only actual changes", async () => {
     const line = await editDuringFix((round) => {
       if (round === 0) usePipelineStore.getState().patch({ punchMargin: "0.3" });
       if (round === 1) writeAutoSettings({ punchMargin: "0.1", punchSearchFloor: "30" });
       if (round === 2) {
+        expect(usePipelineStore.getState().punchMargin).toBe("0.3");
         writeAutoSettings({ punchMargin: "0.3" });
         usePipelineStore.getState().patch({ punchSearchFloor: "31" });
       }
     });
-    expect(line).not.toContain("You changed Punch margin");
-    expect(run().fixEdits![0].changes.map((c) => [c.from, c.to])).toEqual([["30", "31"]]);
+    expect(line).toContain("You changed Punch margin");
+    expect(run().fixEdits![0].changes.map((c) => [c.from, c.to])).toEqual([["30", "31"], ["0.02", "0.3"]]);
+    expect(settings().map((d) => Object.keys(d.after))).toEqual([["punchSearchFloor"], ["punchMinSig"]]);
   });
 
   it("does not attach edits from a stopped context load to the preceding fix", async () => {
@@ -1073,7 +1076,7 @@ describe("the user owns edits made during a fix", () => {
     expect(fixRow().line).not.toContain("judged with your change in place");
   });
 
-  it.each(["before", "between", "after", "away and back", "by hand"])("honours the last writer to the same field: %s", async (when) => {
+  it.each(["before", "between", "after", "away and back", "by hand"])("keeps the user's edit to the same field: %s", async (when) => {
     outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
     model.respond = (phase, round) => {
       if (phase.kind !== "fix") return say("Done.");
@@ -1097,8 +1100,13 @@ describe("the user owns edits made during a fix", () => {
       return say("Done.");
     };
     await start({ fixesPerStage: 1 });
-    if (when === "before" || when === "between") expect(settings()[settings().length - 1].before.punchMinSig).toBe("7");
-    if (when === "by hand") expect(settings().map((d) => d.after)).toEqual([{ punchMinSig: "6" }]);
+    expect(settings().map((d) => d.after)).toEqual(when === "before" ? [] : [{ punchMinSig: "6" }]);
+    expect(runsWith()).toEqual([""]);
+    if (when === "before" || when === "between") {
+      expect(usePipelineStore.getState().punchMinSig).toBe("7");
+      const calls = run().steps.filter((s) => s.name === "update_settings");
+      expect(calls.map((s) => s.status)).toEqual(when === "before" ? ["error"] : ["done", "error"]);
+    }
     undoAutoRun();
     expect(usePipelineStore.getState().punchMinSig).toBe(when === "away and back" ? "6" : when === "by hand" ? "" : "7");
   });
@@ -1158,16 +1166,21 @@ describe("the user owns edits made during a fix", () => {
 
   it.each([1, 2])("attributes tune_pipeline's adopted trial only (best %s)", async (best) => {
     api.fetchDataset.mockResolvedValue(CTX.dataset);
+    api.fetchBraggSense.mockImplementationOnce(async (id: string) => {
+      usePipelineStore.getState().patch({ punchSearchFloor: "31" });
+      return braggSenseKeeping(id);
+    });
     outputs.tweak = (stage, e) => stage === "rings" ? cleanRings(e) : e;
     stream.complete.mockImplementationOnce(async () => {
       usePipelineStore.getState().patch({ punchMargin: "0.3" });
-      return '{"candidates": [{"changes": {"punchMinSig": 6}}]}';
+      return '{"candidates": [{"changes": {"punchMinSig": 6, "punchSearchFloor": 30}}]}';
     }).mockResolvedValueOnce(JSON.stringify({ best, why: "synthetic" }));
     model.respond = (phase, round) => phase.kind !== "fix" ? say("Done.") : round === 0 ? call("read_skill", { name: "bragg-node-audit" }) : round === 1 ? call("tune_pipeline", { stages: ["punch"], trials_per_stage: 2 }) : say("Done.");
     await start({ fixesPerStage: 1 });
     expect(run().state).toBe("done");
     expect(run().steps.find((s) => s.name === "tune_pipeline")?.status, run().steps.find((s) => s.name === "tune_pipeline")?.summary).toBe("done");
     expect(settings().map((d) => Object.keys(d.after))).toEqual(best === 1 ? [] : [["punchMinSig"]]);
+    expect(usePipelineStore.getState().punchSearchFloor).toBe("31");
     expect(run().steps.filter((s) => s.name === "run_pipeline")).toHaveLength(best === 1 ? 1 : 2);
     expect(fixRow().line).toContain("meanwhile: it stands");
     undoAutoRun();

@@ -89,8 +89,15 @@ function writeKept(id: string, patch: Fields, source: "auto" | "decision" | "use
   else if ("punchFootprint" in patch) setAutoTail(id, patch.punchFootprint === "tail" && wasAuto);
 }
 
-export const writeAutoSettings = (patch: Fields, dataset?: string): void =>
-  isLiveForm(dataset) ? writeSettings(patch, "auto") : writeKept(dataset!, patch, "auto");
+// The open run supplies its own edit history, including after a saved Resume.
+export const autoSettings: { protectedFields: (_dataset?: string) => readonly string[] } = { protectedFields: () => [] };
+export function writeAutoSettings(patch: Fields, dataset?: string): void {
+  const held = autoSettings.protectedFields(dataset ?? selected());
+  const allowed = Object.fromEntries(Object.entries(patch).filter(([key]) => !held.includes(key)));
+  if (!Object.keys(allowed).length) return;
+  if (isLiveForm(dataset)) writeSettings(allowed, "auto");
+  else writeKept(dataset!, allowed, "auto");
+}
 // A logged decision can be unwound. It never counts as a permanent hand edit.
 export const writeDecisionSettings = (patch: Fields, wasAuto = false, dataset?: string): void =>
   isLiveForm(dataset) ? writeSettings(patch, "decision", wasAuto) : writeKept(dataset!, patch, "decision", wasAuto);

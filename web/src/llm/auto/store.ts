@@ -17,6 +17,7 @@ import { create } from "zustand";
 import type { Dataset } from "../../api/types";
 
 import { resetsWithVolume } from "../../state/volumeReset";
+import { autoSettings, watchSettings } from "../../state/configWrites";
 import type { PipelineConfig } from "../../state/pipelineStore";
 import type { AgentStep, SeedForm } from "../agent";
 import type { RunClock } from "../clock";
@@ -63,6 +64,7 @@ export interface AutoRun {
   limit: LimitHit | null; // the limit that ended the fixes
   ended: string | null; // how the run ended, one line
   snapshot: Partial<PipelineConfig>; // the settings when it started, for Undo
+  edited?: string[]; // fields the user changed in this run, including before a Resume
   decisions: string[]; // the decisions made in it (auto mode's and yours), by id
   facts: AutoFact[];
   held: { proposal: string; title: string }[]; // ring changes the ring gate held: logged, never paused for
@@ -123,11 +125,12 @@ export const rowOf = (r: AutoRun, id: RowId): PlanRow => r.plan.find((x) => x.id
 /** Whether a run holds the console: under way, not waiting for you or stopped. */
 export const autoBusy = (): boolean => useAutoStore.getState().run?.state === "running";
 
-/** Whether a run is open: under way, paused or stopped (not done). */
-export const autoOpen = (): boolean => {
-  const s = useAutoStore.getState().run?.state;
-  return s === "running" || s === "paused" || s === "stopped";
-};
+/** The open run on this dataset, including while paused or stopped. */
+function openRun(dataset?: string): AutoRun | null {
+  const { run } = useAutoStore.getState();
+  return run && run.state !== "done" && (dataset === undefined || dataset === run.dataset) ? run : null;
+}
+export const autoOpen = (): boolean => !!openRun();
 
 /** A run under way when the page went away: stopped there, its row marked stopped, its clock paused (at `now`, when it is read back). */
 export function interrupted(r: AutoRun, now = Date.now(), message = "Stopped: the page reloaded."): AutoRun {
@@ -285,6 +288,7 @@ export function readAutoRun(v: unknown, { fromFile }: { fromFile: boolean }): Au
     limit: oneOf(v.limit, LIMITS) ? v.limit : null,
     ended: isStr(v.ended) ? v.ended : null,
     snapshot: settings as Partial<PipelineConfig>,
+    ...(Array.isArray(v.edited) ? { edited: strings(v.edited) } : {}),
     decisions: strings(v.decisions).filter((d) => /^D\d+$/.test(d)),
     facts: Array.isArray(v.facts)
       ? v.facts.flatMap((f) =>
@@ -322,6 +326,13 @@ const restore = (): AutoRun | null => {
 };
 
 export const useAutoStore = create<AutoStore>(() => ({ run: restore(), live: null, work: null }));
+
+autoSettings.protectedFields = (dataset) => openRun(dataset)?.edited ?? [];
+watchSettings(({ auto, dataset, fields }) => {
+  const run = openRun(dataset);
+  if (auto || !run || fields.every((key) => run.edited?.includes(key))) return;
+  patchRun({ edited: [...new Set([...(run.edited ?? []), ...fields])] });
+});
 
 useAutoStore.subscribe((s, prev) => {
   if (s.run === prev.run) return;

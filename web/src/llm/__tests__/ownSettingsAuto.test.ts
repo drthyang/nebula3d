@@ -7,8 +7,9 @@ import { rememberConfig } from "../../state/configMemory";
 import { useDatasetStore } from "../../state/datasetStore";
 import { captureSession, parseSession, restoreSession } from "../../state/session";
 import { configOf, settingsOf, usePipelineStore, type PipelineConfig } from "../../state/pipelineStore";
-import { undoAll, undoDecision } from "../apply/actions";
-import { clearDecisions, useDecisionStore } from "../apply/decisions";
+import { applyOnClick, undoAll, undoDecision } from "../apply/actions";
+import { addProposals, clearDecisions, nextProposalNumber, useDecisionStore } from "../apply/decisions";
+import { buildProposals } from "../apply/proposals";
 import { applyFact, autoLoop, endAuto, resumable, resumeAuto, startAuto, stopAuto, undoAutoRun } from "../auto/controller";
 import { readAutoRun, restoreAutoRun, useAutoStore } from "../auto/store";
 import { useChatStore } from "../chatStore";
@@ -77,23 +78,41 @@ describe("another sample opened while auto mode works", () => {
     holdsForBoth();
   });
 
-  it("before the first run", async () => {
-    api.fetchBraggSense.mockImplementation(async (id: string) => {
+  it.each([A, B])("an edit on %s during sensing protects only that field on that dataset", async (edited) => {
+    api.fetchBraggSense.mockImplementationOnce(async (id: string) => {
+      open(edited);
+      live().patch({ punchMinSig: "9" });
       open(B);
       return braggSenseKeeping(id);
     });
+    const changes = { punchMinSig: 6, punchMargin: 0.1 };
+    model.respond = (phase, round) => phase.kind === "fix" && phase.stage === "punch" ? fixWith("bragg-node-audit", changes)(round) : say("Done.");
     await start({ fixesPerStage: 1 });
     expect(useDatasetStore.getState().datasetId).toBe(B);
-    holdsForBoth();
+    const first = edited === A ? "9" : "7";
+    const last = edited === A ? "9" : "6";
+    expect(pipeline.runs.map((r) => r.with)).toMatchObject([
+      { ...TYPED_A, punchMinSig: first },
+      { ...TYPED_A, punchMinSig: last, punchMargin: "0.1" },
+    ]);
+    expect(settingsOf(A)).toMatchObject({ ...TYPED_A, punchMinSig: last, punchMargin: "0.1" });
+    expect(settingsOf(B)).toMatchObject({ ...TYPED_B, punchMinSig: edited === B ? "9" : "11" });
+    const step = useAutoStore.getState().run!.steps.find((s) => s.name === "update_settings")!;
+    const result = JSON.parse(step.result!);
+    expect(result.changed.map((c: { setting: string }) => c.setting)).toEqual(edited === A ? ["punchMargin"] : ["punchMinSig", "punchMargin"]);
+    if (edited === A) expect(result.refused).toMatchObject([{ setting: "punchMinSig" }]);
+    expect(undoAutoRun()).toBe(edited === A ? 1 : 2);
+    expect(settingsOf(A)).toMatchObject({ punchMinSig: first, punchMargin: "" });
   });
 
-  it("before the first run, the sensing's own change with it", async () => {
+  it.each([false, true])("sensing's own change with B open, footprint edited on A = %s", async (edited) => {
     api.fetchBraggSense.mockImplementation(async (id: string) => {
+      if (edited) live().patch({ punchFootprint: "profile" });
       open(B);
       return braggSense(id);
     });
     await start({ fixesPerStage: 1 });
-    expect(pipeline.runs[0].with).toMatchObject({ ...TYPED_A, punchFootprint: "ellipsoid" });
+    expect(pipeline.runs[0].with).toMatchObject({ ...TYPED_A, punchFootprint: edited ? "profile" : "ellipsoid" });
     expect(settingsOf(B)).toMatchObject(TYPED_B);
   });
 
@@ -301,16 +320,42 @@ describe("another sample opened while auto mode works", () => {
 
   // A session saved in the first run and loaded later: the run's record alone, no run under way.
   const other = { ...CTX.dataset, id: B, stem: B } as typeof CTX.dataset;
-  const loaded = async () => {
+  const loaded = async (initial = TYPED_A, fixesPerStage = 1) => {
     let saved = "";
     const off = usePipelineStore.subscribe((s) => { if (s.running && !saved) saved = JSON.stringify(useAutoStore.getState().run); });
-    await start({ fixesPerStage: 1 }).finally(off);
-    live().patch(TYPED_A);
+    await start({ fixesPerStage }).finally(off);
+    live().patch(initial);
     pipeline.runs = [];
     restoreAutoRun(readAutoRun(JSON.parse(saved), { fromFile: false }));
     expect(useAutoStore.getState().run).toMatchObject({ state: "stopped", dataset: A });
     open(B);
   };
+
+  it.each([false, true])("keeps the user's value through saved Resume and retries, replacement approved = %s", async (approved) => {
+    const edited = { ...TYPED_A, punchMinSig: "9" };
+    api.fetchBraggSense.mockImplementationOnce(async (id: string) => {
+      live().patch(edited);
+      return braggSenseKeeping(id);
+    });
+    await loaded(edited, 2);
+    if (approved) {
+      open(A);
+      const [card] = buildProposals({ turn: 1, steps: [], answer: "Try punchMinSig 8.", config: live(), dataset: A, firstId: nextProposalNumber() });
+      addProposals([card]);
+      await applyOnClick(card, CTX, { isTrusted: true });
+      expect(live().punchMinSig).toBe("8");
+      open(B);
+    }
+    await resumeAuto({ ctx: CTX, settings: SCRIPTED, now: clock.now });
+    const attempts = useAutoStore.getState().run!.steps.filter((s) => s.name === "update_settings");
+    expect(attempts.map((s) => s.status)).toEqual(["error", "error"]);
+    const kept = approved ? "8" : "9";
+    expect(pipeline.runs.map((r) => r.with.punchMinSig)).toEqual([kept]);
+    expect(settingsOf(A)).toMatchObject({ ...edited, punchMinSig: kept });
+    expect(undoAutoRun()).toBe(0);
+    await start({ fixesPerStage: 1 });
+    expect(settingsOf(A).punchMinSig).toBe("6");
+  });
 
   it("Resume after a saved session is loaded, with B open, goes on with the run's own dataset", async () => {
     await loaded();

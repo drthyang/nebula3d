@@ -17,7 +17,7 @@
 // ion). A model's call never carries one, so for the model nothing here
 // changes: the same refusals, in the same words.
 
-import { patchSettingsOf, writeDecisionSettings } from "../../../state/configWrites";
+import { autoSettings, patchSettingsOf, writeDecisionSettings } from "../../../state/configWrites";
 import { tailHeld, TAIL_REFUSAL, writeAutoSettings } from "../../auto/settingsWrites";
 import { noteAgentEdit } from "../../../state/agentEdits";
 import { settingsOf, type PipelineConfig } from "../../../state/pipelineStore";
@@ -37,11 +37,10 @@ import {
   TUNE_STAGES,
   USER_CHOICE_PARAMS,
   userChoiceRefusal,
-  type ParamValue,
   type TuneStage,
 } from "../../tune/catalog";
 import { grantCovers, redeemGrant } from "../../consent";
-import { checkUserSettings, userSetting } from "../../tune/userSettings";
+import { checkUserSettings, userSetting, type UserSetting } from "../../tune/userSettings";
 import { keysOf } from "../facts";
 import { checkIdle, unique } from "../shared/pipeline";
 import { namesRingSetting, RING_SETTINGS, ringEvidenceRefusal, ringVerdictAllowsChange } from "../shared/ringGate";
@@ -49,12 +48,8 @@ import { settingTitle } from "../../apply/settingTitle";
 import { ToolArgError, type ChatTool } from "../types";
 
 /** A setting update_settings changes: a method choice or threshold of the catalog, or a fact about the sample. */
-interface Settable {
-  key: string;
+interface Settable extends UserSetting {
   stage: TuneStage;
-  fields: readonly (keyof PipelineConfig)[];
-  read: (s: PipelineConfig) => ParamValue;
-  write: (value: unknown) => Partial<PipelineConfig>;
   appliesWhen?: (s: PipelineConfig) => boolean;
 }
 
@@ -149,58 +144,46 @@ export const update_settings: ChatTool = {
     if (!changes || typeof changes !== "object" || Array.isArray(changes) || !Object.keys(changes).length) {
       throw new ToolArgError("changes must be an object of setting → value");
     }
-    // A change the user's click approved, exactly: the key, at the value or its canonical fields.
-    const clicked = (key: string): boolean => {
+    // Keep the other changes. If all are refused the call fails.
+    const message = ctx.userMessage ?? "";
+    const ringHeld = (key: string): boolean => RING_SETTINGS.includes(key) && !namesRingSetting(message) && !ringVerdictAllowsChange(ctx);
+    const tail = tailHeld(ctx.auto, changes as Record<string, unknown>, ctx.dataset.id);
+    const edited = ctx.auto ? autoSettings.protectedFields(ctx.dataset.id) : [];
+    const choices = new Set<string>();
+    const refused: { setting: string; why: string }[] = [];
+    const asked = Object.entries(changes).filter(([key, value]) => {
+      // A click lifts each guard for exactly the setting and value it approved.
       const setting = settableOrUsers(key);
-      return grant !== null && setting !== undefined && grantCovers(grant, key, (changes as Record<string, unknown>)[key], setting.write);
-    };
-    for (const key of Object.keys(changes)) {
-      if (!findSettable(key) && !userSets(key) && !(userSetting(key) && clicked(key))) {
+      if (setting && grantCovers(grant, key, value, setting.write)) return true;
+      if (!findSettable(key) && !userSets(key)) {
         throw new ToolArgError(`${key} cannot be changed; these can: ${SETTABLE.map((q) => q.key).join(", ")}`);
       }
-    }
-    // A fact about the sample the user's latest message does not name is
-    // refused, whatever its value, and the symmetry average's settings always;
-    // the other changes go ahead. A call whose every change is refused fails,
-    // so the model reads the refusal as one.
-    const message = ctx.userMessage ?? "";
-    // A change to the ring removal waits for the 3D ring verdict to find a ring
-    // left or dented, unless the user names it (shared/ringGate.ts).
-    const ringHeld = (key: string): boolean => RING_SETTINGS.includes(key) && !namesRingSetting(message) && !ringVerdictAllowsChange(ctx);
-    // A click grant lifts each guard for the change it approved, and for no other.
-    const tail = tailHeld(ctx.auto, changes as Record<string, unknown>, ctx.dataset.id);
-    const refused = Object.keys(changes).filter(
-      (key) =>
-        !clicked(key) &&
-        ((tail && key === "punchFootprint") || userSets(key) || (isSampleFact(key) && !namesSampleFact(message, key)) || (isUserChoice(key) && !namesUserChoice(message, key)) || ringHeld(key)),
-    );
-    const why = (key: string): string =>
-      tail && key === "punchFootprint" ? TAIL_REFUSAL : userSets(key) ? symmetryAverageRefusal(key) : isUserChoice(key) ? userChoiceRefusal(key) : RING_SETTINGS.includes(key) ? ringEvidenceRefusal(key) : sampleFactRefusal(key);
-    const asked = Object.entries(changes).filter(([key]) => !refused.includes(key));
-    if (!asked.length) throw new Error(refused.map(why).join(" "));
-    // Each setting's fields as the change asks for them, checked.
-    const wanted = new Map<string, Partial<PipelineConfig>>();
-    for (const [key, value] of asked) {
-      try {
-        wanted.set(key, settableOrUsers(key)!.write(value));
-      } catch (e) {
-        throw new ToolArgError((e as Error).message);
-      }
-    }
-    const before = settingsOf(ctx.dataset.id);
-    // A setting already at the value, every field of it, is no change: leave it out of the patch.
-    const unchanged = [...wanted.keys()].filter((key) => {
-      const fields = wanted.get(key)!;
-      return (Object.keys(fields) as (keyof PipelineConfig)[]).every((f) => before[f] === fields[f]);
+      let why: string;
+      if (tail && key === "punchFootprint") why = TAIL_REFUSAL;
+      else if (userSets(key)) why = symmetryAverageRefusal(key);
+      else if (isSampleFact(key) && !namesSampleFact(message, key)) why = sampleFactRefusal(key);
+      else if (ringHeld(key)) why = ringEvidenceRefusal(key);
+      else if ((isUserChoice(key) && !namesUserChoice(message, key)) || setting?.fields.some((k) => edited.includes(k))) {
+        choices.add(key);
+        why = userChoiceRefusal(key);
+      } else return true;
+      refused.push({ setting: key, why });
+      return false;
     });
-    const patch = Object.assign({}, ...[...wanted].filter(([key]) => !unchanged.includes(key)).map(([, fields]) => fields)) as Partial<PipelineConfig>;
-    // The settings only the user sets, where a click changed one, checked together (the |Q| band's two edges).
-    if ([...wanted.keys()].some((key) => !findSettable(key))) {
-      try {
-        checkUserSettings({ ...before, ...patch });
-      } catch (e) {
-        throw new ToolArgError((e as Error).message);
+    if (!asked.length) throw new Error(refused.map((r) => r.why).join(" "));
+    const before = settingsOf(ctx.dataset.id);
+    const patch: Partial<PipelineConfig> = {};
+    const unchanged: string[] = [];
+    try {
+      for (const [key, value] of asked) {
+        const fields = settableOrUsers(key)!.write(value);
+        if (Object.entries(fields).every(([k, v]) => before[k as keyof PipelineConfig] === v)) unchanged.push(key);
+        else Object.assign(patch, fields);
       }
+      // Check user-only settings together, including both edges of the |Q| band.
+      if (asked.some(([key]) => !findSettable(key))) checkUserSettings({ ...before, ...patch });
+    } catch (e) {
+      throw new ToolArgError((e as Error).message);
     }
     if (ctx.auto) writeAutoSettings(patch, ctx.dataset.id);
     else if (ctx.card) writeDecisionSettings(patch, false, ctx.dataset.id);
@@ -208,38 +191,37 @@ export const update_settings: ChatTool = {
     // The page shows the fields the agent changed (state/agentEdits.ts): UI only.
     noteAgentEdit(Object.keys(patch) as (keyof PipelineConfig)[], ctx.dataset.id);
     const after = settingsOf(ctx.dataset.id);
-    const changed = [...wanted.keys()]
-      .filter((key) => !unchanged.includes(key))
-      .map((key) => {
-        const p = settableOrUsers(key)!;
-        return {
-          setting: key,
-          from: p.read(before),
-          to: p.read(after),
-          ...(p.appliesWhen && !p.appliesWhen(after) ? { note: "no effect with the current model" } : {}),
-        };
-      });
+    const changed = asked.filter(([key]) => !unchanged.includes(key)).map(([key]) => {
+      const p = settableOrUsers(key)!;
+      return {
+        setting: key,
+        from: p.read(before),
+        to: p.read(after),
+        ...(p.appliesWhen && !p.appliesWhen(after) ? { note: "no effect with the current model" } : {}),
+      };
+    });
     const rerunFrom = TUNE_STAGES.find((st) => changed.some((c) => settableOrUsers(c.setting)!.stage === st));
     // The step's line names the settings as the console does; its result keeps the keys.
     const done = changed.length
       ? changed.map((c) => `${settingTitle(c.setting)} ${c.from} → ${c.to}`).join(", ")
       : `no change: ${unchanged.map(settingTitle).join(", ")} already set`;
+    const summary = [done];
+    const describe = (label: string, matches: (key: string) => boolean) => {
+      const titles = refused.map((r) => r.setting).filter(matches).map(settingTitle);
+      if (titles.length) summary.push(`refused, ${label}: ${titles.join(", ")}`);
+    };
+    describe("a fact about the sample", isSampleFact);
+    describe("the user's to choose", (key) => choices.has(key));
+    describe("the user's to set", userSets);
+    describe("no 3D verdict of a powder ring left", ringHeld);
     return {
       result: {
         changed,
         ...(unchanged.length ? { already_set: unchanged } : {}),
-        ...(refused.length ? { refused: refused.map((key) => ({ setting: key, why: why(key) })) } : {}),
+        ...(refused.length ? { refused } : {}),
         rerun_from: rerunFrom ?? null,
       },
-      summary: refused.length
-        ? [
-            done,
-            ...(refused.some((k) => isSampleFact(k)) ? [`refused, a fact about the sample: ${refused.filter((k) => isSampleFact(k)).map(settingTitle).join(", ")}`] : []),
-            ...(refused.some((k) => isUserChoice(k)) ? [`refused, the user's to choose: ${refused.filter((k) => isUserChoice(k)).map(settingTitle).join(", ")}`] : []),
-            ...(refused.some(userSets) ? [`refused, the user's to set: ${refused.filter(userSets).map(settingTitle).join(", ")}`] : []),
-            ...(refused.some((k) => RING_SETTINGS.includes(k)) ? [`refused, no 3D verdict of a powder ring left: ${refused.filter((k) => RING_SETTINGS.includes(k)).map(settingTitle).join(", ")}`] : []),
-          ].join("; ")
-        : done,
+      summary: summary.join("; "),
     };
   },
 };
