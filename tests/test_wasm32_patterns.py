@@ -46,7 +46,6 @@ INDEX_CAST = {"take": 1, "repeat": 1, "put": 1, "choose": 0}
 #: (tests/test_counting.py), which casts to intp after a range check.
 INDEX_CAST_REVIEWED: dict[tuple[str, str, str, str], str] = {
     ("_ringplane.py", "_take_plane", "take", "index"): "a plane number, a Python int",
-    ("visualization/interactive.py", "_take_plane", "take", "idx"): "int(argmin)",
     ("visualization/slices.py", "extract_slice.plane_at", "take", "i"):
         "a plane number, a Python int",
     ("visualization/slices.py", "extract_slice_dpdf.<lambda>", "take", "i"):
