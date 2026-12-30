@@ -104,6 +104,16 @@ describe("regrid_refined_ub's request", () => {
 });
 
 describe("regrid_refined_ub's result", () => {
+  it.each([true, false])("reads the grid warning when written is %s", async (written) => {
+    const grid_warning = "The grid is coarse for this check: the turn can be wrong.";
+    answered({ grid_warning }, written);
+    const r = await regrid(ASKED);
+    const out = JSON.parse(r.text);
+    expect(out).toMatchObject({ written, grid_warning });
+    expect(r.summary).toContain(`. ${grid_warning}`);
+    expect(contractDisagreements("regrid_refined_ub", out)).toEqual([]);
+  });
+
   it("writes the new dataset, says what it is and what the regrid cost, and lists it in the console", async () => {
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
     const ctx = ctxFor(ASKED);

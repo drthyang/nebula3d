@@ -64,6 +64,7 @@ export const regrid_refined_ub: ChatTool = {
       refined_on: r.refined_on,
       fit: r.fit,
       bragg_nodes_every: cell,
+      ...(r.grid_warning ? { grid_warning: r.grid_warning } : {}),
       turn_deg: fixed(r.turn_deg, 4),
       turn_threshold_deg: r.turn_threshold_deg,
       axis_uvw: r.axis_uvw ? r.axis_uvw.map((x) => Number(x.toFixed(3))) : null,
@@ -79,11 +80,9 @@ export const regrid_refined_ub: ChatTool = {
       voxels_outside_share: r.voxels_outside_share == null ? null : Number(r.voxels_outside_share.toPrecision(2)),
     };
     const turn = r.turn_deg == null ? "" : `; turn ${r.turn_deg.toFixed(4)}°`;
-    return {
-      result,
-      summary: r.written
-        ? `wrote ${r.file} (dataset ${r.dataset_id})${turn}, RMS ${r.rms_start!.toFixed(4)} → ${r.rms!.toFixed(4)} Å⁻¹`
-        : `nothing written: ${r.refusal?.code ?? "refused"}${turn}`,
-    };
+    const summary = r.written
+      ? `wrote ${r.file} (dataset ${r.dataset_id})${turn}, RMS ${r.rms_start!.toFixed(4)} → ${r.rms!.toFixed(4)} Å⁻¹`
+      : `nothing written: ${r.refusal?.code ?? "refused"}${turn}`;
+    return { result, summary: r.grid_warning ? `${summary}. ${r.grid_warning}` : summary };
   },
 };

@@ -323,6 +323,7 @@ export interface UbCheck {
   voxel_q?: number | null; // the grid's finest step in Q (Å⁻¹)
   mean_offset_rlu?: number[] | null; // of the peaks from their nodes, after the fit
   origin_doubt?: string | null; // why the peaks do not tell it from a turn or another cell
+  grid_warning?: string | null;
 }
 
 /** The UB check of a volume that records no unit cell: nothing was fitted, and no number is given. */
@@ -463,6 +464,7 @@ export interface RegridResult {
   operations_from: string | null;
   source_symmetrised: boolean | null;
   symmetrised: boolean; // the new file is symmetrised, and declares its operations
+  grid_warning?: string | null;
   turn_deg: number | null; // the fit's turn of the UB
   turn_threshold_deg: number; // the UB check's rule (UB_TURN): a smaller turn is within the fit's noise
   axis_uvw: number[] | null; // a real-space direction; its sign is the sense of the (positive) turn
@@ -629,6 +631,7 @@ export interface CorrelationFit {
 export interface CorrelationLengths {
   id: string;
   lat: number[]; // the cell lengths used, Å
+  width_warning?: string | null;
   refused: string | null;
   fit: CorrelationFit | null;
 }

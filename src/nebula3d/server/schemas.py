@@ -104,6 +104,7 @@ class RegridOut(BaseModel):
     source_symmetrised: bool | None = None
     symmetrised: bool = False  # the new file is symmetrised, and declares its operations
     turn_deg: float | None = None
+    grid_warning: str | None = None
     turn_threshold_deg: float  # the UB check's rule: a smaller turn is within the fit's noise
     axis_uvw: list[float] | None = None
     ub_start: list[list[float]] | None = None
@@ -393,6 +394,7 @@ class UbCheckOut(BaseModel):
     voxel_q: float | None = None  # the grid's finest step in Q (Å⁻¹)
     mean_offset_rlu: list[float] | None = None  # of the peaks from their nodes, after the fit
     origin_doubt: str | None = None  # why the peaks do not tell it from a turn or another cell
+    grid_warning: str | None = None
 
 
 class UbNotCheckedOut(BaseModel):
@@ -607,6 +609,7 @@ class CorrelationLengthsOut(BaseModel):
     """The answer to a correlation-length request: the fit, or why none was made."""
     id: str
     lat: list[float]  # the cell lengths the vectors were placed at, Å
+    width_warning: str | None
     refused: str | None  # too few features to fit, or too many vectors to read
     fit: CorrelationFitOut | None
 

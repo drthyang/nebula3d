@@ -2,9 +2,15 @@
 // (correlation/fit.ts): what a request carries, which fields stop it, what
 // the panel says about a fit, and the decay plot's points and scales.
 
-import { describe, expect, it } from "vitest";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
 
+import * as hooks from "../../api/hooks";
 import type { CorrelationFit } from "../../api/types";
+import { CorrelationPanel } from "../../components/CorrelationPanel";
+import { useCorrelationStore } from "../../state/correlationStore";
 import {
   AGREEMENT_NOTE,
   alongAxes,
@@ -150,6 +156,48 @@ describe("writing a fit", () => {
 });
 
 describe("what the panel says about a fit", () => {
+  it("shows only the current width warning beside Resolution FWHM, even on a refusal", () => {
+    const client = new QueryClient();
+    const state = useCorrelationStore.getInitialState();
+    const lattice = { a: 4, b: 4, c: 5, alpha: 90, beta: 90, gamma: 120 };
+    const warning = "These three widths do not follow the declared symmetry: the lengths can be wrong, the more so the more they differ.";
+    const query = (resolution: string) => {
+      const { request } = correlationRequest({ ...BLANK_INPUTS, resolution }, null);
+      return hooks.correlationQuery("v", 1, request);
+    };
+    const show = (resolution: string) => {
+      state.resolution = resolution;
+      return renderToStaticMarkup(createElement(QueryClientProvider, { client },
+        createElement(CorrelationPanel, { volumeId: "v", written: 1, datasetId: undefined, lattice, noCell: false, structureCentering: null, onClose: () => {} })));
+    };
+    const answer = { id: "v", lat: [4, 4, 5], width_warning: warning };
+    const refused = "No decay measured: the resolution damps every vector read below 1/e.";
+    const widths = (html: string) => html.split("Resolution FWHM (Å⁻¹)")[1].split("Cell a, b, c")[0];
+    const hook = vi.spyOn(hooks, "useCorrelationLengths");
+    try {
+      client.setQueryData(query("0.16 0.08 0.11").queryKey, { ...answer, fit: FIT, refused: null });
+      expect(widths(show("0.16 0.08 0.11"))).toContain(warning);
+      client.setQueryData(query("10 8 11").queryKey, { ...answer, fit: null, refused });
+      const refusal = show("10 8 11");
+      expect(refusal).toContain(refused);
+      expect(widths(refusal)).toContain(warning);
+      for (const previous of ["0.16 0.08 0.11", "10 8 11"]) {
+        const observer = new QueryObserver(client, query(previous));
+        observer.setOptions(query("0.16"));
+        expect(observer.getCurrentResult().isPlaceholderData).toBe(true);
+        hook.mockReturnValueOnce(observer.getCurrentResult());
+        const pending = show("0.16");
+        expect(pending).not.toContain(warning);
+        expect(pending).not.toContain(refused);
+        expect(pending).toContain(previous === "10 8 11" ? "Fitting…" : FIT.grouped_by);
+      }
+    } finally {
+      hook.mockRestore();
+      client.clear();
+      state.resolution = "";
+    }
+  });
+
   const texts = (fit: CorrelationFit) => fitNotes(fit).map((n) => `${n.tone}: ${n.text}`);
 
   it("says nothing about a clean fit", () => {

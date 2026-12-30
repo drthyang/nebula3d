@@ -21,6 +21,7 @@ import { offLatticeBunching } from "../metrics/bunching";
 import { cut, DECLARED, directGroup, HEXAGONAL, orbit } from "./constructedDpdf";
 import { tableRows } from "../tools/shared/table";
 import { judge, TERSE_CRITERION, WORDS } from "../verdicts/rules";
+import { verdicts } from "../verdicts";
 import { BUNCHED_AT_THIRDS, makeSlice, recordOf } from "./helpers";
 import braggOverDiffuse from "../../state/__tests__/__fixtures__/laue-compare-bragg-over-diffuse.json";
 import hex6m from "../../state/__tests__/__fixtures__/laue-compare-hex-6m.json";
@@ -1667,6 +1668,27 @@ describe("ub_check", () => {
     expect(r.summary).toBe("symmetric: RMS 0.0487 → 0.0342 Å⁻¹ over 2655 peaks; a 6.124 → 6.099 Å, c 9.412 → 9.402 Å; turned 0.000°");
     expect((await run("ub_check", { q_max: -1 })).text).toMatch(/q_max must be positive/);
     expect(out.unexplained).toBe(false); // no voxel size reported: nothing to judge against
+  });
+
+  it.each([
+    { angle_deg: 0.01 },
+    { angle_deg: 0.6 },
+    { angle_deg: 0.01, fit: "symmetric", symmetrised: true },
+    { angle_deg: 0.01, origin_doubt: "The origin is in doubt." },
+  ])("reports coarse bins and keeps other reasons for attention for %o", async (fields) => {
+    const grid_warning = "The grid is coarse for this check: the turn can be wrong.";
+    const fit = { ...check, fit: "both", symmetrised: false, ...fields };
+    api.fetchUbCheck.mockResolvedValueOnce(fit).mockResolvedValueOnce({ ...fit, grid_warning });
+    const plain = await run("ub_check", {});
+    const warned = await run("ub_check", {});
+    const before = plain.outcomes![0];
+    const verdict = before.kind === "pass" ? grid_warning : before.words;
+    const reasons = before.kind === "pass" ? ["grid too coarse"] : before.reasons;
+    expect(warned.outcomes![0]).toMatchObject({ kind: "attention", reasons, words: verdict });
+    const report = { ub: JSON.parse(warned.text) };
+    expect(verdicts({ report }).achieved?.dataProblems).toEqual([grid_warning.slice(0, -1), ...before.dataProblems]);
+    expect(JSON.parse(warned.text)).toEqual({ ...JSON.parse(plain.text), verdict, grid_warning });
+    expect(warned.summary).toBe(`${plain.summary}; ${grid_warning}`);
   });
 
   it("says when the peaks sit off their nodes for a reason no UB explains", async () => {
