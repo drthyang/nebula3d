@@ -21,7 +21,7 @@ import { settingsOf } from "../../state/pipelineStore";
 import { buildPipelineContext, type PipelineContext, type StageSlices } from "./pipelineContext";
 import { datasetName } from "../../api/datasetName";
 
-const punchSupercell = (dataset: string): [number, number, number] => {
+export const punchSupercell = (dataset: string): [number, number, number] => {
   const s = settingsOf(tunedDataset(dataset));
   return [s.punchSupercellH, s.punchSupercellK, s.punchSupercellL].map((v) => Number(v) || 1) as [number, number, number];
 };

@@ -99,14 +99,29 @@ describe("a tool asks the server with its own sample's settings", () => {
 });
 
 describe("a tool lists its own sample's settings", () => {
+  const tuned = `${A}~tune~20261230T120000-abcd`;
   it.each([
-    { when: "Configure changed after the punch", modulation: { cell: [3, 1, 1] }, punch_cell: [3, 1, 1], near_bragg_nodes: 0 },
-    { when: "the record predates the cell", modulation: null, punch_cell: CELL_A, near_bragg_nodes: 1 },
-  ])("grain_check: $when", async ({ modulation, punch_cell, near_bragg_nodes }) => {
-    // H = 2.05 is near a node on A's form (H every 2), far on the recorded cell (H every 3).
-    const peaks = [{ source_node_hkl: null, center_hkl: [2.05, 0, 0], intensity: 100 }];
+    { id: A, h: 2.05, modulation: { cell: [3, 1, 1] }, punch_cell: [3, 1, 1], near_bragg_nodes: 0 },
+    { id: A, h: 2.05, modulation: null, punch_cell: CELL_A, near_bragg_nodes: 1 },
+    { id: tuned, h: 2.05, modulation: { cell: [3, 1, 1] }, punch_cell: [3, 1, 1], near_bragg_nodes: 0 },
+    { id: tuned, h: 1.05, modulation: null, punch_cell: CELL_A, near_bragg_nodes: 0 },
+  ])("grain_check: $id with modulation $modulation", async ({ id, h, modulation, punch_cell, near_bragg_nodes }) => {
+    if (id === tuned) {
+      useDatasetStore.getState().setDataset(tuned);
+      useDatasetStore.getState().setDataset(B);
+      expect(settingsOf(tuned).punchSupercellH).toBe("");
+    }
+    const center_hkl = [h, 0, 0];
+    const peaks = [{ source_node_hkl: null, center_hkl, intensity: 100 }];
     api.fetchBraggProfile.mockResolvedValueOnce({ has_profile: true, modulation, peaks });
-    expect(await run("grain_check")).toMatchObject({ punch_cell, judged: 1, near_bragg_nodes });
+    const dataset = { ...DATASET, id };
+    const r = await callTool({ dataset, datasets: [dataset] }, "grain_check", {}, { tools: CHAT_TOOLS });
+    expect(r.ok, r.text).toBe(true);
+    expect(api.fetchBraggProfile).toHaveBeenCalledWith(id);
+    expect(JSON.parse(r.text)).toMatchObject({
+      punch_cell, judged: 1, near_bragg_nodes, far: near_bragg_nodes ? [] : [{ hkl: center_hkl }],
+    });
+    expect(live()).toMatchObject(TYPED_B);
   });
 
   it("configure_settings", async () => {
