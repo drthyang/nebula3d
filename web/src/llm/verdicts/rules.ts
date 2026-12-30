@@ -768,11 +768,12 @@ const UB_NO_CELL = "not checked: the volume records no unit cell, so neither its
 const ub: CheckRule<Readonly<Record<string, unknown>>> = {
   // What the fit found, judged by UB_TURN and D4, with the data's problems it shows.
   judge: (u) => {
+    // Without its full stop: the reports end the list with one.
+    const dataProblems = typeof u.grid_warning === "string" ? [u.grid_warning.replace(/\.$/, "")] : [];
     // Nothing was fitted: no evidence on the UB or the origin, for or against (answerChecks.ts, settles).
-    if (u.no_cell === true) return { kind: "info", reasons: ["no unit cell"], words: UB_NO_CELL, dataProblems: [] };
+    if (u.no_cell === true) return { kind: "info", reasons: ["no unit cell"], words: UB_NO_CELL, dataProblems };
     // The peaks do not tell a turn from a shifted origin: neither is claimed (D-NEBULA3D-0038).
-    if (typeof u.origin_doubt === "string") return { kind: "attention", reasons: ["origin in doubt"], words: u.origin_doubt, dataProblems: [`${ORIGIN_PROBLEM}in doubt: ${u.origin_doubt}`] };
-    const dataProblems: string[] = [];
+    if (typeof u.origin_doubt === "string") return { kind: "attention", reasons: ["origin in doubt"], words: u.origin_doubt, dataProblems: [...dataProblems, `${ORIGIN_PROBLEM}in doubt: ${u.origin_doubt}`] };
     const turned = UB_TURNED(u);
     if (turned) dataProblems.push(`the UB is turned by ${ubTurn(u)}°`);
     const shift = Array.isArray(u.origin_shift_rlu) ? (u.origin_shift_rlu as unknown[]) : null;
@@ -781,6 +782,9 @@ const ub: CheckRule<Readonly<Record<string, unknown>>> = {
     if (UB_NOT_JUDGED(u)) return { kind: "attention", reasons: ["symmetrised"], words: ubWords(u, "symmetrised", shift), dataProblems };
     if (turned) return { kind: "attention", reasons: ["UB turned"], words: ubWords(u, "turned", shift), dataProblems };
     if (!D16_UB_UNMEASURED_READS_RIGHT && ubTurn(u) == null) return { ...nothing(), words: null, dataProblems };
+    if (typeof u.grid_warning === "string") {
+      return { kind: "attention", reasons: ["grid too coarse"], words: u.grid_warning, dataProblems };
+    }
     return { kind: "pass", reasons: [], words: ubWords(u, "right", shift), dataProblems };
   },
 };

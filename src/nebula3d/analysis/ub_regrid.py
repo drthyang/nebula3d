@@ -100,6 +100,7 @@ class Regridded:
     measured_before: int | None = None  # measured voxels regridded (after the edge trim)
     measured_after: int | None = None  # measured voxels in the new file
     voxels_outside: int | None = None  # measured before, unmeasured now: their Q left the old box
+    grid_warning: str | None = None
 
     @property
     def written(self) -> bool:
@@ -253,6 +254,7 @@ def regrid_dataset(
     vol = nebula3d.load(source, dtype=dtype)
     fit, broken = auto_fit(vol, ops)
     source_symmetrised = None if broken is None else fit == "symmetric"
+    grid_warning = None
     target = (Path(out) if out is not None
               else regrid_target(source, symmetrised=symmetrise or fit == "symmetric"))
 
@@ -260,7 +262,7 @@ def regrid_dataset(
                check: UBCheck | None = None) -> Regridded:
         return Regridded(source=source, target=target, refusal=RegridRefusal(code, reason),
                          fit=fit, refined_on=refined_on, check=check,
-                         source_symmetrised=source_symmetrised)
+                         source_symmetrised=source_symmetrised, grid_warning=grid_warning)
 
     if os.path.lexists(target):
         return refuse(TARGET_EXISTS, _exists_reason(target, source), fit=fit)
@@ -326,6 +328,7 @@ def regrid_dataset(
                           fit=fit, refined_on=refined_on)
 
     check = check_ub(vol, ops, cell=cell, q_max=q_max, edge_trim=edge_trim)
+    grid_warning = check.refinement.grid_warning
     f = check.refinement.fit
     if (doubt := check.refinement.origin_doubt) is not None:
         return refuse(ORIGIN_IN_DOUBT,
@@ -381,7 +384,7 @@ def regrid_dataset(
                      source_symmetrised=source_symmetrised, symmetrised=sym is not None,
                      symmetry_ops=ops_text, measured_before=measured_before,
                      measured_after=int(np.count_nonzero(new.mask)),
-                     voxels_outside=voxels_outside)
+                     voxels_outside=voxels_outside, grid_warning=grid_warning)
 
 
 def _check_target(target: Path, source: Path, data_root: Path) -> None:

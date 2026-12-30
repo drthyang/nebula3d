@@ -110,7 +110,7 @@ from nebula3d.analysis.dpdf_features import TooManyVectors, _grouping, sigma_out
 from nebula3d.utils.counting import bincount
 
 __all__ = ["CorrelationLengths", "LANCZOS", "MIN_DAMPING", "MIN_PATTERN", "NoDecayMeasured",
-           "correlation_lengths"]
+           "correlation_lengths", "width_warning"]
 
 #: The Lanczos kernel's half-width in voxels: a value between voxels is read
 #: from the 2·LANCZOS voxels around it along each axis.
@@ -279,6 +279,19 @@ def _group_mean(rotations: NDArray[np.float64], s: NDArray[np.float64]) -> NDArr
 def _quadratic(x: NDArray[np.float64], m: NDArray[np.float64]) -> NDArray[np.float64]:
     """xᵀ·M·x for each row of *x* (n, 3)."""
     return ((x @ m) * x).sum(axis=1)
+
+
+def width_warning(widths: Vector | None, symmetry_ops: Sequence[ArrayLike] | None,
+                  lengths: Vector, cell_angles: Vector) -> str | None:
+    """Check the three FWHMs against the symmetry applicable to this cell."""
+    if widths is None or np.ptp(widths) == 0:
+        return None
+    ops = _grouping(symmetry_ops, None, lengths, cell_angles).ops
+    if ops is not None and any(row.sum() == 1 and widths[i] != widths[row.argmax()]
+                               for op in np.abs(ops) for i, row in enumerate(op)):
+        return ("These three widths do not follow the declared symmetry: "
+                "the lengths can be wrong, the more so the more they differ.")
+    return None
 
 
 def _resolution_tensor(sigma_q: NDArray[np.float64], basis: NDArray[np.float64],
@@ -469,8 +482,8 @@ def correlation_lengths(
     (Å⁻¹, of a Gaussian: one value, or three: the FWHM on a straight cut
     through the peak's centre along a*, b*, c*) is corrected for and sets
     ``ceiling``; *punch_radius* (Å⁻¹) only sets ``ceiling``. Three widths have
-    to be equal along axes that *symmetry_ops* makes equivalent; this is not
-    checked. On rhombohedral, monoclinic and triclinic cells, or if the peak
+    to be equal along equivalent axes. Check with :func:`width_warning`.
+    On rhombohedral, monoclinic and triclinic cells, or if the peak
     breaks the cell's symmetry, they do not fix its shape: the fit assumes one
     (docs/algorithms/correlation_length.md).
     *floor* is :func:`~nebula3d.analysis.dpdf_features.sigma_outside_origin`'s
@@ -653,9 +666,8 @@ def correlation_lengths(
 
     # Of the features the pattern says something about, the share with its sign.
     agreement = None
-    if wave is not None:
-        if feature.any():
-            agreement = float(np.mean(np.sign(values[feature]) == np.sign(pattern[feature])))
+    if wave is not None and feature.any():
+        agreement = float(np.mean(np.sign(values[feature]) == np.sign(pattern[feature])))
 
     # A direction along a, b, c: v = B·w, scaled so its largest component is ±1.
     uvw = np.linalg.solve(basis, directions.T).T

@@ -529,9 +529,7 @@ def _correlation_request(request: dict, cell: tuple[float | None, ...]) -> dict:
     """A correlation-length request's fields as
     :func:`nebula3d.analysis.correlation_length.correlation_lengths` takes
     them, checked; a field left out (or None) is the fit's default."""
-    def given(name: str) -> object:
-        return request.get(name)
-
+    given = request.get
     known = {"lat", "differences", "symmetry", "modulation", "resolution_fwhm", "power",
              "r_max", "isotropic", "punch_radius", "min_sigma", "n_boot"}
     unknown = sorted(set(request) - known)
@@ -619,7 +617,7 @@ def dpdf_correlation_lengths(path: Path, request: dict | None = None, *,
     *declared_by* is the file that declares the point group the data were
     symmetrised with, as :func:`dpdf_features` takes it.
 
-    The answer holds ``lat`` (the lengths used), and either ``fit`` or
+    The answer holds ``lat``, ``width_warning`` and either ``fit`` or
     ``refused``: why nothing was fitted (too few features, or too many
     vectors). ``fit`` carries the result's numbers (a bootstrap limit that
     was not measured is None) and ``points``, for a plot of the decay: for
@@ -628,25 +626,26 @@ def dpdf_correlation_lengths(path: Path, request: dict | None = None, *,
     ``n_points`` says how many values there were. Raises ``ValueError`` for
     a malformed request.
     """
-    from nebula3d.analysis.correlation_length import NoDecayMeasured, correlation_lengths
+    from nebula3d.analysis import correlation_length as corr
     from nebula3d.analysis.dpdf_features import TooManyVectors
     from nebula3d.server.volumes import declared_symmetry
 
     d = load_dpdf(path)
     args = _correlation_request(dict(request or {}), (d.lat_a, d.lat_b, d.lat_c))
-    lengths = args.pop("lengths")
-    if "symmetry_ops" not in args:
-        label, ops = declared_symmetry(declared_by) if declared_by is not None else (None, None)
-        args["symmetry_label"], args["symmetry_ops"] = label, ops
+    lat = args.pop("lengths")
+    widths = args.get("resolution_fwhm")
+    if "symmetry_ops" not in args and declared_by is not None:
+        args["symmetry_label"], args["symmetry_ops"] = declared_symmetry(declared_by)
     axes, floor = (d.x_axis, d.y_axis, d.z_axis), None
     if d.in_angstrom:
         floor = dpdf_floor(path)
     else:  # units of a, b, c: in Å by the cell given, where σ and the origin's disk are found
-        axes = (d.x_axis * lengths[0], d.y_axis * lengths[1], d.z_axis * lengths[2])
-    out: dict[str, object] = {"lat": list(lengths), "refused": None, "fit": None}
+        axes = (d.x_axis * lat[0], d.y_axis * lat[1], d.z_axis * lat[2])
+    out: dict[str, object] = {"lat": list(lat), "refused": None, "fit": None}
+    out["width_warning"] = corr.width_warning(widths, args.get("symmetry_ops"), lat, d.cell_angles)
     try:
-        f = correlation_lengths(d.data, *axes, d.cell_angles, lengths, floor=floor, **args)
-    except NoDecayMeasured as exc:
+        f = corr.correlation_lengths(d.data, *axes, d.cell_angles, lat, floor=floor, **args)
+    except corr.NoDecayMeasured as exc:
         out["refused"] = f"No decay measured: {exc}."
         return out
     except TooManyVectors as exc:
