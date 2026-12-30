@@ -9,9 +9,12 @@
 
 import { beforeAll, describe, expect, it, vi } from "vitest";
 
+import { nearestPlane } from "../../components/cutPlane";
 import type { AgentStep } from "../agent";
 import { callTool } from "../tools";
+import { checkedCut, dpdfView } from "../tools/shared/cuts";
 import { DPDF_FIELDS, RECIP_FIELDS } from "../tools/shared/fields";
+import { makeSlice } from "./helpers";
 import { DATASET, DATASETS, freshConsole, installBackend } from "./syntheticCrystal";
 
 const api = vi.hoisted(() => ({
@@ -37,6 +40,50 @@ vi.mock("../../api/client", () => api);
 beforeAll(() => {
   installBackend(api);
   freshConsole();
+});
+
+it.each([
+  // first, last, count, requested, expected index, expected coordinate
+  [-2, 2, 5, -0.5, 1, -1],
+  [-2, 2, 5, 0.5, 2, 0],
+  [-2, 2, 21, -1.9, 0, -2],
+  [-2, 2, 21, 1.1, 15, 1],
+  [-1.3, 2.7, 41, 1.35, 26, 1.3],
+  [0, 1.2, 7, 1.1 - 1e-12, 5, 1],
+  [0, 1.2, 7, 1.1, 5, 1],
+  [0, 1.2, 7, 1.1 + 1e-12, 6, 1.2],
+])("cuts on [%s, %s] with %i samples at %s", async (lo, hi, n, value, index, expected) => {
+  const recip = { ...await api.fetchMeta("demo.raw"), h_range: [lo, hi], shape: [n, 3, 3] };
+  const real = { ...await api.fetchDpdfMeta("demo.delta_pdf"), x_range: [lo, hi], shape: [n, 3, 3] };
+  expect(nearestPlane([lo, hi], n, value)).toBe(index);
+  expect(checkedCut(recip, 0, value)).toBeCloseTo(expected, 14);
+  expect(checkedCut(real, 0, value)).toBeCloseTo(expected, 14);
+  expect(dpdfView(real, "yz", value).index).toEqual([index, 1, 1]);
+});
+
+it("clamps viewer cuts and uses index order on a descending axis", () => {
+  expect(nearestPlane([2, -2], 5, 3)).toBe(0);
+  expect(nearestPlane([2, -2], 5, 0.5)).toBe(1);
+  expect(nearestPlane([2, -2], 5, -3)).toBe(4);
+  expect(nearestPlane([2, 2], 1, 2)).toBe(0);
+});
+
+it.each([
+  { axis: [0, 1, 1.2, 2], value: 1.1, row: 1 },
+  { axis: [0, 1, 1.2, 2], value: 1.1 + 1e-12, row: 2 },
+  { axis: [2, 1.2, 1, 0], value: 1.1, row: 1 },
+  { axis: [2, 1.2, 1, 0], value: 1.1 - 1e-12, row: 2 },
+  { axis: [-0.2, 0.39999999999999986, 1], value: 0.1, row: 0 },
+  { axis: [0, 1 - Number.EPSILON, 1, 2], value: 1, row: 2 },
+])("line_profile reads row $row at $value on $axis", async ({ axis, value, row }) => {
+  const slice = makeSlice(3, axis.length, (_x, _y, _i, j) => j);
+  slice.header.y_axis = axis;
+  api.fetchSlice.mockResolvedValueOnce(slice);
+  const r = await callTool({ dataset: DATASET, datasets: DATASETS }, "line_profile", {
+    stage: "raw", along: "H", at: { K: value },
+  });
+  expect(r.ok, r.text).toBe(true);
+  expect(JSON.parse(r.text)).toMatchObject({ through: { K: axis[row] }, median: row });
 });
 
 const CASES = [

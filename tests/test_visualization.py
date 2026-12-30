@@ -5,6 +5,7 @@ import matplotlib
 matplotlib.use("Agg")  # headless; no display needed
 
 import dataclasses
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -16,7 +17,8 @@ from nebula3d.visualization import (
     plot_overview,
     plot_slice,
 )
-from nebula3d.visualization.slices import _PLANE, _interp_plane
+from nebula3d.visualization.interactive import _take_plane
+from nebula3d.visualization.slices import _PLANE, _interp_plane, extract_slice_dpdf
 
 
 def _ramp_volume(shape=(5, 6, 7)):
@@ -42,6 +44,35 @@ def test_extract_slice_nearest_snaps_to_grid():
     # every voxel equals the snapped L value (ramp along L)
     assert np.allclose(sl.data, nearest)
     assert f"{nearest:.4g}" in sl.cut_label
+
+
+@pytest.mark.parametrize("axis, value, index", [
+    (np.linspace(-2, 2, 21), 1.1, 15),
+    (np.linspace(-0.2, 8.2, 15), 0.1, 0),
+    (np.arange(-10, 11) / 5, 1.1, 15),
+    (np.arange(-10, 11) / 5, 1.1 - 1e-12, 15),
+    (np.arange(-10, 11) / 5, 1.1 + 1e-12, 16),
+    (np.arange(-2, 3), -0.5, 1),
+    (np.arange(-2, 3), 0.5, 2),
+    (np.array([3.5, 1.2, 1.0, -1.0]), 1.1, 1),
+    (np.array([3.5, 1.2, 1.0, -1.0]), 1.1 - 1e-12, 2),
+    (np.array([0, 1 - np.finfo(float).eps, 1, 2]), 1, 2),
+])
+def test_nearest_plane_uses_first_index_at_midpoint(axis, value, index):
+    # Encode the plane index in its pixels, independently of the coordinate.
+    data = np.broadcast_to(np.arange(len(axis))[:, None, None], (len(axis), 2, 3)).astype(float)
+    k, l = np.arange(2), np.arange(3)
+    vol = SimpleNamespace(data=data, mask=np.ones_like(data, bool), h_axis=axis, k_axis=k, l_axis=l)
+    pdf = SimpleNamespace(data=data, x_axis=axis, y_axis=k, z_axis=l,
+                          ub_matrix=None, cell_angles=(90, 90, 90))
+    regular = extract_slice(vol, "0kl", value)
+    slider = _take_plane(vol, "kl", value)
+    real = extract_slice_dpdf(pdf, "yz", value)
+    for sl in (regular, slider, real):
+        assert np.all(sl.data == index)
+    assert regular.cut_value == real.cut_value == axis[index]
+    assert regular.cut_label == slider.cut_label == f"H = {axis[index]:.4g} r.l.u."
+    assert real.cut_label == f"X = {axis[index]:.2g} Å"
 
 
 def test_extract_slice_interp_honours_offgrid_value():
@@ -174,6 +205,9 @@ def test_extract_slice_masks_only_its_plane_and_equals_the_masked_volume(dtype, 
             got = extract_slice(vol, plane, float(axis[i])).data
             assert got.dtype == dtype
             np.testing.assert_array_equal(got, of_masked(i))
+            slider = _take_plane(vol, plane, float(axis[i]))
+            assert slider.data.dtype == np.float64
+            np.testing.assert_array_equal(slider.data, got)
         # Between two planes, and clamped beyond both ends.
         for value in (float(axis[1] + 0.3 * (axis[2] - axis[1])), -100.0, 100.0):
             want, _ = _interp_plane(of_masked, axis, value)

@@ -25,6 +25,7 @@ import {
 import { powderPhaseText } from "../components/powderPhase";
 import { HighlightLayer } from "../components/HighlightLayer";
 import { RegionMarks, type MarkItem } from "../components/RegionMarks";
+import { nearestPlane, planeStep } from "../components/cutPlane";
 import { sectionOf, snapToGrid, type Section } from "../components/regionMark";
 import { HklGrid } from "../components/UnitCellGrid";
 import { useLevels } from "../components/useLevels";
@@ -124,9 +125,9 @@ export function ReciprocalViewer() {
   const axisInfo = useMemo(() => {
     if (!meta) return null;
     const i = AXIS_INDEX[fixedAxis];
-    const [min, max] = [meta.h_range, meta.k_range, meta.l_range][i];
+    const range = [meta.h_range, meta.k_range, meta.l_range][i];
     const n = meta.shape[i];
-    return { min, max, n, step: n > 1 ? (max - min) / (n - 1) : 0 };
+    return { range, n, step: planeStep(range, n) };
   }, [meta, fixedAxis]);
 
   // Centre the cut when the axis or dataset changes (axisInfo is re-memoised
@@ -140,22 +141,20 @@ export function ReciprocalViewer() {
   }, [axisInfo, setCutIndex]);
   useEffect(() => {
     if (!axisInfo || !focus || focus.axis !== fixedAxis) return;
-    const v = Math.max(axisInfo.min, Math.min(focus.value, axisInfo.max));
-    setCutIndex(axisInfo.step > 0 ? Math.round((v - axisInfo.min) / axisInfo.step) : 0);
+    setCutIndex(nearestPlane(axisInfo.range, axisInfo.n, focus.value));
     setFocus(null);
   }, [axisInfo, focus, fixedAxis, setCutIndex, setFocus]);
 
   const idx = axisInfo ? Math.min(cutIndex, axisInfo.n - 1) : 0;
   // The cut as the grid means it: 0, not the float noise of a float32 axis's sample (snapToGrid).
-  const value = axisInfo ? snapToGrid(axisInfo.min + idx * axisInfo.step, axisInfo.step) : 0;
+  const value = axisInfo ? snapToGrid(axisInfo.range[0] + idx * axisInfo.step, axisInfo.step) : 0;
   const plane = AXIS_TO_PLANE[fixedAxis];
   const lut = COLORMAPS[colormap] ?? COLORMAPS.inferno;
 
   // Snap a typed cut value to the nearest available data point.
   const commitCut = (v: number) => {
     if (!axisInfo || axisInfo.step === 0) return;
-    const bounded = Math.max(axisInfo.min, Math.min(v, axisInfo.max));
-    setCutIndex(Math.round((bounded - axisInfo.min) / axisInfo.step));
+    setCutIndex(nearestPlane(axisInfo.range, axisInfo.n, v));
   };
 
   // The cell the views are drawn with: without one, h, k, l as they are.
@@ -186,7 +185,7 @@ export function ReciprocalViewer() {
 
   // Auto is taken from the CENTRE cut, so the scale holds still while the cut
   // slider is dragged and intensities stay comparable across cut positions.
-  const centerValue = axisInfo ? snapToGrid(axisInfo.min + Math.floor(axisInfo.n / 2) * axisInfo.step, axisInfo.step) : 0;
+  const centerValue = axisInfo ? snapToGrid(axisInfo.range[0] + Math.floor(axisInfo.n / 2) * axisInfo.step, axisInfo.step) : 0;
   const scaleResults = useQueries({
     queries: stages.map((s) => ({
       queryKey: ["slice", s.volume_id, plane, centerValue, false],

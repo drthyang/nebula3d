@@ -92,6 +92,17 @@ class SliceData(NamedTuple):
     cut_value: float | None = None   # fixed coordinate before formatting
 
 
+def _nearest_plane(axis: NDArray[np.float64], value: float) -> int:
+    """First index at the minimum distance, allowing only grid roundoff."""
+    distance = np.abs(np.asarray(axis, dtype=float) - value)
+    best = int(distance.argmin())
+    if distance[best] == 0:
+        return best
+    # Include the starting coordinate for cancellation near zero (cutPlane.ts).
+    noise = 4 * np.finfo(float).eps * max(abs(value), abs(value - float(axis[0])))
+    return int(np.argmax(distance <= distance[best] + noise))
+
+
 def extract_slice(
     vol: HKLVolume,
     plane: str = "kl",
@@ -138,7 +149,7 @@ def extract_slice(
     if interp:
         data_2d, actual = _interp_plane(plane_at, fixed_axis, float(value))
     else:
-        idx = int(np.argmin(np.abs(fixed_axis - value)))
+        idx = _nearest_plane(fixed_axis, value)
         actual = float(fixed_axis[idx])
         data_2d = plane_at(idx)
 
@@ -198,7 +209,7 @@ def extract_slice_dpdf(
         data_2d, actual = _interp_plane(
             lambda i: np.take(data, i, axis=array_dim), fixed_axis, float(value))
     else:
-        idx = int(np.argmin(np.abs(fixed_axis - value)))
+        idx = _nearest_plane(fixed_axis, value)
         actual = float(fixed_axis[idx])
         data_2d = np.take(data, idx, axis=array_dim)
 

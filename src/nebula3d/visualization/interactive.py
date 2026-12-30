@@ -41,24 +41,12 @@ _KEY_TO_AXIS = {"kl": "H", "lk": "H", "hl": "K", "lh": "K", "hk": "L", "kh": "L"
 
 
 def _take_plane(vol: HKLVolume, key: str, value: float) -> SliceData:
-    """Cheap nearest-plane extraction (masks only the 2D plane, not the whole
-    volume like :func:`extract_slice`) — used while scrubbing the cut slider so
-    moving through a 300-plane volume stays responsive.  Returns the same
-    :class:`SliceData` shape as :func:`extract_slice`."""
-    fixed_attr, array_dim, y_attr, x_attr, y_label, x_label, transpose = _PLANE[key]
-    fixed_axis = getattr(vol, fixed_attr)
-    idx = int(np.argmin(np.abs(fixed_axis - value)))
-    actual = float(fixed_axis[idx])
-    data2d = np.take(vol.data, idx, axis=array_dim).astype(float)
-    mask2d = np.take(vol.mask, idx, axis=array_dim)
-    data2d = np.where(mask2d, data2d, np.nan)
-    if transpose:
-        data2d = data2d.T
-    name = fixed_attr[0].upper()
-    return SliceData(
-        data=data2d, x_axis=getattr(vol, x_attr), y_axis=getattr(vol, y_attr),
-        x_label=x_label, y_label=y_label,
-        cut_label=f"{name} = {actual:.4g} r.l.u.",
+    """Scrub one masked plane, keeping the slider's four significant digits near zero."""
+    sl = extract_slice(vol, key, value)
+    return sl._replace(
+        data=sl.data.astype(float, copy=False),
+        cut_label=f"{_KEY_TO_AXIS[key]} = {sl.cut_value:.4g} r.l.u.",
+        cut_value=None,
     )
 
 

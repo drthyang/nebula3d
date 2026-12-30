@@ -2,6 +2,7 @@
 // stage's volume.
 
 import { fetchDpdfSlice, fetchSlice } from "../../../api/client";
+import { nearestSample, planeStep } from "../../../components/cutPlane";
 import { axisUnit, pdfHasNoCell } from "../../../components/lengthUnit";
 import { snapToGrid } from "../../../components/regionMark";
 import { dpdfVolumeId, RECIP_STAGES, safe, stageVolumeId } from "../../context/loadContext";
@@ -74,8 +75,8 @@ export const line_profile: ChatTool = {
     const position = checkedCut(meta, fixed, coord(fixed));
     if (at[axes[across]] != null) checkedCut(meta, across, coord(across));
     // Keep the profile's grid precision for the displayed position.
-    const [lo, hi] = dpdf ? dpdfRange(meta, fixed) : recipRange(meta, fixed);
-    const cut = snapToGrid(position, (hi - lo) / (meta.shape[fixed] - 1));
+    const range = dpdf ? dpdfRange(meta, fixed) : recipRange(meta, fixed);
+    const cut = snapToGrid(position, planeStep(range, meta.shape[fixed]));
     const fixedAxes = real ? DPDF_FIXED : RECIP_FIXED;
     const plane = Object.keys(fixedAxes).find((p) => fixedAxes[p] === fixed)!;
     const read = real ? fetchDpdfSlice : fetchSlice;
@@ -88,10 +89,7 @@ export const line_profile: ChatTool = {
     const alongIsX = a < across;
     const lineAxis = alongIsX ? x_axis : y_axis;
     const crossAxis = alongIsX ? y_axis : x_axis;
-    let cross = 0;
-    for (let i = 1; i < crossAxis.length; i++) {
-      if (Math.abs(crossAxis[i] - coord(across)) < Math.abs(crossAxis[cross] - coord(across))) cross = i;
-    }
+    const cross = nearestSample(crossAxis, coord(across));
     const n = alongIsX ? nx : ny;
     const value = (i: number) => slice.data[alongIsX ? cross * nx + i : i * nx + cross];
 

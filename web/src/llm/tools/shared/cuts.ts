@@ -7,6 +7,7 @@
 import { fetchDpdfMeta, fetchMeta } from "../../../api/client";
 import { parseDataError } from "../../../api/dataError";
 import type { Dataset, DeltaPdfMeta, VolumeMeta } from "../../../api/types";
+import { nearestPlane, planeStep } from "../../../components/cutPlane";
 import { axisUnit, pdfHasNoCell } from "../../../components/lengthUnit";
 import type { FixedAxis } from "../../../state/viewerStore";
 import { dpdfVolumeId, hklVolumeId, loadPipelineContext, safe } from "../../context/loadContext";
@@ -49,20 +50,20 @@ export const recipRange = (meta: VolumeMeta, axis: number): [number, number] =>
 export const dpdfRange = (meta: DeltaPdfMeta, axis: number): [number, number] =>
   [meta.x_range, meta.y_range, meta.z_range][axis];
 
-/** Keep on-grid inputs exact. At a tie the lower index wins, as in the server's np.argmin. */
+/** Keep on-grid inputs exact. At a tie the lower index wins, as in extract_slice. */
 export function checkedCut(meta: VolumeMeta | DeltaPdfMeta, axis: number, value: number): number {
   const real = "x_range" in meta;
-  const [lo, hi] = real ? dpdfRange(meta, axis) : recipRange(meta, axis);
+  const range = real ? dpdfRange(meta, axis) : recipRange(meta, axis);
+  const [lo, hi] = range;
   const tol = 1e-6 * Math.max(1, Math.abs(hi - lo));
   if (value < lo - tol || value > hi + tol) {
     const name = (real ? XYZ : HKL)[axis];
     const unit = real && pdfHasNoCell(meta) ? ` ${axisUnit(XYZ[axis], true)}` : "";
     throw new ToolArgError(`${name} = ${value} is outside the data range [${roundSig(lo, 4)}, ${roundSig(hi, 4)}]${unit}`);
   }
-  const last = meta.shape[axis] - 1;
-  if (!last || hi === lo) return lo;
-  const step = (hi - lo) / last;
-  const index = Math.max(0, Math.min(last, Math.ceil((value - lo) / step - 0.5)));
+  const step = planeStep(range, meta.shape[axis]);
+  if (step === 0) return lo;
+  const index = nearestPlane(range, meta.shape[axis], value);
   const plane = lo + index * step;
   const noise = 1e-5 * Math.abs(step);
   if (Math.abs(value - plane) <= noise) return value;
@@ -103,8 +104,7 @@ export const dpdfView = (meta: DeltaPdfMeta, plane: string, value: number): View
   const fixed = DPDF_FIXED[plane];
   const index = meta.shape.map((n, i) => {
     if (i !== fixed) return Math.floor(n / 2);
-    const [lo, hi] = dpdfRange(meta, i);
-    return n > 1 ? Math.round(((value - lo) / (hi - lo)) * (n - 1)) : 0;
+    return nearestPlane(dpdfRange(meta, i), n, value);
   }) as [number, number, number];
   return { view: "dpdf", plane, value, label: planeLabel(plane, value, pdfHasNoCell(meta)), index };
 };

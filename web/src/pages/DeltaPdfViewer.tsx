@@ -27,6 +27,7 @@ import {
   type ValueInputConfig,
 } from "../components/ui";
 import { RegionMarks, type MarkItem } from "../components/RegionMarks";
+import { nearestPlane, planeStep } from "../components/cutPlane";
 import { sectionOf } from "../components/regionMark";
 import { UnitCellGrid } from "../components/UnitCellGrid";
 import { useLevels } from "../components/useLevels";
@@ -50,29 +51,6 @@ import { ExamineBar, ViewLegend } from "../llm/components/ExamineBar";
 import { legend, viewDraw, type ViewDraw } from "../llm/examine/draw";
 import { DPDF } from "../llm/examine/overlays";
 import { usePageHighlights } from "../llm/examine/store";
-
-function axisValue(
-  range: [number, number] | undefined,
-  n: number | undefined,
-  idx: number,
-): number {
-  if (!range || !n || n < 2) return 0;
-  return range[0] + Math.min(idx, n - 1) * ((range[1] - range[0]) / (n - 1));
-}
-
-// Snap a position back to the nearest grid index along an axis.
-function commitAngstrom(
-  range: [number, number],
-  n: number,
-  setIdx: (i: number) => void,
-): (v: number) => void {
-  return (v) => {
-    if (n < 2) return;
-    const step = (range[1] - range[0]) / (n - 1);
-    const i = Math.round((v - range[0]) / step);
-    setIdx(Math.max(0, Math.min(n - 1, i)));
-  };
-}
 
 type Ax = RealAxis;
 // Each orthoslice: its plane, in-plane axes (h, v) and the axis it is cut along.
@@ -145,8 +123,15 @@ export function DeltaPdfViewer() {
   const shape: Record<Ax, number | undefined> = { x: meta?.shape[0], y: meta?.shape[1], z: meta?.shape[2] };
   const idx: Record<Ax, number> = { x: cutX, y: cutY, z: cutZ };
   const setIdx: Record<Ax, (i: number) => void> = { x: setCutX, y: setCutY, z: setCutZ };
-  const val = (a: Ax) => axisValue(range[a], shape[a], idx[a]);
-  const centreVal = (a: Ax) => axisValue(range[a], shape[a], shape[a] ? Math.floor(shape[a]! / 2) : 0);
+  const step = (a: Ax) => {
+    const r = range[a], n = shape[a];
+    return r && n ? planeStep(r, n) : 0;
+  };
+  const val = (a: Ax, index = idx[a]) => {
+    const r = range[a], n = shape[a];
+    return r && n && n > 1 ? r[0] + Math.min(index, n - 1) * step(a) : 0;
+  };
+  const centreVal = (a: Ax) => val(a, Math.floor((shape[a] ?? 0) / 2));
 
   // Current slices, and the centre-cut slices that set Auto (so the scale holds
   // still while the cuts move).  Fixed hook count: one per plane.
@@ -176,7 +161,9 @@ export function DeltaPdfViewer() {
   const axisInputs = (a: Ax): ValueInputConfig[] | undefined => {
     const r = range[a], n = shape[a];
     if (!r || !n) return undefined;
-    const commit = commitAngstrom(r, n, setIdx[a]);
+    const commit = (v: number) => {
+      if (n > 1) setIdx[a](nearestPlane(r, n, v));
+    };
     const inputs: ValueInputConfig[] = [{ value: val(a), suffix: axisUnit(a, noCell), onCommit: commit }];
     const l = lat[a];
     if (l != null && l !== 0) {
@@ -188,7 +175,7 @@ export function DeltaPdfViewer() {
   const fullHalf = meta
     ? Math.max(...[meta.x_range, meta.y_range, meta.z_range].map((r) => Math.max(Math.abs(r[0]), Math.abs(r[1]))))
     : 100;
-  const voxel = meta && meta.shape[0] > 1 ? (meta.x_range[1] - meta.x_range[0]) / (meta.shape[0] - 1) : 0.5;
+  const voxel = meta && meta.shape[0] > 1 ? step("x") : 0.5;
   const fit = openingView(noCell);
   // Zooming out reaches the opening view however small the data: the first
   // zoom step from it never jumps (as on the Q–R page).
@@ -205,11 +192,7 @@ export function DeltaPdfViewer() {
   const setCorrelationPanel = useCorrelationStore((s) => s.setOpen);
   // What the ΔPDF holds at each pair vector: read once per structure, not per cut.
   const signal = useOverlaySignal(volumeId, structure, lut, showStructure);
-  const depthFor = (a: Ax) => {
-    const r = range[a], n = shape[a];
-    if (storedDepth !== null) return pageLength(storedDepth, noCell);
-    return r && n && n > 1 ? (r[1] - r[0]) / (n - 1) / 2 : 0;
-  };
+  const depthFor = (a: Ax) => storedDepth !== null ? pageLength(storedDepth, noCell) : step(a) / 2;
   const planeMarkers = (p: (typeof PLANES)[number]) => ({
     h: p.h, v: p.v, cut: p.cut, value: val(p.cut), hRange: range[p.h] ?? null, vRange: range[p.v] ?? null,
   });
@@ -233,8 +216,7 @@ export function DeltaPdfViewer() {
     [allMarks, showMarks, datasetId, noCell],
   );
   const marksOn = (p: (typeof PLANES)[number]): MarkItem[] => {
-    const r = range[p.cut], n = shape[p.cut];
-    const slab = r && n && n > 1 ? (r[1] - r[0]) / (n - 1) / 2 : 0;
+    const slab = step(p.cut) / 2;
     const axes = { u: AX_INDEX[p.h], v: AX_INDEX[p.v], cut: AX_INDEX[p.cut] };
     return dpdfMarks.flatMap((mark) => {
       const section = sectionOf(mark.region, axes, val(p.cut), slab);
@@ -245,16 +227,12 @@ export function DeltaPdfViewer() {
   // The Highlights (llm/examine/): a Pilot check's overlays on each section,
   // drawn within half a voxel of it; the sections are outlined while it reads them.
   const hl = usePageHighlights(dataset);
-  const step = (a: Ax) => {
-    const r = range[a], n = shape[a];
-    return r && n && n > 1 ? Math.abs(r[1] - r[0]) / (n - 1) : 0;
-  };
   const hlDraws: Record<string, ViewDraw | undefined> = {};
   if (hl.shown) {
     for (const p of PLANES) {
       const sl = results[p.plane].data;
       if (!sl) continue;
-      hlDraws[p.plane] = viewDraw(hl.shown.set, { stage: DPDF, plane: p.plane, cut: val(p.cut), cutStep: step(p.cut), sx: 1, sy: 1, angle: sl.header.axes_angle ?? 90, slice: sl, noCell });
+      hlDraws[p.plane] = viewDraw(hl.shown.set, { stage: DPDF, plane: p.plane, cut: val(p.cut), cutStep: Math.abs(step(p.cut)), sx: 1, sy: 1, angle: sl.header.axes_angle ?? 90, slice: sl, noCell });
     }
   }
   const hlLegend = hl.shown ? legend(hl.shown.set, PLANES.map((p) => ({ stage: DPDF, draw: hlDraws[p.plane] }))) : { counts: {}, notes: {} };
