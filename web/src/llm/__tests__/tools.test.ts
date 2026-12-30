@@ -291,20 +291,34 @@ describe("bragg_peaks near an HKL point", () => {
 });
 
 describe("show_in_viewer", () => {
-  it("opens the cleanup page at the cut on the right axis", async () => {
-    const r = await run("show_in_viewer", { view: "cleanup", plane: "h0l", value: 0.5 });
+  it.each([
+    { value: 0.4, expected: 0.4 },
+    { value: 0.5, expected: -2 + 12 * 0.2 }, // halfway between K indices 12 and 13
+  ])("opens cleanup at K = 0.4 for K = $value", async ({ value, expected }) => {
+    const r = await run("show_in_viewer", { view: "cleanup", plane: "h0l", value });
+    const label = "H–L plane at K = 0.4";
     expect(r.ok).toBe(true);
-    expect(r.view).toMatchObject({ view: "cleanup", axis: "K", value: 0.5, label: "H–L plane at K = 0.5" });
+    expect(r.view).toMatchObject({ view: "cleanup", axis: "K", value: expected, label });
+    expect(JSON.parse(r.text).opened).toBe(label);
+    expect(r.summary).toBe(`Opened ${label}`);
     expect(useViewerStore.getState().fixedAxis).toBe("K");
-    expect(useViewerStore.getState().focus).toEqual({ axis: "K", value: 0.5 });
+    expect(useViewerStore.getState().focus).toEqual({ axis: "K", value: expected });
     expect(useNavStore.getState().tab).toBe("reciprocal");
   });
 
-  it("opens the ΔPDF page with the cut index for the section", async () => {
-    await run("show_in_viewer", { view: "dpdf", plane: "xy", value: 5 });
+  it.each([
+    { value: 5, expected: 5, index: 15 },
+    { value: 5.2, expected: 5, index: 15 },
+    { value: 5.5, expected: 5, index: 15 },
+    { value: -0.5, expected: -1, index: 9 },
+  ])("opens and names the selected ΔPDF section for z = $value", async ({ value, expected, index }) => {
+    const r = await run("show_in_viewer", { view: "dpdf", plane: "xy", value });
+    const label = `ΔPDF x–y section at z = ${expected} Å`;
     const s = useDpdfStore.getState();
-    // z ∈ [-10, 10] over 21 points → z = 5 is index 15; x and y stay centred.
-    expect([s.cutX, s.cutY, s.cutZ]).toEqual([20, 20, 15]);
+    expect([s.cutX, s.cutY, s.cutZ]).toEqual([20, 20, index]);
+    expect(r.view).toMatchObject({ value: expected, label, index: [20, 20, index] });
+    expect(JSON.parse(r.text).opened).toBe(label);
+    expect(r.summary).toBe(`Opened ${label}`);
     expect(useNavStore.getState().tab).toBe("dpdf");
   });
 });

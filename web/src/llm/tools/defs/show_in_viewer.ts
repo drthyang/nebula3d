@@ -33,12 +33,12 @@ export const show_in_viewer: ChatTool = {
   },
   run: async (args, { dataset }) => {
     const view = oneOf(args, "view", ["cleanup", "dpdf"] as const);
-    const value = num(args, "value");
+    const asked = num(args, "value");
     const cleanup = view === "cleanup";
     const plane = oneOf(args, "plane", cleanup ? RECIP_PLANES : DPDF_PLANES);
     const meta = cleanup ? await recipMeta(dataset) : await dpdfMeta(dataset);
     const real = "x_range" in meta;
-    checkedCut(meta, (real ? DPDF_FIXED : RECIP_FIXED)[plane], value);
+    const value = checkedCut(meta, (real ? DPDF_FIXED : RECIP_FIXED)[plane], asked);
     const target = real ? dpdfView(meta, plane, value) : cleanupView(plane, value);
     const noCell = real && pdfHasNoCell(meta);
     openView(target);
