@@ -968,10 +968,6 @@
         "content": "{\"stub\":\"describe_dataset\"}"
        }
       ]
-     },
-     {
-      "role": "user",
-      "content": "Answer now from the results above, without calling more tools."
      }
     ],
     "system": [
@@ -1869,10 +1865,6 @@
       "role": "tool",
       "tool_call_id": "c1",
       "content": "{\"stub\":\"describe_dataset\"}"
-     },
-     {
-      "role": "user",
-      "content": "Answer now from the results above, without calling more tools."
      }
     ],
     "temperature": 0.2,
@@ -2623,10 +2615,6 @@
       "role": "tool",
       "content": "{\"stub\":\"describe_dataset\"}",
       "tool_name": "describe_dataset"
-     },
-     {
-      "role": "user",
-      "content": "Answer now from the results above, without calling more tools."
      }
     ],
     "stream": true,

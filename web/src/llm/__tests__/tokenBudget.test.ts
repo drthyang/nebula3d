@@ -435,8 +435,7 @@ type Breakdown = Record<(typeof ROWS)[number], number> & { prompt: number; offer
  * One request in the estimator's tokens, by part: the system prompt; the tools'
  * definitions; the opening messages after it (the context, the acknowledgement
  * and the task); the read_skill calls and their results; the other calls and
- * their results, including the request to answer after the last result.
- * `prompt` is the estimator's count of the whole request.
+ * their results. `prompt` is the estimator's count of the whole request.
  */
 function breakdown(s: Sent, key: string): Breakdown {
   const called = callsIn(s.messages);
@@ -447,7 +446,7 @@ function breakdown(s: Sent, key: string): Breakdown {
     if (i === 0) parts.system += tokens;
     else if (i < opening.length) parts.context += tokens;
     else if (tool === "read_skill") parts.skills += tokens;
-    else if (tool || (m.role === "user" && i === s.messages.length - 1)) parts.results += tokens;
+    else if (tool) parts.results += tokens;
     else throw new Error(`message ${i} (${m.role}) is in no part`);
   });
   const base = baseTokens(s.messages, s.tools);

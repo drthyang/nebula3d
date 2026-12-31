@@ -153,7 +153,7 @@ export const MAX_RECOVERIES = 4;
 // BARREN_ROUNDS of them in a row the executor's round is stuck
 // (tools/round.ts), and the model is asked to answer with what it has.
 export const LOOP_NOTE = "The model repeated calls that brought nothing new, so it was asked to answer with what it had.";
-const ANSWER_NOW = "Answer now from the results above, without calling more tools.";
+const ANSWER_NOW = "The tool calls are bringing nothing new. Answer now from the results above, without calling more tools.";
 
 // A final answer that fails its checks (answerChecks.ts: a verdict without its
 // tool, a number from nowhere, a stage called clean that the tools judged to
@@ -653,10 +653,10 @@ export async function runAgent({
       }
       convo.push(r.message);
     }
-    answerNow = executed.stuck;
-    if (answerNow) note = note ? `${note} ${LOOP_NOTE}` : LOOP_NOTE;
-    if (answerNow || round + 1 >= maxRounds) {
-      convo.push({ role: "user", content: answerNow ? `The tool calls are bringing nothing new. ${ANSWER_NOW}` : ANSWER_NOW });
+    if (executed.stuck && !answerNow) {
+      answerNow = true;
+      note = note ? `${note} ${LOOP_NOTE}` : LOOP_NOTE;
+      convo.push({ role: "user", content: ANSWER_NOW });
     }
   }
 

@@ -267,7 +267,6 @@ describe("runAgent", () => {
     const r = await runAgent({ messages: base, tools: [echo], ctx, settings, signal: new AbortController().signal, maxRounds: 2 });
     expect(r.steps.map((s) => s.args.x)).toEqual([1, 2]);
     expect(seen[2].toolChoice).toBe("none");
-    expect(seen[2].messages[seen[2].messages.length - 1]).toEqual({ role: "user", content: "Answer now from the results above, without calling more tools." });
     expect(r.content).toBe("Done.");
     expect(r.note).toMatch(/Stopped after 2 rounds/);
   });
