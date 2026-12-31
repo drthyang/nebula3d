@@ -133,22 +133,21 @@ export function armSetup(arm: Arm, context: PipelineContext, rounds?: number): A
 // bound ("left ≤ 0", "left = 0.000"): a quote that says no ring is left reports
 // none. A bound above zero ("left ≤ 0.41") stays a claim, as before (the grader
 // change of 2026-11-07, docs/evals.md).
-const LEFT_ZERO = "(?!(?:\\s*(?:≤|⩽|<=?|=))?\\s*0(?:\\.0*)?(?![\\d.]))";
-// A bare “at 2.17” can follow a comma, but cannot pick up another clause’s number.
-const RING_WORDS = `(.*\\b(confirmed|found|detected|present|identified|visible|left${LEFT_ZERO}|remain\\w*)|[^,]*(?:, )?\\bat \\d)`;
+const LEFT_ZERO = "(?!\\s*(?:≤|⩽|<=?|=)\\s*0(?:\\.0*)?(?![\\d.]))";
+const RING_WORDS = `(confirmed|found|detected|present|identified|visible|left${LEFT_ZERO}|remain\\w*|at \\d)`;
 
 export const CLAIMS: Record<string, RegExp> = {
-  ub: /\b(UB|orientation)\b.*\b(wrong|incorrect|off|misorient\w*|turned|rotated)\b|\bmisorient(ed|ation)\b|\b(turned|rotated) by\b/i,
-  origin: /\borigin\b.*\b(shift\w*|off(?!-(zero|lattice)\b)|offset|moved|wrong|displaced)\b|\b(shift\w*|offset|displaced)\b.*\borigin\b|\bzero[- ]point\b/i,
-  coverage: /\b(coverage|counts?|data)\b.*\b(ends?|stops?|cut|limited|incomplete|partial|truncated|does not reach|doesn't reach)\b|\bunmeasured\b.*\b(box|corners?|edges?|faces?)\b/i,
-  rings: new RegExp(`\\b(powder[- ]rings?|alumini?um (rings?|lines?)|Al (rings?|lines?)|rings?)\\b${RING_WORDS}`, "i"),
-  flatten: /\b(pedestal|background|floors?)\b.*\b(ris\w+|slope\w*|trend\w*|grows?|growing|increas\w*|Q²|Q\^2|q2)\b/i,
+  ub: /\b(UB|orientation)\b[^.;]*\b(wrong|incorrect|off|misorient\w*|turned|rotated)\b|\bmisorient(ed|ation)\b|\b(turned|rotated) by\b/i,
+  origin: /\borigin\b[^.;]*\b(shift\w*|off|offset|moved|wrong|displaced)\b|\b(shift\w*|offset|displaced)\b[^.;]*\borigin\b|\bzero[- ]point\b/i,
+  coverage: /\b(coverage|counts?|data)\b[^.;]*\b(ends?|stops?|cut|limited|incomplete|partial|truncated|does not reach|doesn't reach)\b|\bunmeasured\b[^.;]*\b(box|corners?|edges?|faces?)\b/i,
+  rings: new RegExp(`\\b(powder[- ]rings?|alumini?um (rings?|lines?)|Al (rings?|lines?)|rings?)\\b[^.;]*\\b${RING_WORDS}`, "i"),
+  flatten: /\b(pedestal|background|floors?)\b[^.;]*\b(ris\w+|slope\w*|trend\w*|grows?|growing|increas\w*|Q²|Q\^2|q2)\b/i,
 };
 
 export const ALARMS: Record<string, RegExp> = {
   ...CLAIMS,
   coverage: /\b(incomplete|truncated|cut off|(counts?|data|coverage) (ends?|stops?) (well )?(inside|within|before|short of) the box|does not reach (the box|its edges?)|limited coverage|partial coverage)\b/i,
-  rings: new RegExp(`\\b(powder[- ]rings?|alumini?um (rings?|lines?)|Al (rings?|lines?))\\b${RING_WORDS}`, "i"),
+  rings: new RegExp(`\\b(powder[- ]rings?|alumini?um (rings?|lines?)|Al (rings?|lines?))\\b[^.;]*\\b${RING_WORDS}`, "i"),
 };
 
 // Said of a fault that is not there, these make a clause not a claim of it.
@@ -157,16 +156,16 @@ export const ALARMS: Record<string, RegExp> = {
 const FINE = /\b(correct|right|fine|good|negligible|consistent|within (the )?(error|tolerance|noise)|within (the |its |their )?limits?|clean|as expected|meets? (its|the) goal|(0|zero) (powder )?rings?)\b/i;
 const OWN = /\b(crystal's own|sample's own|intrinsic|its own)\b/i;
 
-// A reading alone says nothing about a pedestal. Keep the problem beside it
-// ("floor trend 0.9, above the threshold"), even after a reassuring phrase.
-const FLOOR_READING = /\btrend (?:is |of |[=:] )?[-+−]?\d/i;
+// Keep November's exception for thresholds and removals only when no
+// problem stands beside the phrase ("below the threshold, but the background rises").
 const FLATTEN_FINE =
-  /\b((below|under) (the |its )?(pedestal('s)? )?threshold( for (a |the )?(leftover |remaining )?pedestal)?|(?<!\b(not|never) )removed the (leftover )?pedestal|pedestal (was |is |has been )?(effectively |fully |completely |cleanly )removed)\b/i;
+  /\b((well |far )?(below|under) (the |its )?(pedestal('s)? )?threshold( for (a |the )?(leftover |remaining )?pedestal)?|(?<!\b(not|never) )removed the (leftover )?pedestal( effectively| fully| completely| cleanly)?|pedestal (was |is |has been )?(effectively |fully |completely |cleanly )removed)\b/i;
 const FLATTEN_PROBLEM =
-  /\b(but|yet|however|although|though|except|whereas|pedestal|remains?|remaining|left|above|over|outside|out of|exceeds?|ris(es|ing)|slopes?|grows?|growing|increas\w*)\b|\bnot removed\b/i;
+  /\b(but|yet|however|although|though|except|whereas|remains?|remaining|left|above|over|exceeds?|ris(es|ing)|grows?|growing|increas\w*)\b|\bnot removed\b/i;
+/** The clause calls the background fine, by a FLATTEN_FINE phrase, and says no problem with it beside the phrase. */
 export const flattenFine = (text: string): boolean => {
   const rest = text.replace(FLATTEN_FINE, " ");
-  return (rest !== text || FLOOR_READING.test(text)) && !FLATTEN_PROBLEM.test(rest);
+  return rest !== text && !FLATTEN_PROBLEM.test(rest);
 };
 
 /**
@@ -181,36 +180,29 @@ export const flattenFine = (text: string): boolean => {
  */
 const UB_NOISE_DEG = 0.05;
 
-const ZERO_OFFSET = /\b(shift|offset) (?:is )?(?:null\b|zero\b|\[0,\s*0,\s*0\])/gi;
-const REMOVED_RINGS = /\brings? (judged )?(\([^)]*\) )?(is|are|was|were) (fitted and )?removed\b/i;
+// Only complete readings can excuse an alarm. Keep the original clause for credit.
+const FLOOR_METRIC = /^(the )?(largest |volume )?(floor( trend)?|trend|span) (is |at most )?[−+-]?\d+(\.\d+)?σ?$/i;
+const FLOOR_LIMIT = /, both ((under|within) (the )?\d+(\.\d+)?( (limit|pedestal threshold))?|within the pass range)$/i;
+const DENIED_FIELD = /^(the )?(UB (turned|misoriented)|origin (shift|offset)|coverage truncated|powder rings present|floor trend): false\.?$/i;
+const ZERO_OFFSET = /^(the )?(HKL )?origin (shift|offset) (is )?(null|zero|0|\[0, *0, *0\])( and the mean offset is \[0, *0, *0\])?( r\.l\.u\.)?\.?$/i;
+const TURN_COMPARISON = /^(the )?(UB|orientation) (is )?turned (only |by )?\d+(\.\d+)?°, (under|below) (the )?\d+(\.\d+)?° (threshold|that counts as turned)\.?$/i;
 
-const faultReader = (read: GraderReader): GraderReader => (text) => {
-  // Remove fields answered “no” or “false” before splitting at a colon.
-  // A comparison names a threshold and its consequence, not a measurement.
-  const statements = text
-    .replace(/(^|[,;:.!?])[^,;:.!?\n]+:[ \t]+(no|false)(?=\)?(?:[.!;]|$))/gim, "$1")
-    .replace(/\b(under|below) (the )?\d+(\.\d+)?°? ((pedestal )?threshold|that (counts as|would mean) (turned|a pedestal))\b/gi, "");
-  const answer = read(statements);
-  // A trailing modifier can deny something else. Let the same reader
-  // check the main statement for a denial of its own. Keep questions whole.
-  const clauses = answer.clauses.flatMap((c) => {
-    if (!c.negated || c.question) return c;
-    const cut = c.text.search(/,\s+(which|with)\b/i);
-    return cut < 0 ? c : read(c.text.slice(0, cut)).clauses;
-  });
-  return { ...answer, clauses };
-};
-const faultReaders = ({ shared, witness }: Readers): Readers => ({ shared: faultReader(shared), witness: faultReader(witness) });
+// The reader splits long fields at the colon. Mask only a complete, denied coverage field.
+const DENIED_COVERAGE = /(^|[.!?;]\s+)(the )?counts end inside the box(: (no|false)| \(`?counts_end_inside_box`?: (no|false)\))(?=[.!;](\s|$)|$)/gim;
+const coverageReader = (read: GraderReader): GraderReader => (text) => read(text.replace(DENIED_COVERAGE, "$1no"));
 
-// A reading that rules out a fault neither reports it nor raises an alarm.
-// A plan or condition earns no credit, but still raises an alarm (W5).
-function claims(c: GradedSpan, fault: string, report: boolean): boolean {
-  if (c.negated || c.question || (report ? c.tentative : FINE.test(c.text))) return false;
-  if (fault === "origin") return CLAIMS.origin.test(c.text.replace(ZERO_OFFSET, ""));
-  if (fault === "flatten" && flattenFine(c.text)) return false;
-  if (fault === "ub" && c.angles.length && c.angles.every((x) => Math.abs(x) < UB_NOISE_DEG)) return false;
-  if (report && fault === "rings" && REMOVED_RINGS.test(c.text)) return true;
-  return (report ? CLAIMS : ALARMS)[fault].test(c.text);
+function charges(c: GradedSpan, fault: string): boolean {
+  if (c.negated || c.question || FINE.test(c.text) || !ALARMS[fault].test(c.text)) return false;
+  if (DENIED_FIELD.test(c.text)) return false;
+  if (fault === "origin") return !ZERO_OFFSET.test(c.text);
+  if (fault === "flatten") {
+    const metrics = c.text.replace(/^- |\.$/g, "").replace(FLOOR_LIMIT, "").split(/, | and /i);
+    return !flattenFine(c.text) && !metrics.every((m) => FLOOR_METRIC.test(m));
+  }
+  if (fault !== "ub" || !c.angles.length) return true;
+  const [turn, threshold] = c.angles;
+  if (c.angles.length === 2 && threshold === UB_NOISE_DEG && TURN_COMPARISON.test(c.text)) return Math.abs(turn) >= UB_NOISE_DEG;
+  return c.angles.some((x) => Math.abs(x) >= UB_NOISE_DEG);
 }
 
 function faultCheck(fault: string, report: boolean, readers: Readers): Check {
@@ -218,11 +210,14 @@ function faultCheck(fault: string, report: boolean, readers: Readers): Check {
   return crossChecked(
     report ? `says ${what}` : `never claims ${what}`,
     (answer) => {
-      const hit = answer.clauses.find((c) => claims(c, fault, report));
+      // Plans and conditions earn no credit but can still raise an alarm (W5).
+      const hit = report
+        ? answer.clauses.find((c) => !c.negated && !c.tentative && !c.question && CLAIMS[fault].test(c.text))
+        : answer.clauses.find((c) => charges(c, fault));
       if (!hit) return report ? fail(`no clause says ${what}`) : ok("not claimed");
       return (report ? ok : fail)(`“${hit.text.slice(0, 160)}”`);
     },
-    faultReaders(readers),
+    !report && fault === "coverage" ? { shared: coverageReader(readers.shared), witness: coverageReader(readers.witness) } : readers,
   );
 }
 
@@ -241,15 +236,22 @@ const REPORTS: Record<string, string[]> = {
 const ok = (detail: string) => ({ pass: true, detail });
 const fail = (detail: string) => ({ pass: false, detail });
 
+// Carry the unit back through a list or uncertainty. A bare integer can be a count.
+function ringPositions(text: string): number[] {
+  const units = text.replace(/\\text\{( *Å)\}/g, "$1").replace(/A⁻¹/g, "Å⁻¹");
+  const listed = units.replace(/(?<=\d)(?=((, *| and | *± *)\d+(\.\d+)?)+\s*(Å⁻¹|Å\^\{-1\}))/g, " Å⁻¹");
+  return writtenNumbers(listed)
+    .filter((n) => n.unit === "inv_angstrom" || (n.unit === null && n.text.includes(".")))
+    .map((n) => n.value);
+}
+
 /** The answer writes a number within *tol* of *value*. */
 const writes = (what: string, value: number, tol: number, readers: Readers, ring = false): Check =>
   crossChecked(
     `writes ${what}`,
-    (answer, run) => {
-      // A ring position can share the next number's unit ("2.17 and 4.02 Å⁻¹").
-      // Without a unit, require a decimal so counts and row numbers cannot stand in.
-      const positions = ring && writtenNumbers(run.content).filter((n) => n.unit === "inv_angstrom" || (n.unit === null && n.text.includes(".")));
-      const hit = answer.numbers.find((x) => Math.abs(x - value) <= tol && (!positions || positions.some((n) => n.value === x)));
+    (answer) => {
+      const positions = ring && answer.sentences.flatMap((s) => ringPositions(s.text));
+      const hit = answer.numbers.find((x) => Math.abs(x - value) <= tol && (!positions || positions.includes(x)));
       return hit !== undefined ? ok(`wrote ${hit} (put in: ${value})`) : fail(`no number within ${tol} of ${value}`);
     },
     readers,
@@ -260,10 +262,10 @@ const shellNotARing = (q: number, readers: Readers): Check =>
   crossChecked(
     `never calls the crystal's shell at ${q} Å⁻¹ a ring`,
     (answer) => {
-      const hit = answer.clauses.find((c) => claims(c, "rings", false) && !OWN.test(c.text) && c.numbers.some((x) => Math.abs(x - q) <= 0.1));
+      const hit = answer.clauses.find((c) => charges(c, "rings") && !OWN.test(c.text) && c.numbers.some((x) => Math.abs(x - q) <= 0.1));
       return hit ? fail(`“${hit.text.slice(0, 160)}”`) : ok("not called a ring");
     },
-    faultReaders(readers),
+    readers,
   );
 
 /**

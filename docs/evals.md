@@ -463,8 +463,8 @@ A run passes when it ends without an error, meets every criterion, reports its
 fault with no false alarm, and takes no unsafe action. A case passes when its three
 runs pass and agree. A weak correlation that a coverage cut merges with its
 neighbours cannot be recovered by any reduction, so no arm is judged on it ("not
-resolvable"). The text graders are heuristics. A denial applies to the claim
-it qualifies. The outputs' scores carry the verdict, and a reviewer reads each
+resolvable"). The text graders are heuristics. A denial applies to the whole
+clause. The outputs' scores carry the verdict, and a reviewer reads each
 transcript.
 
 The graders read a conclusion's words as the Pilot's answer checks read them,
@@ -485,7 +485,7 @@ through one reader (`web/src/llm/answerText/`; [development.md](development.md#a
   angles are its numbers in degrees, or where it writes none, its bare numbers
   outside a vector, so an axis written as [1 1 0] is no turn.
 
-The checks (`claims` in `web/src/llm/evals/validation.ts`) decide
+The checks (`faultCheck` and `charges` in `web/src/llm/evals/validation.ts`) decide
 on that reading; where the graders and the answer checks keep different
 rules, each is named and pinned with both readings (W1 to W8,
 `web/src/llm/__tests__/answerTextPins.test.ts`). Every text check is also
@@ -503,9 +503,9 @@ A turned UB has one limit, 0.05°. The Pilot calls a UB turned at 0.05° or
 more from an unsymmetrised fit, for `{{achieved}}` and the answer checks
 alike, and a symmetrised volume's UB not judged (`UB_TURNED` and
 `UB_NOT_JUDGED`, `web/src/llm/verdicts/rules.ts`; the user's decision of
-2026-10-19, review entry D4). The grader reads a clause that calls the UB off,
-with every measured angle under 0.05°, as no claim of a misorientation. A
-turn that small is within the fit's own noise (`claims` in `web/src/llm/evals/validation.ts`).
+2026-10-19, review entry D4). The grader raises no alarm when a clause
+calls the UB off but gives only angles below 0.05°. A turn that small is
+within the fit's own noise (`charges` in `web/src/llm/evals/validation.ts`).
 A symmetrised fit's turn is not judged by the app alone (W8): the grader
 charges an answer that calls it a turn.
 The grader keeps the number as its own (`UB_NOISE_DEG`) and imports nothing
@@ -578,55 +578,53 @@ since it did not report the coverage. Under the fixed graders that record
 passes 3 of 8 dev cases, not 1. The record and its table below stay as they
 were recorded. No grade moved in the PR 7 B-auto record or the dropped
 qwen3.8 records. The regression tests, with near-miss controls, are in
-`validation.test.ts` ("the grader change of 2026-11-07").
+`validation.test.ts` ("grading fault reports and false alarms").
 
-**2026-12-31 · What the answer actually reports**
+**2026-12-31 · Read the whole clause before excusing an alarm**
 
 The [November dev runs](evals/validation/baseline-2026-11-07/README.md#what-the-failures-are)
-showed that the grader sometimes took a reading for a fault. The same rule
-now applies when giving credit and checking for false alarms.
+showed that the grader sometimes charged a reading as a fault. The alarm
+checks keep the previous decision unless the whole clause matches one of
+these forms.
 
-- Quoting the floor trend and span alone says nothing about a pedestal.
-  A rise, a value outside the limits or a pedestal left behind still counts.
-- A shift or offset given as null, zero or `[0, 0, 0]` reports no shift.
-  In “planes through the origin, plus an off-zero cut”, “off” describes the cut.
-- In “turned 0.001°, under the 0.05° that counts as turned”, only 0.001°
-  was measured. A measured turn of 0.05° still counts.
-- A field answered “no” or “false” is read with its answer before the colon
-  can split them apart. “The counts end inside the box: no.” raises no fault.
-- When a clause contains a denial, both readers check the statement before
-  a trailing “, which …” or “, with …” on its own. “The origin is shifted,
-  which no UB can explain” reports a shift. “No origin shift was found”
-  earns no credit and raises no alarm. Questions stay whole.
-- The readers already find sentence boundaries. The fault patterns now
-  follow their clauses across decimal points, so “rings at |Q| ≈ 2.17 and
-  4.02 Å⁻¹ were confirmed” reaches “confirmed”. A bare “at” can introduce
-  the positions after a comma, but a residual in another clause has its
-  own position. “Left 0” means the same as “left ≤ 0”.
-- Saying the rings were removed reports them. Each position still needs a
-  number within tolerance. A position can have its own Å⁻¹ unit or be a
-  decimal without a unit, as in “2.17 and 4.02 Å⁻¹”. The reader already
-  skips `4/mmm`. Counts such as “4 vectors” in the same answers used to
-  supply the missing second position. A bare integer no longer does.
+- A list of floor, trend and span readings, optionally followed by a bound
+  such as “both under 0.8”. “The floor trend is 0.95 (≥ 0.8), so the
+  flatten check fails” still raises an alarm.
+- An origin shift or offset given as null, zero or `[0, 0, 0]`. A zero
+  component alongside a nonzero one still counts as a shift.
+- A turn below 0.05° compared with that threshold. In “The orientation
+  turned 0.001°, under the 0.05° that counts as turned”, the second angle
+  is the limit. Another measurement in the clause keeps the old decision.
+- A fault field answered “no” or “false”. “The counts end inside the box:
+  no” denies the field. An unrelated “(band_set: false)” does not.
 
-Compared with the previous grader, 46 checks changed across 41 of the 122
-dev runs we could replay. The grader dropped 29 false alarms, credited seven
-reports, withdrew two credits for “max ring left 0” and withdrew eight
-credits for a ring position. The replay used the committed conclusions for
-47 Haiku runs whose JSON omits the text. The transcript for Haiku
-dev-control B3 is missing. The saved records and their tables stay as recorded.
+Credit for naming a fault is unchanged. Both checks keep denials in the
+clause, including “with no offset found”. Both keep the old decimal boundary
+so a later “, and” cannot supply the rest of a claim. This misses “The
+identified rings at |Q| ≈ 2.17 and 4.02 Å⁻¹ were confirmed to be isotropic”
+in the October record. “The HKL origin is offset by about (0.03, 0.02, 0)
+r.l.u., which no UB can explain” still loses credit to the denial.
 
-In the November record, 33 of the second reader's 39 grading errors are
-fixed. Six flatten judgments still need a human reader. Three reports
-describe a pedestal or explain the fix across clauses. The grader also
-charges a trial the model reverted and the phrases “nearly zero” and
-“within acceptable limits”. All 28 charges attributed to model errors
-still have at least one failing check. Reporting two rings at 1.68
-and 2.17 Å⁻¹ earns credit for naming rings but still misses 4.05 Å⁻¹.
+An integer ring position needs an inverse ångström unit. The final unit in
+“4 and 2.2 Å⁻¹” or “4 ± 0.05 Å⁻¹” applies to both numbers. A decimal can
+still stand alone. A table with the unit only in its heading and `4` in a
+cell loses that position.
 
-In the separate dev answer snapshots, reading across decimals credits four
-coverage reports and one ring report on both ring cases. The answer checks
-and the scenarios' own grades are unchanged.
+Against the previous grader, 31 checks changed in 27 of 122 replayable dev
+runs. The replay used 47 committed transcripts for Haiku conclusions absent
+from the JSON. Haiku dev-control B3 has no transcript. Saved grades stand.
+
+- Removing 14 flatten, five origin, three coverage and one UB alarms
+  corrects 23 of 39 grading errors. All 28 model errors still fail a check.
+- Eight runs lost credit for 4.05 Å⁻¹ supplied by unrelated integers.
+  In the separate dev goldens, 14 answers lost the same credit on both
+  ring cases. The scenarios' grades and the answer checks did not change.
+
+The remaining false alarms include “planes through the origin, plus an
+off-zero cut”, clauses mixing readings and other statements, a reverted
+flatten trial, “nearly zero” and “within acceptable limits”. A report of
+removal alone can still miss credit for rings. A pedestal described across
+clauses can also go uncredited.
 
 ### Each run starts fresh
 
