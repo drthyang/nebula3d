@@ -590,7 +590,7 @@ natively and runs only when the support has unsupported voxels.
 
 ## assess_stage {}
 
-3249 characters sent.
+3265 characters sent.
 
 ```json
 {
@@ -598,7 +598,7 @@ natively and runs only when the support has unsupported voxels.
     "verdict": "needs attention",
     "criterion": "No powder ring left above, or dented below, three times its plane's noise. A bump is a powder ring only if it rises in nearly every direction over the sphere (at least 0.15 of its median height in 90 % of directions): the crystal's own scattering at that |Q| rises in some directions only.",
     "headline": "ring ratio 0.23 · over-sub ≤ 0 · ring dent ≤ 0 · left ≤ 0.125 (0kl, 3.2 Å⁻¹)",
-    "stage_shells": "removed 1; left 1: 3.93 isotropy",
+    "stage_shells": "removed 1 at |Q| 3.20 Å⁻¹; left 1: 3.93 isotropy",
     "mean_ring_energy_ratio": 0.23,
     "max_over_subtraction_fraction": 0,
     "max_ring_dent": 0,
@@ -694,7 +694,7 @@ natively and runs only when the support has unsupported voxels.
 
 ## assess_stage {} (later in a reply whose first assess_stage sent every stage's whole criterion: the terse ones)
 
-2706 characters sent.
+2722 characters sent.
 
 ```json
 {
@@ -702,7 +702,7 @@ natively and runs only when the support has unsupported voxels.
     "verdict": "needs attention",
     "criterion": "No powder ring left above, or dented below, three times its plane's noise; a powder ring rises at least 0.15 of its median height in 90 % of directions.",
     "headline": "ring ratio 0.23 · over-sub ≤ 0 · ring dent ≤ 0 · left ≤ 0.125 (0kl, 3.2 Å⁻¹)",
-    "stage_shells": "removed 1; left 1: 3.93 isotropy",
+    "stage_shells": "removed 1 at |Q| 3.20 Å⁻¹; left 1: 3.93 isotropy",
     "mean_ring_energy_ratio": 0.23,
     "max_over_subtraction_fraction": 0,
     "max_ring_dent": 0,
@@ -969,7 +969,7 @@ natively and runs only when the support has unsupported voxels.
 
 ## qmax_coverage {}
 
-1270 characters sent.
+1144 characters sent.
 
 ```json
 {
@@ -989,8 +989,7 @@ natively and runs only when the support has unsupported voxels.
     "box_face_q": 4.712
   },
   "suggested_band": [0.25, 4.4],
-  "counts_end_inside_box": true,
-  "band_check": "no |Q| band is set: the transform takes every voxel, empty ones included, up to the window's reach; the counts end at 4.4 Å⁻¹, inside the box (face 4.712 Å⁻¹): the band they allow is 0.25–4.4 Å⁻¹",
+  "band_check": "no |Q| band is set: the transform takes every voxel, empty ones included, up to the window's reach",
   "q_unit": "Å⁻¹",
   "settings": {
     "pdfQMin": "(default)",
@@ -2044,7 +2043,7 @@ A local model's request past its soft budget has its older results shortened (`c
   "rings": {
     "verdict": "needs attention",
     "headline": "ring ratio 0.23 · over-sub ≤ 0 · ring dent ≤ 0 · left ≤ 0.125 (0kl, 3.2 Å⁻¹)",
-    "stage_shells": "removed 1; left 1: 3.93 isotropy",
+    "stage_shells": "removed 1 at |Q| 3.20 Å⁻¹; left 1: 3.93 isotropy",
     "mean_ring_energy_ratio": 0.23,
     "max_over_subtraction_fraction": 0,
     "max_ring_dent": 0,

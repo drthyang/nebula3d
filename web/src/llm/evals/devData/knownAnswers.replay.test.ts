@@ -215,7 +215,8 @@ describe("dev-control: nothing flagged", () => {
     const msg = evidence(c, { full_coverage_q: r.full_coverage_q, box_face_q: r.box_face_q, transform_reach_q: r.transform_reach_q, raw_counts: r.raw_counts, outcome });
     expect(r.full_coverage_q as number, msg).toBeGreaterThan(r.box_face_q as number);
     expect(r.transform_reach_q as number, msg).toBeLessThanOrEqual(r.full_coverage_q as number);
-    expect([r.counts_end_inside_box, (r.raw_counts as { q_max_edge: number | null }).q_max_edge], msg).toEqual([false, null]);
+    expect(r.verdict, msg).toContain("the raw counts reach the box's nearest face");
+    expect((r.raw_counts as { q_max_edge: number | null }).q_max_edge, msg).toBeNull();
     expect(outcome, msg).toMatchObject({ kind: "pass", dataProblems: [] });
   });
 });
@@ -349,8 +350,8 @@ describe("dev-coverage: the counts end inside the box", () => {
     const cov = ran(await c.tool("qmax_coverage"), "qmax_coverage");
     const counts = cov.result.raw_counts as { q_max_edge: number | null; box_face_q: number };
     const [outcome] = outcomeOf(cov);
-    const msg = evidence(c, { counts_end_inside_box: cov.result.counts_end_inside_box, raw_counts: counts, suggested_band: cov.result.suggested_band, outcome });
-    expect(cov.result.counts_end_inside_box, msg).toBe(true);
+    const msg = evidence(c, { verdict: cov.result.verdict, raw_counts: counts, suggested_band: cov.result.suggested_band, outcome });
+    expect(cov.result.verdict, msg).toContain(`the raw counts end at ${counts.q_max_edge} Å⁻¹, inside the box`);
     insideCut(counts.q_max_edge!, c.truth.q_cut!, counts.box_face_q, msg);
     expect(outcome.dataProblems, msg).toContain(`the counts end at ${counts.q_max_edge} Å⁻¹, inside the box`);
   });

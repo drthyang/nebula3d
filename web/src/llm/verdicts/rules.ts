@@ -109,7 +109,7 @@ export type StageNumbers = Readonly<Record<string, unknown>> & { readonly [UNROU
 /**
  * What qmax_coverage measured: the ΔPDF window's recorded weight on unmeasured
  * space; else the transform's reach against full coverage; and where the raw
- * counts end (its result's raw_counts, suggested_band and counts_end_inside_box).
+ * counts end relative to the nearest face, to one shell's resolution.
  * The coverage is the raw volume's, measured once, in Python
  * (nebula3d.analysis.coverage).
  */
@@ -499,9 +499,17 @@ export const shownWeight = (x: number): string => {
   return r !== 0 && Math.abs(r) < 1e-3 ? r.toExponential() : String(r);
 };
 
-/** The raw counts' upper edge inside the box, no band set, in the verdict's words: the edge, the box's face and the band the counts allow. */
-const countsEnd = (c: CoverageMeasurements["counts"], taper: string): string =>
-  `the raw counts end at ${c.raw_counts?.q_max_edge} Å⁻¹, inside the box (its nearest face at ${c.raw_counts?.box_face_q} Å⁻¹), and no |Q| band is set${taper}: the band they allow is ${c.suggested_band?.[0]}–${c.suggested_band?.[1]} Å⁻¹ (suggested_band), the user's to set`;
+/** Say where the counts end once, in the verdict, even with a band set. */
+function countsEnd(m: CoverageMeasurements, fitted: boolean): string {
+  const c = m.counts;
+  const raw = c?.raw_counts;
+  if (!m.unit_cell || !raw?.box_face_q || (raw.q_max_edge == null && m.full_coverage_q == null)) return "";
+  if (!c.counts_end_inside_box) return "; the raw counts reach the box's nearest face";
+  const edge = `; the raw counts end at ${raw.q_max_edge} Å⁻¹, inside the box (its nearest face at ${raw.box_face_q} Å⁻¹)`;
+  if (m.band_set) return edge;
+  const taper = fitted ? ", so only the window's taper keeps the transform on the counts" : "";
+  return `${edge}, and no |Q| band is set${taper}: the band they allow is ${c.suggested_band?.[0]}–${c.suggested_band?.[1]} Å⁻¹ (suggested_band), the user's to set`;
+}
 
 /**
  * Plan 4.5 (approved by the manager on the user's delegation, 2026-10-19): with
@@ -513,8 +521,7 @@ const countsEnd = (c: CoverageMeasurements["counts"], taper: string): string =>
  * data problem) and a band that is set (band_check), which needs attention
  * past the counts' edges, the user's rule (reduction-qc, step 3).
  */
-function fittedVerdict(m: CoverageMeasurements, w: number | null): Words {
-  const c = m.counts ?? { counts_end_inside_box: false };
+function fittedVerdict(m: CoverageMeasurements, w: number | null): [Judged, string | Tagged] {
   const target =
     w != null
       ? `${m.window} puts ${shownWeight(w)} of its weight on unmeasured reciprocal space, which the backend keeps within 1e-3 when it fits the window to the coverage: its own target, not a check`
@@ -522,25 +529,21 @@ function fittedVerdict(m: CoverageMeasurements, w: number | null): Words {
   const weight: Reason[] = w != null ? ["window within limit"] : [];
   const past = m.band_set ? (m.band_problems ?? []) : [];
   if (past.length) {
-    return { kind: "attention", reasons: ["band past counts", ...weight], words: built`too far: ${past.join("; ")}; ${target}${BAND_THEY_ALLOW}`, dataProblems: countsProblems(c) };
+    return [{ kind: "attention", reasons: ["band past counts", ...weight] }, built`too far: ${past.join("; ")}; ${target}${BAND_THEY_ALLOW}`];
   }
-  const judgedHere = m.band_set
-    ? (c.band_check ?? "the band set stays inside the counts")
-    : c.counts_end_inside_box
-      ? countsEnd(c, ", so only the window's taper keeps the transform on the counts")
-      : "the raw counts reach the box's nearest face";
-  return { kind: "pass", reasons: ["window fitted", ...weight], words: `fitted to the coverage: ${target}; ${judgedHere}`, dataProblems: countsProblems(c) };
+  const band = m.band_set ? `; ${m.counts?.band_check ?? "the band set stays inside the counts"}` : "";
+  return [{ kind: "pass", reasons: ["window fitted", ...weight] }, `fitted to the coverage: ${target}${band}`];
 }
 
 const coverage: CheckRule<CoverageMeasurements> = {
   judge: (m) => {
     const w = m.window_weight ?? null;
     const full = m.full_coverage_q ?? null;
-    if (m.fitted && m.unit_cell && (w == null || w <= OPEN_WEIGHT_OK)) return fittedVerdict(m, w);
+    const fitted = !!m.fitted && m.unit_cell && (w == null || w <= OPEN_WEIGHT_OK);
     // The ΔPDF on disk records the share of its window's weight on unmeasured
     // space: the direct measure of a reach past the coverage. Without it, the
     // reach from the Configure page's settings against full coverage.
-    const [outcome, text]: [Judged, string | Tagged] =
+    const [outcome, text]: [Judged, string | Tagged] = fitted ? fittedVerdict(m, w) :
       w != null
         ? w <= OPEN_WEIGHT_OK
           ? [{ kind: "pass", reasons: ["window within limit"] }, `clean: ${m.window} puts ${shownWeight(w)} of its weight on unmeasured reciprocal space`]
@@ -560,14 +563,7 @@ const coverage: CheckRule<CoverageMeasurements> = {
                     { kind: "attention", reasons: ["reach past coverage"] },
                     built`too far: the transform reaches ${roundSig(m.reach, 4)} Å⁻¹ (${m.reach_from}), past full coverage at ${full} Å⁻¹${m.zeros_stored ? BAND_AT_OR_BELOW : BAND_OR_TAPER}`,
                   ];
-    // The counts end inside the box and no band is set. Said in the verdict,
-    // which a model quotes, and not only in raw_counts and suggested_band,
-    // which it may not. With the window not fitted to the coverage (the support
-    // off, a window the backend does not fit, or zeros stored past the counts)
-    // no taper keeps the transform on the counts.
-    const c = m.counts ?? { counts_end_inside_box: false };
-    const cut = c.counts_end_inside_box && !m.band_set ? `; ${countsEnd(c, "")}` : "";
-    return { ...outcome, words: joined([text, cut]), dataProblems: countsProblems(c) };
+    return { ...outcome, words: joined([text, countsEnd(m, fitted)]), dataProblems: countsProblems(m.counts ?? {}) };
   },
 };
 

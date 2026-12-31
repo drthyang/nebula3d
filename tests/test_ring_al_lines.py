@@ -339,7 +339,8 @@ def test_the_record_in_one_line(al_case):
     d = out.diagnostics
     n_al = sum(1 for s in d["shells"] if s.get("match"))
     assert line.startswith(f"Al a={d['al_lattice_a']:.3f} Å; removed {len(d['shells'])} "
-                           f"(Al {n_al}); left {len(d['rejected_shells'])}: ")
+                           f"(Al {n_al}) at |Q| 2.67, 3.09, 3.87, 4.41 Å⁻¹, +9 more; "
+                           f"left {len(d['rejected_shells'])}: ")
     assert line.endswith("6.21 Al400 isotropy, 9.81 Al620 isotropy, 4.83 isotropy"), line
     assert len(line) < 160
 
@@ -396,6 +397,8 @@ def test_the_record_names_four_shells_left_and_counts_the_rest():
     assert shell_summary({"algorithm": "global_v2"}) is None
     empty = {"algorithm": "pooled", "shells": [], "rejected_shells": []}
     assert shell_summary(empty) == "removed 0"
+    assert shell_summary({**empty, "shells": [{"q_center": 4.06}, {"q_center": 2.2}]}) == (
+        "removed 2 at |Q| 2.20, 4.06 Å⁻¹")
 
 
 def _left_shell(q, verdict, hkl=None):

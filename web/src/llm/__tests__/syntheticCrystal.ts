@@ -524,7 +524,7 @@ const ringDiagnostics = (id: string): RingDiagnostics => ({
   has_diagnostics: true,
   status: "fitted",
   unconfirmed_at_grid: null,
-  summary: "removed 1; left 1: 3.93 isotropy",
+  summary: "removed 1 at |Q| 3.20 Å⁻¹; left 1: 3.93 isotropy",
   phases: null,
   phase_summary: null,
 });

@@ -75,6 +75,7 @@ describe("shorten: the model's copy, shortened later in a long reply", () => {
       verdict: "needs attention",
       criterion: "No powder ring left above, or dented below, three times its plane's noise. ".repeat(3),
       headline: "ring ratio 0.713 · left ≤ 0.149 (hk0, 2.45 Å⁻¹)",
+      stage_shells: "Al a=4.062 Å; removed 13 (Al 12) at |Q| 2.67, 3.09, 3.87, 4.41 Å⁻¹, +9 more; left 3: 6.21 Al400 isotropy, 9.81 Al620 isotropy, 4.83 isotropy",
       mean_ring_energy_ratio: 0.713,
       max_ring_left: 0.149,
       worst_ring_left: { plane: "hk0", at: 2.45, residual_fraction: 0.149 },
@@ -92,6 +93,7 @@ describe("shorten: the model's copy, shortened later in a long reply", () => {
       rings: {
         verdict: "needs attention",
         headline: "ring ratio 0.713 · left ≤ 0.149 (hk0, 2.45 Å⁻¹)",
+        stage_shells: assessment.rings.stage_shells,
         mean_ring_energy_ratio: 0.713,
         max_ring_left: 0.149,
         worst_ring_left: { plane: "hk0", at: 2.45, residual_fraction: 0.149 },

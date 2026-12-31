@@ -245,7 +245,7 @@ export interface StageShells {
   leftCount: number | null;
 }
 
-// nebula3d.preprocessing.pooled_rings.shell_summary: "Al a=4.049 Å; removed 5 (Al 4); left 2: 2.68 Al111 grid, 3.10 isotropy, +1 more".
+// The rounded |Q| list after the removed count is for reading. Draw from ringsRemoved.
 export function parseStageShells(line: unknown): StageShells | null {
   if (typeof line !== "string" || !line.trim()) return null;
   const al = /Al a=([\d.]+)\s*Å/.exec(line);
@@ -408,7 +408,7 @@ function ringsMapped(r: Found, data: OverlayData | undefined): Mapped | null {
     .join(" · ");
   const help = [...RINGS_HELP];
   if (stage?.alA) help.push(`The fitted Al lattice: a = ${stage.alA} Å.`);
-  if (!data?.ringsRemoved && stage?.removed) help.push("The removed shells are not drawn: this record does not list them.");
+  if (!data?.ringsRemoved && stage?.removed) help.push("The removed shells are not drawn because their full record is unavailable.");
   if (typeof r.stage_phases === "string" && r.stage_phases) help.push(`Other phases: ${r.stage_phases}`);
   return {
     title: "Ring removal",

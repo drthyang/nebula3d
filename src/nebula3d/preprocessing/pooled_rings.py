@@ -1354,7 +1354,7 @@ def _crystals_own(verdict: object) -> bool:
     return bool({"height", "isotropy"} & set(fails)) and "snr" not in fails
 
 
-#: How many of the shells it left :func:`shell_summary` names; the rest it counts.
+#: Shells named per list by :func:`shell_summary`; the rest it counts.
 SUMMARY_LEFT = 4
 
 
@@ -1410,10 +1410,8 @@ def _left_code(verdict: object) -> str:
 
 def shell_summary(diagnostics: object) -> str | None:
     """The pooled ring removal's record in one line, for NEBULA Pilot: the Al
-    lattice if fitted, the shells removed (of them on Al lines), and the shells
-    left, each its |Q|, its Al line if any and why (:func:`_left_code`); the
-    Al-line shells first, then those left unjudged, then the rest, at most
-    :data:`SUMMARY_LEFT` named. None for another model's diagnostics."""
+    lattice if fitted, removed shells in |Q| order and shells left with their
+    Al line and why (Al first, then unjudged). None for another model."""
     if not isinstance(diagnostics, dict) or diagnostics.get("algorithm") != "pooled":
         return None
     kept = [s for s in diagnostics.get("shells") or [] if isinstance(s, dict)]
@@ -1423,10 +1421,17 @@ def shell_summary(diagnostics: object) -> str | None:
         m = s.get("match")
         return (f"Al{m.get('hkl')}" if isinstance(m, dict) and m.get("phase") == "Al" else "")
 
+    def more(count: int) -> str:
+        return f", +{count - SUMMARY_LEFT} more" if count > SUMMARY_LEFT else ""
+
     a = diagnostics.get("al_lattice_a")
     head = f"Al a={float(a):.3f} Å; " if isinstance(a, (int, float)) else ""
     n_al = sum(1 for s in kept if al(s))
     head += f"removed {len(kept)}" + (f" (Al {n_al})" if n_al else "")
+    centers = sorted(s["q_center"] for s in kept if isinstance(s.get("q_center"), (int, float)))
+    if centers:
+        shown = ", ".join(f"{q:.2f}" for q in centers[:SUMMARY_LEFT])
+        head += f" at |Q| {shown} Å⁻¹" + more(len(centers))
     if not left:
         return head
     order = sorted(left, key=lambda s: (not al(s), not (s.get("isotropy") or {}).get("not_judged"),
@@ -1434,8 +1439,7 @@ def shell_summary(diagnostics: object) -> str | None:
     named = [" ".join(x for x in (f"{float(s['q_center']):.2f}", al(s),  # type: ignore[arg-type]
                                   _left_code(s.get("isotropy"))) if x)
              for s in order[:SUMMARY_LEFT]]
-    more = f", +{len(left) - SUMMARY_LEFT} more" if len(left) > SUMMARY_LEFT else ""
-    return f"{head}; left {len(left)}: " + ", ".join(named) + more
+    return f"{head}; left {len(left)}: " + ", ".join(named) + more(len(left))
 
 
 def removed_shells(diagnostics: object) -> list[dict[str, object]] | None:

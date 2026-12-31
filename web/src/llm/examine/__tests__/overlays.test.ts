@@ -129,7 +129,7 @@ describe("the Bragg punch", () => {
 
 describe("the ring shells", () => {
   it("reads the ring stage's one line", () => {
-    expect(parseStageShells("Al a=4.049 Å; removed 5 (Al 4); left 3: 2.68 Al111 grid, 3.10 isotropy, 4.2 flank, +1 more")).toEqual({
+    expect(parseStageShells("Al a=4.049 Å; removed 5 (Al 4) at |Q| 3.12, 4.39, 5.15, 5.38 Å⁻¹, +1 more; left 3: 2.68 Al111 grid, 3.10 isotropy, 4.2 flank, +1 more")).toEqual({
       alA: 4.049,
       removed: 5,
       removedOnAl: 4,
@@ -217,12 +217,13 @@ describe("the ring shells", () => {
   });
 
   it("maps assess_stage rings to shells on the raw and ring-removed views", () => {
-    const set = overlaysOf(step("assess_stage", { stage: "rings" }, { rings: { shells_judged: [{ at: 1.41, ring: false }], stage_shells: "removed 1", stage_phases: "Bi possible" } }))!;
+    const set = overlaysOf(step("assess_stage", { stage: "rings" }, { rings: { shells_judged: [{ at: 1.41, ring: false }], stage_shells: "removed 1 at |Q| 3.20 Å⁻¹", stage_phases: "Bi possible" } }))!;
     expect(set.title).toBe("Ring removal");
     expect(set.where).toBe("1 shell judged in 3D · removed 1");
     expect(set.items).toEqual([{ kind: "shell", cls: "XTAL", q: 1.41 }]);
     expect(set.views).toEqual({ raw: "primary", ringremoved: "reading" });
     expect(set.help.join(" ")).toContain("Bi possible");
+    expect(set.help).toContain("The removed shells are not drawn because their full record is unavailable.");
   });
 
   it("stage=all draws the punch and the rings together", () => {

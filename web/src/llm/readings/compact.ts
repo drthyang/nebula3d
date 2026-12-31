@@ -104,7 +104,7 @@ function sectionRead(text: string): string | null {
 
 // Texts that carry the reading itself stay, cut to this length; others longer
 // than LONG_TEXT go.
-const READING_KEYS = new Set(["verdict", "headline", "summary", "reading", "error", "missing", "already_called"]);
+const READING_KEYS = new Set(["verdict", "headline", "summary", "stage_shells", "reading", "error", "missing", "already_called"]);
 const READING_TEXT = 240;
 const LONG_TEXT = 120;
 const MAX_DEPTH = 3;
