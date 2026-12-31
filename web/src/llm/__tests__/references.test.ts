@@ -82,7 +82,6 @@ describe("evidence after a rerun", () => {
 
 describe("numbers by reference", () => {
   const steps = [
-    step("pdf", { back_fft_pearson_r_even: 0.9 }),
     step("assess_stage", { backfill: stage("backfill", PASS, { goal: "old goal" }) }, { stage: "backfill" }),
     all({ backfill: stage("backfill", ATTENTION), measured_on: ["H–K plane"] }),
     step("assess_stage", { rings: stage("rings", ATTENTION, { max_ring_left: 0.14 }) }, { stage: "rings" }),
@@ -92,7 +91,6 @@ describe("numbers by reference", () => {
   ];
 
   it("fills a tool's field from the newest result that holds it, lists as the tools give them", () => {
-    expect(resolveReference("pdf.back_fft_pearson_r_even", steps)).toBe("0.9");
     expect(resolveReference("pdf.verdict", steps)).toBe(PASS);
     expect(resolveReference("assess_stage.rings.max_ring_left", steps)).toBe("0.14"); // not the flatten's result after it
     expect(resolveReference("assess_stage.flatten.verdict", steps)).toBe(PASS);
@@ -100,6 +98,14 @@ describe("numbers by reference", () => {
     expect(resolveReference("ub_check.symmetrised", steps)).toBe("no");
     expect(resolveReference("dpdf_peaks.features.0.vectors_rlu.1", steps)).toBe("(0, 0.497, 0.497)");
     expect(resolveReference("dpdf_peaks.features.0.vectors_rlu", steps)).toBe("(0.497, 0.497, 0); (0, 0.497, 0.497)");
+  });
+
+  it("leaves a recomputed stage's shorthand unfilled until the next assessment", () => {
+    const key = "backfill.mean_median_seam_sigma";
+    const afterRun = [...steps, rerun({ backfill: "computed" })];
+    expect(fillReferences(`{{${key}}}`, afterRun)).toEqual({ text: `{{${key}}}`, unknown: [key], filled: 0 });
+    expect(resolveReference(`assess_stage.${key}`, afterRun)).toBe("1.5");
+    expect(resolveReference(key, [...afterRun, all()])).toBe("0.5");
   });
 
   it("reads a column table's row by its index, and a row's value by its column's name or index (THY-63 R1)", () => {

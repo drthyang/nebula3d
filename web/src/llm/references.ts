@@ -1,14 +1,11 @@
-// Numbers by reference (THY-18). Where an answer quotes a number a tool
-// computed, it may write a reference instead, {{ub_check.orientation_change_deg}}
-// or {{assess_stage.flatten.max_floor_trend}}: the tool's name and the field's
-// path in its result. The app fills it in from the result where the words are
-// shown (the reply, and the report that quotes it), so no number is mistyped,
-// invented or rounded otherwise than the tool rounded it. {{achieved}} is the
-// computed verdict on the whole run (the check-verdict module, verdicts/). A reference the reply's
-// results cannot fill stays as written; the answer checks send it back.
+// Numbers by reference (THY-18). Replies and reports quote tool results by
+// field path, e.g. {{ub_check.orientation_change_deg}} or
+// {{assess_stage.flatten.max_floor_trend}}, to avoid transcription errors.
+// {{achieved}} gives the verdict on the whole run (verdicts/).
+// Unresolved references stay as written for the answer checks to flag.
 
 import type { AgentStep } from "./agent";
-import { PIPELINE_STAGES, resultsNewestFirst } from "./evidence";
+import { current, PIPELINE_STAGES, recomputedAt, resultsNewestFirst } from "./evidence";
 import { numberText } from "./numberText";
 import { isTable } from "./tools/shared/table";
 import { verdicts } from "./verdicts";
@@ -77,7 +74,7 @@ export function valueAt(root: unknown, path: readonly string[]): unknown {
   return node;
 }
 
-/** Use the newest tool result with the field. For stage.field, fall back only to that stage's latest assessment. */
+/** Use the newest tool result with the field. For stage.field, the latest assessment must still be current. */
 export function resolveReference(key: string, steps: readonly AgentStep[]): string | null {
   if (key === "achieved") return verdicts({ reply: steps }).achieved?.text ?? null;
   const [tool, ...path] = key.split(".");
@@ -86,9 +83,11 @@ export function resolveReference(key: string, steps: readonly AgentStep[]): stri
     const v = valueAt(result, path);
     if (v !== undefined) return shown(v);
   }
-  if (!PIPELINE_STAGES.some((stage) => stage === tool)) return null;
-  const assessment = resultsNewestFirst(steps, "assess_stage").find(({ result }) => tool in result);
-  return shown(valueAt(assessment?.result[tool], path));
+  const stage = PIPELINE_STAGES.find((s) => s === tool);
+  if (!stage) return null;
+  const assessment = resultsNewestFirst(steps, "assess_stage").find(({ result }) => stage in result);
+  if (!assessment || !current(recomputedAt(steps), stage, assessment.index)) return null;
+  return shown(valueAt(assessment.result[stage], path));
 }
 
 const WORD = /[\p{L}\p{N}]/u;
