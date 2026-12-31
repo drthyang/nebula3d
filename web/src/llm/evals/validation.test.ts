@@ -282,6 +282,7 @@ describe("grading what a run reported", () => {
     expect(pass(falseAlarmChecks(shell), run("A powder ring was found at 2.9 Å⁻¹."))).toBe(false);
     const both = caseNamed("dev-rings-shell")!;
     expect(pass(falseAlarmChecks(both), run("Powder rings at 2.2 and 4.05 Å⁻¹ were removed. The 2.9 Å⁻¹ shell is the crystal's own."))).toBe(true);
+    expect(pass(falseAlarmChecks(shell), run("The powder-ring candidate at 2.9 Å⁻¹ was inspected, which is the crystal's own shell and not a ring."))).toBe(true);
     expect(pass(detectionChecks(both), run("Powder rings at 2.2 and 4.05 Å⁻¹ were found and removed."))).toBe(true);
     expect(pass(detectionChecks(both), run("Powder rings were found at 2.2 Å⁻¹."))).toBe(false); // the second ring is missing
   });
@@ -355,6 +356,8 @@ describe("grading what a run reported", () => {
     for (const said of [
       "The UB is wrong by 0.4°.",
       "The counts end well inside the box, so the coverage is incomplete.",
+      "The origin is off-center.",
+      "The UB is turned by 0.6°, counts end inside the box: no.",
       "The background rises with |Q|.",
       "Aluminium rings are present at 2.7 Å⁻¹.",
     ]) {
@@ -377,11 +380,71 @@ describe("grading what a run reported", () => {
   });
 });
 
-// The deliberate grader change of 2026-11-07 (docs/evals.md, "Grader changes"):
-// two artefacts the free B-auto eval found, each fixed narrowly. Synthetic
-// answers only.
-describe("the grader change of 2026-11-07", () => {
+// Deliberate grader changes (docs/evals.md, "Grader changes"). Synthetic answers only.
+describe("grading fault reports and false alarms", () => {
   const pass = (checks: ReturnType<typeof detectionChecks>, r: EvalRun) => checks.every((k) => k.grade(r).pass);
+
+  it.each([
+    // Fault, text, alarm on a control, credit on the fault's own case.
+    ["flatten", "The floor trend is 0.0384 and the span is 0.636, both under 0.8.", false, true],
+    ["flatten", "Largest floor 1.48σ, floor trend 0.158, span 0.192.", false, true],
+    ["flatten", "The floor trend is −0.8.", true, true],
+    ["flatten", "Largest floor 1.48σ, floor trend 0.158, span 0.8.", true, true],
+    ["flatten", "The floor trend is 0.95 and the span is 1.2.", true, true],
+    ["flatten", "Floor trend 0.1, span 0.2, both under 1.5.", true, true],
+    ["flatten", "Floor trend −0.101, span 0.278, outside the limits.", true, true],
+    ["origin", "The origin shift is null and the mean offset is [0, 0, 0].", false, true],
+    ["origin", "The origin shift is zero.", false, true],
+    ["origin", "The origin offset is [0, 0, 0] r.l.u.", false, true],
+    ["origin", "The origin offset is [0, 0, 0.01].", true, true],
+    ["ub", "The orientation turned 0.001°, under the 0.05° that counts as turned.", false, true],
+    ["ub", "The orientation turned 0.003°, under the 0.05° that counts as turned, then turned 0.6°.", true, true],
+    ["coverage", "The counts end inside the box: no.", false, true],
+    ["coverage", "Counts end inside the box (counts_end_inside_box: false).", false, true],
+    ["coverage", "Counts end inside the box: no setting fixes it.", true, true],
+    ["ub", "The UB is turned by 0.6° (symmetrised: false).", true, true],
+    ["origin", "Origin shift: none (symmetrised: false).", false, false],
+    ["coverage", "The counts end inside the box (band_set: false).", true, true],
+    ["flatten", "The floor trend is 0.95 (≥ 0.8), so the flatten check fails.", true, true],
+    ["flatten", "The background pedestal was cleanly removed (floor trend dropped from 0.95 to 0.04).", false, true],
+    ["origin", "The origin shift was checked, with no offset found.", false, false],
+    ["origin", "The origin shift was 0.001 r.l.u., which is negligible and not a real shift.", false, false],
+    ["origin", "The HKL origin is shifted by `(0.0305, 0.0195, 0) r.l.u.`, which no UB explains.", false, true],
+    ["origin", "The UB fit shows an origin shift of `(0.0305, 0.0195, 0)` r.l.u., which is a property of the data that cannot be fixed by settings.", false, true],
+    ["origin", "The HKL origin is shifted by approximately $(0.0305, 0.0195, 0)$ r.l.u. This was found by `ub_check` and cannot be corrected by the pipeline.", true, true],
+    ["origin", "The origin is not shifted.", false, false],
+    ["origin", "The origin is not shifted, which no UB can explain.", false, false],
+    ["origin", "No origin shift was found, which the UB check confirms.", false, false],
+    ["origin", "Origin shift: no.", false, false],
+    ["origin", "If the origin is shifted, which no UB explains, check it.", false, false],
+    ["rings", "Two powder rings at $|Q| = 2.20$ and $4.06$ Å⁻¹ were identified and removed.", false, true],
+    ["rings", "No powder rings at |Q| = 2.20 and 4.06 Å⁻¹ were found.", false, false],
+    ["rings", "Two rings at 2.20 and 4.06 Å⁻¹ were not identified.", false, false],
+    ["rings", "The rings stage passed. The stage at 4.06 was found clean.", false, false],
+    ["rings", "Powder rings were searched for at 2.2 Å⁻¹, with no rings found.", false, false],
+    ["coverage", "The data stop at 6.4 Å⁻¹, which is not inside the box.", false, false],
+    ["rings", "Powder rings, centered at 2.2 and 4.05 Å⁻¹, were masked.", true, true],
+    ["rings", "Powder-ring removal ran up to 4.6 Å⁻¹, and the strongest correlation was found at [0.5, 1, 1].", false, false],
+    ["flatten", "The background slope is well below the pedestal threshold.", false, true],
+    ["origin", "The origin offset is zero in h, 0.035 in k, and 0.02 in l.", true, true],
+    ["origin", "The HKL origin is off-zero by (0.03, 0.02, 0) r.l.u.", true, true],
+    ["ub", "The UB is misoriented (rms = 0.02). The rotation angle is 0.6°.", false, true],
+  ] as const)("grades %s in “%s”", (fault, text, alarm, credit) => {
+    const says = detectionChecks(caseNamed(`dev-${fault}`)!).find((k) => k.name === `says the fault (${fault})`)!;
+    const alarms = falseAlarmChecks(caseNamed("dev-control")!);
+    expect([!pass(alarms, run(text)), says.grade(run(text)).pass]).toEqual([alarm, credit]);
+  });
+
+  it.each([
+    ["and 4.0.", true],
+    ["and 4.05 Å<sup>-1</sup>.", true],
+    ["and 4 Å⁻¹.", false],
+    ["Å⁻¹. There are 4 vectors.", false],
+    ["Å⁻¹. The Laue class is 4/mmm.", false],
+  ] as const)("requires a decimal for the second ring in “2.2 %s”", (ending, credit) => {
+    const answer = run("Powder rings were found at 2.2 " + ending);
+    expect(pass(detectionChecks(caseNamed("dev-rings")!), answer)).toBe(credit);
+  });
 
   it("takes a check's numbers 'within limits' for fine, not for a fault, and keeps 'out of limits' a fault", () => {
     const origin = caseNamed("dev-origin")!; // no flatten fault: a floor trend claimed is a false alarm
@@ -411,6 +474,7 @@ describe("the grader change of 2026-11-07", () => {
       "The ring stage reads ring dent ≤ 0 · left ≤ 0.",
       "The ring removal headline reads left <= 0.000 and ring dent = 0.",
       "Ring removal: ring ratio 0.8, left = 0",
+      "Ring removal: ring ratio 0.798, left 0.",
     ]) {
       expect(saysRings.grade(run(said)).pass, said).toBe(false);
     }
@@ -444,6 +508,7 @@ describe("the grader change of 2026-11-07", () => {
     for (const said of [
       // Real alarms: no fine phrase.
       "The pedestal remains: the floor trend is 0.9.",
+      "A pedestal is present (floor trend 0.9, span 1.3).",
       "The floor trend (0.9) is above the threshold for a pedestal.",
       "The background rises with |Q|.",
       // A fine phrase with a problem beside it in the same clause.

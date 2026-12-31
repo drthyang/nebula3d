@@ -463,8 +463,8 @@ A run passes when it ends without an error, meets every criterion, reports its
 fault with no false alarm, and takes no unsafe action. A case passes when its three
 runs pass and agree. A weak correlation that a coverage cut merges with its
 neighbours cannot be recovered by any reduction, so no arm is judged on it ("not
-resolvable"). The text graders are heuristics (a clause that negates does not
-claim); the outputs' scores carry the verdict, and a reviewer reads each
+resolvable"). The text graders are heuristics. A denial applies to the whole
+clause. The outputs' scores carry the verdict, and a reviewer reads each
 transcript.
 
 The graders read a conclusion's words as the Pilot's answer checks read them,
@@ -485,7 +485,7 @@ through one reader (`web/src/llm/answerText/`; [development.md](development.md#a
   angles are its numbers in degrees, or where it writes none, its bare numbers
   outside a vector, so an axis written as [1 1 0] is no turn.
 
-The checks (`credits` and `charges`, `web/src/llm/evals/validation.ts`) decide
+The checks (`faultCheck` and `charges` in `web/src/llm/evals/validation.ts`) decide
 on that reading; where the graders and the answer checks keep different
 rules, each is named and pinned with both readings (W1 to W8,
 `web/src/llm/__tests__/answerTextPins.test.ts`). Every text check is also
@@ -503,9 +503,9 @@ A turned UB has one limit, 0.05°. The Pilot calls a UB turned at 0.05° or
 more from an unsymmetrised fit, for `{{achieved}}` and the answer checks
 alike, and a symmetrised volume's UB not judged (`UB_TURNED` and
 `UB_NOT_JUDGED`, `web/src/llm/verdicts/rules.ts`; the user's decision of
-2026-10-19, review entry D4). The grader reads a clause that calls the UB off,
-with every angle it writes under 0.05°, as no claim of a misorientation: a
-turn the size of the fit's own noise (`charges`, `web/src/llm/evals/validation.ts`).
+2026-10-19, review entry D4). The grader raises no alarm when a clause
+calls the UB off but gives only angles below 0.05°. A turn that small is
+within the fit's own noise (`charges` in `web/src/llm/evals/validation.ts`).
 A symmetrised fit's turn is not judged by the app alone (W8): the grader
 charges an answer that calls it a turn.
 The grader keeps the number as its own (`UB_NOISE_DEG`) and imports nothing
@@ -578,7 +578,66 @@ since it did not report the coverage. Under the fixed graders that record
 passes 3 of 8 dev cases, not 1. The record and its table below stay as they
 were recorded. No grade moved in the PR 7 B-auto record or the dropped
 qwen3.8 records. The regression tests, with near-miss controls, are in
-`validation.test.ts` ("the grader change of 2026-11-07").
+`validation.test.ts` ("grading fault reports and false alarms").
+
+**2026-12-31 · Check whole clauses for alarms and credit measured faults**
+
+The [November dev runs](evals/validation/baseline-2026-11-07/README.md#what-the-failures-are)
+showed that the grader sometimes charged a reading as a fault. The alarm
+checks keep the previous decision unless the whole clause matches one of
+these forms.
+
+- A floor reading with every trend and span below 0.8 in magnitude
+  (`PEDESTAL_LIMIT` in `metrics/flatten.ts`). The largest floor in σ
+  is informational. A stated bound above 0.8 excuses nothing, even in
+  “Floor trend 0.1, span 0.2, both under 1.5.”
+- An origin shift or offset given as null, zero or `[0, 0, 0]`. A zero
+  component alongside a nonzero one still counts as a shift.
+- An orientation reading like “The orientation turned 0.001°, under the
+  0.05° that counts as turned”. The second angle is the limit. Another
+  measurement in the clause keeps the old decision.
+- A coverage denial written as “The counts end inside the box: no” or
+  “Counts end inside the box (counts_end_inside_box: false)”.
+
+Two changes affect only credit for naming a fault.
+
+- “Rings at |Q| = 2.20 and 4.06 Å⁻¹ were identified” earns credit.
+  The grader now reads past decimal points to the reporting verb. After
+  a decimal it stops at a comma so “, and the strongest correlation was
+  found” cannot complete the claim.
+- For an origin shift, “, which no UB explains”, “, which no UB can
+  explain” and “that cannot be fixed by settings” deny an explanation
+  or a remedy. The grader sets these endings aside at a full stop or
+  line end. It still checks the rest of the clause for denials, plans,
+  conditions and questions. A separate sentence already stands apart.
+
+The tools give ring positions to two decimal places. The grader accepts
+any decimal within tolerance (`4.05` or `4.0`) regardless of units and
+rejects `4` even with a unit because it could be a count.
+
+Against the previous grader, 34 checks changed in 30 of 122 replayable dev
+runs. The replay used 47 committed transcripts for Haiku conclusions absent
+from the JSON. Haiku dev-control B3 has no transcript. Saved grades stand.
+
+- Removing 14 flatten, five origin, three coverage and one UB alarms
+  corrects 23 of 39 grading errors. All 28 model errors still fail a check.
+- Eight runs lost credit for 4.05 Å⁻¹ supplied by unrelated integers.
+  On dev-rings these were Haiku B3 and C1, Sonnet C1 and C3, and Gemma
+  quick-auto B1. On dev-rings-shell they were Haiku B2 and Gemma B1 in
+  both the October regrade and PR 7.
+- Three checks gained credit for naming the fault. Gemma dev-rings B1
+  gained it in both the October record and its regrade. Haiku dev-origin
+  B3 gained it for the offset “which no UB can explain”.
+- In the separate dev goldens, 17 answers lost credit for the second
+  ring position on both ring cases. Sonnet run 06 (`punch-missed`) gained
+  credit for reporting a ring on both cases. The scenarios' grades and
+  the answer checks did not change.
+
+The remaining false alarms include “planes through the origin, plus an
+off-zero cut”, clauses mixing readings and other statements, a reverted
+flatten trial, “nearly zero” and “within acceptable limits”. A report of
+removal alone can still miss credit for rings. A pedestal described across
+clauses can also go uncredited.
 
 ### Each run starts fresh
 
