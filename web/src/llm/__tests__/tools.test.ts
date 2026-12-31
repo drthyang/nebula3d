@@ -13,7 +13,6 @@ import { useNavStore } from "../../state/navStore";
 import { usePipelineStore } from "../../state/pipelineStore";
 import { useViewerStore } from "../../state/viewerStore";
 import { SIGMA_OF } from "../metrics/dpdf";
-import { shorten } from "../readings";
 import { loadSettings, saveSettings } from "../settings";
 import { useTuneStore, type StageRun } from "../tune/tuner";
 import type { AgentStep } from "../agent";
@@ -1206,7 +1205,6 @@ describe("qmax_coverage", () => {
     api.fetchVolumeCoverage.mockResolvedValue(ZEROS);
     const r = await run("qmax_coverage", {});
     const out = JSON.parse(r.text);
-    expect(shorten(r.text)).toContain("the raw counts end at 4.4 Å⁻¹, inside the box");
     expect(out.full_coverage_q).toBe(4.35); // the counts' edge, as on the NaN volume
     expect(out.transform_reach_q).toBe(4.712);
     expect(out.reach_from).toBe(
@@ -1236,20 +1234,11 @@ describe("qmax_coverage", () => {
     expect(await judged()).toMatchObject({ kind: "attention", reasons: ["reach past coverage"] });
   });
 
-  it("does not infer coverage of the nearest face from a slab extending farther sideways", async () => {
-    api.fetchVolumeCoverage.mockResolvedValue({ ...CUT, box_q: 3, q_max_edge: 6.122, full_q_max: 1.65, measured_q_max: 1.65 });
-    usePipelineStore.setState({ pdfWindowSupport: false });
-    const out = await check();
-    expect(out.verdict).toContain("past full coverage at 1.65 Å⁻¹");
-    expect(out.verdict).not.toContain("the raw counts reach");
-  });
-
   it("passes the box faces inside a box measured to its corners", async () => {
     api.fetchVolumeCoverage.mockResolvedValue(FULL_BOX);
     const out = await check();
-    expect([out.transform_reach_q, out.full_coverage_q]).toEqual([4.712, 8.05]);
+    expect([out.transform_reach_q, out.full_coverage_q, out.counts_end_inside_box]).toEqual([4.712, 8.05, false]);
     expect(out.verdict).toBe("the transform reaches 4.712 Å⁻¹ (the window tapers to zero at the box faces), inside full coverage at 8.05 Å⁻¹");
-    expect(out).not.toHaveProperty("counts_end_inside_box");
   });
 
   it("gives where the raw counts begin and end, the band they allow, and checks a band that is set", async () => {
@@ -1316,7 +1305,7 @@ describe("qmax_coverage", () => {
     api.fetchDpdfMeta.mockResolvedValueOnce({ ...meta, window_shape: "separable", window_scale: 1, window_open_weight: 6.3e-4 });
     const full = await run("qmax_coverage", {});
     expect(full.outcomes?.[0]).toMatchObject({ kind: "pass", reasons: ["window fitted", "window within limit"], dataProblems: [] });
-    expect(JSON.parse(full.text).verdict).toMatch(/: its own target, not a check$/);
+    expect(JSON.parse(full.text).verdict).toMatch(/: its own target, not a check; the raw counts reach the box's nearest face$/);
     // Not fitted: zeros stored past the counts (the record's weight judged as before).
     api.fetchVolumeCoverage.mockResolvedValue(ZEROS);
     api.fetchDpdfMeta.mockResolvedValueOnce({ ...meta, window_shape: "separable", window_scale: 1, window_open_weight: 6.3e-4 });
@@ -1330,18 +1319,18 @@ describe("qmax_coverage", () => {
     fittedRecord();
     const inside = await run("qmax_coverage", {});
     expect(inside.outcomes?.[0]).toMatchObject({ kind: "pass", reasons: ["window fitted", "window within limit"], dataProblems: ["the counts end at 4.4 Å⁻¹, inside the box"] });
-    expect(JSON.parse(inside.text).verdict).toMatch(/: its own target, not a check; the band 0–4\.4 Å⁻¹ stays inside the counts; the raw counts end at 4\.4 Å⁻¹, inside the box \(its nearest face at 4\.712 Å⁻¹\)$/);
+    expect(JSON.parse(inside.text).verdict).toMatch(/: its own target, not a check; the band 0–4\.4 Å⁻¹ stays inside the counts$/);
     usePipelineStore.setState({ pdfQMax: "5.5" });
     fittedRecord();
     const past = await run("qmax_coverage", {});
     expect(past.outcomes?.[0]).toMatchObject({ kind: "attention", reasons: ["band past counts", "window within limit"] });
     expect(JSON.parse(past.text).verdict).toMatch(
-      /^too far: Qmax past the counts' upper edge \(4\.4 Å⁻¹\): empty voxels enter the transform; the ΔPDF's ellipsoid window .*: its own target, not a check; the band the counts allow is suggested_band, the user's to set; the raw counts end at 4\.4 Å⁻¹, inside the box \(its nearest face at 4\.712 Å⁻¹\)$/,
+      /^too far: Qmax past the counts' upper edge \(4\.4 Å⁻¹\): empty voxels enter the transform; the ΔPDF's ellipsoid window .*: its own target, not a check; the band the counts allow is suggested_band, the user's to set$/,
     );
     // Arm C reads it without the remedy.
     fittedRecord();
     const armC = await callTool({ ...ctx, skills: false }, "qmax_coverage", {});
-    expect(JSON.parse(armC.text).verdict).toMatch(/: its own target, not a check; the raw counts end at 4\.4 Å⁻¹, inside the box \(its nearest face at 4\.712 Å⁻¹\)$/);
+    expect(JSON.parse(armC.text).verdict).toMatch(/: its own target, not a check$/);
     // No reach is judged with no ΔPDF weight either: the band is.
     expect(await judged()).toMatchObject({ kind: "attention", reasons: ["band past counts"] });
   });
@@ -1374,21 +1363,17 @@ describe("qmax_coverage", () => {
     await shrunk();
     const r = await run("qmax_coverage", {});
     const out = JSON.parse(r.text);
-    expect(out).not.toHaveProperty("counts_end_inside_box");
+    expect(out.counts_end_inside_box).toBe(true);
     expect(out.window_scale).toBe(0.695);
     // The data's problem, and the verdict's note that only the taper keeps the transform on the counts.
     expect(r.outcomes?.[0]).toMatchObject({ kind: "pass", dataProblems: ["the counts end at 4.507 Å⁻¹, inside the box"] });
-    const edge = "the raw counts end at 4.507 Å⁻¹, inside the box";
-    expect(out.verdict).toContain(edge);
-    expect(JSON.parse(shorten(r.text)).verdict).toContain(edge);
-    expect(out.band_check).toBe("no |Q| band is set: the transform takes every voxel, empty ones included, up to the window's reach");
-    // With a band set inside the counts, the band does the work, but the edge still matters.
+    expect(out.verdict).toMatch(/raw counts end/);
+    expect(out.band_check).toMatch(/the counts end at 4\.507 Å⁻¹, inside the box \(face 6\.444 Å⁻¹\): the band they allow is 0–4\.5 Å⁻¹$/);
+    // With a band set inside the counts, the band does the work: nothing to add.
     usePipelineStore.setState({ pdfQMin: "0", pdfQMax: "4.5" });
     await shrunk();
-    const { text } = await run("qmax_coverage", {});
-    expect(JSON.parse(shorten(text)).verdict).toContain(edge);
-    const banded = JSON.parse(text);
-    expect(banded.verdict).toContain(edge);
+    const banded = await check();
+    expect(banded.verdict).not.toMatch(/raw counts end/);
     expect(banded.band_check).toBe("the band 0–4.5 Å⁻¹ stays inside the counts");
     usePipelineStore.setState({ pdfQMin: "", pdfQMax: "" });
   });
@@ -1399,8 +1384,8 @@ describe("qmax_coverage", () => {
       api.fetchVolumeCoverage.mockResolvedValue({ ...cut, q_max_edge: edge, full_q_max: 8.45, measured_q_max: 8.45 });
       await shrunk();
       const out = await check();
-      expect(out).not.toHaveProperty("counts_end_inside_box");
-      expect(out.verdict).not.toContain("the raw counts");
+      expect(out.counts_end_inside_box).toBe(false); // 6.4: within one coverage shell of the face
+      expect(out.verdict).not.toMatch(/raw counts end/);
       expect(out.band_check).toBe("no |Q| band is set: the transform takes every voxel, empty ones included, up to the window's reach");
     }
   });

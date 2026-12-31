@@ -504,7 +504,7 @@ The answer.
 | Window shape | ellipsoid |
 | Coverage | fitted to the coverage: the ΔPDF's ellipsoid window puts 2.4e-4 of its weight on unmeasured reciprocal space, which the backend keeps within 1e-3 when it fits the window to the coverage: its own target, not a check; the raw counts end at 4.4 Å⁻¹, inside the box (its nearest face at 4.712 Å⁻¹), and no \|Q\| band is set, so only the window's taper keeps the transform on the counts: the band they allow is 0.25–4.4 Å⁻¹ (suggested_band), the user's to set |
 | Raw counts in \|Q\| | 0.25 … 4.4 Å⁻¹ (box face 4.712 Å⁻¹) |
-| \|Q\| band | no \|Q\| band is set: the transform takes every voxel, empty ones included, up to the window's reach |
+| \|Q\| band | no \|Q\| band is set: the transform takes every voxel, empty ones included, up to the window's reach; the counts end at 4.4 Å⁻¹, inside the box (face 4.712 Å⁻¹): the band they allow is 0.25–4.4 Å⁻¹ |
 | Symmetry | kept: every operation tested holds to 0.001 or better |
 
 ### Dataset

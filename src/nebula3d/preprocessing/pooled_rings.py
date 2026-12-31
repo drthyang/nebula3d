@@ -1409,24 +1409,19 @@ def _left_code(verdict: object) -> str:
 
 
 def shell_summary(diagnostics: object) -> str | None:
-    """The pooled ring removal's record in one line, for NEBULA Pilot: the Al
-    lattice if fitted, removed shells in |Q| order and shells left with their
-    Al line and why (Al first, then unjudged). None for another model."""
+    """Pilot's pooled ring record lists removals by |Q| and why shells were
+    left (Al first, then unjudged). Other models return None."""
     if not isinstance(diagnostics, dict) or diagnostics.get("algorithm") != "pooled":
         return None
     kept = [s for s in diagnostics.get("shells") or [] if isinstance(s, dict)]
     left = [s for s in diagnostics.get("rejected_shells") or [] if isinstance(s, dict)]
-
-    def al(s: dict[str, object]) -> str:
-        m = s.get("match")
-        return (f"Al{m.get('hkl')}" if isinstance(m, dict) and m.get("phase") == "Al" else "")
 
     def more(count: int) -> str:
         return f", +{count - SUMMARY_LEFT} more" if count > SUMMARY_LEFT else ""
 
     a = diagnostics.get("al_lattice_a")
     head = f"Al a={float(a):.3f} Å; " if isinstance(a, (int, float)) else ""
-    n_al = sum(1 for s in kept if al(s))
+    n_al = sum(on_al_line(s) for s in kept)
     head += f"removed {len(kept)}" + (f" (Al {n_al})" if n_al else "")
     if kept:
         centers = sorted(float(s["q_center"]) for s in kept)
@@ -1434,11 +1429,12 @@ def shell_summary(diagnostics: object) -> str | None:
         head += f" at |Q| {shown} Å⁻¹" + more(len(kept))
     if not left:
         return head
-    order = sorted(left, key=lambda s: (not al(s), not (s.get("isotropy") or {}).get("not_judged"),
-                                        float(s.get("q_center") or 0.0)))  # type: ignore[arg-type]
-    named = [" ".join(x for x in (f"{float(s['q_center']):.2f}", al(s),  # type: ignore[arg-type]
-                                  _left_code(s.get("isotropy"))) if x)
-             for s in order[:SUMMARY_LEFT]]
+    left.sort(key=lambda s: (not on_al_line(s), not (s.get("isotropy") or {}).get("not_judged"),
+                             float(s.get("q_center") or 0.0)))
+    named = []
+    for s in left[:SUMMARY_LEFT]:
+        al = f" Al{s['match'].get('hkl')}" if on_al_line(s) else ""
+        named.append(f"{float(s['q_center']):.2f}{al} {_left_code(s.get('isotropy'))}")
     return f"{head}; left {len(left)}: " + ", ".join(named) + more(len(left))
 
 

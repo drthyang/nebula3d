@@ -559,6 +559,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
     // The coverage is measured once, in Python, so these are always given.
     raw_counts: obj({ q_min_edge: maybeNum, q_max_edge: maybeNum, fully_measured: nullable(range), box_face_q: num }),
     suggested_band: nullable(range),
+    counts_end_inside_box: bool,
     band_check: str,
     q_unit: str,
     settings: obj({ pdfQMin: str, pdfQMax: str, pdfApod: str, pdfWindowShape: str, pdfWindowSupport: bool }),

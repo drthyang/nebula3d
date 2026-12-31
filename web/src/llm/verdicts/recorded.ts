@@ -73,8 +73,7 @@ const weightReasons = (r: Obj): Reason[] => {
 function coverageOutcome(r: Obj): Outcome {
   const said = words(r) ?? "";
   const weight = weightReasons(r);
-  const inside = r.counts_end_inside_box ?? said.includes("Å⁻¹, inside the box");
-  const problems = countsProblems({ counts_end_inside_box: inside, raw_counts: r.raw_counts });
+  const problems = countsProblems(r);
   const [kind, reasons]: [Kind, Reason[]] = /^clean/i.test(said)
     ? ["pass", weight]
     : /^fitted to the coverage/i.test(said)

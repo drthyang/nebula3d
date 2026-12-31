@@ -65,7 +65,10 @@ export const qmax_coverage: ChatTool = {
     highlights: ["raw", "pdf"],
   },
   description:
-    "Does the forward transform (data → 3D-ΔPDF) reach past measured reciprocal space? Returns verdict: the window's weight on unmeasured space from the ΔPDF's record (≲ 1e-3 is clean), else the reach against full_coverage_q (where shells stop holding counts in 95 % of voxels); raw_counts (the counts' edges in |Q|), suggested_band, band_check. With the window fitted to the coverage, the verdict judges the counts' end and the band.",
+    // counts_end_inside_box keeps its meaning: listed bare, a free local eval
+    // (THY-63, 2026-11-01) saw gemma4:26b read false as "the counts end inside
+    // the box" in 6 of 48 runs.
+    "Does the forward transform (data → 3D-ΔPDF) reach past measured reciprocal space? Returns verdict: the window's weight on unmeasured space from the ΔPDF's record (≲ 1e-3 is clean), else the reach against full_coverage_q (where shells stop holding counts in 95 % of voxels); raw_counts (the counts' edges in |Q|), suggested_band, band_check; counts_end_inside_box (true: the counts stop before the box's face). With the window fitted to the coverage, the verdict judges the counts' end and the band.",
   parameters: { type: "object", properties: {} },
   run: async (_args, ctx) => {
     const { dataset } = ctx;
@@ -106,10 +109,12 @@ export const qmax_coverage: ChatTool = {
     // it, the taper to where the measured voxels end inside the box, is then
     // its own target (plan 4.5).
     const fitted = fitsWindow(s) && !zeros && (openWeight != null || (c.measured_q_max != null && boxQ != null && c.measured_q_max < boxQ));
-    const { shown: band, inside, problems } = countsAndBand(c, s.pdfQMin, s.pdfQMax);
+    const { shown: band, problems } = countsAndBand(c, s.pdfQMin, s.pdfQMax);
     const full = fullQ == null ? null : roundSig(fullQ, 4);
-    // Only the verdict describes where the counts end. A model can quote
-    // the name of a false flag as a fact.
+    // The verdict, by the coverage's rule (verdicts/): with the window fitted
+    // to the coverage, where the counts end and the band; else the recorded
+    // weight when there is one, else the reach against full coverage, and
+    // where the raw counts end when no band is set.
     const outcome = judge("coverage", {
       window_weight: openWeight,
       window: windowNote,
@@ -122,7 +127,7 @@ export const qmax_coverage: ChatTool = {
       zeros_stored: zeros,
       fitted,
       band_problems: problems,
-      counts: { ...band, counts_end_inside_box: inside },
+      counts: band,
     }, { skills: skillsOn(ctx) });
     const verdict = outcome.words!;
     return {
@@ -183,12 +188,16 @@ function countsAndBand(c: VolumeCoverage, qMinSet: string, qMaxSet: string) {
       box_face_q: roundSig(c.box_q, 4),
     },
     suggested_band: hi != null ? [lo, hi] : null,
+    counts_end_inside_box: inside,
     band_check:
       qMax == null
-        ? "no |Q| band is set: the transform takes every voxel, empty ones included, up to the window's reach"
+        ? "no |Q| band is set: the transform takes every voxel, empty ones included, up to the window's reach" +
+          (inside && hi != null
+            ? `; the counts end at ${roundSig(c.q_max_edge!, 4)} Å⁻¹, inside the box (face ${roundSig(c.box_q, 4)} Å⁻¹): the band they allow is ${lo}–${hi} Å⁻¹`
+            : "")
         : problems.length
           ? problems.join("; ")
           : `the band ${qMin ?? 0}–${qMax} Å⁻¹ stays inside the counts`,
   };
-  return { shown, inside, problems };
+  return { shown, problems };
 }

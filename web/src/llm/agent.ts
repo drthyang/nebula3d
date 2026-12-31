@@ -653,10 +653,10 @@ export async function runAgent({
       }
       convo.push(r.message);
     }
-    if (executed.stuck || round + 1 >= maxRounds) {
-      answerNow = true;
-      if (executed.stuck) note = note ? `${note} ${LOOP_NOTE}` : LOOP_NOTE;
-      convo.push({ role: "user", content: executed.stuck ? `The tool calls are bringing nothing new. ${ANSWER_NOW}` : ANSWER_NOW });
+    answerNow = executed.stuck;
+    if (answerNow) note = note ? `${note} ${LOOP_NOTE}` : LOOP_NOTE;
+    if (answerNow || round + 1 >= maxRounds) {
+      convo.push({ role: "user", content: answerNow ? `The tool calls are bringing nothing new. ${ANSWER_NOW}` : ANSWER_NOW });
     }
   }
 

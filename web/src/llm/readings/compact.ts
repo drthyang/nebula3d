@@ -116,9 +116,6 @@ const isPlain = (v: Json): v is null | boolean | number | string => v === null |
 
 function prune(value: Json, key: string, depth: number): Json | undefined {
   if (typeof value === "string") {
-    // Reserve room for the counts' edge when the cut would lose it.
-    const edge = key === "verdict" && /; the raw counts end at \S+ Å⁻¹, inside the box/.exec(value);
-    if (edge && edge.index + edge[0].length > READING_TEXT) return `${value.slice(0, READING_TEXT - edge[0].length)}…${edge[0]}`;
     if (READING_KEYS.has(key)) return value.length > READING_TEXT ? `${value.slice(0, READING_TEXT)}…` : value;
     return value.length > LONG_TEXT ? undefined : value;
   }

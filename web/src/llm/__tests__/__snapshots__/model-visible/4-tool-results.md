@@ -969,7 +969,7 @@ natively and runs only when the support has unsupported voxels.
 
 ## qmax_coverage {}
 
-1144 characters sent.
+1270 characters sent.
 
 ```json
 {
@@ -989,7 +989,8 @@ natively and runs only when the support has unsupported voxels.
     "box_face_q": 4.712
   },
   "suggested_band": [0.25, 4.4],
-  "band_check": "no |Q| band is set: the transform takes every voxel, empty ones included, up to the window's reach",
+  "counts_end_inside_box": true,
+  "band_check": "no |Q| band is set: the transform takes every voxel, empty ones included, up to the window's reach; the counts end at 4.4 Å⁻¹, inside the box (face 4.712 Å⁻¹): the band they allow is 0.25–4.4 Å⁻¹",
   "q_unit": "Å⁻¹",
   "settings": {
     "pdfQMin": "(default)",
