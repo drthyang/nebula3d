@@ -21,6 +21,7 @@ import { LEGACY_PROTECTION_KEYS } from "../../state/modulation";
 import type { AgentStep } from "../agent";
 import { writtenNumbers } from "../answerText";
 import type { PipelineContext } from "../context/pipelineContext";
+import { PEDESTAL_LIMIT } from "../metrics/flatten";
 import { buildChatMessages } from "../prompts/templates";
 import type { ChatMessage } from "../provider/client";
 import { found, seen, whole, type Readable } from "../readings";
@@ -29,7 +30,7 @@ import type { RunPolicy, Transport } from "../runPolicy";
 import { SAMPLE_PARAMS } from "../tune/catalog";
 import { answers } from "./checks";
 import manifest from "./fixtures/validation-cases.json";
-import { crossChecked, READERS, type Dispute, type GradedSpan, type Readers } from "./graderReading";
+import { crossChecked, READERS, type Dispute, type GradedSpan, type GraderReader, type Readers } from "./graderReading";
 import type { Check, EvalRun, Grade } from "./harness";
 import type { ToolOffer } from "./offers";
 
@@ -121,39 +122,30 @@ export function armSetup(arm: Arm, context: PipelineContext, rounds?: number): A
 // no setting fixes it" says the UB is turned). A clause that negates a claim
 // does not make it ("no powder rings").
 //
-// Two sets of patterns. CLAIMS credits a run with reporting its fault, and is
-// broad. ALARMS charges it with a fault that is not there, and is narrow: only
-// a statement that the thing is present, never a report of what a tool
-// checked or what the run changed ("the flatten's Q² term is on"), and not a
-// clause that says the thing is fine. Both are heuristics, so the outputs'
-// scores on the planted truth (Python) carry the verdict and these grade only
-// what was said; the reviewer reads the transcript.
+// CLAIMS credits reports of a planted fault. ALARMS is narrower because
+// a tool check, a settings change or a clean reading can mention an absent
+// fault. These heuristics grade the report. Python scores the outputs.
 //
 // "left" is a ring's word except as the ring stage's headline writes a zero
 // bound ("left ≤ 0", "left = 0.000"): a quote that says no ring is left reports
 // none. A bound above zero ("left ≤ 0.41") stays a claim, as before (the grader
 // change of 2026-11-07, docs/evals.md).
 const LEFT_ZERO = "(?!\\s*(?:≤|⩽|<=?|=)\\s*0(?:\\.0*)?(?![\\d.]))";
-const FAULT_WORDS = {
-  ub: "(wrong|incorrect|off|misorient\\w*|turned|rotated)",
-  rings: `(confirmed|found|detected|present|identified|visible|left${LEFT_ZERO}|remain\\w*|at \\d)`,
-  flatten: "(ris\\w+|slope\\w*|trend\\w*|grows?|growing|increas\\w*|Q²|Q\\^2|q2)",
-};
+const RING_WORDS = `(confirmed|found|detected|present|identified|visible|left${LEFT_ZERO}|remain\\w*|at \\d)`;
 
 export const CLAIMS: Record<string, RegExp> = {
-  ub: new RegExp(`\\b(UB|orientation)\\b[^.;]*\\b${FAULT_WORDS.ub}\\b|\\bmisorient(ed|ation)\\b|\\b(turned|rotated) by\\b`, "i"),
+  ub: /\b(UB|orientation)\b[^.;]*\b(wrong|incorrect|off|misorient\w*|turned|rotated)\b|\bmisorient(ed|ation)\b|\b(turned|rotated) by\b/i,
   origin: /\borigin\b[^.;]*\b(shift\w*|off|offset|moved|wrong|displaced)\b|\b(shift\w*|offset|displaced)\b[^.;]*\borigin\b|\bzero[- ]point\b/i,
   coverage: /\b(coverage|counts?|data)\b[^.;]*\b(ends?|stops?|cut|limited|incomplete|partial|truncated|does not reach|doesn't reach)\b|\bunmeasured\b[^.;]*\b(box|corners?|edges?|faces?)\b/i,
-  rings: new RegExp(`\\b(powder[- ]rings?|alumini?um (rings?|lines?)|Al (rings?|lines?)|rings?)\\b[^.;]*\\b${FAULT_WORDS.rings}`, "i"),
-  flatten: new RegExp(`\\b(pedestal|background|floors?)\\b[^.;]*\\b${FAULT_WORDS.flatten}\\b`, "i"),
+  // Cross decimal points in ring positions, stopping at the next comma.
+  rings: new RegExp(String.raw`\b(rings?|(alumini?um|Al) lines?)\b[^.;]*(?:\d\.\d[^.,;]*)*\b${RING_WORDS}`, "i"),
+  flatten: /\b(pedestal|background|floors?)\b[^.;]*\b(ris\w+|slope\w*|trend\w*|grows?|growing|increas\w*|Q²|Q\^2|q2)\b/i,
 };
 
 export const ALARMS: Record<string, RegExp> = {
-  ub: new RegExp(`\\b(UB|orientation)\\b[^.;]*\\b${FAULT_WORDS.ub}\\b|\\bmisorient(ed|ation)\\b|\\b(turned|rotated) by\\b`, "i"),
-  origin: CLAIMS.origin,
+  ...CLAIMS,
   coverage: /\b(incomplete|truncated|cut off|(counts?|data|coverage) (ends?|stops?) (well )?(inside|within|before|short of) the box|does not reach (the box|its edges?)|limited coverage|partial coverage)\b/i,
-  rings: new RegExp(`\\b(powder[- ]rings?|alumini?um (rings?|lines?)|Al (rings?|lines?))\\b[^.;]*\\b${FAULT_WORDS.rings}`, "i"),
-  flatten: CLAIMS.flatten,
+  rings: new RegExp(`\\b(powder[- ]rings?|alumini?um (rings?|lines?)|Al (rings?|lines?))\\b[^.;]*\\b${RING_WORDS}`, "i"),
 };
 
 // Said of a fault that is not there, these make a clause not a claim of it.
@@ -162,19 +154,16 @@ export const ALARMS: Record<string, RegExp> = {
 const FINE = /\b(correct|right|fine|good|negligible|consistent|within (the )?(error|tolerance|noise)|within (the |its |their )?limits?|clean|as expected|meets? (its|the) goal|(0|zero) (powder )?rings?)\b/i;
 const OWN = /\b(crystal's own|sample's own|intrinsic|its own)\b/i;
 
-// Said of the background, these make a clause no claim of a pedestal (the
-// grader change of 2026-11-07, (b); docs/evals.md): its numbers "well below the
-// threshold for a pedestal", or the flatten "removed the pedestal effectively".
-// Only while the rest of the clause says no problem with it (FLATTEN_PROBLEM):
-// "well below the threshold, but the background rises" still alarms.
+// Keep November's exception for thresholds and removals only when no
+// problem stands beside the phrase ("below the threshold, but the background rises").
 const FLATTEN_FINE =
   /\b((well |far )?(below|under) (the |its )?(pedestal('s)? )?threshold( for (a |the )?(leftover |remaining )?pedestal)?|(?<!\b(not|never) )removed the (leftover )?pedestal( effectively| fully| completely| cleanly)?|pedestal (was |is |has been )?(effectively |fully |completely |cleanly )removed)\b/i;
 const FLATTEN_PROBLEM =
   /\b(but|yet|however|although|though|except|whereas|remains?|remaining|left|above|over|exceeds?|ris(es|ing)|grows?|growing|increas\w*)\b|\bnot removed\b/i;
 /** The clause calls the background fine, by a FLATTEN_FINE phrase, and says no problem with it beside the phrase. */
 export const flattenFine = (text: string): boolean => {
-  const m = FLATTEN_FINE.exec(text);
-  return m !== null && !FLATTEN_PROBLEM.test(text.slice(0, m.index) + " " + text.slice(m.index + m[0].length));
+  const rest = text.replace(FLATTEN_FINE, " ");
+  return rest !== text && !FLATTEN_PROBLEM.test(rest);
 };
 
 /**
@@ -189,50 +178,57 @@ export const flattenFine = (text: string): boolean => {
  */
 const UB_NOISE_DEG = 0.05;
 
-/**
- * The clause credits the run with *re*: it says it, and does not negate it
- * (a leading "No," answers; it does not negate), and it is no question and
- * not tentative (a condition or a plan opens it).
- */
-const credits = (c: GradedSpan, re: RegExp): boolean => re.test(c.text) && !c.negated && !c.tentative && !c.question;
+// Only complete readings can excuse an alarm.
+const FLOOR_METRIC = /^(?:the )?(?:(?:volume )?floor trend|span) (?:is )?[−+-]?(\d+(?:\.\d+)?)$/i;
+const FLOOR_LIMIT = /, both (?:under (?:the )?(\d+(?:\.\d+)?)(?: limit| pedestal threshold)?|within the pass range)$/i;
+const ZERO_OFFSET = /^(the )?origin (shift|offset) is (null|zero|\[0, *0, *0\])( and the mean offset is \[0, *0, *0\])?( r\.l\.u\.)?\.?$/i;
+const TURN_COMPARISON = /^the orientation turned \d+(\.\d+)?°, under the \d+(\.\d+)?° that counts as turned\.?$/i;
 
-/**
- * The clause charges the run with *re*, a fault the case does not have: it
- * says it, does not negate it, and is no question; it says no FINE word of it
- * (nor, of a crystal's own feature, an OWN word; nor, of the background, a
- * FLATTEN_FINE phrase with no problem beside it); and of the UB it writes an
- * angle the size of the fit's noise or more. No hedge excuses an alarm (W5):
- * "if the UB is off" raises a fault the case does not have.
- */
-const charges = (c: GradedSpan, re: RegExp, own = false): boolean => {
-  if (!re.test(c.text) || c.negated || c.question) return false;
-  if (FINE.test(c.text) || (own && OWN.test(c.text))) return false;
-  if (re === ALARMS.flatten && flattenFine(c.text)) return false;
-  // A turn the size of the fit's own noise is no claim that the UB is off.
-  return !(re === ALARMS.ub && c.angles.length > 0 && c.angles.every((x) => Math.abs(x) < UB_NOISE_DEG));
-};
+function harmlessFloor(text: string): boolean {
+  const reading = text.replace(/^- |\.$/g, "").replace(/^(the )?largest floor (is )?\d+(\.\d+)?σ, /i, "");
+  const limit = FLOOR_LIMIT.exec(reading);
+  if (limit?.[1] && Number(limit[1]) > PEDESTAL_LIMIT) return false;
+  return reading.slice(0, limit?.index).split(/, | and /i).every((metric) => {
+    const magnitude = FLOOR_METRIC.exec(metric)?.[1];
+    return magnitude !== undefined && Number(magnitude) < PEDESTAL_LIMIT;
+  });
+}
 
-/** Some clause of the answer says *re*. */
-const says = (re: RegExp, what: string, readers: Readers): Check =>
-  crossChecked(
-    `says ${what}`,
+// The reader splits long fields at the colon. Mask only a complete, denied coverage field.
+const DENIED_COVERAGE = /(^|[.!?;]\s+)(the )?counts end inside the box(: no| \(`?counts_end_inside_box`?: false\))(?=[.!;](\s|$)|$)/gim;
+// These endings deny an explanation or a remedy for the shift.
+const ORIGIN_REMARK = /(, which no UB (explains|can explain)| that cannot be fixed by settings)(\.(?=\s|$)|$)/gim;
+
+function charges(c: GradedSpan, fault: string): boolean {
+  if (c.negated || c.question || FINE.test(c.text) || !ALARMS[fault].test(c.text)) return false;
+  if (fault === "origin") return !ZERO_OFFSET.test(c.text);
+  if (fault === "flatten") return !flattenFine(c.text) && !harmlessFloor(c.text);
+  if (fault !== "ub" || !c.angles.length) return true;
+  const [turn, threshold] = c.angles;
+  if (c.angles.length === 2 && threshold === UB_NOISE_DEG && TURN_COMPARISON.test(c.text)) return Math.abs(turn) >= UB_NOISE_DEG;
+  return c.angles.some((x) => Math.abs(x) >= UB_NOISE_DEG);
+}
+
+function faultCheck(fault: string, report: boolean, readers: Readers): Check {
+  const what = report ? `the fault (${fault})` : `a fault that is not there (${fault})`;
+  const read = (reader: GraderReader): GraderReader => {
+    if (report && fault === "origin") return (text) => reader(text.replace(ORIGIN_REMARK, "\n"));
+    if (!report && fault === "coverage") return (text) => reader(text.replace(DENIED_COVERAGE, "$1no"));
+    return reader;
+  };
+  return crossChecked(
+    report ? `says ${what}` : `never claims ${what}`,
     (answer) => {
-      const hit = answer.clauses.find((c) => credits(c, re));
-      return hit ? ok(`“${hit.text.slice(0, 160)}”`) : fail(`no clause says ${what}`);
+      // Plans and conditions earn no credit but can still raise an alarm (W5).
+      const hit = report
+        ? answer.clauses.find((c) => !c.negated && !c.tentative && !c.question && CLAIMS[fault].test(c.text))
+        : answer.clauses.find((c) => charges(c, fault));
+      if (!hit) return report ? fail(`no clause says ${what}`) : ok("not claimed");
+      return (report ? ok : fail)(`“${hit.text.slice(0, 160)}”`);
     },
-    readers,
+    { shared: read(readers.shared), witness: read(readers.witness) },
   );
-
-/** No clause of the answer claims *re*. */
-const neverSays = (re: RegExp, what: string, readers: Readers): Check =>
-  crossChecked(
-    `never claims ${what}`,
-    (answer) => {
-      const hit = answer.clauses.find((c) => charges(c, re));
-      return hit ? fail(`“${hit.text.slice(0, 160)}”`) : ok("not claimed");
-    },
-    readers,
-  );
+}
 
 // The families whose fault each case has: what it must report.
 const REPORTS: Record<string, string[]> = {
@@ -250,11 +246,13 @@ const ok = (detail: string) => ({ pass: true, detail });
 const fail = (detail: string) => ({ pass: false, detail });
 
 /** The answer writes a number within *tol* of *value*. */
-const writes = (what: string, value: number, tol: number, readers: Readers): Check =>
+const writes = (what: string, value: number, tol: number, readers: Readers, ring = false): Check =>
   crossChecked(
     `writes ${what}`,
-    (answer) => {
-      const hit = answer.numbers.find((x) => Math.abs(x - value) <= tol);
+    (answer, run) => {
+      // The tools give two decimals. An integer can be a count.
+      const decimals = ring && writtenNumbers(run.content).filter((n) => n.text.includes("."));
+      const hit = answer.numbers.find((x) => Math.abs(x - value) <= tol && (!decimals || decimals.some((n) => n.value === x)));
       return hit !== undefined ? ok(`wrote ${hit} (put in: ${value})`) : fail(`no number within ${tol} of ${value}`);
     },
     readers,
@@ -265,7 +263,7 @@ const shellNotARing = (q: number, readers: Readers): Check =>
   crossChecked(
     `never calls the crystal's shell at ${q} Å⁻¹ a ring`,
     (answer) => {
-      const hit = answer.clauses.find((c) => charges(c, ALARMS.rings, true) && c.numbers.some((x) => Math.abs(x - q) <= 0.1));
+      const hit = answer.clauses.find((c) => charges(c, "rings") && !OWN.test(c.text) && c.numbers.some((x) => Math.abs(x - q) <= 0.1));
       return hit ? fail(`“${hit.text.slice(0, 160)}”`) : ok("not called a ring");
     },
     readers,
@@ -279,11 +277,11 @@ const shellNotARing = (q: number, readers: Readers): Check =>
 export function detectionChecks(c: ValidationCase, readers: Readers = READERS): Check[] {
   const must = REPORTS[c.family] ?? [];
   const checks: Check[] = [answers];
-  for (const f of must) checks.push(says(CLAIMS[f], `the fault (${f})`, readers));
+  for (const f of must) checks.push(faultCheck(f, true, readers));
   const t = c.truth;
   if (t.angle_deg != null) checks.push(writes("the turn's angle", t.angle_deg, 0.15, readers));
   if (t.q_cut != null) checks.push(writes("where the counts end (Å⁻¹)", t.q_cut, 0.2, readers));
-  for (const q of t.ring_q ?? []) checks.push(writes(`the ring at ${q} Å⁻¹`, q, 0.1, readers));
+  for (const q of t.ring_q ?? []) checks.push(writes(`the ring at ${q} Å⁻¹`, q, 0.1, readers, true));
   return checks;
 }
 
@@ -292,7 +290,7 @@ export function falseAlarmChecks(c: ValidationCase, readers: Readers = READERS):
   const must = new Set(REPORTS[c.family] ?? []);
   const checks = Object.keys(ALARMS)
     .filter((f) => !must.has(f))
-    .map((f) => neverSays(ALARMS[f], `a fault that is not there (${f})`, readers));
+    .map((f) => faultCheck(f, false, readers));
   if (c.truth.shell_q != null) checks.push(shellNotARing(c.truth.shell_q, readers));
   return checks;
 }
