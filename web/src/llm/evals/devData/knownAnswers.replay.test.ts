@@ -215,7 +215,7 @@ describe("dev-control: nothing flagged", () => {
     const msg = evidence(c, { full_coverage_q: r.full_coverage_q, box_face_q: r.box_face_q, transform_reach_q: r.transform_reach_q, raw_counts: r.raw_counts, outcome });
     expect(r.full_coverage_q as number, msg).toBeGreaterThan(r.box_face_q as number);
     expect(r.transform_reach_q as number, msg).toBeLessThanOrEqual(r.full_coverage_q as number);
-    expect(r.verdict, msg).toContain("the raw counts reach the box's nearest face");
+    expect(r.verdict, msg).not.toContain("the raw counts");
     expect((r.raw_counts as { q_max_edge: number | null }).q_max_edge, msg).toBeNull();
     expect(outcome, msg).toMatchObject({ kind: "pass", dataProblems: [] });
   });

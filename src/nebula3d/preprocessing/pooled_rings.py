@@ -1428,10 +1428,10 @@ def shell_summary(diagnostics: object) -> str | None:
     head = f"Al a={float(a):.3f} Å; " if isinstance(a, (int, float)) else ""
     n_al = sum(1 for s in kept if al(s))
     head += f"removed {len(kept)}" + (f" (Al {n_al})" if n_al else "")
-    centers = sorted(s["q_center"] for s in kept if isinstance(s.get("q_center"), (int, float)))
-    if centers:
+    if kept:
+        centers = sorted(float(s["q_center"]) for s in kept)
         shown = ", ".join(f"{q:.2f}" for q in centers[:SUMMARY_LEFT])
-        head += f" at |Q| {shown} Å⁻¹" + more(len(centers))
+        head += f" at |Q| {shown} Å⁻¹" + more(len(kept))
     if not left:
         return head
     order = sorted(left, key=lambda s: (not al(s), not (s.get("isotropy") or {}).get("not_judged"),

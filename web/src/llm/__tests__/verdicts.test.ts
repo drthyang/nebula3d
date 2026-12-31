@@ -222,7 +222,8 @@ describe("judge: the checks on the result", () => {
     ["the reach one shell past it", { reach: 6.6 }, "pass", ["reach inside coverage"], "the transform reaches 6.6 Å⁻¹ (the window is tapered to the measured coverage), inside full coverage at 6.5 Å⁻¹"],
     ["the reach past it", { reach: 6.61 }, "attention", ["reach past coverage"], "too far: the transform reaches 6.61 Å⁻¹ (the window is tapered to the measured coverage), past full coverage at 6.5 Å⁻¹; set a |Q| band at or below it, or taper the window to the coverage"],
     ["no unit cell", { unit_cell: false }, "info", ["nothing to judge"], "no unit cell: |Q| is unknown, so the reach cannot be compared"],
-    ["no shell fully measured", { full_coverage_q: null, counts: { counts_end_inside_box: false, raw_counts: { q_max_edge: null, box_face_q: 6.444 } } }, "info", ["nothing to judge"], "no |Q| shell is fully measured"],
+    ["no unit cell despite a reported edge", { unit_cell: false, counts }, "info", ["nothing to judge"], "no unit cell: |Q| is unknown, so the reach cannot be compared"],
+    ["no shell fully measured", { full_coverage_q: null }, "info", ["nothing to judge"], "no |Q| shell is fully measured"],
     ["no ΔPDF to read the corner from", { reach: null }, "info", ["nothing to judge"], "no ΔPDF yet to read the box corner from"],
     // With the window fitted to the coverage (plan 4.5) the weight, or the
     // taper's reach, is the backend's own target: the verdict says so, and
@@ -241,7 +242,7 @@ describe("judge: the checks on the result", () => {
       { window_weight: 0.00024, fitted: true, counts: { counts_end_inside_box: false, raw_counts: { q_max_edge: null, box_face_q: 6.444 } } },
       "pass",
       ["window fitted", "window within limit"],
-      "fitted to the coverage: the ΔPDF's ellipsoid window puts 2.4e-4 of its weight on unmeasured reciprocal space, which the backend keeps within 1e-3 when it fits the window to the coverage: its own target, not a check; the raw counts reach the box's nearest face",
+      "fitted to the coverage: the ΔPDF's ellipsoid window puts 2.4e-4 of its weight on unmeasured reciprocal space, which the backend keeps within 1e-3 when it fits the window to the coverage: its own target, not a check",
     ],
     [
       "the window fitted by its taper, no weight recorded",

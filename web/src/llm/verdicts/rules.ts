@@ -499,15 +499,10 @@ export const shownWeight = (x: number): string => {
   return r !== 0 && Math.abs(r) < 1e-3 ? r.toExponential() : String(r);
 };
 
-/** Say where the counts end once, in the verdict, even with a band set. */
-function countsEnd(m: CoverageMeasurements, fitted: boolean): string {
-  const c = m.counts;
-  const raw = c?.raw_counts;
-  if (!m.unit_cell || !raw?.box_face_q || (raw.q_max_edge == null && m.full_coverage_q == null)) return "";
-  if (!c.counts_end_inside_box) return "; the raw counts reach the box's nearest face";
-  const edge = `; the raw counts end at ${raw.q_max_edge} Å⁻¹, inside the box (its nearest face at ${raw.box_face_q} Å⁻¹)`;
-  if (m.band_set) return edge;
-  const taper = fitted ? ", so only the window's taper keeps the transform on the counts" : "";
+/** The raw counts' upper edge inside the box. A null taper means a band is set. */
+function countsEnd(c: CoverageMeasurements["counts"], taper: string | null): string {
+  const edge = `the raw counts end at ${c.raw_counts?.q_max_edge} Å⁻¹, inside the box (its nearest face at ${c.raw_counts?.box_face_q} Å⁻¹)`;
+  if (taper == null) return edge;
   return `${edge}, and no |Q| band is set${taper}: the band they allow is ${c.suggested_band?.[0]}–${c.suggested_band?.[1]} Å⁻¹ (suggested_band), the user's to set`;
 }
 
@@ -540,6 +535,9 @@ const coverage: CheckRule<CoverageMeasurements> = {
     const w = m.window_weight ?? null;
     const full = m.full_coverage_q ?? null;
     const fitted = !!m.fitted && m.unit_cell && (w == null || w <= OPEN_WEIGHT_OK);
+    const dataProblems = m.unit_cell ? countsProblems(m.counts ?? {}) : [];
+    const taper = fitted ? ", so only the window's taper keeps the transform on the counts" : "";
+    const end = dataProblems.length ? countsEnd(m.counts, m.band_set ? null : taper) : "";
     // The ΔPDF on disk records the share of its window's weight on unmeasured
     // space: the direct measure of a reach past the coverage. Without it, the
     // reach from the Configure page's settings against full coverage.
@@ -563,7 +561,7 @@ const coverage: CheckRule<CoverageMeasurements> = {
                     { kind: "attention", reasons: ["reach past coverage"] },
                     built`too far: the transform reaches ${roundSig(m.reach, 4)} Å⁻¹ (${m.reach_from}), past full coverage at ${full} Å⁻¹${m.zeros_stored ? BAND_AT_OR_BELOW : BAND_OR_TAPER}`,
                   ];
-    return { ...outcome, words: joined([text, countsEnd(m, fitted)]), dataProblems: countsProblems(m.counts ?? {}) };
+    return { ...outcome, words: end ? joined([text, end], "; ") : text, dataProblems };
   },
 };
 

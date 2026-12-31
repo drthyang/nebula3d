@@ -1,6 +1,6 @@
 # Tool definitions
 
-`toolSpecs(CHAT_TOOLS)`: each tool's name, description and parameters' JSON schema, as sent with every request (30 tools, 22531 characters as JSON).
+`toolSpecs(CHAT_TOOLS)`: each tool's name, description and parameters' JSON schema, as sent with every request (30 tools, 22496 characters as JSON).
 
 Update from web/: `npx vitest run src/llm/__tests__/modelVisible.test.ts -u`, then read the diff.
 
@@ -195,7 +195,7 @@ Parameters:
 ## 10. qmax_coverage
 
 ```text
-Does the forward transform (data → 3D-ΔPDF) reach past measured reciprocal space? Returns verdict: the window's weight on unmeasured space from the ΔPDF's record (≲ 1e-3 is clean), else the reach against full_coverage_q (where shells stop holding counts in 95 % of voxels); raw_counts (the counts' edges in |Q|), suggested_band, band_check. The verdict compares the raw counts with the nearest box face and, with the window fitted to the coverage, judges the band.
+Does the forward transform (data → 3D-ΔPDF) reach past measured reciprocal space? Returns verdict: the window's weight on unmeasured space from the ΔPDF's record (≲ 1e-3 is clean), else the reach against full_coverage_q (where shells stop holding counts in 95 % of voxels); raw_counts (the counts' edges in |Q|), suggested_band, band_check. With the window fitted to the coverage, the verdict judges the counts' end and the band.
 ```
 
 Parameters:
