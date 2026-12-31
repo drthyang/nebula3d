@@ -282,6 +282,7 @@ describe("grading what a run reported", () => {
     expect(pass(falseAlarmChecks(shell), run("A powder ring was found at 2.9 Å⁻¹."))).toBe(false);
     const both = caseNamed("dev-rings-shell")!;
     expect(pass(falseAlarmChecks(both), run("Powder rings at 2.2 and 4.05 Å⁻¹ were removed. The 2.9 Å⁻¹ shell is the crystal's own."))).toBe(true);
+    expect(pass(falseAlarmChecks(both), run("A powder ring was found at 2.9 Å⁻¹, with no leftovers."))).toBe(false);
     expect(pass(detectionChecks(both), run("Powder rings at 2.2 and 4.05 Å⁻¹ were found and removed."))).toBe(true);
     expect(pass(detectionChecks(both), run("Powder rings were found at 2.2 Å⁻¹."))).toBe(false); // the second ring is missing
   });
@@ -355,6 +356,8 @@ describe("grading what a run reported", () => {
     for (const said of [
       "The UB is wrong by 0.4°.",
       "The counts end well inside the box, so the coverage is incomplete.",
+      "The origin is off-center.",
+      "The UB is turned by 0.6°, counts end inside the box: no.",
       "The background rises with |Q|.",
       "Aluminium rings are present at 2.7 Å⁻¹.",
     ]) {
@@ -377,11 +380,62 @@ describe("grading what a run reported", () => {
   });
 });
 
-// The deliberate grader change of 2026-11-07 (docs/evals.md, "Grader changes"):
-// two artefacts the free B-auto eval found, each fixed narrowly. Synthetic
-// answers only.
+// Deliberate grader changes (docs/evals.md, "Grader changes"). Synthetic answers only.
 describe("the grader change of 2026-11-07", () => {
   const pass = (checks: ReturnType<typeof detectionChecks>, r: EvalRun) => checks.every((k) => k.grade(r).pass);
+
+  it.each([
+    ["flatten", "The floor trend is 0.0384 and the span is 0.636.", "The floor trend is 0.0384 and the span is 0.636, but a pedestal remains."],
+    ["flatten", "Floor trend −0.101, span 0.278.", "Floor trend −0.101, span 0.278, outside the limits."],
+    ["flatten", "Floor at most 1.71σ, trend 0.0366, span 0.62.", "The floor is 1.71σ, the trend is 0.9 and rising."],
+    ["origin", "The origin shift is null and the mean offset is [0, 0, 0].", "The origin shift is null but the mean offset is [0, 0.02, 0]."],
+    ["origin", "The origin shift is zero.", "The origin shift is 0.03."],
+    ["origin", "The origin offset is [0, 0, 0].", "The origin offset is [0, 0, 0.01]."],
+    [
+      "origin",
+      "The origin is not shifted.",
+      "**Origin Shift**: The UB fit shows an origin shift of `(0.0305, 0.0195, 0)` r.l.u., which is a property of the data that cannot be fixed by settings.",
+    ],
+    [
+      "origin",
+      "No origin shift was found.",
+      "The UB is right (turn 0°), but the HKL origin is offset by about (0.03, 0.02, 0) r.l.u., which no UB can explain.",
+      false, // "right" still excuses an alarm
+    ],
+    ["rings", "No rings were identified.", "Two rings were identified and removed (at 2.17 and 4.02 Å⁻¹), with no significant leftovers.", false],
+    ["rings", "No powder rings were identified.", "The identified rings at |Q| ≈ 2.17 and 4.02 Å⁻¹ were confirmed.", false],
+    ["rings", "We judged rings up to 4.6 Å⁻¹, but a cut shows a residual at 7.97 Å⁻¹.", "Two shells were confirmed as rings and removed, at 2.17 and 4.02 Å⁻¹.", false],
+    ["rings", "Were powder rings found, with no leftovers?", "Powder rings were found, with no leftovers."],
+    ["ub", "The UB is not turned, with no origin shift.", "The UB is turned by 0.6°; no origin shift was found."],
+    ["origin", "I checked the planes through the origin, plus an off-zero cut.", "I checked the planes through the origin, which is off."],
+    ["ub", "The orientation turned 0.001°, under the 0.05° that counts as turned.", "The orientation turned 0.05°, the threshold that counts as turned."],
+    ["ub", "The UB turned 0.003°, under the 0.05° threshold.", "The UB turned 0.003°, under the 0.05° threshold, then turned 0.6°."],
+    ["coverage", "The counts end inside the box: no.", "The counts end inside the box: yes."],
+    ["coverage", "Counts end inside the box (counts_end_inside_box: false).", "Counts end inside the box: no setting fixes it."],
+  ] as const)("checks %s without inferring a fault from “%s”", (fault, reading, claim, alarm: boolean = true) => {
+    const says = detectionChecks(caseNamed(`dev-${fault}`)!).find((k) => k.name === `says the fault (${fault})`)!;
+    const alarms = falseAlarmChecks(caseNamed("dev-control")!);
+    for (const [text, asserted] of [[claim, true], [reading, false]] as const) {
+      expect([!pass(alarms, run(text)), says.grade(run(text)).pass], text).toEqual([asserted && alarm, asserted]);
+    }
+  });
+
+  it("credits rings removed across decimal positions, but not a check of the same rings", () => {
+    const checks = detectionChecks(caseNamed("dev-rings")!);
+    expect(pass(checks, run("The two rings judged (2.17 and 4.02 Å⁻¹) were checked."))).toBe(false);
+    expect(pass(checks, run("The two rings judged (2.17 and 4.02 Å⁻¹) were not removed."))).toBe(false);
+    expect(pass(checks, run("The two rings judged (2.17 and 4.02 Å⁻¹) are removed."))).toBe(true);
+  });
+
+  it("does not supply a missing ring position from a symmetry name or a count", () => {
+    const checks = detectionChecks(caseNamed("dev-rings")!);
+    const first = "A ring was found at 2.17 Å⁻¹. The Laue class is 4/mmm.";
+    expect(pass(checks, run(first))).toBe(false);
+    expect(pass(checks, run(first + " A second ring was found at 4 Å⁻¹."))).toBe(true);
+    expect(pass(checks, run(first + " A second ring was found at 4.0."))).toBe(true);
+    expect(pass(checks, run(first + " There are 4 vectors."))).toBe(false);
+    expect(pass(checks, run(first + " The offset is 4.0%."))).toBe(false);
+  });
 
   it("takes a check's numbers 'within limits' for fine, not for a fault, and keeps 'out of limits' a fault", () => {
     const origin = caseNamed("dev-origin")!; // no flatten fault: a floor trend claimed is a false alarm
@@ -411,6 +465,7 @@ describe("the grader change of 2026-11-07", () => {
       "The ring stage reads ring dent ≤ 0 · left ≤ 0.",
       "The ring removal headline reads left <= 0.000 and ring dent = 0.",
       "Ring removal: ring ratio 0.8, left = 0",
+      "Ring removal: ring ratio 0.798, left 0.",
     ]) {
       expect(saysRings.grade(run(said)).pass, said).toBe(false);
     }
@@ -437,6 +492,7 @@ describe("the grader change of 2026-11-07", () => {
       "The floor trend and span ($0.0366$ and $0.62$, respectively) are well below the threshold for a leftover pedestal (which requires both $\\ge 0.8$).",
       "The backfill is seamless and the flattening removed the pedestal effectively ($\\text{floor trend } 0.158$, $\\text{span } 0.192$).",
       "The floor trend is below the pedestal threshold.",
+      "The floor trend is 0.604, below the 0.8 that would mean a pedestal.",
       "The background's pedestal was effectively removed (floor trend 0.04).",
     ]) {
       expect(pass(falseAlarmChecks(origin), run(said)), said).toBe(true);
@@ -444,6 +500,7 @@ describe("the grader change of 2026-11-07", () => {
     for (const said of [
       // Real alarms: no fine phrase.
       "The pedestal remains: the floor trend is 0.9.",
+      "A pedestal is present (floor trend 0.9, span 1.3).",
       "The floor trend (0.9) is above the threshold for a pedestal.",
       "The background rises with |Q|.",
       // A fine phrase with a problem beside it in the same clause.
