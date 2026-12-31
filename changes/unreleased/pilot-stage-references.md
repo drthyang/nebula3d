@@ -1,0 +1,1 @@
+- NEBULA Pilot now shows the measured value when an answer cites a stage by name. Previously you could see a placeholder such as `{{backfill.mean_median_seam_sigma}}` in its place.

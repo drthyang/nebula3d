@@ -8,7 +8,7 @@
 // results cannot fill stays as written; the answer checks send it back.
 
 import type { AgentStep } from "./agent";
-import { resultsNewestFirst } from "./evidence";
+import { PIPELINE_STAGES, resultsNewestFirst } from "./evidence";
 import { numberText } from "./numberText";
 import { isTable } from "./tools/shared/table";
 import { verdicts } from "./verdicts";
@@ -77,18 +77,18 @@ export function valueAt(root: unknown, path: readonly string[]): unknown {
   return node;
 }
 
-/** One reference's text, or null when this reply's results hold no such value. */
+/** Use the newest tool result with the field. For stage.field, fall back only to that stage's latest assessment. */
 export function resolveReference(key: string, steps: readonly AgentStep[]): string | null {
   if (key === "achieved") return verdicts({ reply: steps }).achieved?.text ?? null;
   const [tool, ...path] = key.split(".");
   if (!path.length) return null;
-  // The newest result of that tool that holds the field (an assess_stage for
-  // the flatten, not the one for the rings after it).
   for (const { result } of resultsNewestFirst(steps, tool)) {
     const v = valueAt(result, path);
     if (v !== undefined) return shown(v);
   }
-  return null;
+  if (!PIPELINE_STAGES.some((stage) => stage === tool)) return null;
+  const assessment = resultsNewestFirst(steps, "assess_stage").find(({ result }) => tool in result);
+  return shown(valueAt(assessment?.result[tool], path));
 }
 
 const WORD = /[\p{L}\p{N}]/u;

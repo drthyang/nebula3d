@@ -82,6 +82,9 @@ describe("evidence after a rerun", () => {
 
 describe("numbers by reference", () => {
   const steps = [
+    step("pdf", { back_fft_pearson_r_even: 0.9 }),
+    step("assess_stage", { backfill: stage("backfill", PASS, { goal: "old goal" }) }, { stage: "backfill" }),
+    all({ backfill: stage("backfill", ATTENTION), measured_on: ["H–K plane"] }),
     step("assess_stage", { rings: stage("rings", ATTENTION, { max_ring_left: 0.14 }) }, { stage: "rings" }),
     step("assess_stage", { flatten: stage("flatten", PASS, { max_floor_trend: 0.025 }) }, { stage: "flatten" }),
     step("ub_check", { orientation_change_deg: 0.601, origin_shift_rlu: null, symmetrised: false, passes: [{ q_max: 3.2 }] }),
@@ -89,6 +92,8 @@ describe("numbers by reference", () => {
   ];
 
   it("fills a tool's field from the newest result that holds it, lists as the tools give them", () => {
+    expect(resolveReference("pdf.back_fft_pearson_r_even", steps)).toBe("0.9");
+    expect(resolveReference("pdf.verdict", steps)).toBe(PASS);
     expect(resolveReference("assess_stage.rings.max_ring_left", steps)).toBe("0.14"); // not the flatten's result after it
     expect(resolveReference("assess_stage.flatten.verdict", steps)).toBe(PASS);
     expect(resolveReference("ub_check.orientation_change_deg", steps)).toBe("0.601");
@@ -114,11 +119,16 @@ describe("numbers by reference", () => {
   });
 
   it("names nothing it cannot fill: no such tool, field, or a value that is no number or text", () => {
-    for (const key of ["ub_check.angle", "ub_check.origin_shift_rlu", "ub_check.passes", "qmax_coverage.verdict", "ub_check"]) {
+    for (const key of ["ub_check.angle", "ub_check.origin_shift_rlu", "ub_check.passes", "qmax_coverage.verdict", "ub_check", "backfill.goal", "measured_on.0"]) {
       expect(resolveReference(key, steps), key).toBeNull();
     }
     const filled = fillReferences("Turned by {{ub_check.orientation_change_deg}}° ({{ub_check.angle}}°, {{ ub_check.angle }}).", steps);
     expect(filled).toEqual({ text: "Turned by 0.601° ({{ub_check.angle}}°, {{ ub_check.angle }}).", unknown: ["ub_check.angle"], filled: 1 });
+    expect(fillReferences("{{backfill.mean_median_seam_sigma}} {{backfill.seam}}", steps)).toEqual({
+      text: "1.5 {{backfill.seam}}",
+      unknown: ["backfill.seam"],
+      filled: 1,
+    });
     expect(fillReferences("No references here.", steps)).toEqual({ text: "No references here.", unknown: [], filled: 0 });
   });
 });
