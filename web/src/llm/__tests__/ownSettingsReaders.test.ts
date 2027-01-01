@@ -99,8 +99,14 @@ describe("a tool asks the server with its own sample's settings", () => {
 });
 
 describe("a tool lists its own sample's settings", () => {
-  it("grain_check: the punch cell", async () => {
-    expect((await run("grain_check")).punch_cell).toEqual(CELL_A);
+  it.each([
+    { when: "Configure changed after the punch", modulation: { cell: [3, 1, 1] }, punch_cell: [3, 1, 1], near_bragg_nodes: 0 },
+    { when: "the record predates the cell", modulation: null, punch_cell: CELL_A, near_bragg_nodes: 1 },
+  ])("grain_check: $when", async ({ modulation, punch_cell, near_bragg_nodes }) => {
+    // H = 2.05 is near a node on A's form (H every 2), far on the recorded cell (H every 3).
+    const peaks = [{ source_node_hkl: null, center_hkl: [2.05, 0, 0], intensity: 100 }];
+    api.fetchBraggProfile.mockResolvedValueOnce({ has_profile: true, modulation, peaks });
+    expect(await run("grain_check")).toMatchObject({ punch_cell, judged: 1, near_bragg_nodes });
   });
 
   it("configure_settings", async () => {
