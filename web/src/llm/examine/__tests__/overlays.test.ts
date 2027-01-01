@@ -117,7 +117,11 @@ describe("the Bragg punch", () => {
         ],
       },
     };
-    const set = overlaysOf(step("measure_reciprocal_cut", { plane: "h0l", value: 0.5 }, r))!;
+    const measured = step("measure_reciprocal_cut", { plane: "h0l", value: 0.59 }, r);
+    const fromResult = overlaysOf(measured);
+    measured.view = { view: "cleanup", plane: "h0l", value: 0.5, label: r.cut };
+    const set = overlaysOf(measured)!;
+    expect(fromResult?.items).toEqual(set.items);
     const peaks = set.items.filter((i) => i.kind === "peak");
     expect(peaks).toEqual([
       { kind: "peak", cls: "sharp", plane: "h0l", cut: 0.5, x: 1, y: 0.5, sigma: 20 },

@@ -49,16 +49,25 @@ export const recipRange = (meta: VolumeMeta, axis: number): [number, number] =>
 export const dpdfRange = (meta: DeltaPdfMeta, axis: number): [number, number] =>
   [meta.x_range, meta.y_range, meta.z_range][axis];
 
-export const checkInRange = (name: string, value: number, range: [number, number], unit = "") => {
-  const tol = 1e-6 * Math.max(1, Math.abs(range[1] - range[0]));
-  if (value < range[0] - tol || value > range[1] + tol) {
-    throw new ToolArgError(`${name} = ${value} is outside the data range [${roundSig(range[0], 4)}, ${roundSig(range[1], 4)}]${unit && ` ${unit}`}`);
+/** Keep on-grid inputs exact. At a tie the lower index wins, as in the server's np.argmin. */
+export function checkedCut(meta: VolumeMeta | DeltaPdfMeta, axis: number, value: number): number {
+  const real = "x_range" in meta;
+  const [lo, hi] = real ? dpdfRange(meta, axis) : recipRange(meta, axis);
+  const tol = 1e-6 * Math.max(1, Math.abs(hi - lo));
+  if (value < lo - tol || value > hi + tol) {
+    const name = (real ? XYZ : HKL)[axis];
+    const unit = real && pdfHasNoCell(meta) ? ` ${axisUnit(XYZ[axis], true)}` : "";
+    throw new ToolArgError(`${name} = ${value} is outside the data range [${roundSig(lo, 4)}, ${roundSig(hi, 4)}]${unit}`);
   }
-};
-
-/** A cut within the ΔPDF's range along x, y or z (0–2); the error names the unit where it is not Å. */
-export const checkDpdfCut = (meta: DeltaPdfMeta, axis: number, value: number) =>
-  checkInRange(XYZ[axis], value, dpdfRange(meta, axis), pdfHasNoCell(meta) ? axisUnit(XYZ[axis], true) : "");
+  const last = meta.shape[axis] - 1;
+  if (!last || hi === lo) return lo;
+  const step = (hi - lo) / last;
+  const index = Math.max(0, Math.min(last, Math.ceil((value - lo) / step - 0.5)));
+  const plane = lo + index * step;
+  const noise = 1e-5 * Math.abs(step);
+  if (Math.abs(value - plane) <= noise) return value;
+  return Math.abs(plane) <= noise ? 0 : plane;
+}
 
 export async function recipMeta(dataset: Dataset): Promise<VolumeMeta> {
   const id = hklVolumeId(dataset);
@@ -102,11 +111,11 @@ export const dpdfView = (meta: DeltaPdfMeta, plane: string, value: number): View
 
 // ---------------------------------------------------------------- measuring
 
-export async function measureRecip(dataset: Dataset, plane: string, value: number) {
-  const meta = await recipMeta(dataset);
-  checkInRange(HKL[RECIP_FIXED[plane]], value, recipRange(meta, RECIP_FIXED[plane]));
+export async function measureRecip(dataset: Dataset, plane: string, asked: number) {
+  const value = checkedCut(await recipMeta(dataset), RECIP_FIXED[plane], asked);
   const { context } = await loadPipelineContext(dataset, { recip: { plane, value }, dpdf: null, records: false });
   return {
+    value,
     cut: planeLabel(plane, value),
     ring_removal: context.ring_removal ?? null,
     bragg_punch_leftover: context.bragg_punch?.leftover ?? null,
@@ -116,16 +125,17 @@ export async function measureRecip(dataset: Dataset, plane: string, value: numbe
   };
 }
 
-export async function measureDpdf(dataset: Dataset, plane: string, value: number) {
+export async function measureDpdf(dataset: Dataset, plane: string, asked: number) {
   const meta = await dpdfMeta(dataset);
-  checkDpdfCut(meta, DPDF_FIXED[plane], value);
+  const value = checkedCut(meta, DPDF_FIXED[plane], asked);
   const { context } = await loadPipelineContext(dataset, { recip: null, dpdf: { plane, value }, records: false, dpdfMeta: meta });
   if (!context.delta_pdf) throw new Error("could not read that ΔPDF section");
   // The back-FFT check is volume-wide (consistency_details), not per section.
   const dpdf = { ...context.delta_pdf };
   delete dpdf.consistency_pearson_r;
   delete dpdf.consistency_normalized_rms;
-  return { cut: planeLabel(plane, value, pdfHasNoCell(meta)), delta_pdf: dpdf, noCell: pdfHasNoCell(meta), meta };
+  const noCell = pdfHasNoCell(meta);
+  return { cut: planeLabel(plane, value, noCell), delta_pdf: dpdf, noCell, meta, value };
 }
 
 // ---------------------------------------------------------------- what the fields mean

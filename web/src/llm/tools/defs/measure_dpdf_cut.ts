@@ -22,10 +22,8 @@ export const measure_dpdf_cut: ChatTool = {
     required: ["plane", "value"],
   },
   run: async (args, ctx) => {
-    const { dataset } = ctx;
     const plane = oneOf(args, "plane", DPDF_PLANES);
-    const value = num(args, "value");
-    const { cut, delta_pdf: d, noCell, meta } = await measureDpdf(dataset, plane, value);
+    const { cut, delta_pdf: d, noCell, meta, value } = await measureDpdf(ctx.dataset, plane, num(args, "value"));
     // What the fields mean, once in a reply (arm C reads its definitions: call.ts).
     const fields = fieldsSent(ctx.replySteps, "measure_dpdf_cut") ? {} : { fields: DPDF_FIELDS.whole };
     return {

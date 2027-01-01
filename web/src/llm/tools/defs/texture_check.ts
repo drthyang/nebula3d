@@ -14,7 +14,7 @@ import { roundSig } from "../../metrics/sliceStats";
 import { azimuthalTexture, FILL_BIAS_FLOOR, FILL_BIAS_LIMITS, FILL_BIAS_MIN_HOLES, FILL_BIAS_MIN_SIGMA, FILL_BIAS_ONE_WAY, volumeFillBias } from "../../metrics/texture";
 import { judge } from "../../verdicts/rules";
 import { num, oneOf } from "../shared/args";
-import { checkInRange, cleanupView, HKL, planeLabel, RECIP_FIXED, RECIP_PLANES, recipMeta, recipRange } from "../shared/cuts";
+import { checkedCut, cleanupView, planeLabel, RECIP_FIXED, RECIP_PLANES, recipMeta, recipRange } from "../shared/cuts";
 import { described, description } from "../shared/describe";
 import type { ChatTool } from "../types";
 
@@ -59,13 +59,14 @@ export const texture_check: ChatTool = {
     if (!ids[1] || !ids[2]) throw new Error("this needs the punched and backfilled outputs; run_pipeline computes them");
     const meta = await recipMeta(dataset);
     const asked = args.plane !== undefined;
-    const cuts = asked
-      ? [{ plane: oneOf(args, "plane", RECIP_PLANES), value: num(args, "value", 0) }]
+    const planes = asked
+      ? [oneOf(args, "plane", RECIP_PLANES)]
       : RECIP_PLANES.filter((p) => {
           const r = recipRange(meta, RECIP_FIXED[p]);
           return r[0] <= 0 && r[1] >= 0;
-        }).map((plane) => ({ plane, value: 0 }));
-    for (const c of cuts) checkInRange(HKL[RECIP_FIXED[c.plane]], c.value, recipRange(meta, RECIP_FIXED[c.plane]));
+        });
+    const position = asked ? num(args, "value", 0) : 0;
+    const cuts = planes.map((plane) => ({ plane, value: checkedCut(meta, RECIP_FIXED[plane], position) }));
     // Every hole of the volume (the one farthest outside its range listed,
     // for the figure), and each cut's azimuthal texture, which only a cut measures.
     const [volume, rows] = await Promise.all([

@@ -8,7 +8,7 @@ import { evidence, reading } from "../../inference";
 import { radialProfile, roundSig } from "../../metrics/sliceStats";
 import { keysOf, RECIP } from "../facts";
 import { num, oneOf } from "../shared/args";
-import { checkInRange, cleanupView, HKL, planeLabel, RECIP_FIXED, RECIP_PLANES, recipMeta, recipRange } from "../shared/cuts";
+import { checkedCut, cleanupView, planeLabel, RECIP_FIXED, RECIP_PLANES, recipMeta } from "../shared/cuts";
 import { described, description } from "../shared/describe";
 import { columnTable } from "../shared/table";
 import { ToolArgError, type ChatTool } from "../types";
@@ -41,7 +41,7 @@ export const radial_profile: ChatTool = {
   },
   run: async (args, { dataset }) => {
     const plane = oneOf(args, "plane", RECIP_PLANES, "hk0");
-    const value = num(args, "value", 0);
+    const asked = num(args, "value", 0);
     const bins = Math.round(num(args, "bins", 32));
     if (bins < 8 || bins > 64) throw new ToolArgError("bins must be within [8, 64]");
     let stages = RECIP_STAGES.filter((s) => stageVolumeId(dataset, s));
@@ -52,7 +52,7 @@ export const radial_profile: ChatTool = {
     }
     if (!stages.length) throw new Error("none of those stage outputs exist yet; run_pipeline computes them");
     const meta = await recipMeta(dataset);
-    checkInRange(HKL[RECIP_FIXED[plane]], value, recipRange(meta, RECIP_FIXED[plane]));
+    const value = checkedCut(meta, RECIP_FIXED[plane], asked);
     const radius = qRadius(plane, value, meta);
     const slices = await Promise.all(stages.map((s) => fetchSlice(stageVolumeId(dataset, s)!, plane, value)));
     // The stages share one grid, so their shells line up.

@@ -755,7 +755,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
 
   // A dataset the cut could not be measured on is its label and the error (findings).
   compare_datasets: obj({
-    cut: str,
+    cut: optional(str),
     no_cell: optional(str), // no dataset compared records a cell
     // kind=dpdf: which σ each row's feature_snr is in.
     sigma_of: optional(str),
@@ -763,6 +763,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
       union(
         obj({
           dataset: str,
+          cut: optional(str),
           ring_energy_ratio: maybeNum,
           over_subtraction_fraction: maybeNum,
           leftover_peaks: maybeNum,
@@ -772,6 +773,7 @@ export const RESULT_CONTRACTS: Readonly<Record<string, Shape>> = {
         }),
         obj({
           dataset: str,
+          cut: optional(str),
           feature_snr: maybeNum,
           strong_feature_fraction: maybeNum,
           positive_fraction: maybeNum,

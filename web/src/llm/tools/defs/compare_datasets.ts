@@ -31,15 +31,15 @@ export const compare_datasets: ChatTool = {
     const ids = Array.isArray(args.dataset_ids) ? args.dataset_ids.map(String) : null;
     const picked = (ids ? datasets.filter((d) => ids.includes(d.id)) : datasets).slice(0, 6);
     if (!picked.length) throw new ToolArgError(`no matching datasets; choose from ${datasets.map((d) => d.id).join(", ")}`);
-    // Each ΔPDF by its row: whether its cut is in units of a, b, c (no unit cell). Absent: not known, its metadata were not read.
-    const inUnits = new Map<number, boolean>();
     const measured = await Promise.all(
-      picked.map(async (d, i) => {
+      picked.map(async (d) => {
+        const dataset = datasetLabel(d, datasets);
         try {
           if (kind === "reciprocal") {
             const m = await measureRecip(d, plane, value);
             return {
-              dataset: datasetLabel(d, datasets),
+              dataset,
+              cut: m.cut,
               ring_energy_ratio: m.ring_removal?.ring_energy_ratio ?? null,
               over_subtraction_fraction: m.ring_removal?.over_subtraction_fraction ?? null,
               leftover_peaks: m.bragg_punch_leftover?.n_suspicious ?? null,
@@ -50,9 +50,10 @@ export const compare_datasets: ChatTool = {
           }
           const [m, check] = await Promise.all([measureDpdf(d, plane, value), safe(fetchConsistencyCheck(d.id))]);
           const p = m.delta_pdf;
-          inUnits.set(i, m.noCell);
           return {
-            dataset: datasetLabel(d, datasets),
+            dataset,
+            cut: m.cut,
+            noCell: m.noCell,
             feature_snr: p.feature_snr,
             strong_feature_fraction: p.strong_feature_fraction,
             positive_fraction: p.positive_fraction,
@@ -63,20 +64,23 @@ export const compare_datasets: ChatTool = {
           };
         } catch (e) {
           const own = kind === "dpdf" ? noCellOf(await safe(dpdfMeta(d))) : null;
-          if (own !== null) inUnits.set(i, own);
-          return { dataset: datasetLabel(d, datasets), error: (e as Error).message };
+          return { dataset, noCell: own, error: (e as Error).message };
         }
       }),
     );
-    // One label names the cut on every row: where some datasets record a cell
-    // and others none, it is in Å, and each row without one says so;
-    // where none records one, the result says it once. With no ΔPDF's
-    // metadata read, the cut has no unit.
-    const noCell = inUnits.size > 0 && [...inUnits.values()].every(Boolean);
-    const cut = planeLabel(plane, value, kind === "dpdf" && !inUnits.size ? null : noCell);
-    const rows = measured.map((row, i) => (!noCell && inUnits.get(i) ? { ...row, ...noCellFact(true) } : row));
+    // Only measured rows name the cut. If all failed, keep the request and its known unit.
+    const names = [...new Set(measured.flatMap((r) => r.cut ? [r.cut] : []))];
+    const known = measured.filter((r) => r.noCell != null);
+    const noCell = known.length > 0 && known.every((r) => r.noCell);
+    if (!names.length) names.push(planeLabel(plane, value, kind === "dpdf" && !known.length ? null : noCell));
+    const cut = names.length === 1 ? names[0] : undefined;
+    const rows = measured.map(({ cut: label, noCell: own, ...row }) => ({
+      ...row,
+      cut: cut ? undefined : label,
+      ...noCellFact(!noCell && !!own),
+    }));
     // Each dataset's feature_snr is in its own section's σ.
     const sigma = kind === "dpdf" ? { sigma_of: SIGMA_OF.datasets } : {};
-    return { result: { cut, ...noCellFact(noCell), ...sigma, rows }, summary: `${cut} on ${rows.length} datasets` };
+    return { result: { cut, ...noCellFact(noCell), ...sigma, rows }, summary: `${names.join(", ")} on ${rows.length} datasets` };
   },
 };

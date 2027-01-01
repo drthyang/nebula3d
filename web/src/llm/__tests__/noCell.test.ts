@@ -270,14 +270,18 @@ describe("without a unit cell", () => {
     expect(json).toMatchObject({ dpdf_cuts_A: null, dpdf_cuts_abc: { x: 0, y: 0, z: 1 }, no_cell: FACT });
   });
 
-  it("compare_datasets: one label; beside datasets with a cell, each row without one says so", async () => {
+  it("compare_datasets shares equal names and labels different sections in their own units", async () => {
     backend(() => true);
+    // At y = 1 and 1.0001 the two grids give the same four-digit name.
+    const a = await api.fetchDpdfMeta("synthetic_a.delta_pdf");
+    api.fetchDpdfMeta.mockResolvedValueOnce({ ...a, y_range: [-2.9999, 3.0001] });
     const all = (await call("compare_datasets", { kind: "dpdf", plane: "xz", value: 1 })).json;
     expect(all.cut).toBe("ΔPDF x–z section at y = 1 b");
-    expect(all.rows.some((r: object) => "no_cell" in r)).toBe(false);
+    expect(all.rows.some((r: object) => "no_cell" in r || "cut" in r)).toBe(false);
     backend((id) => id.startsWith("synthetic_b"));
-    const mixed = (await call("compare_datasets", { kind: "dpdf", plane: "xz", value: 1 })).json;
-    expect(mixed.cut).toBe("ΔPDF x–z section at y = 1 Å");
+    const mixed = (await call("compare_datasets", { kind: "dpdf", plane: "xz", value: 0.14 })).json;
+    expect(mixed.cut).toBeUndefined();
+    expect(mixed.rows.map((row: { cut: string }) => row.cut)).toEqual(["ΔPDF x–z section at y = 0 Å", "ΔPDF x–z section at y = 0.125 b"]);
     expect(mixed.rows.map((r: { no_cell?: string }) => r.no_cell)).toEqual([undefined, FACT]);
   });
 
